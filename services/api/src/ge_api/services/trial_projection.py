@@ -44,6 +44,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     AttemptFailureRead,
     GradingTaskVersionRead,
+    HumanPreferenceRead,
     TrialCriterionResultRead,
     TrialDetail,
     TrialRead,
@@ -162,9 +163,11 @@ async def load_trial_detail(
     trial_id: UUID,
     *,
     grading_actions: bool = True,
+    preferences: dict[UUID, HumanPreferenceRead] | None = None,
 ) -> TrialDetail:
     """Load authorized scores, criteria, retry eligibility and retained metadata; a
-    reader with no Retry grading button skips the eligibility with *grading_actions*."""
+    reader with no Retry grading button skips the eligibility with *grading_actions*,
+    and a caller loading many details passes their batched human *preferences*."""
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
@@ -194,8 +197,10 @@ async def load_trial_detail(
     detail.solved = await session.scalar(
         sa.select(TrialOutcome.solved).where(TrialOutcome.trial_id == trial.trial_id)
     )
-    detail.human_preference = await trial_preference(
-        session, principal, trial.trial_id, trial.job_id
+    detail.human_preference = (
+        preferences.get(trial.trial_id)
+        if preferences is not None
+        else await trial_preference(session, principal, trial.trial_id, trial.job_id)
     )
     detail.judge = (
         (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)

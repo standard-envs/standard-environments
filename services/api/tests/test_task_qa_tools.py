@@ -340,6 +340,35 @@ async def test_trial_evidence_projection_does_not_invoke_http_router(
     assert result["next_offset"] is None
 
 
+async def test_a_trials_page_reads_human_preference_in_one_batch(
+    retained_tools, session, monkeypatch
+):
+    """A page of details resolves what its trials grade in one lookup, not one per
+    trial, as the trials list route does."""
+    from ge_api.db.tables import Trial
+    from ge_api.services import human_review_results
+
+    tools, trial = retained_tools
+    columns = {column.key: getattr(trial, column.key) for column in Trial.__table__.c}
+    session.add(
+        Trial(**columns | {"trial_id": uuid4(), "trial_name": f"{trial.trial_name}-2"})
+    )
+    await session.commit()
+    calls = []
+    lookup = human_review_results.graded_runs
+
+    async def counted(*args, **kwargs):
+        """Record each lineage lookup before running it."""
+        calls.append(args)
+        return await lookup(*args, **kwargs)
+
+    monkeypatch.setattr(human_review_results, "graded_runs", counted)
+    result = await tools.trials({})
+
+    assert len(result["items"]) == 2
+    assert len(calls) == 1
+
+
 async def test_selected_trial_reads_shipped_retained_file(retained_tools):
     """Real resolution serves the selected trial's scrubbed bytes and provenance."""
     from test_trial_artifacts_api import AGENT, LEAKED

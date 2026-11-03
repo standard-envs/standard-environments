@@ -283,7 +283,9 @@ then shows the grader's result alone, like a run no group launched.
   keeps `review_enabled` and its counts once it closes. A local Docker job holding several slots closes only
   when all of them are unavailable; production jobs hold one. Each page costs four
   queries, not one per row (the coverage read took about 1 ms for every review job; about
-  2 ms for the regrade lookup on a 50-run page, production 2026-11-03). A run counts each
+  2 ms for the regrade lookup on a 50-run page, production 2026-11-03); the QA trials tool
+  and plugin inputs, which load trial details in a loop, read their page's in one batch too.
+  A run counts each
   decision once, however many of its outputs the round showed.
 - `GET /trials/{id}/human-review` lists every reviewer's current decision on each round
   that showed the trial's output: reviewer, round, the blind label, outcome, whether it

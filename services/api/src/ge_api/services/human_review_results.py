@@ -212,9 +212,9 @@ def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
 
 async def _tallies(
     session: AsyncSession, key: Any, keys: Collection[UUID]
-) -> dict[UUID, tuple[int, int, int]]:
-    """`(preferred, decided, saved)` per key, one per decision even when a run shows
-    several outputs in it; a skip judges nothing, so it is only in `saved`."""
+) -> dict[UUID, Tally]:
+    """Each key's `Tally`, one per decision even when a run shows several outputs in
+    it; a skip judges nothing, so it is only in `saved`."""
     if not keys:
         return {}
     decisions = _saved_decisions(key, keys).subquery()
@@ -229,20 +229,29 @@ async def _tallies(
             sa.func.count(sa.distinct(presentation)),
         ).group_by(decisions.c.key)
     )
-    return {row[0]: (row[1], row[2], row[3]) for row in rows}
+    return {row[0]: Tally(row[1], row[2], row[3]) for row in rows}
 
 
-_NONE_SAVED = (0, 0, 0)
+class Tally(NamedTuple):
+    """One key's saved decisions: those choosing it, those judging (skips aside), and
+    every one saved."""
+
+    preferred: int
+    decided: int
+    saved: int
 
 
-def _preference(launch: Launch, counts: tuple[int, int, int]) -> HumanPreferenceRead:
+_NONE_SAVED = Tally(0, 0, 0)
+
+
+def _preference(launch: Launch, counts: Tally) -> HumanPreferenceRead:
     """The read a list row carries; a run no round can take still shows the decisions
     it got before it closed (a purge after review), and awaits none otherwise."""
     return HumanPreferenceRead(
         machine_result_role=launch.role,
-        review_enabled=launch.reviewed and (launch.open or counts[2] > 0),
-        preferred_count=counts[0],
-        decided_count=counts[1],
+        review_enabled=launch.reviewed and (launch.open or counts.saved > 0),
+        preferred_count=counts.preferred,
+        decided_count=counts.decided,
     )
 
 
@@ -351,6 +360,9 @@ async def _decisions(
             HumanReviewCollection.collection_id == HumanReviewSample.collection_id,
         )
     )
+    # Review note: uncapped on purpose; this repo adds a limit only for a measured
+    # problem, and production holds one saved decision (2026-11-03). Each row is one
+    # reviewer's current decision per round: reviewers times rounds, never per save.
     rows = await session.execute(
         decisions.order_by(
             HumanReviewCollection.round_number.desc(),

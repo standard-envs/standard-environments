@@ -24,6 +24,7 @@ from ge_api.services.analyses import (
     may_read_analysis_metrics,
     read_analysis_file,
 )
+from ge_api.services.human_review_results import trial_preferences
 from ge_api.services.improvement_issues import (
     IssueMissing,
     IssueScope,
@@ -264,9 +265,9 @@ class QaTools:
         """Page through recorded outcomes without interpreting missing
         scores as zero."""
         offset = max(0, int(args.get("offset", 0)))
-        ids = list(
-            await self.db.scalars(
-                sa.select(Trial.trial_id)
+        found = (
+            await self.db.execute(
+                sa.select(Trial.trial_id, Trial.job_id)
                 .where(
                     Trial.job_id.in_(await self.job_ids()),
                     trial_visible_to(self.principal),
@@ -280,12 +281,19 @@ class QaTools:
                 .offset(offset)
                 .limit(PAGE_SIZE + 1)
             )
-        )
+        ).all()
+        page = [(trial_id, job_id) for trial_id, job_id in found[:PAGE_SIZE]]
+        # One batched read of the page's human preferences, as the trials list does.
+        preferences = await trial_preferences(self.db, self.principal, page)
         rows = [
             await load_trial_detail(
-                self.db, self.principal, self.reads.services, trial_id
+                self.db,
+                self.principal,
+                self.reads.services,
+                trial_id,
+                preferences=preferences,
             )
-            for trial_id in ids[:PAGE_SIZE]
+            for trial_id, _ in page
         ]
         return {
             "items": rows,
@@ -305,7 +313,7 @@ class QaTools:
                 )
                 for row in rows
             ],
-            "next_offset": offset + PAGE_SIZE if len(ids) > PAGE_SIZE else None,
+            "next_offset": offset + PAGE_SIZE if len(found) > PAGE_SIZE else None,
         }
 
     async def task_files(self, args: dict[str, Any]) -> Any:

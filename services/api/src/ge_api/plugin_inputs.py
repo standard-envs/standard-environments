@@ -51,6 +51,7 @@ from ge_api.services.analyses import (
     resolve_target,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.human_review_results import trial_preferences
 from ge_api.services.improvement_issues import issue_context
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
@@ -186,6 +187,10 @@ class _Recorder:
             job["trial_ids"] = [
                 t for t in job["trial_ids"] if str(t) in selected_trials
             ]
+        # One batched read of the trials' human preferences, as the trials list does.
+        preferences = await trial_preferences(
+            s, p, [(UUID(str(trial_id)), UUID(job_id)) for trial_id in job["trial_ids"]]
+        )
         for trial_id in job["trial_ids"]:
             # A run reads evidence: the retry choices read every task version's bundle.
             await self.read(
@@ -196,6 +201,7 @@ class _Recorder:
                     self.reads.services,
                     UUID(str(trial_id)),
                     grading_actions=False,
+                    preferences=preferences,
                 ),
             )
         await self.task(job["task_id"])

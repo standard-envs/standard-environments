@@ -159,3 +159,10 @@
   status: pass
   method: "Re-read the review_enabled bullet of Reading results against human_review_results.py (_closed_runs, _tallies, _preference, trial_review), human_review_contract.py (NEVER_REVIEWED, WAITING_ARTIFACT_CODES) and human_review_preparation.py _match_slot. Other sections were not re-read."
   details: "Review round 9: a superseded run awaits no review; a saved skip keeps a closed run's history; the outcome rule moved to human_review_contract.py."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T06:41:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the query-cost sentence of Reading results against task_qa_tools.py QaTools.trials, plugin_inputs.py job and trial_projection.py load_trial_detail. Other sections were not re-read."
+  details: "Review round 10: multi-trial detail loops batch their human preferences."
