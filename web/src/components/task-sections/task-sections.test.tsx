@@ -420,6 +420,15 @@ describe("TaskRunsSection", () => {
     expect(screen.getByRole("link", { name: /Browse all runs/ })).toHaveAttribute("href", "/runs");
   });
 
+  it("reads a reviewed run's preference when its grader wrote no reward", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...runs().items[1], reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByRole("link", { name: "Preferred 1 of 1" })).toBeInTheDocument();
+  });
+
   it("draws a void run as a dash rather than a failing zero", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [{ ...runs().items[1], trialId: "void-1", agent: "claude-code", model: null, reward: null, durationMs: null, costUsd: null, exceptionType: "Timeout", href: "/trials/void-1" }],
@@ -441,6 +450,16 @@ describe("TaskRunsSection", () => {
     const accuracy = (await screen.findByText("0.90")).closest("td")!;
     expect(within(accuracy).getByText("accuracy")).toBeInTheDocument();
     expect(within(screen.getByText("0.00").closest("td")!).queryByText("reward")).toBeNull();
+  });
+
+  it("names no grader dimension beside a reviewed run's preference", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...runs().items[1], reward: 1, rewardDimension: "output_integrity", humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const cell = (await screen.findByRole("link", { name: "Preferred 1 of 1" })).closest("td")!;
+    expect(within(cell).queryByText("output_integrity")).toBeNull();
   });
 
   it("colours a partial score distinctly from a pass and a failure", async () => {

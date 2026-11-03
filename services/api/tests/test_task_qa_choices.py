@@ -379,8 +379,16 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
         """Record which retained trial body was requested."""
         return {"trial_id": str(args[-1])}
 
+    preference_reads = []
+
+    async def trial_preferences(_session, _principal, trials):
+        """Record which trials the batched preference read was asked about."""
+        preference_reads.append([str(trial_id) for trial_id, _ in trials])
+        return {}
+
     monkeypatch.setattr("ge_api.plugin_inputs.get_job", get_job)
     monkeypatch.setattr("ge_api.plugin_inputs.load_trial_detail", load_trial_detail)
+    monkeypatch.setattr("ge_api.plugin_inputs.trial_preferences", trial_preferences)
     recorder = _Recorder(None, SimpleNamespace(live_relays=None, services=None), None)
     body = await recorder.job(job_id, {first})
     assert body == {
@@ -391,6 +399,7 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
     }
     assert recorder.responses[f"/jobs/{job_id}"] == body
     assert set(recorder.responses) == {f"/jobs/{job_id}", f"/trials/{first}"}
+    assert preference_reads == [[first]]
 
 
 async def test_context_freezes_job_subset_and_rejects_foreign_trial(

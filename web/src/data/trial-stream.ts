@@ -1,3 +1,4 @@
+import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import type { Credential } from "@/contracts";
 import type {
@@ -1195,6 +1196,7 @@ const trialExceptionSchema = z
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     no_answer_counts: z.boolean().optional(),
+    human_preference: humanPreferenceWireSchema.nullable().optional(),
     attempt_failure: z
       .object({
         phase: z.enum(["agent", "verifier"]),
@@ -1411,7 +1413,10 @@ export async function fetchTrialVerifier(
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
     // An unreadable regrade leaves the original's grading in place, not an error.
     const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
-    if (regraded !== null) return regraded;
+    // A regrade job joins no run group, so its role is the regraded trial's launch's.
+    if (regraded !== null) {
+      return { ...regraded, machineResultRole: retry?.human_preference?.machine_result_role ?? regraded.machineResultRole };
+    }
   }
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);
@@ -1454,6 +1459,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
+    machineResultRole:
+      retry?.human_preference?.machine_result_role ?? null,
     // Named from the regrade trial itself: a later pending regrade is not its job.
     ...(followRegrade ? {} : { regrade: { jobId: retry?.job_id ?? null } }),
   };

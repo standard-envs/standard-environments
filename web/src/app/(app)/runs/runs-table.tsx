@@ -25,6 +25,8 @@ import {
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
+import { PreferenceOrReward } from "@/components/preference-or-reward";
+import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 
 /**
@@ -75,11 +77,13 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
 interface SortableColumn {
   readonly key: RunSort;
   readonly label: string;
+  /** What the order follows, when the column can show something else. */
+  readonly title?: string;
 }
 
 const SORTABLE: readonly SortableColumn[] = [
   { key: "status", label: "Status" },
-  { key: "reward", label: "Reward" },
+  { key: "reward", label: "Reward", title: "Sorts by the grader's reward; a reviewed run shows people's preference instead" },
   { key: "submitted_at", label: "Submitted" },
 ];
 
@@ -351,6 +355,7 @@ function SortHeader({
       <button
         type="button"
         className="section-label hover:text-text"
+        title={column.title}
         onClick={() => onSort(column.key)}
       >
         {column.label}
@@ -477,9 +482,11 @@ function RunRow({
         >
           {run.status === "failed"
             ? "error"
-            : run.reward === null
-              ? "not graded"
-              : run.reward.toFixed(2)}
+            : (
+              <PreferenceOrReward preference={run.humanPreference} trialId={soleTrialId(run.trialIds)}>
+                {run.reward === null ? "not graded" : run.reward.toFixed(2)}
+              </PreferenceOrReward>
+            )}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</span>

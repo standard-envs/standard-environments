@@ -3,6 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
+import { invalidatePreferenceReads } from "@/data/runs-hooks";
 import { markRedline, type MarkedRedline } from "@/lib/document-redline";
 import {
   fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview,
@@ -88,7 +89,10 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   }
   const save = useMutation({
     mutationFn: (input: HumanReviewSave) => saveHumanReview(review.groupId, review.taskId, input),
-    onSuccess: (next) => { if (!acceptCompletion()) return; adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`); },
+    onSuccess: (next) => {
+      void invalidatePreferenceReads(queryClient);
+      if (!acceptCompletion()) return; adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`);
+    },
     onError: (error) => {
       if (active.current && error instanceof ApiRequestError && error.status === 403) void current.refetch();
     },

@@ -2,7 +2,24 @@
 
 from pathlib import PurePosixPath
 
+from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
+
+#: Run outcomes preparation never makes a candidate, whatever artifacts they left;
+#: a purged run (`purged_at`) never becomes one either.
+NEVER_REVIEWED = frozenset({RunStatus.CANCELLED, RunStatus.FAILED})
+
+#: Reasons a slot carries while its outputs are still being published; any other
+#: unavailable reason is final for that run.
+WAITING_ARTIFACT_CODES = frozenset(
+    {
+        "missing_artifacts",
+        "incomplete_execution",
+        "waiting_for_artifacts",
+        "unavailable",
+        "unavailable_artifacts",
+    }
+)
 
 
 class ReviewArtifactError(ValueError):

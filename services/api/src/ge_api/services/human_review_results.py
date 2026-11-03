@@ -1,0 +1,382 @@
+"""Saved review decisions, read back onto the trials and runs they judged."""
+
+from __future__ import annotations
+
+from collections.abc import Collection
+from typing import Any, NamedTuple
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
+    RunGroupTask,
+    Trial,
+    TrialGrade,
+)
+from ge_api.db.tables.human_reviews import (
+    HumanReviewCandidate,
+    HumanReviewCollection,
+    HumanReviewDecision,
+    HumanReviewPresentation,
+    HumanReviewSample,
+)
+from ge_api.schemas import (
+    HumanPreferenceRead,
+    TrialHumanReviewDecisionRead,
+    TrialHumanReviewRead,
+)
+from ge_api.services.human_review_contract import (
+    NEVER_REVIEWED,
+    WAITING_ARTIFACT_CODES,
+)
+from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
+from ge_core.human_review import MachineResultRole
+from ge_core.ports.identity import Principal
+
+
+class Launch(NamedTuple):
+    """A job's declared machine-result role, whether its launch kept a review, and
+    whether a round can still take its output (not once preparation rules it out)."""
+
+    role: MachineResultRole
+    reviewed: bool
+    open: bool
+
+
+async def graded_runs(
+    session: AsyncSession, principal: Principal | None, key: Any, keys: Collection[UUID]
+) -> dict[UUID, tuple[UUID, UUID | None]]:
+    """The run each regrade among *keys* grades, as `(trial_id, job_id)`, when the
+    reader can open that run; a regrade joins no group, so it reads its run's launch."""
+    if not keys:
+        return {}
+    run = aliased(Trial)
+    rows = (
+        await session.execute(
+            sa.select(key, TrialGrade.run_trial_id, run.job_id)
+            .select_from(Trial)
+            .join(TrialGrade, TrialGrade.grade_trial_id == Trial.trial_id)
+            .join(run, run.trial_id == TrialGrade.run_trial_id)
+            .where(key.in_(list(keys)), TrialGrade.run_trial_id != Trial.trial_id)
+        )
+    ).all()
+    if not rows:
+        return {}
+    # A grader who lost the run's grant keeps their grading, not the run's decisions.
+    readable = trial_visible_to(principal) if principal else public_task_trial_clause()
+    runs = await session.scalars(
+        sa.select(Trial.trial_id).where(
+            Trial.trial_id.in_({row[1] for row in rows}), readable
+        )
+    )
+    opened = set(runs)
+    return {graded: (trial, job) for graded, trial, job in rows if trial in opened}
+
+
+async def machine_result_roles(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, Launch]:
+    """What each job's launch declared for its machine result and its review; a job no
+    run group launched has no entry."""
+    if not job_ids:
+        return {}
+    membership = group_job_membership(job_ids=list(job_ids))
+    rows = await session.execute(
+        sa.select(
+            membership.c.job_id,
+            RunGroupTask.machine_result_role,
+            # Review note: a launch keeping a review snapshot has one attempt per model;
+            # `prepare_run_group` refuses any other, and production holds none
+            # (2026-11-03), so the snapshot alone says the launch keeps a review.
+            RunGroupTask.review_snapshot.is_not(None),
+            sa.and_(
+                JobSubmission.status.not_in(list(NEVER_REVIEWED)),
+                JobSubmission.purged_at.is_(None),
+            ),
+        )
+        .join(
+            RunGroupTask,
+            sa.and_(
+                RunGroupTask.group_id == membership.c.group_id,
+                RunGroupTask.task_id == membership.c.task_id,
+            ),
+        )
+        .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
+    )
+    launches = {job_id: Launch(*launch) for job_id, *launch in rows}
+    closed = await _closed_runs(
+        session,
+        {job for job, launch in launches.items() if launch.reviewed and launch.open},
+    )
+    return {
+        job: launch._replace(open=launch.open and job not in closed)
+        for job, launch in launches.items()
+    }
+
+
+async def _closed_runs(session: AsyncSession, job_ids: Collection[UUID]) -> set[UUID]:
+    """Jobs no round can take: superseded by a rerun (holding no slot now), or with
+    every slot recorded unavailable for good by preparation after the job took it."""
+    if not job_ids:
+        return set()
+    current = RunGroupAttemptCurrentExecution
+    entry = (
+        sa.func.jsonb_array_elements(HumanReviewCollection.coverage)
+        .table_valued(sa.column("value", JSONB))
+        .render_derived(name="entry")
+    )
+    reason = entry.c.value["reason"].astext
+    final = (
+        sa.select(1)
+        .select_from(HumanReviewCollection)
+        .join(entry, sa.true())
+        .where(
+            entry.c.value["slot_id"].astext == sa.cast(current.slot_id, sa.Text),
+            HumanReviewCollection.updated_at >= current.updated_at,
+            entry.c.value["state"].astext == "unavailable",
+            sa.or_(reason.is_(None), reason.not_in(list(WAITING_ARTIFACT_CODES))),
+        )
+        .correlate(current)
+        .exists()
+    )
+    slots = (
+        sa.select(current.job_id, final.label("final"))
+        .where(current.job_id.in_(list(job_ids)))
+        .subquery()
+    )
+    rows = await session.execute(
+        sa.select(slots.c.job_id, sa.func.bool_and(slots.c.final)).group_by(
+            slots.c.job_id
+        )
+    )
+    holding = {job: closed for job, closed in rows}
+    return {job for job in job_ids if holding.get(job, True)}
+
+
+def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
+    """Each reviewer's current decision on every round holding one of *keys*' outputs
+    in a version the reviewer showed, with whether it chose that output."""
+    chosen = HumanReviewCandidate.candidate_id == sa.any_(
+        HumanReviewDecision.selected_candidate_ids
+    )
+    shown = HumanReviewDecision.shown_task_ids
+    return (
+        sa.select(
+            key.label("key"),
+            HumanReviewPresentation.presentation_id,
+            HumanReviewDecision.outcome,
+            chosen.label("chosen"),
+        )
+        .select_from(HumanReviewSample)
+        # Review note (2026-11-02): no index leads with candidates.sample_id; production
+        # plans this join from presentations by their key (1.4 ms for a 50-run page,
+        # EXPLAIN ANALYZE 2026-11-02), so an index waits for a measured slow read.
+        .join(
+            HumanReviewCandidate,
+            HumanReviewCandidate.sample_id == HumanReviewSample.sample_id,
+        )
+        .join(
+            HumanReviewPresentation,
+            HumanReviewPresentation.presentation_id
+            == HumanReviewCandidate.presentation_id,
+        )
+        .join(
+            HumanReviewDecision,
+            sa.and_(
+                HumanReviewDecision.presentation_id
+                == HumanReviewPresentation.presentation_id,
+                HumanReviewDecision.revision == HumanReviewPresentation.revision,
+            ),
+        )
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == HumanReviewSample.slot_id,
+        )
+        .where(
+            key.in_(list(keys)),
+            # A decision saved before versions were recorded showed every version.
+            sa.or_(
+                sa.func.cardinality(shown) == 0,
+                RunGroupAttemptSlot.task_id == sa.any_(shown),
+            ),
+        )
+    )
+
+
+async def _tallies(
+    session: AsyncSession, key: Any, keys: Collection[UUID]
+) -> dict[UUID, Tally]:
+    """Each key's `Tally`, one per decision even when a run shows several outputs in
+    it; a skip judges nothing, so it is only in `saved`."""
+    if not keys:
+        return {}
+    decisions = _saved_decisions(key, keys).subquery()
+    presentation = decisions.c.presentation_id
+    rows = await session.execute(
+        sa.select(
+            decisions.c.key,
+            sa.func.count(sa.distinct(presentation)).filter(decisions.c.chosen),
+            sa.func.count(sa.distinct(presentation)).filter(
+                decisions.c.outcome != "skip"
+            ),
+            sa.func.count(sa.distinct(presentation)),
+        ).group_by(decisions.c.key)
+    )
+    return {row[0]: Tally(row[1], row[2], row[3]) for row in rows}
+
+
+class Tally(NamedTuple):
+    """One key's saved decisions: those choosing it, those judging (skips aside), and
+    every one saved."""
+
+    preferred: int
+    decided: int
+    saved: int
+
+
+_NONE_SAVED = Tally(0, 0, 0)
+
+
+def _preference(launch: Launch, counts: Tally) -> HumanPreferenceRead:
+    """The read a list row carries; a run no round can take still shows the decisions
+    it got before it closed (a purge after review), and awaits none otherwise."""
+    return HumanPreferenceRead(
+        machine_result_role=launch.role,
+        review_enabled=launch.reviewed and (launch.open or counts.saved > 0),
+        preferred_count=counts.preferred,
+        decided_count=counts.decided,
+    )
+
+
+async def run_preferences(
+    session: AsyncSession, principal: Principal | None, job_ids: Collection[UUID]
+) -> dict[UUID, HumanPreferenceRead]:
+    """One page of runs' declared role and saved preference counts, in four queries; a
+    run no run group launched, and no regrade of one, has no entry."""
+    graded = await graded_runs(session, principal, Trial.job_id, job_ids)
+    run_of = {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
+    roles = await machine_result_roles(
+        session, {run for run in run_of.values() if run is not None}
+    )
+    counts = await _tallies(session, HumanReviewSample.job_id, roles)
+    return {
+        job_id: _preference(roles[run], counts.get(run, _NONE_SAVED))
+        for job_id, run in run_of.items()
+        if run in roles
+    }
+
+
+async def trial_preferences(
+    session: AsyncSession,
+    principal: Principal | None,
+    trials: Collection[tuple[UUID, UUID | None]],
+) -> dict[UUID, HumanPreferenceRead]:
+    """The same read for `(trial_id, job_id)` pairs, counted per trial."""
+    graded = await graded_runs(
+        session, principal, Trial.trial_id, {t for t, _ in trials}
+    )
+    return await _run_trial_preferences(
+        session,
+        {trial_id: graded.get(trial_id, (trial_id, job)) for trial_id, job in trials},
+    )
+
+
+async def _run_trial_preferences(
+    session: AsyncSession, run_of: dict[UUID, tuple[UUID, UUID | None]]
+) -> dict[UUID, HumanPreferenceRead]:
+    """Each trial's read from the `(run trial, run job)` it was resolved to."""
+    roles = await machine_result_roles(
+        session, {job for _, job in run_of.values() if job is not None}
+    )
+    # Review note: a trial takes its job's launch state. Production jobs hold one slot
+    # (24 of 24, 2026-11-03); only a local Docker job holds several, and telling which
+    # slot a trial filled needs each trial's Harbor payload, so that lane is not split.
+    launched = {
+        trial_id: (run, roles[job])
+        for trial_id, (run, job) in run_of.items()
+        if job in roles
+    }
+    counts = await _tallies(
+        session, HumanReviewSample.trial_id, {run for run, _ in launched.values()}
+    )
+    return {
+        trial_id: _preference(launch, counts.get(run, _NONE_SAVED))
+        for trial_id, (run, launch) in launched.items()
+    }
+
+
+async def trial_preference(
+    session: AsyncSession,
+    principal: Principal | None,
+    trial_id: UUID,
+    job_id: UUID | None,
+) -> HumanPreferenceRead | None:
+    """One trial's read, for its detail."""
+    return (await trial_preferences(session, principal, [(trial_id, job_id)])).get(
+        trial_id
+    )
+
+
+async def trial_review(
+    session: AsyncSession, principal: Principal, trial_id: UUID, job_id: UUID | None
+) -> TrialHumanReviewRead:
+    """One trial's saved decisions and counts, and the run its review opens from; a
+    regrade reads, and opens, the run it grades. The caller has authorized the trial."""
+    graded = await graded_runs(session, principal, Trial.trial_id, [trial_id])
+    run_trial, run_job = graded.get(trial_id, (trial_id, job_id))
+    preferences = await _run_trial_preferences(
+        session, {trial_id: (run_trial, run_job)}
+    )
+    return TrialHumanReviewRead(
+        trial_id=trial_id,
+        job_id=run_job,
+        human_preference=preferences.get(trial_id),
+        decisions=await _decisions(session, run_trial),
+    )
+
+
+async def _decisions(
+    session: AsyncSession, trial_id: UUID
+) -> list[TrialHumanReviewDecisionRead]:
+    """Every reviewer's current decision on each round that shows *trial_id*'s output,
+    newest round first."""
+    decisions = (
+        _saved_decisions(HumanReviewSample.trial_id, [trial_id])
+        .add_columns(
+            HumanReviewPresentation.reviewer_id,
+            HumanReviewCollection.round_number,
+            HumanReviewCandidate.label,
+            HumanReviewDecision.created_at,
+        )
+        .join(
+            HumanReviewCollection,
+            HumanReviewCollection.collection_id == HumanReviewSample.collection_id,
+        )
+    )
+    # Review note: uncapped on purpose; this repo adds a limit only for a measured
+    # problem, and production holds one saved decision (2026-11-03). Each row is one
+    # reviewer's current decision per round: reviewers times rounds, never per save.
+    rows = await session.execute(
+        decisions.order_by(
+            HumanReviewCollection.round_number.desc(),
+            HumanReviewDecision.created_at.desc(),
+        )
+    )
+    return [
+        TrialHumanReviewDecisionRead(
+            reviewer_id=row.reviewer_id,
+            round_number=row.round_number,
+            label=row.label,
+            outcome=row.outcome,
+            chosen=row.chosen,
+            saved_at=row.created_at,
+        )
+        for row in rows
+    ]

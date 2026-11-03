@@ -8,6 +8,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+#: A saved decision's outcome: one favorite, a tie of two or more, none, or a skip.
+HumanReviewOutcome = Literal["favorite", "tie", "none", "skip"]
+
 
 class HumanReviewSave(BaseModel):
     """An authenticated personal decision against an expected revision."""
@@ -16,7 +19,7 @@ class HumanReviewSave(BaseModel):
     presentation_id: UUID
     expected_revision: int = Field(ge=0)
     idempotency_key: str = Field(min_length=1, max_length=128, pattern=r"\S")
-    outcome: Literal["favorite", "tie", "none", "skip"]
+    outcome: HumanReviewOutcome
     selected_candidate_ids: list[UUID] = Field(default_factory=list)
     notes: str = ""
     #: Task versions the reviewer had shown; omitted means every version in the round.
@@ -52,7 +55,7 @@ class HumanReviewDecisionRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
     revision: int
-    outcome: Literal["favorite", "tie", "none", "skip"]
+    outcome: HumanReviewOutcome
     selected_candidate_ids: list[UUID]
     notes: str
     shown_task_ids: list[UUID] = Field(default_factory=list)

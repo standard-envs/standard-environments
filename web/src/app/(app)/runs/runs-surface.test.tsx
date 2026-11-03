@@ -725,6 +725,16 @@ describe("RunsSurface table", () => {
     expect(header).toHaveAttribute("aria-sort", "ascending");
   });
 
+  it("says the Reward order follows the grader, which a reviewed run's preference cell hides", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+
+    renderRuns();
+
+    expect(await screen.findByRole("button", { name: /Reward/ })).toHaveAttribute(
+      "title", expect.stringContaining("grader's reward"),
+    );
+  });
+
   it("returns to the first page whenever a filter narrows", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
       items: [run()],

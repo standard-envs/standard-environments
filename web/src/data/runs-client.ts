@@ -1,3 +1,4 @@
+import { humanPreferenceFromWire, humanPreferenceWireSchema, type HumanPreference } from "@/lib/human-preference";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The runs seam — list, active, and bounded per-task batch reads.
@@ -206,6 +207,7 @@ const runWireSchema = z.object({
     .default(null),
   best_reward: z.number().nullable().default(null),
   solved: z.boolean().nullable().default(null),
+  human_preference: humanPreferenceWireSchema.nullable().default(null),
   n_input_tokens: z.number().nullable().default(null),
   n_cache_tokens: z.number().nullable().default(null),
   n_output_tokens: z.number().nullable().default(null),
@@ -307,6 +309,8 @@ export interface Run {
   readonly reward: number | null;
   /** Whether any trial `reward` is drawn from is solved by its task's pass measure (RunRead.solved). */
   readonly solved?: boolean | null;
+  /** The launch's declared result role and saved preference counts; null when no run group launched it. */
+  readonly humanPreference?: HumanPreference | null;
   readonly retainedMetrics?: RetainedMetrics | null;
   readonly inputTokens?: number | null;
   readonly cachedTokens?: number | null;
@@ -556,6 +560,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
     solved: wire.solved,
+    humanPreference: humanPreferenceFromWire(wire.human_preference),
     retainedMetrics: wire.retained_metrics,
     inputTokens: wire.n_input_tokens,
     cachedTokens: wire.n_cache_tokens,

@@ -1,9 +1,14 @@
 import { readFileSync } from "node:fs";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./client";
+import { cacheableKey } from "@/lib/benchmark-cache/protocol";
+import { queryKeys } from "./hooks";
+import { invalidatePreferenceReads, runKeys } from "./runs-hooks";
 import {
   fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, fetchRunHumanReview, openHumanReview, saveHumanReview,
+  fetchHumanReviewEvidence, fetchRunHumanReview, humanReviewKeys,
+  openHumanReview, saveHumanReview,
 } from "./human-reviews-client";
 
 const GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -105,4 +110,32 @@ it("keeps decision outcomes and fields aligned with the generated API contract",
   expect(Object.keys(schema.properties).sort()).toEqual([
     "presentation_id", "expected_revision", "idempotency_key", "outcome", "selected_candidate_ids", "notes", "shown_task_ids",
   ].sort());
+});
+
+it("refreshes every read that counts saved decisions after a save, and nothing else", async () => {
+  const client = new QueryClient();
+  const counted = [runKeys.list("reviewer", {}), ["runs", "task-scroll", "reviewer", TASK, false],
+    queryKeys.taskRuns(TASK, "reviewer"), humanReviewKeys.trial("reviewer", FIRST)];
+  const untouched = [humanReviewKeys.document("reviewer", FIRST), ["trial", FIRST, "traces", "reviewer"],
+    runKeys.trialSummary("reviewer", FIRST), runKeys.trialSummaries("reviewer", [FIRST])];
+  for (const key of [...counted, ...untouched]) client.setQueryData(key, 1);
+  await invalidatePreferenceReads(client);
+  expect(counted.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true]);
+  expect(untouched.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, false, false, false]);
+});
+
+it("names a key prefix the benchmark cache leaves alone on every refresh after a save", async () => {
+  // `observeInvalidation` purges every persisted benchmark snapshot for a keyless or benchmark key.
+  const client = new QueryClient();
+  const keys: unknown[] = [];
+  const original = client.invalidateQueries.bind(client);
+  client.invalidateQueries = ((filters, options) => {
+    keys.push(filters?.queryKey);
+    return original(filters, options);
+  }) as typeof client.invalidateQueries;
+  await invalidatePreferenceReads(client);
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    expect(Array.isArray(key) && key.length > 0 && !cacheableKey(key) && key[0] !== "custom-benchmarks").toBe(true);
+  }
 });

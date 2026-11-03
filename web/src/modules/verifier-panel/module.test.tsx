@@ -50,6 +50,34 @@ it("renders reported dimensions without inventing an aggregate or criteria", () 
   expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
 });
 
+// Stored rewards of production trial 9b9bf1e3 (editorial-skills, an execution_integrity launch), trimmed.
+const INTEGRITY_REWARD = {
+  reward: 1, continue: 0, output_integrity: 1,
+  "context/reward": 0, "context/continue": 1, "proof-resolution/reward": 1,
+};
+
+it("heads an execution-integrity trial as a check, not an overall score", () => {
+  renderPanel({
+    trialId: "integrity", reward: INTEGRITY_REWARD, rewardDetails: null,
+    exceptionType: null, machineResultRole: "execution_integrity",
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("passed");
+  expect(screen.getByText("Execution integrity")).toBeInTheDocument();
+  expect(screen.getByText(/People rank this output under Human preference/)).toBeInTheDocument();
+  expect(screen.queryByText("Overall score")).toBeNull();
+  expect(screen.getByText("output_integrity")).toBeInTheDocument();
+});
+
+it("keeps a task-score trial's number, whatever its dimensions are named", () => {
+  renderPanel({
+    trialId: "task-score", reward: { reward: 1 }, rewardDetails: null,
+    exceptionType: null, machineResultRole: "task_score",
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
+  expect(screen.getByText("Scored")).toBeInTheDocument();
+  expect(screen.getByText("Overall score")).toBeInTheDocument();
+});
+
 it("calls a trial scored without details graded, and says only what is missing", () => {
   // Stored with a score and no criteria: a Docker-lane PinchBench trial (e3e9887a).
   renderPanel({

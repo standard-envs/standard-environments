@@ -36,9 +36,12 @@ function reviewNotice(review: HumanReview): string {
     : `${label} · ${counts}.`;
 }
 
+/** What opening a run's review needs: the run, its task, and whether it finished. */
+export type ReviewedRun = Pick<Run, "jobId" | "taskId" | "taskName" | "status">;
+
 /** Offer "Review task outputs" on a finished run: any run of a task opens that task's
  * one round, across its models, versions and run groups. */
-export function useRunHumanReview(run: Run): { item: RowMenuItem | null; view: ReactNode } {
+export function useRunHumanReview(run: ReviewedRun): { item: RowMenuItem | null; view: ReactNode } {
   const { identity } = useIdentity();
   const client = useQueryClient();
   const [opened, setOpened] = useState<HumanReview | null>(null);

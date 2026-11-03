@@ -27,6 +27,9 @@ covers:
   - "web/src/lib/use-human-review-events*"
   - "web/src/lib/document-redline*"
   - "web/src/lib/text-diff*"
+  - "web/src/lib/human-preference*"
+  - "web/src/components/trial-human-preference*"
+  - "web/src/components/preference-or-reward*"
 related:
   - "okf/architectures/human-review-artifacts.md"
   - "okf/architectures/repo-imports.md"
@@ -69,8 +72,9 @@ runs with no review, whether or not it set `human_review_enabled`. A task with i
 descriptor keeps its review everywhere.
 
 The declared `machine_result_role` is captured on `RunGroupTask` and in the review
-contract. No score, board or campaign reads it: machine values show as ordinary
-numeric rewards, and an export carries them unchanged beside the human decision.
+contract. The trial page and per-run reward cells read it (see Reading results). No
+board, Analyze view, campaign or run total reads it: there machine values show as
+ordinary numeric rewards, and an export carries them unchanged beside the human decision.
 
 ## One review per task across its versions and run groups
 
@@ -247,6 +251,76 @@ the menu, never a dialog, on both pages:
 A shown line follows its group's review events (`useHumanReviewEvents`) and refetches the
 run read on each, so it moves with the round; once an Edit reader's round is ready it says
 to choose the entry again rather than opening a dialog unasked.
+
+## Reading results
+
+`services/api/src/ge_api/services/human_review_results.py` reads saved decisions back onto the outputs they
+judged. A decision counts when it is a presentation's current revision, and only for
+outputs of the versions its reviewer showed (`shown_task_ids`; an empty list, saved before
+versions were recorded, is every version). A skip judges nothing, so it is in neither
+count. A favorite chooses its candidate, and a tie chooses every candidate it names. The role comes from the launch's `RunGroupTask` through
+`group_job_membership`, so a run in no group has none. A regrade or another judge's
+grading joins no group, so it reads the run it grades through `trial_grades`: that run's
+role, counts and decisions, on its own trial page and in every list. Its Review task
+outputs, on the trial page or a runs-list menu, opens that run's review
+(`/runs/{job_id}/human-review` resolves it the same way; the group still authorizes).
+A regrade reads its run only for a reader who can open that run (`trial_visible_to`, or
+public tasks when signed out): a grader who lost the run's grant keeps their grading, which
+then shows the grader's result alone, like a run no group launched.
+
+- `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
+  `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,
+  `preferred_count` and `decided_count`. `review_enabled` is whether people will review
+  the run's output: the launch kept a review snapshot (a task that sets
+  `human_review_enabled = false` keeps its role, but no round is ever prepared for it) and
+  a round can still take it. None can once the run failed, was cancelled or was purged
+  (`NEVER_REVIEWED` in `human_review_contract.py`, which preparation also reads), once a
+  rerun superseded it (it holds no slot any more), nor once
+  preparation recorded every slot the run holds unavailable for a reason of the run's own:
+  any reason but the waiting-artifact codes, the rule the review's unavailable count reads,
+  and only from coverage written after the run took its slot (production, 2026-11-03: two
+  runs recorded `invalid_completion`). A run with any saved decision, a skip included,
+  keeps `review_enabled` and its counts once it closes. A local Docker job holding several slots closes only
+  when all of them are unavailable; production jobs hold one. Each page costs four
+  queries, not one per row (the coverage read took about 1 ms for every review job; about
+  2 ms for the regrade lookup on a 50-run page, production 2026-11-03); the QA trials tool
+  and plugin inputs, which load trial details in a loop, read their page's in one batch too.
+  A run counts each
+  decision once, however many of its outputs the round showed.
+- `GET /trials/{id}/human-review` lists every reviewer's current decision on each round
+  that showed the trial's output: reviewer, round, the blind label, outcome, whether it
+  chose this output, and when it was saved. Anyone who can open the trial reads them
+  (principal, 2026-11-02), so a reviewer who has not voted may see others' choices.
+
+For an `execution_integrity` launch the web relabels what a user expects to be a score:
+
+- The verifier panel heads the trial "Execution integrity" and shows passed or failed
+  (a value between 0 and 1 keeps its number) instead of an overall score. A regrade's
+  job joins no run group, so the panel keeps the regraded trial's role on its grading.
+- The trial page adds a Human preference section listing those decisions, with Review
+  task outputs opening the task's newest round as the run menu does. It takes the role
+  from the page's trial detail read, so a missing or unreadable verdict hides none of it.
+- The reward cell on the Runs page, the benchmark's Runs list and the task page reads
+  "Preferred n of m", or "Awaiting review" before any decision, linked to that section,
+  also when the grader wrote no reward (review preparation does not need one). A run
+  holding more than one trial counts across all of them, so its cell links to no single
+  trial. The benchmark list keeps its number on a configuration row that sums several
+  runs, and on a trial row whose run holds more than one trial. The task page names no
+  grader dimension beside a preference. The Runs page's Reward sort still orders by the
+  grader's reward, and its header says so.
+- A launch that opted out of review, and a run no round can take that has no decision (it
+  failed, was cancelled, was purged, or preparation ruled its output out; purged runs are
+  listed only on request, and their trials open to admins only), keep the
+  grader's result in those cells and add no Human preference section to the trial page,
+  since no decision will come; the trial page skips the decisions read for them, reading
+  `review_enabled` from its trial detail. The trial page's Gradings of
+  this run table keeps each grading's number, since it compares judges of one run.
+
+A `task_score` launch, and a run no group launched, keep their reward everywhere.
+Saving a decision invalidates the run lists, task trial and trial decision reads, so
+these counts refresh without polling; cached trial summaries count no decision and stay.
+Each invalidation names its key prefix (`invalidatePreferenceReads` in
+`web/src/data/runs-hooks.ts`), because a keyless one purges the persisted benchmark cache.
 
 ## Reading documents
 

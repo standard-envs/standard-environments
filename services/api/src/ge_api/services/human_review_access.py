@@ -34,6 +34,9 @@ from ge_api.db.tables.run_groups import (
 )
 from ge_api.services import run_visibility
 from ge_api.services.benchmark_access import benchmark_access, private_group
+from ge_api.services.human_review_contract import (
+    WAITING_ARTIFACT_CODES as _WAITING_ARTIFACT_CODES,
+)
 from ge_api.services.job_deployment import launch_deployment
 from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
@@ -42,16 +45,6 @@ from ge_core.ports.runner import RunStatus
 
 PRESENTATION_POLICY = "ge-blind-html-v1"
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
-
-_WAITING_ARTIFACT_CODES = frozenset(
-    {
-        "missing_artifacts",
-        "incomplete_execution",
-        "waiting_for_artifacts",
-        "unavailable",
-        "unavailable_artifacts",
-    }
-)
 
 
 class HumanReviewNotFound(LookupError):

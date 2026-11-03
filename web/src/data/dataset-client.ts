@@ -1,4 +1,5 @@
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
+import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
@@ -1470,6 +1471,8 @@ export interface TaskRun {
   readonly rewardDimension?: string | null;
   /** Whether the task's pass measure marks the trial solved; null when unknown (TrialRead.solved). */
   readonly solved?: boolean | null;
+  /** The launch's declared result role and saved preference counts; null when no run group launched it. */
+  readonly humanPreference?: HumanPreference | null;
   readonly stepCount: number | null;
   readonly toolCallCount: number | null;
   readonly durationMs: number | null;
@@ -1582,6 +1585,7 @@ export async function fetchTaskRuns(
       reward: trial.reward,
       rewardDimension: trial.reward_dimension,
       solved: trial.solved,
+      humanPreference: humanPreferenceFromWire(trial.human_preference),
       jobId: trial.job_id,
       submittedBy: trial.submitted_by,
       stepCount: null,

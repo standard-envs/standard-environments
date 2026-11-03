@@ -83,6 +83,27 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
   expect(viewport.scrollTop).toBe(0);
 });
 
+/** A run's counts span its outputs, so they link to no single trial's narrower read. */
+it("names a multi-trial run's preference without linking it to one of its trials", () => {
+  const both = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 },
+    trialIds: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"] });
+  const one = run(2, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } });
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: page([both, one]), error: null } as ReturnType<typeof hooks.useRuns>);
+  render(<RunsTable devUserId="viewer" />);
+  const [shared, own] = screen.getAllByText("Preferred 1 of 1");
+  expect(shared!.closest("a")).toBeNull();
+  expect(own!.closest("a")).toHaveAttribute("href", `/trials/${one.trialIds[0]}#human-preference`);
+});
+
+/** Review preparation admits a succeeded output with no reward row, so its decisions still show. */
+it("reads a reviewed run's preference when its grader wrote no reward", () => {
+  const reviewed = run(1, { reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } });
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: page([reviewed]), error: null } as ReturnType<typeof hooks.useRuns>);
+  render(<RunsTable devUserId="viewer" />);
+  expect(screen.getByRole("link", { name: "Preferred 1 of 1" })).toBeInTheDocument();
+  expect(screen.queryByText("not graded")).toBeNull();
+});
+
 /** Each nested activity collection measures its own direct rows, retaining all later entries. */
 it("bounds benchmark cards, their tasks, and each task's active runs independently", () => {
   const items = [

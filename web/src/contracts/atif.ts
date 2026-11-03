@@ -19,6 +19,10 @@
  * Nothing is optional defensively.
  */
 
+/** The roles a launch declares for its machine result; `execution_integrity`: people rank the outputs. */
+export const MACHINE_RESULT_ROLES = ["task_score", "execution_integrity"] as const;
+export type MachineResultRole = (typeof MACHINE_RESULT_ROLES)[number];
+
 /** Who produced a step. `system`/`user` set the scene; `agent` is the run. */
 export type AtifSource = "system" | "user" | "agent";
 
@@ -266,6 +270,8 @@ export interface VerifierArtifacts {
   } | null;
   /** Set when these results come from a succeeded regrade of the trial asked for. */
   readonly regrade?: { readonly jobId: string | null } | null;
+  /** The launch's declared result role; the regraded trial's, when this is its regrade. */
+  readonly machineResultRole?: MachineResultRole | null;
 }
 
 /**
