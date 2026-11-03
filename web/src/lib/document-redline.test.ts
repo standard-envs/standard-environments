@@ -137,7 +137,8 @@ it("marks nothing when the revision only wraps part of a word in inline markup",
 });
 
 it("marks nothing when an empty or hidden inline element lands inside a word", () => {
-  const result = markRedline(frozen("<p>Say hello there</p>"), frozen("<p>Say hel<span></span>lo t<span hidden>x</span>here</p>"))!;
+  const result = markRedline(frozen("<p>Say hello there again</p>"),
+    frozen("<p>Say hel<span></span>lo t<span hidden>x</span>here ag<span hidden><img alt=\"\"></span>ain</p>"))!;
 
   expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
   expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
@@ -196,6 +197,15 @@ it("places a removed block after earlier blocks when the next text is a containe
   expect(removed.textContent).toBe("Old");
   expect(removed.previousElementSibling!.textContent).toBe("Intro");
   expect(removed.nextSibling!.textContent).toBe("Tail");
+});
+
+it("places a removed block after an image that comes before it, not ahead of the image", () => {
+  const result = markRedline(frozen('<section><img alt=""><p>Old</p><span>Tail</span></section>'),
+    frozen('<section><img alt=""><span>Tail</span></section>'))!;
+  const removed = parsed(result.html).querySelector("del.ge-redline-block")!;
+
+  expect(removed.textContent).toBe("Old");
+  expect([removed.previousElementSibling!.tagName, removed.nextElementSibling!.textContent]).toEqual(["IMG", "Tail"]);
 });
 
 it("places a removed heading before the next block when only hidden text precedes that block's text", () => {

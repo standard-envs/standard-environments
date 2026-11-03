@@ -264,7 +264,7 @@ Their visible text is grouped by block element (paragraph, heading, list item, c
 button) and diffed by words (Myers, `web/src/lib/text-diff.ts`), block by block and then
 inside each changed pair, so inline markup added around or inside unchanged words marks
 nothing (a word runs on through inline markup, even an empty or hidden span; only
-whitespace or an element that draws a boundary, such as a `<br>` or an image, ends it).
+whitespace or an element that draws a boundary, such as a `<br>` or an image outside any `hidden` element, ends it).
 Added words are wrapped in `<ins>` and removed ones placed as `<del>` where they stood; a
 removed block sits on its own line before the next unchanged block, or at the page's end
 when no kept text follows it; a removed list item before a kept one gets a struck item of

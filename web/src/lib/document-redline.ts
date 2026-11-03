@@ -41,11 +41,20 @@ function seen(node: Text): boolean {
   return !!node.nodeValue?.trim() && !!parent && !HIDDEN.has(parent.tagName) && !parent.closest(UNMARKED);
 }
 
-/** Whether *node* is, or holds, page copy a reader sees. */
-function showsText(node: Node): boolean {
+/** Whether *element* draws something with no text on the page, such as an image, that nothing hides. */
+function drawn(element: Element): boolean {
+  return BREAKS.has(element.localName) && !element.closest("[hidden]");
+}
+
+/** Whether *node* is, or holds, something a reader sees: page copy or a drawn element. */
+function shows(node: Node): boolean {
   if (node.nodeType === Node.TEXT_NODE) return seen(node as Text);
-  const walker = node.ownerDocument!.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) if (seen(text as Text)) return true;
+  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+  if (drawn(node as Element)) return true;
+  const walker = node.ownerDocument!.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let inner = walker.nextNode(); inner; inner = walker.nextNode()) {
+    if (inner.nodeType === Node.TEXT_NODE ? seen(inner as Text) : drawn(inner as Element)) return true;
+  }
   return false;
 }
 
@@ -57,7 +66,7 @@ function textBlocks(page: Document): Block[] {
   // whitespace or an element that draws a boundary ends it.
   let open = false;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType === Node.ELEMENT_NODE) { if (BREAKS.has((node as Element).localName)) open = false; continue; }
+    if (node.nodeType === Node.ELEMENT_NODE) { if (drawn(node as Element)) open = false; continue; }
     const text = node as Text;
     if (!seen(text)) { if (!text.nodeValue?.trim()) open = false; continue; }
     const element = text.parentElement!.closest(BLOCKS) ?? page.body;
@@ -176,7 +185,7 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
     let top: Node = anchor.nodes[0];
     while (top.parentNode && top.parentNode !== anchor.element) top = top.parentNode;
     let leading = true;
-    for (let sibling = top.previousSibling; sibling && leading; sibling = sibling.previousSibling) leading = !showsText(sibling);
+    for (let sibling = top.previousSibling; sibling && leading; sibling = sibling.previousSibling) leading = !shows(sibling);
     const tag = anchor.element.tagName;
     if (leading && ITEMS.has(tag) && block.element.tagName === tag) {
       const item = after.createElement(tag.toLowerCase());
