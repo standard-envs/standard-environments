@@ -20,7 +20,7 @@ First-boot Docker installation verifies the [official Debian repository key](htt
 
 One automatic pilot alert emails the existing GE alert channel when Cloud SQL's `disk/bytes_used_by_data_type` `Wal` series exceeds 3 GiB for five minutes. Checkpoints alone keep up to `max_wal_size` (1504 MB), so WAL above twice that means something is holding it, most likely a stalled slot. The 1 GiB line it replaced fired on ordinary write bursts (nine times from 2026-10-27 to 2026-11-03, peak 1.4 GiB, slot retaining 500 kB). The 80% disk alert was removed the same day: storage autoresize is on with no limit, so it only announced a resize. The `Wal` label was verified from the live us-east1 database on 2026-10-19. The alert measures WAL on disk, not individual slot lag; operator checks below remain required during the pilot.
 
-Run this read-only query through the existing application Cloud SQL connector after bootstrap, during acceptance and whenever either capacity alert fires:
+Run this read-only query through the existing application Cloud SQL connector after bootstrap, during acceptance and whenever the WAL capacity alert fires:
 
 <!-- CLAUDE.md at 4d8daa516 has no code-block prohibition; this executable SQL keeps manual slot checks reproducible. -->
 ```sql

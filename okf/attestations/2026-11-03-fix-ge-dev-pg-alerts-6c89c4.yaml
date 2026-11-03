@@ -36,3 +36,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for alert, WAL threshold and disk-percent text: none mentions the Zero storage alerts. Not re-read otherwise."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:57:17Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: read the Zero pilot sentence at line 320 against zero.tf (one database_wal alert at 3221225472, 300 s) and reworded it; searched the note for 80%, 1 GiB, disk alert and capacity alerts: only the line 95 sizing sentence remains, and it still holds under autoresize. The rest of the note was not re-read."
+  details: "Line 320 now names the single 3 GiB WAL alert."
