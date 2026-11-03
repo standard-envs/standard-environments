@@ -603,6 +603,45 @@ async def test_a_dataset_model_group_completion_launches_over_the_dataset(
     assert planned["selection"]["task_ids"] == [str(children[1].task_id)]
 
 
+async def test_a_pooled_source_passes_over_a_run_whose_overlay_the_caller_lacks(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a pooled row replays a plain run it also pools when the newest
+    source ran an overlay the caller cannot load; an exact row still refuses."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.round_completion import RoundCompletionRefused, _source_job
+    from ge_core.ports.identity import Principal, Role
+
+    _, _, children, _ = await _private_source(client, session, fake_catalogs)
+    overlaid = f"sha256:{'6' * 64}"
+    await _score(session, children[1], harness_version="0.155.0", digest=overlaid)
+    children[1].harbor_job_config = {
+        **children[1].harbor_job_config,
+        "skill_overlay": {
+            "overlay_id": str(uuid4()),
+            "manifest_digest": f"sha256:{'b' * 64}",
+            "folders": ["review"],
+            "label": None,
+        },
+    }
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id == children[1].job_id)
+        .values(finished_at=datetime(2026, 10, 1, tzinfo=UTC))
+    )
+    await session.commit()
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    job, _, digest = await _source_job(
+        session, caller, frozenset({ROUND_DIGEST, overlaid})
+    )
+    assert (job.job_id, digest) == (children[0].job_id, ROUND_DIGEST)
+    with pytest.raises(RoundCompletionRefused, match="uploaded skills"):
+        await _source_job(session, caller, frozenset({overlaid}))
+
+
 async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running(
     client, session, users, fake_catalogs
 ) -> None:
@@ -647,6 +686,37 @@ async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running
 
     assert again.status_code == 409, again.text
     assert "still running" in again.json()["detail"]
+
+
+async def test_a_family_hold_counts_only_members_inside_the_groups_versions(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a running v1 completion cannot fill a v2-only group, so the
+    family's v2 member is not held for it."""
+    from ge_api.services.round_completion import _held_by_family
+
+    _, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    newer = Task(
+        org=tasks[1].org,
+        name=tasks[1].name,
+        version=2,
+        digest="sha256:" + "7" * 64,
+        archive_digest="sha256:" + "8" * 64,
+        contributor_id=tasks[1].contributor_id,
+        title=tasks[1].title,
+        state=tasks[1].state,
+        provenance=tasks[1].provenance,
+        visibility=tasks[1].visibility,
+    )
+    session.add(newer)
+    await session.commit()
+    group = uuid4()
+    running = {tasks[1].task_id: group}
+
+    held = await _held_by_family(session, [newer.task_id], running, task_range=(2, 2))
+    assert held == running
+    wide = await _held_by_family(session, [newer.task_id], running, task_range=(1, 2))
+    assert wide == {**running, newer.task_id: group}
 
 
 async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(

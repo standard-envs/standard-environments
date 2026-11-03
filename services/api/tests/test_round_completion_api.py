@@ -1930,6 +1930,39 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
     assert held == {children[1].task_id}
 
 
+async def test_a_pooled_campaign_holds_nothing_its_version_list_leaves_out(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a comparison group's model list for the campaign's version decides
+    whether its result could count, as it does for a running completion."""
+    from ge_api.services.round_completion import (
+        RoundGap,
+        TaskSource,
+        _tasks_in_campaigns,
+    )
+
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _held_by_campaign(session, dataset_id, children[1].task_id, digest=None)
+    configuration = SimpleNamespace(
+        stored_digest=ROUND_DIGEST,
+        harness="codex",
+        harness_version="0.155.0",
+        reasoning_effort="high",
+        model_provider="openai",
+        model_name="gpt-5.4-mini",
+    )
+    gap = RoundGap(  # type: ignore[arg-type]
+        TaskSource(dataset_id),
+        None,
+        [],
+        frozenset({ROUND_DIGEST}),
+        admitted={"codex": ["0.155.0"]},
+        admitted_models={"codex": {"0.155.0": [("openai", "gpt-5.5")]}},
+    )
+
+    assert await _tasks_in_campaigns(session, dataset_id, configuration, gap) == set()
+
+
 @pytest.mark.parametrize(
     "held",
     [

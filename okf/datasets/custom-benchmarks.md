@@ -977,6 +977,8 @@ spend limit only when it launches through the gateway, so a panel at rest makes 
 (`services/round_completion.py`, `private_round_gap` and `model_group_round_gap`) and finds
 the row and its round. It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
+passing over a run whose skill overlay the caller has no copy of (so a pooled row can
+replay a plain run it also pools; with none left it refuses as an overlay to upload),
 handles the judge and regrades alike, and answers within 30 seconds under the caller's
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
@@ -985,8 +987,8 @@ options (continuation included), and its job's skill overlay digest is the row's
 row merges every option but reasoning effort, so there the launch needs the round's
 `provider/model` and effort on a CLI and version the group admits, and a comparison group's
 model list for that version must include the model (a launch naming no effort holds); a
-pooled row also holds a family whose older member a running completion is on, since the row
-counts any member its task-version range admits. Another model's row, or an exact row at another CLI version or with
+pooled row also holds a family whose other member a running completion is on when that
+member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version or with
 continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member.
 The model, reasoning, harness and options stay locked; the judge may change. An exact

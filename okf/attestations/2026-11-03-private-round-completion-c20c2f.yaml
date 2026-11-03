@@ -129,3 +129,15 @@
   kind: reread
   status: pass
   method: "Review round 7 on PR 1444: re-read the campaign-hold sentence against services/round_completion.py _tasks_in_campaigns, which now also requires the campaign's provider to equal the round's model_provider."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:04:07Z"
+  kind: reread
+  status: pass
+  method: "Review round 8 on PR 1444: re-read the Complete this round paragraph against services/round_completion.py (_source_job passes over unloadable overlays; _held_by_family takes the gap's task_range) and the campaign-hold sentence against _tasks_in_campaigns (admitted_models per version)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:04:07Z"
+  kind: reread
+  status: pass
+  method: "Review round 8 on PR 1444: re-read the Complete this round paragraph against services/round_completion.py (_source_job passes over unloadable overlays; _held_by_family takes the gap's task_range) and the campaign-hold sentence against _tasks_in_campaigns (admitted_models per version)."

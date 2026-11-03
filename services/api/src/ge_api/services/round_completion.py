@@ -208,6 +208,8 @@ class RoundGap:
     #: A comparison group's model lists per admitted version; a version with none
     #: admits every model, as the group's own membership rule reads it.
     admitted_models: HarnessModels = field(default_factory=dict)
+    #: A group's task-version range, so a hold counts only members it could score.
+    task_range: tuple[int, int] | None = None
 
 
 async def round_completion(
@@ -273,7 +275,9 @@ async def complete_gap(
         admitted_models=gap.admitted_models,
     )
     if gap.admitted is not None:
-        in_flight = await _held_by_family(session, missing, in_flight)
+        in_flight = await _held_by_family(
+            session, missing, in_flight, task_range=gap.task_range
+        )
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
         raise RoundCompletionRefused(
@@ -770,6 +774,7 @@ async def _row_gap(
         stats.judges,
         stats.credential_sources,
         admitted_models or {},
+        task_range,
     )
 
 
@@ -882,6 +887,13 @@ async def _round_trials(session: AsyncSession, trial_ids: list[UUID]) -> _RoundT
     )
 
 
+#: The refusal when every replayable source ran an overlay the caller lacks.
+_UNLOADED_OVERLAY = (
+    "this round ran uploaded skills you have not uploaded; push the same "
+    "folder with `ge skills push` first"
+)
+
+
 async def _source_job(
     session: AsyncSession, principal: Principal, config_digests: frozenset[str]
 ) -> tuple[JobSubmission, dict[str, Any], str]:
@@ -933,10 +945,18 @@ async def _source_job(
             )
         )
     ).all()
+    unloadable = False
     for job in jobs:
         try:
             execution_snapshot(job)
         except RunGroupRefused:
+            continue
+        # A pooled row also pools runs without this overlay; pass one the caller lacks.
+        record = job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY)
+        if isinstance(record, Mapping) and not await own_overlay_like(
+            session, principal, record
+        ):
+            unloadable = True
             continue
         document, digest = (
             await session.execute(
@@ -947,6 +967,8 @@ async def _source_job(
             )
         ).one()
         return job, document, digest
+    if unloadable:
+        raise RoundCompletionRefused(_UNLOADED_OVERLAY)
     retired = (
         ()
         if jobs
@@ -1092,10 +1114,7 @@ async def _replayed_overlay(
         return None
     overlay_id = await own_overlay_like(session, principal, record)
     if overlay_id is None:
-        raise RoundCompletionRefused(
-            "this round ran uploaded skills you have not uploaded; push the same "
-            "folder with `ge skills push` first"
-        )
+        raise RoundCompletionRefused(_UNLOADED_OVERLAY)
     return overlay_id
 
 
@@ -1252,19 +1271,30 @@ async def _tasks_in_flight(
 
 
 async def _held_by_family(
-    session: AsyncSession, missing: list[UUID], in_flight: dict[UUID, UUID]
+    session: AsyncSession,
+    missing: list[UUID],
+    in_flight: dict[UUID, UUID],
+    *,
+    task_range: tuple[int, int] | None = None,
 ) -> dict[UUID, UUID]:
     """`in_flight` plus each missing task whose family a running completion holds on
-    another member: a pooled row counts any member its version range admits."""
+    another member inside `task_range`: a pooled row counts any member it admits."""
     if not in_flight:
         return in_flight
-    rows = await session.execute(
-        sa.select(Task.task_id, Task.org, Task.name).where(
-            Task.task_id.in_([*missing, *in_flight])
+    rows = (
+        await session.execute(
+            sa.select(Task.task_id, Task.org, Task.name, Task.version).where(
+                Task.task_id.in_([*missing, *in_flight])
+            )
         )
-    )
-    family = {task_id: (org, name) for task_id, org, name in rows}
-    held = {family[task]: group for task, group in in_flight.items() if task in family}
+    ).all()
+    family = {task_id: (org, name) for task_id, org, name, _ in rows}
+    inside = {
+        task_id
+        for task_id, _, _, version in rows
+        if task_range is None or task_range[0] <= version <= task_range[1]
+    }
+    held = {family[task]: group for task, group in in_flight.items() if task in inside}
     return {
         **in_flight,
         **{task: held[family[task]] for task in missing if family.get(task) in held},
@@ -1369,7 +1399,11 @@ async def _tasks_in_campaigns(
                 configuration.harness,
                 configuration.harness_version,
             )
-        return version in gap.admitted.get(harness, ())
+        listed = gap.admitted_models.get(harness, {}).get(version)
+        round_model = (configuration.model_provider, configuration.model_name)
+        return version in gap.admitted.get(harness, ()) and (
+            not listed or round_model in map(tuple, listed)
+        )
 
     return {
         task_id
