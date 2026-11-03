@@ -114,6 +114,9 @@ systemctl enable ge-web-egress
 systemctl restart ge-web-egress
 
 # Cloudflare's own release package, pinned by version and sha256 (KTD8).
+# A new package, token or unit sets tunnel_changed, and only then does this script restart
+# a running tunnel.
+tunnel_changed=0
 if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then
   deb="$(mktemp --suffix=.deb)"
   curl -fsSL --proto '=https' -o "${deb}" \
@@ -121,6 +124,7 @@ if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLA
   echo "${CLOUDFLARED_SHA256}  ${deb}" | sha256sum -c -
   apt-get install -y "${deb}"
   rm -f "${deb}"
+  tunnel_changed=1
 fi
 
 if ! blkid "${DATA_DEVICE}" >/dev/null; then
@@ -166,8 +170,9 @@ gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
 # The tunnel's ingress (hostname to 127.0.0.1:3000) lives in Cloudflare with the token.
 install -d -m 0700 /etc/cloudflared
 if secret ge-main-cloudflared-token >/etc/cloudflared/token.new 2>/dev/null; then
+  cmp -s /etc/cloudflared/token.new /etc/cloudflared/token || tunnel_changed=1
   mv /etc/cloudflared/token.new /etc/cloudflared/token
-  cat >/etc/systemd/system/cloudflared.service <<'UNIT'
+  cat >/etc/systemd/system/cloudflared.service.new <<'UNIT'
 [Unit]
 Description=Cloudflare Tunnel to the GE web server
 After=network-online.target
@@ -183,6 +188,9 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 UNIT
+  unit=/etc/systemd/system/cloudflared.service
+  cmp -s "${unit}.new" "${unit}" || tunnel_changed=1
+  mv "${unit}.new" "${unit}"
   tunnel=1
 else
   # A failed read leaves an installed token and its running tunnel alone (PR 525
@@ -232,7 +240,10 @@ UNIT
 systemctl daemon-reload
 if ((tunnel)); then
   systemctl enable cloudflared
-  systemctl restart cloudflared
+  # A restart drops the site (Cloudflare 1033) until the tunnel reconnects.
+  if ((tunnel_changed)) || ! systemctl is-active --quiet cloudflared; then
+    systemctl restart cloudflared
+  fi
 fi
 systemctl enable ge-release
 # Do not wait on a unit ordered after this startup oneshot.
