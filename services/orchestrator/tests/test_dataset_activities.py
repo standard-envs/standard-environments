@@ -991,6 +991,7 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
 async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A retry whose lookup finds no date keeps the run's stored one."""
     definition, _ = _write_valid_catalog(tmp_path)
     resolved = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
     context = SimpleNamespace(
@@ -1005,12 +1006,15 @@ async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
     updates: list[dict[str, object]] = []
 
     async def load_context(request: DatasetWorkflowInput):
+        """Serve the prepared context."""
         return context
 
     async def record_update(run_id: str, **values: object) -> None:
+        """Record the run update."""
         updates.append(values)
 
     async def resolve_nothing(source_id: str, revision: str):
+        """Resolve no date, as a failed lookup does."""
         return SimpleNamespace(published_at=None)
 
     monkeypatch.setattr(activities, "_context", load_context)

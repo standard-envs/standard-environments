@@ -1,9 +1,6 @@
 """Backfill upstream first-publication dates for datasets admitted with a waived date.
 
-Each date is the upstream's first public appearance: the Hugging Face dataset's
-creation, else the GitHub repository's creation, else the paper's first arXiv
-version. A publication that lacks a date first takes the earliest date recorded
-on another version of the same dataset.
+A dateless publication takes its sibling versions' earliest date, else the upstream's.
 """
 
 from alembic import op
