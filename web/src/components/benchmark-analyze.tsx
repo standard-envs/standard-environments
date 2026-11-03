@@ -520,7 +520,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSettings.isPending));
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
   const modelBoard = modelMetrics && modelRows;
-  // The saved model groups' rows, one read of the page every other Model groups surface shows.
+  // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPage = useQuery({
     queryKey: [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"],
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
@@ -586,7 +586,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => owners.get(id) === identity.userId) } : c; };
   const available = flat.filter((c) => selected.includes(c.id)).map(withOwner);
   // Excluded or unavailable runs cannot remain the comparison baseline.
-  // Only a public dataset's Compare needs an anchor; a private benchmark's rows stand on their own scores.
+  // Only a public dataset's Compare needs an anchor; each row of a private benchmark states its own score.
   const requestedBaseline = params.get("baseline") ?? selected[0];
   const baseline = custom ? undefined : available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
   const page = rowsPage;

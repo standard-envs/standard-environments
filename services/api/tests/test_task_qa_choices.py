@@ -488,7 +488,7 @@ async def test_unindexed_cancelled_job_is_selectable(
     )
     assert response.status_code == 200, response.text
     result = response.json()
-    assert result["max_selected_execution_identities"] == 500
+    assert "max_selected_execution_identities" not in result
     row = next(r for r in result["executions"] if r["job_id"] == str(job.job_id))
     assert row["model"] == "cancelled-model"
     assert row["status"] == "cancelled"
@@ -773,6 +773,21 @@ def test_context_rejects_excessive_run_selection_before_reads():
     with pytest.raises(HTTPException, match="100 runs") as error:
         validate_selection_capacity({"group_ids": [str(uuid4()) for _ in range(101)]})
     assert error.value.status_code == 413
+
+
+def test_context_admits_a_model_group_of_any_size():
+    """A run's frozen jobs and trials are never refused for how many there are."""
+    from ge_api.services.task_qa import validate_selection_capacity
+
+    run = str(uuid4())
+    # The shape analyze_context freezes for one model group of 257 graded attempts.
+    validate_selection_capacity(
+        {
+            "group_ids": [run],
+            "selected_jobs": {run: [str(uuid4()) for _ in range(257)]},
+            "trial_ids": [str(uuid4()) for _ in range(257)],
+        }
+    )
 
 
 @pytest.mark.parametrize("mode", ["exact", "family", "unavailable"])

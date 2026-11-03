@@ -19916,11 +19916,6 @@
             "title": "Groups",
             "type": "array"
           },
-          "max_selected_execution_identities": {
-            "default": 500,
-            "title": "Max Selected Execution Identities",
-            "type": "integer"
-          },
           "max_selected_runs": {
             "default": 100,
             "title": "Max Selected Runs",

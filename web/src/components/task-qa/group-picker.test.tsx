@@ -310,33 +310,16 @@ it("clears prompt permissions only when the derived task scope changes", () => {
   expect(executionContext(same, data.executions, filter).editable_paths).toEqual(previous.editable_paths);
 });
 
-/** A single run cannot bypass the execution admission budget. */
-it("bounds identities within a single run before staging the selection", () => {
+/** A large run stages every job and trial; only the run count is bounded. */
+it("stages every identity of a large run", () => {
   const rows = Array.from({ length: 501 }, (_, index) => ({ ...data.executions[0], trial_id: `trial-${index}` }));
   const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
   const result = executionContext(context, rows, filter);
-  expect(result.group_ids).toEqual([]);
-  expect(result.selected_jobs).toEqual({});
-  expect(result.trial_ids).toEqual([]);
+  expect(result.group_ids).toEqual(["run-a"]);
+  expect(result.selected_jobs).toEqual({ "run-a": ["shared"] });
+  expect(result.trial_ids).toHaveLength(501);
 });
 
-
-/** Server limits remain visible while users narrow a group into an admissible scope. */
-it("uses the server identity budget and permits narrowing an oversized group", async () => {
-  data.max_selected_execution_identities = 2;
-  try {
-    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
-    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("2 jobs and trials combined");
-    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
-    fireEvent.click(screen.getByLabelText("Evidence model model-b"));
-    fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(JSON.parse(screen.getByTestId("selection").textContent!).selected_jobs).toEqual({ "run-a": ["shared"] });
-  } finally {
-    delete data.max_selected_execution_identities;
-  }
-});
 
 /** Global model/harness filters retain exact matching evidence in every run. */
 it("freezes matching jobs and trials across multiple runs", () => {

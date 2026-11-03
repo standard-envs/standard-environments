@@ -86,3 +86,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T19:27:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the admission paragraph of task-qa.md (selection capacity, retained history, run visibility) against validate_selection_capacity and validate_execution_capacity in services/api/src/ge_api/services/task_qa.py and executionContext in web/src/components/task-qa/evidence-selection.ts; the rest of the note was covered by this PR's earlier stamp."
+  details: "Selections are limited to 100 runs only; the 500 job-plus-trial budget is removed, and admission still refuses unreadable runs and implicit runs holding a private job."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T19:30:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the evidence_choices Model groups paragraph of task-qa.md against _model_group_choice in services/api/src/ge_api/services/task_qa_choices.py and opensOnModels in web/src/components/task-qa/group-picker.tsx (useGroupingChoice); the rest of the note was covered by this PR's earlier stamps."
+  details: "The picker opens on Model groups when the page's grouping is Model groups (remembered choice, else the setup's opening view), and a benchmark with no saved model group skips the model-group read."

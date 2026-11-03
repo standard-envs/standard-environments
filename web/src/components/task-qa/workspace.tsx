@@ -12,7 +12,7 @@ import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
 import { GroupPicker } from "./group-picker";
 import { IssueStart } from "./issue-start";
-import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, executionIdentityCount, filterExecutions, type EvidenceChoices } from "./evidence-selection";
+import { MAX_SELECTED_RUNS, emptyFilter, executionContext, executionIdentityCount, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
 const emptyContext: QaContext = {
@@ -41,9 +41,9 @@ async function benchmarkEvidenceContext(
   const executions = filterExecutions(choices, filter);
   if (!executions.length) return { context };
 
-  const selected = executionContext(context, executions, filter, choices.max_selected_runs, choices.max_selected_execution_identities);
+  const selected = executionContext(context, executions, filter, choices.max_selected_runs);
   if (!selected.group_ids.length) return { choices, context: {
-    ...executionContext(context, executions, filter, Infinity, Infinity),
+    ...executionContext(context, executions, filter, Infinity),
     task_ids: context.task_ids, editable_paths: context.editable_paths,
   } };
   return { context: selected };
@@ -116,8 +116,7 @@ export function TaskQaWorkspace({
   const selectedRuns = precreate?.context.group_ids.length ?? 0;
   const selectedIdentities = precreate ? executionIdentityCount(precreate.context) : 0;
   const runLimit = precreate?.choices.max_selected_runs ?? MAX_SELECTED_RUNS;
-  const identityLimit = precreate?.choices.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES;
-  const precreateValid = Boolean(selectedRuns && selectedRuns <= runLimit && selectedIdentities <= identityLimit);
+  const precreateValid = Boolean(selectedRuns && selectedRuns <= runLimit);
   const client = useQueryClient();
   const historyKey = ["task-qa-history", identity.userId, scope];
   const history = useInfiniteQuery({
@@ -339,7 +338,7 @@ export function TaskQaWorkspace({
           {precreate && benchmarkId ? <section aria-label="Choose conversation evidence" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
             <h2 className="font-semibold">Choose conversation evidence</h2>
             <p>Narrow the active group by model, task, harness or run before creating a conversation.</p>
-            <p role="status">{selectedRuns} runs · {selectedIdentities} jobs and trials selected. Limits: {runLimit} runs and {identityLimit} jobs and trials.</p>
+            <p role="status">{selectedRuns} runs · {selectedIdentities} jobs and trials selected. Limit: {runLimit} runs.</p>
             <fieldset disabled={creating}>
               <GroupPicker benchmarkId={benchmarkId} draft={precreate.context} allowOversizedDraft onChange={(context) => setPrecreate((current) => current ? {
                 ...current, context: { ...context, task_ids: context.evidence_filter?.task_ids ?? current.initialTaskIds, editable_paths: current.context.editable_paths },

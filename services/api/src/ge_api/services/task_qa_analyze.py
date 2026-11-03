@@ -77,7 +77,7 @@ async def _model_rows(
     benchmark: CustomBenchmark,
     selection: QaAnalyzeSelection,
 ) -> ResolvedRows:
-    """The saved model groups' rows, by group, as two can share a model."""
+    """The saved model groups' rows, keyed by group since two can share a model."""
     context = await model_group_context(
         db, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
     )
@@ -248,7 +248,7 @@ def retain_analyze_snapshot(
 
 
 def _selection_form(value: Any) -> Any:
-    """A selection stored before the baseline or grouping equals its current form."""
+    """A selection stored with a baseline and no grouping equals its current form."""
     if isinstance(value, dict) and "candidate_ids" in value:
         return QaAnalyzeSelection.model_validate(value).model_dump(mode="json")
     return value

@@ -9,7 +9,7 @@ const EVENT = "ge-leaderboard-grouping";
 export type LeaderboardGroupingMode = "standard" | "models";
 
 /** Per grouping, the URL field Analyze keeps its ticked rows in and the id one row carries there;
- *  Model groups is also the Task QA picker's evidence group of that id. */
+ *  `choiceId` is the id of the Task QA picker's Model groups evidence group. */
 export const GROUPING_ROWS = {
   standard: { field: "compare", rowId: (configurationId: string) => `row:${configurationId}` },
   models: { field: "model_lineup", rowId: (modelGroupId: string) => `group:${modelGroupId}`, choiceId: "models" },

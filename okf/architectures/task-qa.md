@@ -399,8 +399,10 @@ its `parts` are the saved groups, each listing the executions the group's rule a
 (`group_comparison`, the predicate the model page uses) of the exact provider, model and
 effort it names, and an execution can sit in two parts. The picker lists the parts as its
 Models choices, a ticked part's id goes into the frozen `model_keys` filter (stored filters
-holding model-key digests keep working on Standard groups), and the group opens first
-unless the viewer chose Standard (choosing a group in the picker sets that grouping).
+holding model-key digests keep working on Standard groups), and the picker opens on it
+when the page's grouping is Model groups: the viewer's remembered choice, else the saved
+setup's opening view, as Analyze resolves it. Choosing a group in the picker sets that
+grouping. A benchmark with no saved model group skips the model-group read.
 Apply is required to change a retained chat.
 
 Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
@@ -464,19 +466,17 @@ inventory and final legacy projection share one ReadBudget;
 legacy settings and saved-group metadata are read without one since the leaderboard
 readers lost their caps (2026-10-21), and legacy settings are loaded only once.
 Oversized history returns 413 instead of a partial selection. Interactive selections
-are limited to 100 runs and 500 distinct job plus trial identities; larger saved
-groups remain browsable and must be narrowed, never silently truncated. Capacity is
-checked on creation, selection changes, new turns and new refinement preparation or
-artifact collection, not retained-history reads. The 500-identity budget bounds synchronous
-execution work, independently of inventory size and packet byte limits. Direct jobs,
-selected jobs and frozen jobs_by_group are deduplicated; implicit run membership and
-all-trial selections use bounded database probes before starting new work. Explicit
-trial selections count only their selected IDs. The same admission policy applies to
-private benchmarks and My Tasks; oversized scopes return 413 with narrowing guidance. Older
-oversized chats remain readable and can clear or narrow evidence; all current and
-historical source privacy checks still apply. Admission counts only visible implicit
-executions after checking selected run visibility; an implicit run containing a
-private job is refused before expansion.
+are limited to 100 runs; a selection over that remains browsable and must be narrowed,
+never silently truncated. The jobs and trials inside the selected runs are not counted.
+The 500 job-plus-trial budget had no measured reason and was removed on 2026-11-03,
+after one model group of 257 graded attempts (514 jobs and trials) exceeded it. Packet byte limits still bound
+what a turn reads. Capacity is checked on creation, selection changes, new turns and new
+refinement preparation or artifact collection, not retained-history reads. The same
+admission policy applies to private benchmarks and My Tasks; a selection over 100 runs
+returns 413 with narrowing guidance. Older oversized chats remain readable and can clear
+or narrow evidence; all current and historical source privacy checks still apply.
+Admission checks selected run visibility, and an implicit run containing a private job
+is refused before expansion.
 Session ownership is checked before context-update admission. Clear run evidence remains available
 while inventory is loading or has failed, and can be applied even after prior report
 discovery fails or is cancelled. Report discovery

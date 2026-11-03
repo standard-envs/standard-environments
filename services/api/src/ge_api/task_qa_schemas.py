@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 MAX_SELECTED_RUNS = 100
-MAX_SELECTED_EXECUTION_IDENTITIES = 500
 #: The conversation title column's limit.
 QA_TITLE_CHARS = 160
 
@@ -66,7 +65,6 @@ class QaEvidenceChoices(QaModel):
     """Typed comparison choices for the private benchmark evidence picker."""
 
     max_selected_runs: int = MAX_SELECTED_RUNS
-    max_selected_execution_identities: int = MAX_SELECTED_EXECUTION_IDENTITIES
     groups: list[QaEvidenceGroup]
     executions: list[QaEvidenceExecution]
 
@@ -101,7 +99,7 @@ class QaAnalyzeSelection(QaModel):
     @model_validator(mode="before")
     @classmethod
     def drop_legacy_baseline(cls, value: Any) -> Any:
-        """Chats frozen before the baseline went keep their stored key, ignored."""
+        """Chats frozen while the baseline existed keep that key, which is ignored."""
         if isinstance(value, dict) and "baseline_id" in value:
             return {k: v for k, v in value.items() if k != "baseline_id"}
         return value

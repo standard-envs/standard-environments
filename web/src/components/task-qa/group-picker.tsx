@@ -19,7 +19,7 @@ import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 /** The evidence group that lists the saved model groups. */
 const MODELS = GROUPING_ROWS.models.choiceId;
 
-import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, clearRunEvidence, filterExecutions, rowIdentityCount, type EvidenceChoices } from "./evidence-selection";
+import { MAX_SELECTED_RUNS, emptyFilter, executionContext, clearRunEvidence, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 
 /** Show shared named groups first, with optional model, harness and run choices. */
 export function GroupPicker({
@@ -56,7 +56,6 @@ export function GroupPicker({
   });
   const loading = catalog.isPending || (!catalog.error && query.isPending);
   const selectionRunLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_runs;
-  const selectionIdentityLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_execution_identities;
   const error = catalog.error ?? query.error;
   const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
@@ -89,8 +88,8 @@ export function GroupPicker({
     requestedGroup.current = undefined;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
-    onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit, selectionIdentityLimit));
-  }, [query, opensOnModels, hasModelGroups, groupingModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
+    onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit));
+  }, [query, opensOnModels, hasModelGroups, groupingModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -102,7 +101,6 @@ export function GroupPicker({
     };
     onChange(executionContext(
       draft, filterExecutions(query.data, next), next, selectionRunLimit,
-      selectionIdentityLimit,
     ));
   }
   // An unresolved default stays undefined; its first catalog response initializes observation
@@ -128,7 +126,7 @@ export function GroupPicker({
   );
   const data = query.data!;
   const matching = filterExecutions(data, filter);
-  const current = executionContext(draft, matching, filter, selectionRunLimit, selectionIdentityLimit);
+  const current = executionContext(draft, matching, filter, selectionRunLimit);
   /** Compare exact frozen execution identities without depending on JSON object order. */
   function evidenceKey(context: QaContext) {
     return JSON.stringify([context.group_ids.toSorted(), context.job_ids.toSorted(), Object.entries(context.selected_jobs ?? {}).map(([id, jobs]) => [id, jobs.toSorted()]).sort(), (context.trial_ids ?? []).toSorted()]);
@@ -136,11 +134,8 @@ export function GroupPicker({
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
   const retained = Boolean(filter.comparison_id && hasFrozenEvidence && evidenceKey(draft) !== evidenceKey(current));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
-  const oversized = !retained && (
-    new Set(matching.map((row) => row.run_id)).size >
-    (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
-    rowIdentityCount(matching) >
-    (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES));
+  const oversized = !retained &&
+    new Set(matching.map((row) => row.run_id)).size > (data.max_selected_runs ?? MAX_SELECTED_RUNS);
   const group = data.groups.find((group) => group.id === filter.comparison_id);
   const parts = group?.parts ?? null;
   const base = filterExecutions(data, {
@@ -217,7 +212,7 @@ export function GroupPicker({
       </p>
       {oversized && (
         <p role="alert">
-          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs and {data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES} jobs and trials combined.
+          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
           Narrow by model, harness or individual run before applying.
         </p>
       )}
