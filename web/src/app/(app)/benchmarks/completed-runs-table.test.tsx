@@ -9,6 +9,7 @@ import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
+import { displayModelName } from "@/lib/self-hosted";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import {
@@ -974,6 +975,28 @@ it("opens a preference run's votes under its row, naming each vote's pick and th
 
   await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: hide votes" }));
   expect(screen.queryByRole("table", { name: "Votes" })).toBeNull();
+});
+
+it("names a vote's self-hosted pick as the run tables do, not by its stored alias", async () => {
+  const user = userEvent.setup();
+  // A self-hosted trial's `model_name`, as `self-hosted.test.ts` reads it.
+  const stored = "self-hosted/lmstudio-community/qwen3.8-27b";
+  const selfHosted = { ...PICK, agent: "opencode", agent_version: null, model: stored };
+  vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+    trial_id: "9102d13f-0000-4000-8000-000000000001", job_id: null,
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 1, leading: false },
+    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: false, saved_at: "2026-11-02T22:58:51Z", chosen_runs: [selfHosted] }],
+    leaders: [{ ...selfHosted, preferred_count: 1, decided_count: 1 }],
+  });
+  renderTable(<CompletedRunsTable ariaLabel="Graded runs" runs={[run({
+    trialIds: ["9102d13f-0000-4000-8000-000000000001"],
+    humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 0, decided: 1, leading: false },
+  })]} />);
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
+  const votes = await screen.findByRole("table", { name: "Votes" });
+  expect(displayModelName(stored)).toBe("qwen3.8-27b");
+  expect(within(votes).getAllByRole("link", { name: "qwen3.8-27b" })).toHaveLength(2);
+  expect(within(votes).queryAllByText(stored)).toHaveLength(0);
 });
 
 it("sums a configuration's votes on its summary row, leading when one of its runs leads", () => {

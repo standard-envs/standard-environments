@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchTrialHumanReview, humanReviewKeys, type ReviewedRun, type TrialHumanReview } from "@/data/human-reviews-client";
+import { fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview, type VotedRun } from "@/data/human-reviews-client";
 import { useIdentity } from "@/lib/identity";
+import { displayModelName } from "@/lib/self-hosted";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 import { decisionLabel } from "./trial-human-preference";
@@ -23,7 +24,7 @@ export function usePreferenceVotes(trialId: string | null, open: boolean) {
 }
 
 /** A run a vote names, as its harness with version. */
-export function reviewedHarness(run: ReviewedRun): string {
+export function reviewedHarness(run: VotedRun): string {
   return run.agent_version ? `${run.agent} ${run.agent_version}` : run.agent;
 }
 
@@ -35,11 +36,11 @@ export function noWinnerLabel(review: TrialHumanReview): string {
 }
 
 /** The runs a vote or the winner names, as harness and model, the model linked to its trial. */
-export function ReviewedRuns({ runs }: { runs: readonly ReviewedRun[] }) {
+export function ReviewedRuns({ runs }: { runs: readonly VotedRun[] }) {
   if (runs.length === 0) return <>—</>;
   return <>{runs.map((run, index) => <span key={run.trial_id}>
     {index > 0 ? " + " : null}{reviewedHarness(run)} · <Link href={`/trials/${run.trial_id}`} className="underline"
-      onClick={(event) => event.stopPropagation()}>{run.model ?? "no model"}</Link>
+      onClick={(event) => event.stopPropagation()}>{displayModelName(run.model) ?? "no model"}</Link>
   </span>)}</>;
 }
 

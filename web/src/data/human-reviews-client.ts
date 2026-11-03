@@ -94,7 +94,8 @@ const reviewedRunWireSchema = z.object({
   trial_id: z.string().uuid(), agent: z.string(),
   agent_version: z.string().nullable().default(null), model: z.string().nullable().default(null),
 });
-export type ReviewedRun = z.infer<typeof reviewedRunWireSchema>;
+/** A run a vote chose or the winner names; distinct from the run menu's `ReviewedRun`. */
+export type VotedRun = z.infer<typeof reviewedRunWireSchema>;
 
 const trialDecisionsWireSchema = z.object({
   trial_id: z.string().uuid(), job_id: z.string().uuid().nullable(),
