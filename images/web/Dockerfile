@@ -39,10 +39,12 @@ WORKDIR /app
 COPY --from=build --chown=node:node /repo/web/.next/standalone ./
 COPY --from=build --chown=node:node /repo/web/.next/static ./web/.next/static
 COPY --from=build --chown=node:node /repo/web/public ./web/public
+# Lets the next release's web listen on this port beside this one (ge-release.sh).
+COPY images/web/reuse-port.cjs ./reuse-port.cjs
 
 LABEL org.opencontainers.image.title="ge-web" \
       ge.source_commit="${GE_SOURCE_COMMIT}"
 
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=127.0.0.1 PORT=3000
 USER node
-CMD ["node", "web/server.js"]
+CMD ["node", "--require", "./reuse-port.cjs", "web/server.js"]

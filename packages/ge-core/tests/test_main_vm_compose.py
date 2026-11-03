@@ -347,3 +347,14 @@ def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
         assert grace and int(grace.group(1)) >= asked + 30, name
     for name in set(CONTROL_PLANE_SERVICES) - workers:
         assert "stop_grace_period" not in services[name], name
+
+
+def test_the_api_serves_on_a_port_the_next_release_can_share() -> None:
+    """ge-release.sh starts the new api beside the old; ge_api.serve shares the port."""
+    assert _services()["api"]["command"] == [
+        "python",
+        "-m",
+        "ge_api.serve",
+        "--host=127.0.0.1",
+        "--port=8001",
+    ]

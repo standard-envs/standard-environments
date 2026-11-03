@@ -565,6 +565,20 @@ def test_the_web_context_carries_the_node_release_files(tmp_path: Path) -> None:
         assert (tmp_path / path).is_file(), path
 
 
+def test_the_web_server_starts_on_a_port_the_next_release_can_share(
+    tmp_path: Path,
+) -> None:
+    """The preload that adds reusePort is staged, copied in and required by the CMD."""
+    mod = _load()
+    mod._stage_web(tmp_path)
+    assert (tmp_path / "images/web/reuse-port.cjs").is_file()
+    dockerfile = (WEB_IMAGE / "Dockerfile").read_text()
+    assert "COPY images/web/reuse-port.cjs ./reuse-port.cjs" in dockerfile
+    assert (
+        'CMD ["node", "--require", "./reuse-port.cjs", "web/server.js"]' in dockerfile
+    )
+
+
 def test_the_web_build_can_resolve_shared_analysis_fixtures(tmp_path: Path) -> None:
     """Both the archived context and build stage retain the shared test inputs."""
     mod = _load()

@@ -60,7 +60,8 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
+    # A port the next release's api can share while this one still serves (ge-release.sh).
+    command: [python, -m, ge_api.serve, --host=127.0.0.1, --port=8001]
 
   worker:
     <<: *control-plane

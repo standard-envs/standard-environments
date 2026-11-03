@@ -131,7 +131,18 @@ write the release bucket and read the VM's guest attributes, nothing else, so it
 change `startup-script`. The VM's own account only reads the bucket.
 
 Every release recreates the containers built from the control-plane image, because its digest
-carries the commit. The compose file gives the three Temporal worker containers
+carries the commit. `api` and `web` are swapped without a gap (2026-11-02): both listen with
+`SO_REUSEPORT` (`ge_api.serve`, which binds only after the app has loaded, and the web image's
+`reuse-port.cjs` preload), so `ge-release.sh` starts the new container beside the old one
+(`compose up --no-deps --no-recreate --scale <svc>=2`), waits until `ss` shows a second listener
+on its port, then stops and removes the old one; the container number climbs each release
+(`ge-api-2`, `ge-api-3`). A new one that never listens within `GE_HEALTH_TIMEOUT_SECONDS` is
+removed and the plain `compose up` recreates the service as before; that is also what happens
+once when the old container predates port sharing. Before this, compose stopped the old `api`
+and `web` and started nothing until the worker drain ended, then the API spent ~53 s importing:
+the 2026-11-03 01:47 UTC release had web down 34 s and the API 84 s. The worker containers are
+not swapped: they still stop, then start, with Temporal holding their work meanwhile.
+The compose file gives the three Temporal worker containers
 (`worker`, `score-worker`, `finish-worker`) `stop_grace_period: 150s`, the worker's 120 s activity
 drain plus its shutdown, so a step in flight can finish instead of being killed at Docker's 10 s
 default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no attempt cap
