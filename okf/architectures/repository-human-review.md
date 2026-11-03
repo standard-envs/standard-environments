@@ -273,9 +273,15 @@ then shows the grader's result alone, like a run no group launched.
   `preferred_count` and `decided_count`. `review_enabled` is whether people will review
   the run's output: the launch kept a review snapshot (a task that sets
   `human_review_enabled = false` keeps its role, but no round is ever prepared for it) and
-  the run did not fail or get cancelled, outcomes preparation never makes a candidate
-  (`NEVER_REVIEWED` in `human_review_results.py`, which preparation also reads). Each page
-  costs three queries, not one per row (about
+  a round can still take it. None can once the run failed, was cancelled or was purged
+  (`NEVER_REVIEWED` in `human_review_results.py`, which preparation also reads), nor once
+  preparation recorded every slot the run holds unavailable for a reason of the run's own:
+  any reason but the waiting-artifact codes, the rule the review's unavailable count reads,
+  and only from coverage written after the run took its slot (production, 2026-11-03: two
+  runs recorded `invalid_completion`). A run people decided on before it closed keeps
+  `review_enabled` and its counts. A local Docker job holding several slots closes only
+  when all of them are unavailable; production jobs hold one. Each page costs four
+  queries, not one per row (the coverage read took about 1 ms for every review job; about
   2 ms for the regrade lookup on a 50-run page, production 2026-11-03). A run counts each
   decision once, however many of its outputs the round showed.
 - `GET /trials/{id}/human-review` lists every reviewer's current decision on each round
@@ -299,7 +305,9 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
   runs, and on a trial row whose run holds more than one trial. The task page names no
   grader dimension beside a preference. The Runs page's Reward sort still orders by the
   grader's reward, and its header says so.
-- A launch that opted out of review, and a run that failed or was cancelled, keep the
+- A launch that opted out of review, and a run no round can take that has no decision (it
+  failed, was cancelled, was purged, or preparation ruled its output out; purged runs are
+  listed only on request, and their trials open to admins only), keep the
   grader's result in those cells and add no Human preference section to the trial page,
   since no decision will come; the trial page skips the decisions read for them, reading
   `review_enabled` from its trial detail. The trial page's Gradings of

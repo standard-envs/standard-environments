@@ -138,3 +138,17 @@
   status: pass
   method: "Re-read the review_enabled bullet and the opt-out bullet of Reading results against human_review_results.py (NEVER_REVIEWED, machine_result_roles), human_review_preparation.py _match_slot, and web trial-human-preference.tsx. Other sections were not re-read."
   details: "Review round 7: review_enabled is false for a failed or cancelled run, and the trial page skips the decisions read when review_enabled is false."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T05:57:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review_enabled bullet and the opt-out bullet of Reading results against human_review_results.py (Launch, machine_result_roles, _preference), human_review_preparation.py _match_slot, run_purge.py, runs.py include_purged and visibility.py trial_visible_to. Other sections were not re-read."
+  details: "Review round 8: a purged run awaits no review unless people decided before the purge, in which case it keeps review_enabled and its counts."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T06:09:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review_enabled bullet and the opt-out bullet against human_review_results.py (_recorded_unavailable, machine_result_roles), human_review_access.py _unavailable_count, human_review_contract.py WAITING_ARTIFACT_CODES and human_review_preparation.py _match_slot and _prepare_cohort. Other sections were not re-read."
+  details: "Review round 8: a run whose every slot preparation recorded unavailable (any reason but the waiting-artifact codes, from coverage newer than the slot's current execution) awaits no review."

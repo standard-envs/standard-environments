@@ -5,7 +5,16 @@ import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
 from test_human_review_across_groups import _versions
-from test_human_reviews import EDITOR, OWNER, VIEWER, _cohort, _open
+from test_human_reviews import (
+    EDITOR,
+    OWNER,
+    VIEWER,
+    _benchmark,
+    _cohort,
+    _launch,
+    _open,
+    _stub_preparation,
+)
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask, Task, Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -215,6 +224,74 @@ async def test_a_run_that_can_never_enter_a_round_does_not_await_one(
     assert read.json()["human_preference"] == _counts(0, 0, review_enabled=False)
     [run] = [i for i in runs.json()["items"] if i["job_id"] == str(trial.job_id)]
     assert run["human_preference"] == _counts(0, 0, review_enabled=False)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+async def test_a_purged_run_awaits_no_review_but_keeps_the_decisions_it_got(
+    client, session, users, monkeypatch, bundle_storage, api_app, saved
+):
+    """Preparation never makes a purged run a candidate, so one with no decision says
+    none is coming; one decided before its purge keeps those counts."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id)
+    favorite = opened["candidates"][0]["candidate_id"]
+    if saved:
+        await _save(client, path, opened, "favorite", [favorite])
+    trial = await session.get(Trial, await _trial_of(session, favorite))
+    # What `run_purge` leaves: the trial row stays, the job is stamped purged.
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == trial.job_id)
+        .values(purged_at=sa.func.now())
+    )
+    await session.commit()
+
+    # Only an admin still opens a purged run's trial.
+    read = await client.get(
+        f"/trials/{trial.trial_id}/human-review", headers=as_user("dev-admin")
+    )
+
+    assert read.status_code == 200, read.text
+    expected = _counts(1, 1) if saved else _counts(0, 0, review_enabled=False)
+    assert read.json()["human_preference"] == expected
+
+
+async def test_a_run_preparation_recorded_unavailable_awaits_no_review(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A succeeded run whose trial ingestion skipped is recorded `missing_output`, so no
+    round takes it; its row reads the grader's result while its peer still awaits."""
+    del users
+    _, task, body = await _benchmark(session, role="execution_integrity")
+    # One slot per job, as production launches them (24 of 24 jobs, 2026-11-03).
+    skipped_group, skipped_rows = await _launch(client, session, body, ["nop"])
+    _, peer_rows = await _launch(client, session, body, ["oracle"])
+    _stub_preparation(monkeypatch, bundle_storage, api_app)
+    [(_, skipped, _)] = skipped_rows
+    [(_, peer, _)] = peer_rows
+    # As `test_a_trial_ingestion_skipped_is_final_for_its_slot` sets it up.
+    await session.execute(sa.delete(Trial).where(Trial.job_id == skipped.job_id))
+    await session.commit()
+    prepared = await prepare_as_worker(client, skipped_group, task.task_id, OWNER)
+    assert {"state": "unavailable", "reason": "missing_output", "count": 1} in (
+        prepared["coverage"]
+    )
+
+    runs = await client.get(
+        "/runs", params={"task_id": str(task.task_id)}, headers=as_user(OWNER)
+    )
+
+    by_job = {i["job_id"]: i["human_preference"] for i in runs.json()["items"]}
+    assert by_job[str(skipped.job_id)] == _counts(0, 0, review_enabled=False)
+    assert by_job[str(peer.job_id)] == _counts(0, 0)
 
 
 async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(

@@ -7,11 +7,13 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     JobSubmission,
+    RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
     RunGroupTask,
     Trial,
@@ -29,22 +31,25 @@ from ge_api.schemas import (
     TrialHumanReviewDecisionRead,
     TrialHumanReviewRead,
 )
+from ge_api.services.human_review_contract import WAITING_ARTIFACT_CODES
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
 from ge_core.human_review import MachineResultRole
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
-#: Run outcomes preparation never makes a candidate, whatever artifacts they left.
+#: Run outcomes preparation never makes a candidate, whatever artifacts they left;
+#: a purged run (`purged_at`) never becomes one either.
 NEVER_REVIEWED = frozenset({RunStatus.CANCELLED, RunStatus.FAILED})
 
 
 class Launch(NamedTuple):
-    """A job's declared machine-result role, and whether people will review its
-    output: not when its task opted out, nor once the run failed or was cancelled."""
+    """A job's declared machine-result role, whether its launch kept a review, and
+    whether a round can still take its output (not once preparation rules it out)."""
 
     role: MachineResultRole
-    review_enabled: bool
+    reviewed: bool
+    open: bool
 
 
 async def graded_runs(
@@ -91,10 +96,11 @@ async def machine_result_roles(
             RunGroupTask.machine_result_role,
             # Review note: a launch keeping a review snapshot has one attempt per model;
             # `prepare_run_group` refuses any other, and production holds none
-            # (2026-11-03), so the snapshot and the run's outcome say a review can come.
+            # (2026-11-03), so the snapshot alone says the launch keeps a review.
+            RunGroupTask.review_snapshot.is_not(None),
             sa.and_(
-                RunGroupTask.review_snapshot.is_not(None),
                 JobSubmission.status.not_in(list(NEVER_REVIEWED)),
+                JobSubmission.purged_at.is_(None),
             ),
         )
         .join(
@@ -106,7 +112,55 @@ async def machine_result_roles(
         )
         .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
     )
-    return {job_id: Launch(role, enabled) for job_id, role, enabled in rows}
+    launches = {job_id: Launch(*launch) for job_id, *launch in rows}
+    closed = await _recorded_unavailable(
+        session,
+        {job for job, launch in launches.items() if launch.reviewed and launch.open},
+    )
+    return {
+        job: launch._replace(open=launch.open and job not in closed)
+        for job, launch in launches.items()
+    }
+
+
+async def _recorded_unavailable(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> set[UUID]:
+    """Jobs every slot of which preparation recorded, after the job took it, as
+    unavailable for a reason of the run's own (`_unavailable_count`'s rule)."""
+    if not job_ids:
+        return set()
+    current = RunGroupAttemptCurrentExecution
+    entry = (
+        sa.func.jsonb_array_elements(HumanReviewCollection.coverage)
+        .table_valued(sa.column("value", JSONB))
+        .render_derived(name="entry")
+    )
+    reason = entry.c.value["reason"].astext
+    final = (
+        sa.select(1)
+        .select_from(HumanReviewCollection)
+        .join(entry, sa.true())
+        .where(
+            entry.c.value["slot_id"].astext == sa.cast(current.slot_id, sa.Text),
+            HumanReviewCollection.updated_at >= current.updated_at,
+            entry.c.value["state"].astext == "unavailable",
+            sa.or_(reason.is_(None), reason.not_in(list(WAITING_ARTIFACT_CODES))),
+        )
+        .correlate(current)
+        .exists()
+    )
+    slots = (
+        sa.select(current.job_id, final.label("final"))
+        .where(current.job_id.in_(list(job_ids)))
+        .subquery()
+    )
+    rows = await session.execute(
+        sa.select(slots.c.job_id, sa.func.bool_and(slots.c.final)).group_by(
+            slots.c.job_id
+        )
+    )
+    return {job for job, closed in rows if closed}
 
 
 def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
@@ -181,10 +235,11 @@ async def _tallies(
 
 
 def _preference(launch: Launch, counts: tuple[int, int]) -> HumanPreferenceRead:
-    """The read a list row carries."""
+    """The read a list row carries; a run no round can take still shows the decisions
+    it got before it closed (a purge after review), and awaits none otherwise."""
     return HumanPreferenceRead(
         machine_result_role=launch.role,
-        review_enabled=launch.review_enabled,
+        review_enabled=launch.reviewed and (launch.open or counts[1] > 0),
         preferred_count=counts[0],
         decided_count=counts[1],
     )
@@ -193,7 +248,7 @@ def _preference(launch: Launch, counts: tuple[int, int]) -> HumanPreferenceRead:
 async def run_preferences(
     session: AsyncSession, principal: Principal | None, job_ids: Collection[UUID]
 ) -> dict[UUID, HumanPreferenceRead]:
-    """One page of runs' declared role and saved preference counts, in three queries; a
+    """One page of runs' declared role and saved preference counts, in four queries; a
     run no run group launched, and no regrade of one, has no entry."""
     graded = await graded_runs(session, principal, Trial.job_id, job_ids)
     run_of = {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
