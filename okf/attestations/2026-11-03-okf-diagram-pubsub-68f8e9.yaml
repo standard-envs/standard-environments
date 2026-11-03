@@ -1,0 +1,7 @@
+- note: "okf/README.md"
+  by: "claude/okf-diagram-pubsub"
+  at: "2026-11-03T01:36:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read only section 7 (Diagrams) against the files in okf/diagrams/: the refreshed Excalidraw source and its PNG render (3360x2928, reviewed as a whole image and as crops of section 0 and the features rows), and system-design.html, whose five h2 sections the new entry names. The facts drawn were checked earlier in this session against infra/main-vm/compose.yaml (worker queues), the Pub/Sub topics and EVENT_DELIVERY_SECONDS in temporal-orchestration.md and gcp-control-plane.md, the ge-billing job and Scheduler spec, and the live database-migration-dev environment (no required reviewers). The rest of the index was not re-read; no whole-index re-verification is attested."
+  details: "Diagrams section: the platform architecture entry dates the 2026-11-02 refresh and names what it adds (Pub/Sub job events, the ge-billing Cloud Run job, score and finish workers, a third features row); a new entry links the self-contained system design page in okf/diagrams/."
