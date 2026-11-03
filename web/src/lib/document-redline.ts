@@ -101,6 +101,9 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
   const old = textBlocks(parser.parseFromString(original, "text/html")), next = textBlocks(after);
   if (!old.length || !next.length) return null;
   const counts = { added: 0, removed: 0 };
+  // A page's own CSS can still restyle a mark (font-size, ::after), as it decides what every view of
+  // the page shows, Full revised output included; marks it could not touch would mean dropping its
+  // CSS, and the counts come from the diff, not the page.
   /** Make a mark element in the revised document holding *text*. */
   const mark = (tag: "ins" | "del", text: string, block = false) => {
     const element = after.createElement(tag);
