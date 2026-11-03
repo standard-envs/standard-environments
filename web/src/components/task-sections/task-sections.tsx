@@ -16,7 +16,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyzeControl } from "@/components/analyze-control";
 import { SourceBrowser } from "@/components/source-browser";
@@ -36,6 +36,7 @@ import { readTaskToml } from "@/lib/task-toml";
 import { taskPageHref, type TaskSection } from "@/lib/task-links";
 import { formatBytes, formatDuration } from "@/lib/utils";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
+import { PreferenceVotesRow } from "@/components/preference-votes";
 import { preferenceLabel } from "@/lib/human-preference";
 
 import styles from "./task-sections.module.css";
@@ -379,7 +380,13 @@ function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRun
 function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
   // Every row's Harbor analysis portals into one panel, so only the last one opened shows.
   const [harborTrial, setHarborTrial] = useState<string | null>(null);
-  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward, run.solved)}>{run.attemptOutcome === "failed" ? "Failed" : <PreferenceOrReward preference={run.humanPreference} trialId={run.trialId} reward={run.reward}>{run.reward === null ? "—" : run.reward.toFixed(2)}</PreferenceOrReward>}</span>{run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" && preferenceLabel(run.humanPreference, run.reward) === null ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}</td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
+  const [votesShown, setVotesShown] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleVotes = (trialId: string) => setVotesShown((current) => {
+    const next = new Set(current);
+    if (next.has(trialId)) next.delete(trialId); else next.add(trialId);
+    return next;
+  });
+  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <Fragment key={run.trialId}><tr><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : preferenceLabel(run.humanPreference, run.reward) === null ? rewardClass(run.reward, run.solved) : `${rewardClass(run.reward, run.solved)} ${styles.rewardText}`}>{run.attemptOutcome === "failed" ? "Failed" : <PreferenceOrReward preference={run.humanPreference} trialId={run.trialId} reward={run.reward} votes={{ shown: votesShown.has(run.trialId), onToggle: () => toggleVotes(run.trialId) }}>{run.reward === null ? "—" : run.reward.toFixed(2)}</PreferenceOrReward>}</span>{run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" && preferenceLabel(run.humanPreference, run.reward) === null ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}</td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /></td></tr>{votesShown.has(run.trialId) ? <PreferenceVotesRow trialId={run.trialId} colSpan={6} /> : null}</Fragment>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
 }
 
 /** Why a run errored: the platform's failure code when it classified one, else the exception; the tooltip has both. */

@@ -19,7 +19,8 @@ import {
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
-import { soleTrialId } from "@/lib/human-preference";
+import { PreferenceVotesRow } from "@/components/preference-votes";
+import { combinedPreference, soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 import { useRunTrialSummaries } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
@@ -240,6 +241,7 @@ export function CompletedRunsTable({
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [settingsShown, setSettingsShown] = useState<Set<string>>(() => new Set());
+  const [votesShown, setVotesShown] = useState<Set<string>>(() => new Set());
   const [passRateStart, setPassRateStart] = useState(0);
   const { identity } = useIdentity();
   const groups = completedRunGroups(runs, groupRounds);
@@ -325,9 +327,12 @@ export function CompletedRunsTable({
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
               inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
             };
-            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, humanPreference: undefined, trialIds,
+            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined,
+              humanPreference: combinedPreference(members.map((member) => member.humanPreference)), trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
+            // A configuration row sums its runs' votes; each run's own votes open on its row.
+            const voteTrialId = grouped ? null : soleTrialId(run.trialIds);
             const expandable = count > 1 || expanded.has(groupKey);
             // Review: keep the trial projection beside the single shared column renderer.
             // A one-use wrapper would add indirection without changing the tested column contract.
@@ -395,7 +400,12 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : soleTrialId(row.trialIds)} reward={row.reward}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : voteTrialId} reward={row.reward}
+                  votes={child || !voteTrialId ? undefined : { shown: votesShown.has(groupKey), onToggle: () => setVotesShown((current) => {
+                    const next = new Set(current);
+                    if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
+                    return next;
+                  }) }}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">
@@ -433,7 +443,7 @@ export function CompletedRunsTable({
                     </div>}
                 </td>
               </tr>;
-            })}</Fragment>;
+            })}{voteTrialId && votesShown.has(groupKey) ? <PreferenceVotesRow trialId={voteTrialId} colSpan={headings.length} /> : null}</Fragment>;
           })}
         </tbody>
       </table>

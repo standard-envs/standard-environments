@@ -16,6 +16,7 @@ export const humanPreferenceWireSchema = z.object({
   review_enabled: z.boolean().default(false),
   preferred_count: z.number().int().nonnegative(),
   decided_count: z.number().int().nonnegative(),
+  leading: z.boolean().default(false),
 });
 
 export interface HumanPreference {
@@ -26,6 +27,8 @@ export interface HumanPreference {
   readonly preferred: number;
   /** Saved decisions on rounds showing this output; a skip judges nothing. */
   readonly decided: number;
+  /** Whether this output holds the most votes so far in its task's review; ties all lead. */
+  readonly leading: boolean;
 }
 
 /** Read the API's `human_preference`; null when no run group launched the run. */
@@ -35,9 +38,30 @@ export function humanPreferenceFromWire(
   return wire
     ? {
       role: wire.machine_result_role, reviewEnabled: wire.review_enabled,
-      preferred: wire.preferred_count, decided: wire.decided_count,
+      preferred: wire.preferred_count, decided: wire.decided_count, leading: wire.leading,
     }
     : null;
+}
+
+/** One configuration's runs read together: their votes summed, leading when any run
+ *  leads; undefined unless every run ranks by preference, so the row keeps its score. */
+export function combinedPreference(
+  preferences: readonly (HumanPreference | null | undefined)[],
+): HumanPreference | undefined {
+  if (preferences.length === 0 || !preferences.every((p) => ranksByPreference(p?.role))) return undefined;
+  const ranked = preferences as readonly HumanPreference[];
+  return {
+    role: "execution_integrity",
+    reviewEnabled: ranked.some((p) => p.reviewEnabled),
+    preferred: ranked.reduce((sum, p) => sum + p.preferred, 0),
+    decided: ranked.reduce((sum, p) => sum + p.decided, 0),
+    leading: ranked.some((p) => p.leading),
+  };
+}
+
+/** Whether a preference cell has votes to open: a reviewed output with a decision saved. */
+export function hasVotes(preference: HumanPreference | null | undefined): boolean {
+  return ranksByPreference(preference?.role) && preference!.reviewEnabled && preference!.decided > 0;
 }
 
 /** An integrity check passes at 1; a mean short of it keeps its number. */
@@ -54,7 +78,7 @@ export function preferenceLabel(
   if (!preference.reviewEnabled) return reward === null ? null : `Integrity ${integrityLabel(reward)}`;
   return preference.decided === 0
     ? "Awaiting review"
-    : `Preferred ${preference.preferred} of ${preference.decided}`;
+    : `Preferred ${preference.preferred} of ${preference.decided}${preference.leading ? " · Leading" : ""}`;
 }
 
 /** The one trial a run's preference can link to: a run holding several counts across them. */

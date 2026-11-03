@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as reviewsApi from "@/data/human-reviews-client";
 import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
@@ -939,4 +940,51 @@ it("groups runs the server totals as one configuration into one row", () => {
 it("links a run's task to the one task page", () => {
   renderTable(<CompletedRunsTable ariaLabel="With task" runs={[run({ taskId: "task-1", taskName: "task-one" })]} showTask />);
   expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
+});
+
+/** Production's editorial-skills round: dev-admin's one vote went to grok-4.7. */
+const PICK = { trial_id: "be08699e-0000-4000-8000-000000000001", agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
+
+it("opens a preference run's votes under its row, naming each vote's pick and the winner so far", async () => {
+  const user = userEvent.setup();
+  const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+    trial_id: "9102d13f-0000-4000-8000-000000000001", job_id: null,
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 1, leading: false },
+    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: false, saved_at: "2026-11-02T22:58:51Z", chosen_runs: [PICK] }],
+    leaders: [{ ...PICK, preferred_count: 1, decided_count: 1 }],
+  });
+  renderTable(<CompletedRunsTable ariaLabel="Graded runs" runs={[run({
+    trialIds: ["9102d13f-0000-4000-8000-000000000001"],
+    humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 0, decided: 1, leading: false },
+  })]} />);
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
+
+  const votes = await screen.findByRole("table", { name: "Votes" });
+  const [vote, winner] = within(votes).getAllByRole("row").slice(1);
+  expect(vote).toHaveTextContent("dev-admin");
+  expect(vote).toHaveTextContent("Round 1");
+  expect(vote).toHaveTextContent("Chose another output");
+  expect(vote).toHaveTextContent("grok-build 1.0.70");
+  expect(within(vote!).getByRole("link", { name: "grok-4.7" })).toHaveAttribute("href", `/trials/${PICK.trial_id}`);
+  expect(winner).toHaveTextContent("Winner so far");
+  expect(winner).toHaveTextContent("Preferred 1 of 1");
+  expect(within(winner!).getByRole("link", { name: "grok-4.7" })).toBeInTheDocument();
+  expect(read).toHaveBeenCalledWith("9102d13f-0000-4000-8000-000000000001", expect.anything());
+
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: hide votes" }));
+  expect(screen.queryByRole("table", { name: "Votes" })).toBeNull();
+});
+
+it("sums a configuration's votes on its summary row, leading when one of its runs leads", () => {
+  const config = { digest: "same-config", modelProvider: "xai", modelName: "grok-4.7", modelQuantization: null, harness: "grok-build", harnessVersion: "1.0.70", reasoningEffort: "xhigh", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["t1"], trialRewards: { t1: 1 }, evaluationConfigurations: [config],
+    humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 2, leading: true } });
+  const second = { ...first, jobId: "b", trialIds: ["t2"], trialRewards: { t2: 1 },
+    humanPreference: { role: "execution_integrity" as const, reviewEnabled: true, preferred: 0, decided: 1, leading: false } };
+  renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[first, second]} />);
+  expect(screen.getByText("Preferred 1 of 3 · Leading")).toBeInTheDocument();
+  // Each run's votes open on its own row; the summary row has no one run to read.
+  expect(screen.queryByRole("button", { name: /show votes/ })).toBeNull();
+  expect(screen.queryByText("1.00")).toBeNull();
 });

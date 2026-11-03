@@ -90,13 +90,23 @@ export async function fetchRunHumanReview(jobId: string, signal?: AbortSignal): 
   return humanReviewFromWire(humanReviewWireSchema.parse(await request(`/runs/${encodeURIComponent(jobId)}/human-review`, { signal })));
 }
 
+const reviewedRunWireSchema = z.object({
+  trial_id: z.string().uuid(), agent: z.string(),
+  agent_version: z.string().nullable().default(null), model: z.string().nullable().default(null),
+});
+export type ReviewedRun = z.infer<typeof reviewedRunWireSchema>;
+
 const trialDecisionsWireSchema = z.object({
   trial_id: z.string().uuid(), job_id: z.string().uuid().nullable(),
   human_preference: humanPreferenceWireSchema.nullable(),
   decisions: z.array(z.object({
     reviewer_id: z.string(), round_number: z.number().int().positive(), label: z.string(),
     outcome: outcomeSchema, chosen: z.boolean(), saved_at: z.string(),
+    chosen_runs: z.array(reviewedRunWireSchema).default([]),
   })),
+  leaders: z.array(reviewedRunWireSchema.extend({
+    preferred_count: z.number().int().nonnegative(), decided_count: z.number().int().nonnegative(),
+  })).default([]),
 });
 export type TrialHumanReview = z.infer<typeof trialDecisionsWireSchema>;
 

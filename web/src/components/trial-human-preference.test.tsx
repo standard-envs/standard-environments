@@ -22,16 +22,18 @@ vi.mock("@/data/human-reviews-client", async (importOriginal) => ({
 const TRIAL = "9b9bf1e3-0a41-4024-8a9a-c4f31aa1fa89";
 const JOB = "568e9398-0129-4bc5-bdbe-1dcd51233d63";
 const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const PICKED = { trial_id: TRIAL, agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
 
 /** `GET /trials/{id}/human-review` as routers/trials.py `get_trial_human_review` writes it. */
 function read(overrides: Partial<TrialHumanReview> = {}): TrialHumanReview {
   return {
     trial_id: TRIAL, job_id: JOB,
-    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 2 },
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 2, leading: true },
     decisions: [
-      { reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51.259917Z" },
-      { reviewer_id: "dev-reviewer", round_number: 1, label: "A", outcome: "none", chosen: false, saved_at: "2026-11-02T23:10:00Z" },
+      { reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51.259917Z", chosen_runs: [PICKED] },
+      { reviewer_id: "dev-reviewer", round_number: 1, label: "A", outcome: "none", chosen: false, saved_at: "2026-11-02T23:10:00Z", chosen_runs: [] },
     ],
+    leaders: [{ ...PICKED, preferred_count: 1, decided_count: 2 }],
     ...overrides,
   };
 }
@@ -61,7 +63,7 @@ it("lists every reviewer's decision on an execution-integrity trial and opens it
   mount();
   const section = await screen.findByRole("region", { name: "Human preference" });
   expect(section).toHaveAttribute("id", "human-preference");
-  expect(within(section).getByText("Preferred 1 of 2")).toBeInTheDocument();
+  expect(within(section).getByText("Preferred 1 of 2 · Leading")).toBeInTheDocument();
   const [, favorite, none] = within(section).getAllByRole("row");
   expect(favorite).toHaveTextContent("dev-admin1Candidate CFavorite");
   expect(none).toHaveTextContent("dev-reviewer1Candidate ANone acceptable");
@@ -72,7 +74,7 @@ it("lists every reviewer's decision on an execution-integrity trial and opens it
 
 it("says no decision is saved yet while the review is still open", async () => {
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
-    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 0 }, decisions: [],
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 0, leading: false }, decisions: [], leaders: [],
   }));
   mount();
   const section = await screen.findByRole("region", { name: "Human preference" });
@@ -93,7 +95,7 @@ it("adds nothing for a run no round will judge, and asks the API nothing for it"
 it("adds nothing when the decisions read says no review is coming", async () => {
   // A page opened before the run settled can hold an older trial read; the decisions read is current.
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
-    human_preference: { machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 }, decisions: [],
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0, leading: false }, decisions: [], leaders: [],
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mount("execution_integrity", client);

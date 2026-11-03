@@ -1,0 +1,68 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-list, trial-review and web-relabel sections against human_review_results.py, schemas.py and the three run tables on this branch."
+  details: "States leading, chosen_runs and leaders, the five-query page cost with the 0.25 ms production measurement, and the votes row on every run list."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the execution-integrity paragraph against preference-or-reward.tsx, preference-votes.tsx and the task-sections pill CSS."
+  details: "Adds the Leading mark, the votes row and the widened outcome pill."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T15:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."

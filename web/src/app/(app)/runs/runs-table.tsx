@@ -26,6 +26,7 @@ import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
+import { PreferenceVotesRow } from "@/components/preference-votes";
 import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 
@@ -396,6 +397,8 @@ function RunRow({
 }) {
   const href = runHref(run, devUserId);
   const logsHref = runLogsHref(run, devUserId);
+  const [votesShown, setVotesShown] = useState(false);
+  const voteTrialId = soleTrialId(run.trialIds);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
@@ -483,7 +486,8 @@ function RunRow({
           {run.status === "failed"
             ? "error"
             : (
-              <PreferenceOrReward preference={run.humanPreference} trialId={soleTrialId(run.trialIds)} reward={run.reward}>
+              <PreferenceOrReward preference={run.humanPreference} trialId={voteTrialId} reward={run.reward}
+                votes={{ shown: votesShown, onToggle: () => setVotesShown((shown) => !shown) }}>
                 {run.reward === null ? "not graded" : run.reward.toFixed(2)}
               </PreferenceOrReward>
             )}
@@ -571,6 +575,7 @@ function RunRow({
           </td>
         </tr>
       ) : null}
+      {votesShown && voteTrialId ? <PreferenceVotesRow trialId={voteTrialId} colSpan={8} /> : null}
     </>
   );
 }
