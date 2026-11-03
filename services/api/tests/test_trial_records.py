@@ -31,6 +31,7 @@ from ge_api.services.trial_records import (
     RECORD_VERSION,
     TEXT_CHUNK_CHARS,
     record_kind,
+    recorded,
     recorded_file,
     recorded_steps,
     recorded_window,
@@ -41,6 +42,7 @@ from ge_api.services.trial_records import (
 )
 from ge_core import file_scrub
 from ge_core.models.task import TaskVisibility
+from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.ports.identity import Principal, Role
 
 #: Trajectories Harbor wrote for real runs: one Claude run and one Codex run.
@@ -158,6 +160,24 @@ async def _files(session, record: TrialRecord) -> dict[str, TrialRecordFile]:
 def test_a_path_says_what_it_records(path, kind):
     """The shapes come from 800 sampled production trials on Nov 1."""
     assert record_kind(path, TRIAL) == kind
+
+
+@pytest.mark.parametrize("agent", [*sorted(HARNESS_LIVE_PROFILES), "new-cli"])
+def test_a_failed_runs_cli_log_records_under_its_registered_name(agent):
+    """An agent folder with no ATIF failed; its CLI's own log, by the name the harness
+    registry gives it, is the record, and no other file of that folder is."""
+    row = HARNESS_LIVE_PROFILES.get(agent)
+    log = row.agent_log_name if row else f"{agent}.txt"
+    failed = [f"{TRIAL}/agent/{log}", f"{TRIAL}/agent/state.db", f"{TRIAL}/trial.log"]
+    paired = [f"{TRIAL}/steps/a/agent/{log}", f"{TRIAL}/steps/a/agent/trajectory.json"]
+
+    kinds = recorded([*failed, *paired], TRIAL, agent)
+
+    assert kinds == {
+        f"{TRIAL}/agent/{log}": "log",
+        f"{TRIAL}/trial.log": "log",
+        f"{TRIAL}/steps/a/agent/trajectory.json": "trajectory",
+    }
 
 
 def test_listing_walks_only_where_records_live():
@@ -307,6 +327,31 @@ async def test_raw_agent_output_and_binary_files_stay_files(
     assert f"agent/{AGENT}.txt" not in files
     assert "steps/review/verifier/world.db" not in files
     assert "config.json" not in files
+
+
+async def test_a_step_with_no_trajectory_records_its_cli_log(
+    session, users, tmp_path, api_app
+):
+    """A step whose agent wrote no ATIF keeps its CLI log as rows, in that step; its
+    neighbour's log beside an ATIF and the failed step's databases stay files."""
+    trial, job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    failed = Path(job.output_dir) / TRIAL / "steps" / "tests" / "agent"
+    failed.mkdir(parents=True)
+    (failed / f"{AGENT}.txt").write_text("error: the model refused the request\n")
+    (failed / "antigravity-conversation.db").write_bytes(
+        b"SQLite format 3\x00" + bytes(64)
+    )
+    await session.commit()
+
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+
+    files = await _files(session, await _current(session, trial.trial_id))
+    log = files[f"steps/tests/agent/{AGENT}.txt"]
+    assert (log.kind, log.phase) == ("log", "tests")
+    assert f"steps/review/agent/{AGENT}.txt" not in files
+    assert "steps/tests/agent/antigravity-conversation.db" not in files
 
 
 async def test_a_shipped_tree_records_like_a_local_one(
@@ -604,6 +649,24 @@ async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api
         .where(TrialStep.record_id == record.record_id)
     )
     assert steps == 0
+
+
+async def test_a_trajectory_that_will_not_parse_records_its_cli_log(
+    session, users, tmp_path, api_app
+):
+    """Grok trial 5a92b9d1's validator step (2026-11-02) held an ATIF no copy can read
+    beside its CLI log; the log is then the step's one transcript, so it records."""
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"session_id": "s", "steps": [{"step_id": 1, "source": "agent"}')
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": broken})
+    saved = await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    assert saved is not None and saved["state"] == "available"
+    files = await _files(session, await _current(session, trial.trial_id))
+
+    assert "steps/review/agent/trajectory.json" not in files
+    assert files[f"steps/review/agent/{AGENT}.txt"].kind == "log"
 
 
 async def test_a_trajectory_with_its_agent_after_its_steps_stays_a_file(

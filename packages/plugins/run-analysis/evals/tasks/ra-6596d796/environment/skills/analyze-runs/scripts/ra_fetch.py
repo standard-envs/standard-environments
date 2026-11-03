@@ -125,13 +125,20 @@ class RecordedApi:
         return self._responses[route]
 
     def download(self, route: str, dest: Path, **params: Any) -> None:
-        """Copy the staged file a download route names."""
+        """Link the staged file a download route names: a Cloud Run job's filesystem is
+        held in memory, so a link holds it once and the inputs stay whole to replay."""
         trial_id = route.split("/")[2]
         source = self._root / "files" / trial_id / params["path"]
         if not source.is_file():
             raise NotFound(route)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        # Review (PR 1426), shown invalid: inputs/ sits in the same agent-writable home, so a
+        # copy protects nothing; a second replay fetches only files missing from raw/, and
+        # the final check replays inputs `plugin_exec` stages afresh into an isolated home.
+        try:
+            os.link(source, dest)
+        except OSError:  # another filesystem, or a link the system refuses
+            shutil.copyfile(source, dest)
 
 
 def credentials() -> tuple[str, str]:
@@ -488,12 +495,14 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
     return tasks
 
 
-def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Every file row of a trial's run folder, walking it by directory when the one-call listing is cut."""
+def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Every file row of a trial's run folder, walking it by directory when the one-call listing is cut,
+    and how many files an in-app run's listing left out because they record nothing."""
     route = f"/trials/{trial_id}/files"
     whole = api.json(route)
+    unrecorded = int(whole.get("omitted_unrecorded") or 0)
     if not whole["truncated"]:
-        return whole["files"], []
+        return whole["files"], [], unrecorded
     rows: list[dict[str, Any]] = []
     cut: list[dict[str, Any]] = []
     queue = [""]
@@ -504,7 +513,7 @@ def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict
         queue += page["directories"]
         if page["truncated"]:
             cut.append({"path": f"{directory}/", "size_bytes": None, "reason": "listing_cut"})
-    return rows, cut
+    return rows, cut, unrecorded
 
 
 def omit_reason(
@@ -529,7 +538,7 @@ def fetch_trial(
     system_state: re.Pattern[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Download one trial's files into its folder; returns the files record and how many were fetched now."""
-    rows, omitted = list_files(api, trial_id)
+    rows, omitted, unrecorded = list_files(api, trial_id)
     count = size = 0
     missing: list[str] = []
     for row in rows:
@@ -558,7 +567,8 @@ def fetch_trial(
             omitted.append({"path": row["path"], "size_bytes": row["size_bytes"], "reason": "refused_by_platform"})
             count -= 1
             size -= row["size_bytes"]
-    return {"count": count, "bytes": size, "omitted": omitted, "complete": True}, sum(served.values())
+    record = {"count": count, "bytes": size, "omitted": omitted, "complete": True}
+    return record | ({"unrecorded": unrecorded} if unrecorded else {}), sum(served.values())
 
 
 @cli

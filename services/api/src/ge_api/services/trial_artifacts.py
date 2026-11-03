@@ -2362,7 +2362,21 @@ def list_run_files(
 #: 452: suffixes the manifest listing calls text without opening the file. The
 #: content route still sniffs, so a wrong guess refuses rather than serves.
 _TEXT_SUFFIXES = frozenset(
-    {"", ".jsonl", ".ndjson", ".log", ".out", ".err", ".yaml", ".yml", ".toml", ".ini"}
+    {
+        "",
+        ".jsonl",
+        ".ndjson",
+        ".log",
+        ".out",
+        ".err",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".patch",
+        ".diff",
+        ".sql",
+    }
 )
 
 

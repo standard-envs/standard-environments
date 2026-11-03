@@ -78,12 +78,6 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     assert ".tar.gz" in found.omit_suffixes
 
 
-def test_only_the_refiner_trades_native_logs_for_their_atif() -> None:
-    """The field is opt-in: run-analysis reads native logs and keeps every file."""
-    assert plugin("trace-to-skill", REPO_PLUGINS).inputs.omit_native_logs is True
-    assert plugin("run-analysis", REPO_PLUGINS).inputs.omit_native_logs is False
-
-
 def test_findings_name_only_files_the_report_records(tmp_path: Path) -> None:
     """A findings file the report never records could not be read back."""
     _write_plugin(tmp_path, "second", extra='[findings]\nattempts = "results.csv"\n')
@@ -374,20 +368,9 @@ def test_editable_declarations_cannot_name_code_or_unshipped_files(tmp_path, pat
         load_plugins(tmp_path)
 
 
-def test_the_shipped_rules_leave_system_state_out_and_lz4_with_the_archives() -> None:
-    """Both run-reading plugins share the rule; the agent's own files stay."""
+def test_the_shipped_rules_leave_lz4_with_the_archives() -> None:
+    """Both run-reading plugins share the archive rule."""
     root = plugins_root()
     assert root is not None
     for name in ("run-analysis", "trace-to-skill"):
-        found = plugin(name, root)
-        assert ".lz4" in found.omit_suffixes
-        system = found.system_state_paths
-        assert re.match(system, "t/steps/review/state/files/var/lib/apt/lists/x")
-        assert not re.match(system, "t/steps/review/state/files/workspace/out.json")
-
-
-def test_a_plugin_without_the_row_omits_no_state() -> None:
-    """A plugin that stages no run files carries no state rule."""
-    root = plugins_root()
-    assert root is not None
-    assert plugin("task-qa", root).system_state_paths == ""
+        assert ".lz4" in plugin(name, root).omit_suffixes

@@ -2926,6 +2926,34 @@ async def test_a_manifest_row_the_slice_refuses_is_listed_not_downloadable(
     assert rows["config.json"]["downloadable"] is True
 
 
+async def test_a_shipped_verifier_patch_lists_as_text_as_on_this_host(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """A stored tree names text by suffix alone: `verifier/model.patch`, an agent diff
+    (2026-11-02 production), previews there as the byte sniff previews it on a host."""
+    task = await _task(session, name="man-patch", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    patch = trial_dir / "verifier" / "model.patch"
+    patch.parent.mkdir(parents=True, exist_ok=True)
+    patch.write_text("diff --git a/calc.py b/calc.py\n+    return a + b\n")
+    _private(patch)
+    path = f"{trial.trial_name}/verifier/model.patch"
+    local = await client.get(f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER))
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    try:
+        shipped = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    before = {row["path"]: row for row in local.json()["files"]}[path]
+    after = {row["path"]: row for row in shipped.json()["files"]}[path]
+    assert before["previewable"] is True
+    assert after["previewable"] is True
+
+
 class _Surrogate:
     """`os.scandir`'s answer for a name the filesystem encoding cannot decode.
 

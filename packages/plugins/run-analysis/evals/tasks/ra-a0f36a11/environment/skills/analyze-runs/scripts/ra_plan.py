@@ -231,6 +231,8 @@ def execution_facts(
         facts["files_total"] = len(files)
         facts["largest_files"] = [{"path": path, "bytes": size} for path, size in files[:MAX_LISTED_FILES]]
         facts["omitted_files"] = execution["files"]["omitted"]
+    if execution["files"].get("unrecorded"):
+        facts["unrecorded_files"] = execution["files"]["unrecorded"]
     facts["observability"] = observed
     facts["hints"] = [key for key, row in registry.items() if signals & set(row["signals"])]
     return facts

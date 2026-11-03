@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import re
 from collections.abc import Awaitable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -62,10 +61,10 @@ from ge_api.services.trial_artifacts import (
     stored_run_file,
 )
 from ge_api.services.trial_projection import load_trial_detail
+from ge_api.services.trial_records import ATIF, record_paths, recorded
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
-from ge_core.native_projection_registry import live_profile_for
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -79,8 +78,6 @@ from ge_core.run_plugins import (
 RESPONSES_FILE = "responses.json"
 #: Where a run's files sit inside the inputs folder.
 _RUN_FILES = "files/"
-#: An agent folder's ATIF copy of the run.
-ATIF_FILE = "trajectory.json"
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
 #: Tree entries read per call while recording a task's tree, the route's maximum.
@@ -312,13 +309,7 @@ async def record_inputs(
         trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
     entries: list[LayerEntry] = []
     for trial_id in dict.fromkeys(trial_ids):
-        entries += await _stage_trial(
-            recorder,
-            UUID(trial_id),
-            found.omit_suffixes,
-            omit_natives=found.inputs.omit_native_logs,
-            system_state=found.system_state_paths,
-        )
+        entries += await _stage_trial(recorder, UUID(trial_id), found.omit_suffixes)
     if seen is not None:
         seen.update(recorder.responses)
     body = json.dumps(recorder.responses, sort_keys=True).encode()
@@ -328,16 +319,13 @@ async def record_inputs(
 
 
 async def _stage_trial(
-    recorder: _Recorder,
-    trial_id: UUID,
-    omit_suffixes: tuple[str, ...],
-    *,
-    omit_natives: bool = False,
-    system_state: str = "",
+    recorder: _Recorder, trial_id: UUID, omit_suffixes: tuple[str, ...]
 ) -> list[LayerEntry]:
-    """Record a trial's listing and name each file the plugin would download under
-    files/<trial_id>/: its stored object, or a scrubbed copy of a local lane's file."""
+    """Record a trial's evidence listing and name each file the plugin downloads under
+    files/<trial_id>/: its stored object, or a local lane file's scrubbed copy."""
     reads = recorder.reads
+    # Before the reader below, whose `session.close` keeps the transaction off the I/O.
+    held = await record_paths(recorder.session, recorder.principal, trial_id)
     resolved = await resolve_trial_artifacts(
         recorder.session,
         recorder.principal,
@@ -353,22 +341,24 @@ async def _stage_trial(
     # for a credentialed agent; the platform is internal, so that exposure is accepted
     # (`plugin_runs.launch_plugin_run` names the decision).
     try:
-        listing = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
+        whole = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
+        name, agent = resolved.trial_dir.name, resolved.agent_name
+        listed = [row["path"] for row in whole["files"]]
+        # What the current record holds stages too: a CLI log beside an unparsed ATIF.
+        # With no current record, nothing yet says which ATIF parses: keep each CLI log.
+        unsure = [path for path in listed if path.endswith(f"/{ATIF}")]
+        kinds = recorded(listed, name, agent, () if held is not None else unsure)
+        evidence = [
+            r for r in whole["files"] if r["path"] in kinds or r["path"] in (held or ())
+        ]
+        listing = {**whole, "files": evidence}
+        listing["omitted_unrecorded"] = len(whole["files"]) - len(evidence)
         recorder.responses[f"/trials/{trial_id}/files"] = listing
         paths = [
             row["path"]
-            for row in listing["files"]
+            for row in evidence
             if row["downloadable"] and not _omitted(row["path"], omit_suffixes)
         ]
-        if omit_natives:
-            natives = _paired_natives(paths, resolved.agent_name)
-            listing["omitted_natives"] = sorted(natives)
-            paths = [path for path in paths if path not in natives]
-        if system_state:
-            noise = re.compile(system_state)
-            kept = [path for path in paths if not noise.match(path)]
-            listing["omitted_system_state"] = len(paths) - len(kept)
-            paths = kept
         # Review (#1320), shown invalid: a stored tree the job cannot read needs
         # `protected_evidence_storage`, which nothing in `.env` or `infra/` sets. A
         # listed file the job then refuses is only absent from its inputs, and 0 of
@@ -441,24 +431,6 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
         cut = cut or page.truncated
     # A directory past the cap stays cut; replay then names it a `listing_cut`.
     return {"files": files, "truncated": cut, "directories": []}
-
-
-def _paired_natives(paths: list[str], agent_name: str) -> set[str]:
-    """*paths* the harness's registry row names under an agent folder holding an ATIF;
-    such a folder may sit under a trial or a step, so it is found by its shape."""
-    profile = live_profile_for(agent_name)
-    if profile is None:
-        return set()
-    # Review (PR 1301), declined: a `state/` snapshot could nest an agent folder, but
-    # all 1,672 trajectories in the 9 stored packets sit in a step's own agent folder.
-    folders = [
-        path.removesuffix(ATIF_FILE)
-        for path in paths
-        if path == f"agent/{ATIF_FILE}" or path.endswith(f"/agent/{ATIF_FILE}")
-    ]
-    named = {folder + native for folder in folders for native in profile.native_files}
-    trees = tuple(name for name in named if name.endswith("/"))
-    return {path for path in paths if path in named or path.startswith(trees)}
 
 
 def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:

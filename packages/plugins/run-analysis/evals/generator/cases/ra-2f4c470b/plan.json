@@ -84,6 +84,6 @@
  "master_agents": 1,
  "mode": "round",
  "plan_inputs": "sha256:015b3becfe7bf7413ee20149a4ced1e75f4fd96272ed612fcd6531c0eb5fa448",
- "plan_producer": "run-analysis@0.15.0",
+ "plan_producer": "run-analysis@0.16.0",
  "total_agents": 8
 }

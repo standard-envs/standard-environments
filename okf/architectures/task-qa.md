@@ -1019,18 +1019,22 @@ storage) stages its report alone and never refuses; the skill tells the refiner 
 trace proves nothing. Names are listed first so a `home/<x>` is left out when
 `home/<x>.trajectory.json` was retained; unpaired natives, `cli/*` and `.atif-status.json`
 receipts stay.
-A benchmark trial's run folder pairs the same way, for plugins that set
-`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs).
-`_paired_natives` finds each agent folder holding `trajectory.json`,
-under a trial folder or a step, and leaves out what that harness's registry row names:
-`HarnessLiveProfile.native_files`, its live log plus `native_records`. Those rows come from a
-sweep of one clean trial per harness (2026-10-30); a harness with no row keeps every file,
-as does a folder with no ATIF, and the recorded listing names what was left out under
-`omitted_natives`. The next harness is a registry row. Sized from one Codex trial, a 250-trial
-selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10.5 MiB. Container
-state snapshots (`steps/*/state/files/**`) are not paired. Since 2026-10-31 their system folders
-stay out of both run-reading plugins' inputs (`system_state_paths` in each `fetch-rules.toml`);
-the rest of a snapshot, the agent's own output included, still stages.
+Since 2026-11-02 every plugin gets the files a benchmark trial's record writer names
+(`trial_records.recorded`): trajectories, logs and grading output in the trial and each
+step, plus, in an agent folder with no `trajectory.json` (a run that failed), the CLI's own log
+under the name the harness registry gives it, and any file the trial's current record holds
+(`trial_records.record_paths`), such as a CLI log beside an ATIF no copy parses. With no current
+record yet, every CLI log stages, since nothing has said which ATIF parses. On 2026-11-02, 391 of 6,794 complete trial records
+had no trajectory; their agent folders also held CLI data folders (5,324 files for one opencode
+run), which stay in storage. So do the workspace under `artifacts/`, container state snapshots,
+configs, and any native log or stderr beside an ATIF. Text ones are the trial's rows; a binary
+file there, such as a verifier's screenshot or database, stages with no row. The recorded listing names only what was staged and counts the rest under
+`omitted_unrecorded`, which run-analysis carries into each execution's facts (`unrecorded_files`)
+and its report's download line, so an absent workspace file is not read as one never written. Cause: analysis `17b804ea` of run group `7036925a` (254 trials) staged
+46,747 files and 3.35 GiB, mostly a Rust build under `artifacts/`, and the 8 GiB job ran out of
+memory. The same trials now stage 2,660 files and 169.7 MiB. The run-analysis replay hard-links each
+staged file into `raw/` instead of copying it, since the job's filesystem is held in memory; the
+inputs stay whole for a second replay, the eval collect hook and a re-plan, and a copy is the fallback.
 A run's recorded `/trials/{id}` bodies leave out the launcher's grading retry choices, on every
 lane and for both run-reading plugins, so the `grading_*` fields stay at their defaults. Working
 them out read `task.toml` from every version of the task for every trial, and neither plugin
