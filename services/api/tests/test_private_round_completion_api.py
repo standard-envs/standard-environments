@@ -8,7 +8,12 @@ import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER, _children, _versioned_codex_launch
-from test_round_completion_api import ROUND_DIGEST, _score
+from test_round_completion_api import (  # noqa: F401 (stored_bundle is a fixture)
+    ROUND_DIGEST,
+    _score,
+    _ungraded_trial,
+    stored_bundle,
+)
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -640,6 +645,54 @@ async def test_a_pooled_source_passes_over_a_run_whose_overlay_the_caller_lacks(
     assert (job.job_id, digest) == (children[0].job_id, ROUND_DIGEST)
     with pytest.raises(RoundCompletionRefused, match="uploaded skills"):
         await _source_job(session, caller, frozenset({overlaid}))
+
+
+async def test_a_private_round_regrades_only_a_trial_its_own_groups_ran(
+    client,
+    session,
+    users,
+    fake_catalogs,
+    stored_bundle,  # noqa: F811
+) -> None:
+    """Review 1444: a private leaderboard counts a trial only through this benchmark's
+    run groups, so an ungraded trial from another run of the task is run again."""
+    benchmark, tasks, children, request = await _private_source(
+        client, session, fake_catalogs
+    )
+    outside = request(
+        "private-round-outside",
+        run={
+            "harness_versions": {"codex": "0.155.0"},
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+    created = await client.post("/run-groups", json=outside, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    [elsewhere] = [
+        job
+        for job in await _children(session, created)
+        if job.task_id == tasks[1].task_id
+    ]
+    await _ungraded_trial(
+        session, elsewhere, task_digest=tasks[1].digest, archive=stored_bundle
+    )
+    url, params = _standard_url(benchmark)
+
+    plan = await client.get(url, params=params, headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    body = plan.json()
+    assert body["regrades"] == []
+    assert body["requests"][0]["selection"]["task_ids"] == [str(tasks[1].task_id)]
+    [own] = [job for job in children if job.task_id == tasks[1].task_id]
+    inside = await _ungraded_trial(
+        session, own, task_digest=tasks[1].digest, archive=stored_bundle
+    )
+    again = (await client.get(url, params=params, headers=as_user(USER))).json()
+    assert again["requests"] == []
+    assert again["regrades"] == [
+        {"task_id": str(tasks[1].task_id), "trial_id": str(inside.trial_id)}
+    ]
 
 
 async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running(

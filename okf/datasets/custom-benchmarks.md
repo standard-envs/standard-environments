@@ -979,7 +979,8 @@ the row and its round. It then plans the way the public completion does: it repl
 newest replayable run among the row's stored config digests on the caller's own credentials,
 passing over a run whose skill overlay the caller has no copy of (so a pooled row can
 replay a plain run it also pools; with none left it refuses as an overlay to upload),
-handles the judge and regrades alike, and answers within 30 seconds under the caller's
+handles the judge and regrades alike (a private round regrades only a trial one of this
+benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
 For an exact row its stored launch names the round's CLI, `provider/model`, CLI version and

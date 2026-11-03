@@ -141,3 +141,9 @@
   kind: reread
   status: pass
   method: "Review round 8 on PR 1444: re-read the Complete this round paragraph against services/round_completion.py (_source_job passes over unloadable overlays; _held_by_family takes the gap's task_range) and the campaign-hold sentence against _tasks_in_campaigns (admitted_models per version)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:25:24Z"
+  kind: reread
+  status: pass
+  method: "Review round 9 on PR 1444: re-read the Complete this round regrade clause against services/round_completion.py _regradable, which now scopes a private source's candidates to group_job_membership of the benchmark's run groups, as custom_benchmark_run_scores.private_group_scope counts them."

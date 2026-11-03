@@ -296,7 +296,7 @@ async def complete_gap(
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)
     regrades, regrading = await _regradable(
-        session, principal, gap.digests, remaining, storage
+        session, principal, gap.digests, remaining, storage, gap.source
     )
     remaining = [task for task in remaining if task not in regrades.keys() | regrading]
     if not remaining and not regrades:
@@ -429,12 +429,23 @@ async def _regradable(
     config_digests: frozenset[str],
     tasks: list[UUID],
     storage: ObjectStorage,
+    source: TaskSource,
 ) -> tuple[dict[UUID, UUID], set[UUID]]:
     """Each task whose agent finished in this configuration under the caller's own run
     but went ungraded, mapped to the newest trial `retry-grading` would take; and the
     tasks whose newest such trial already has a regrade queued or running."""
     if not tasks:
         return {}, set()
+    # A private leaderboard counts a trial only through this benchmark's run groups;
+    # a public one pools every comparable run, so it needs no scope.
+    scoped: tuple[sa.ColumnElement[bool], ...] = ()
+    if source.custom_benchmark_id is not None:
+        launched = group_job_membership(
+            group_ids=sa.select(RunGroup.group_id).where(
+                RunGroup.custom_benchmark_id == source.custom_benchmark_id
+            )
+        )
+        scoped = (sa.exists().where(launched.c.job_id == Trial.job_id),)
     rows = await session.execute(
         sa.select(Trial, JobSubmission, Task)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
@@ -452,6 +463,7 @@ async def _regradable(
             JobSubmission.purged_at.is_(None),
             JobSubmission.retry_of_trial_id.is_(None),
             ~complete_grade(),
+            *scoped,
         )
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
@@ -1336,6 +1348,8 @@ def _launches_round_model(
         pinned = pins.get(harness)
         if admitted is not None:
             # A pooled row merges every other option; a launch naming no effort holds.
+            # Review 1444: not the default; 1,420 production trials from such launches
+            # recorded xhigh, high or on (2026-11-03). A false hold only waits.
             effort = options.get(reasoning_effort_kwarg(harness))
             listed = (admitted_models or {}).get(harness, {}).get(pinned or "")
             return (
