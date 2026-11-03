@@ -1,0 +1,13 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-validate-review-findings-at-runtime"
+  at: "2026-11-03T14:29:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first-push list (steps 1-3 and the rule-10 paragraph) against CLAUDE.md Git rules 6, 8, 10 and the new rule 12 on this branch; the rest of the note was not re-read."
+  details: "Step 3 adds Git rule 12: findings are checked against running behavior, and a review round that changes what a page shows repeats the browser walk on worktree servers."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-validate-review-findings-at-runtime"
+  at: "2026-11-03T14:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md changed; searched the note for finding, validate and browser and found only the receipt rule that findings are fixed without another review pass, which Git rule 12 leaves unchanged; the rest of the note was not read."
