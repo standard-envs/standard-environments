@@ -19,7 +19,7 @@ export interface WorthRow {
   id: string;
   fresh: number;
   /** The tasks furthest under the field median, worst first: their score, the median and their open issues. */
-  tasks: { task: string; gap: number; mean: number; median: number; issues: number }[];
+  tasks: { task: string; mean: number; median: number; issues: number }[];
   agent: number;
   system: number;
 }
@@ -34,7 +34,7 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
     const under = m.cells("reward", id).flatMap((cell) => {
       const median = m.taskField("reward", cell.task)?.median;
       return median != null && cell.mean < median
-        ? [{ task: cell.task, gap: cell.mean - median, mean: cell.mean, median, issues: open.filter((issue) => issue.tasks.includes(cell.task)).length }]
+        ? [{ task: cell.task, mean: cell.mean, median, issues: open.filter((issue) => issue.tasks.includes(cell.task)).length }]
         : [];
     });
     /** How many of this run group's trials failed by *who*. */
@@ -43,7 +43,7 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
       .reduce((sum, row) => sum + row.trials, 0);
     return [{
       id, fresh: held,
-      tasks: under.sort((a, b) => a.gap - b.gap).slice(0, SHOWN_TASKS),
+      tasks: under.sort((a, b) => a.mean - a.median - (b.mean - b.median)).slice(0, SHOWN_TASKS),
       agent: count("agent"),
       system: count("system"),
     }];

@@ -183,6 +183,20 @@ it("keeps a chart's own All or Lineup choice when the lineup changes, while the 
   expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
 });
 
+it("says a chart set to Lineup is the exception once the lineup is cleared, since it keeps its own choice", async () => {
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
+  const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const view = render(board([row(A)]));
+  const ranked = (await screen.findByRole("img", { name: "Ranked, with 95% intervals" })).closest("article")!;
+  fireEvent.click(within(ranked).getByRole("button", { name: "Lineup" }));
+  view.rerender(board([]));
+  expect(screen.getByText(/No run group chosen: every chart shows every run group, except one set to Lineup\./)).toBeTruthy();
+  expect(within(ranked).getByRole("button", { name: "Lineup" }).getAttribute("aria-pressed")).toBe("true");
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 2, pressed: "All" });
+});
+
 it("tells the viewer a click on a run group's mark toggles it, since every mark is coloured", async () => {
   serve();
   mount([row(A)]);

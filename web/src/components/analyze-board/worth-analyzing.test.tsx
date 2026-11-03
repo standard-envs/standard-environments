@@ -68,7 +68,7 @@ it("names the tasks furthest under the field median, worst first, with their ope
   const [row] = worthRows(shaped, new Set(["trial-0a"]), [issue([tasks[0]]), issue([tasks[0]], "resolved"), issue(["elsewhere/task"])]);
 
   expect(row.tasks.map((found) => found.task)).toEqual(tasks);
-  expect(row.tasks[0].gap).toBeCloseTo(-0.5);
+  expect(row.tasks[0].mean - row.tasks[0].median).toBeCloseTo(-0.5);
   expect(row.tasks[0].issues).toBe(1);
   expect(row.tasks[1].issues).toBe(0);
 });

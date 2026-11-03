@@ -741,7 +741,8 @@ A card with an All/Lineup switch draws only the lineup while the lineup holds at
 one run group but fewer than the board, and every run group when the lineup is empty or
 holds them all, so narrowing the lineup to one run group shows that run group on its own.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
-cards keep following the lineup. The cards that otherwise draw only the lineup (Coverage
+cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
+shows every run group "except one set to Lineup", which then asks for a run group. The cards that otherwise draw only the lineup (Coverage
 curve, the four By task cards, pass@k, Gap on shared tasks, Every test and Shared-task
 totals, `widens`) have the switch too: under All their lineup is every run group, so a viewer
 who has chosen no lineup sees them drawn instead of "Add a run group". A long task chart

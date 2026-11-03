@@ -184,7 +184,7 @@ export interface Model {
 
 /** The start every name shares, cut back to its last `-`, `_` or `.`, so each keeps a word of its own;
     empty for fewer than two names or none shared. */
-export function sharedStart(names: readonly string[]): string {
+function sharedStart(names: readonly string[]): string {
   if (names.length < 2) return "";
   let start = names[0];
   for (const name of names) while (!name.startsWith(start)) start = start.slice(0, -1);

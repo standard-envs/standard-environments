@@ -258,7 +258,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         </span>)}
         <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>{say(m, "+ Add run group")}</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
-        <span className="text-xs text-muted">{say(m, !lineup.length ? "No run group chosen: every chart shows every run group." : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`)} Up to {limit}.</span>
+        <span className="text-xs text-muted">{say(m, !lineup.length ? "No run group chosen: every chart shows every run group, except one set to Lineup." : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`)} Up to {limit}.</span>
         {actions ? <span className="ml-auto flex flex-wrap items-center gap-3">{actions(lineup.map((id) => m.cfg[id]), read.data.computed_at)}</span> : null}
       </div>
       {picking ? <div className="space-y-2">
