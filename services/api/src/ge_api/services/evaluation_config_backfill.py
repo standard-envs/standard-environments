@@ -19,6 +19,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
+    configuration_credential_source,
     evaluation_config,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
@@ -84,6 +85,7 @@ async def backfill_evaluation_configs(
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
     execution_by_job: dict[UUID, tuple[str, datetime, dict[str, object]]] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
+    source_credential_sources: dict[UUID, CredentialSource | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
     judge_providers_by_job: dict[UUID, CredentialProvider] = {}
     agent_providers_by_job: dict[UUID, CredentialProvider] = {}
@@ -145,6 +147,7 @@ async def backfill_evaluation_configs(
                     JobSubmission.job_id,
                     JobGatewayRoute.model_quantization,
                     FROZEN_COMPACTION,
+                    JobSubmission.credential_source,
                 )
                 .outerjoin(
                     JobGatewayRoute,
@@ -152,9 +155,10 @@ async def backfill_evaluation_configs(
                 )
                 .where(JobSubmission.job_id.in_(source_job_ids))
             )
-            for source_job_id, model_quantization, frozen in source_rows:
+            for source_job_id, model_quantization, frozen, source in source_rows:
                 source_quantizations_by_job[source_job_id] = model_quantization
                 frozen_by_job[source_job_id] = frozen_settings(frozen)
+                source_credential_sources[source_job_id] = source
     if job_ids:
         env_rows = await session.execute(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
@@ -260,7 +264,12 @@ async def backfill_evaluation_configs(
                 judge_env=(
                     env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
                 ),
-                credential_source=trial.credential_source,
+                credential_source=configuration_credential_source(
+                    trial.credential_source,
+                    source_credential_sources.get(source_agent_job_id)
+                    if source_agent_job_id is not None
+                    else None,
+                ),
                 resolved_model_name=trial.resolved_model_name,
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,

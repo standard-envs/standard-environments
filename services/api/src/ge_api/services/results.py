@@ -81,6 +81,7 @@ from ge_api.db.tables import (
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     RETAINED_REASONING_EFFORTS_KEY,
+    configuration_credential_source,
     evaluation_config,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
@@ -2195,10 +2196,22 @@ async def ingest_trial_result(
             .with_for_update(key_share=True, of=Trial)
         )
     ).one_or_none()
-    configuration_source = (
+    # A regrade's job carries its judge's source (`JobSpec.credential_source`), but its
+    # agent ran on the source job, so the configuration is proven under that one's.
+    source_agent_source = (
+        await session.scalar(
+            sa.select(JobSubmission.credential_source).where(
+                JobSubmission.job_id == source_agent_job_id
+            )
+        )
+        if source_agent_job_id is not None
+        else None
+    )
+    configuration_source = configuration_credential_source(
         previous_trial.credential_source
         if previous_trial is not None
-        else effective_source
+        else effective_source,
+        source_agent_source,
     )
     evaluated = (
         evaluation_config(
@@ -2411,12 +2424,15 @@ async def ingest_trial_result(
     )
     if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
         raise RuntimeError("trial credential provenance was not persisted")
-    if persisted_source != configuration_source:
+    persisted_configuration_source = configuration_credential_source(
+        persisted_source, source_agent_source
+    )
+    if persisted_configuration_source != configuration_source:
         evaluated = (
             evaluation_config(
                 scrubbed_trial,
                 judge_env=judge_env,
-                credential_source=persisted_source,
+                credential_source=persisted_configuration_source,
                 resolved_model_name=resolved_model_name,
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,

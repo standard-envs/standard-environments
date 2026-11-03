@@ -660,6 +660,123 @@ async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
     assert trial.evaluation_config_digest is not None
 
 
+async def test_regrade_by_an_api_key_judge_proves_its_config_under_the_agents_sign_in(
+    session, users
+) -> None:
+    """Production regrade 9bc9cbb2 (2026-11-03): its job carries the API-key judge's
+    source, yet its agy agent signed in on the source job, which the config states."""
+    source_job_id, job_id, root_id, trial_id = uuid4(), uuid4(), uuid4(), uuid4()
+    agent_credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"agent-{job_id}",
+        secret_ref=f"test:agent-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="agent credential",
+    )
+    judge_credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label=f"judge-{job_id}",
+        secret_ref=f"test:judge-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="judge credential",
+    )
+    session.add_all([agent_credential, judge_credential])
+    session.add(
+        JobSubmission(
+            job_id=source_job_id,
+            submitted_by=users["contributor"],
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_OAUTH,
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=source_job_id, harbor_payload={}))
+    await session.flush()
+    session.add(
+        Trial(
+            trial_id=root_id,
+            job_id=source_job_id,
+            trial_name="root",
+            task_name="org/task",
+            agent_name="antigravity-cli",
+            model_name="gemini-3.8-flash",
+            model_provider="antigravity",
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_OAUTH,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_API_KEY,
+            retry_of_trial_id=root_id,
+            source_agent_job_id=source_job_id,
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    session.add_all(
+        [
+            JobCredential(
+                job_id=source_job_id,
+                role=CredentialRole.AGENT,
+                credential_id=agent_credential.credential_id,
+            ),
+            JobCredential(
+                job_id=job_id,
+                role=CredentialRole.JUDGE,
+                credential_id=judge_credential.credential_id,
+            ),
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+            JobEnv(job_id=job_id, name="REWARDKIT_MODEL", value="claude-haiku-5-5"),
+        ]
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["agent_info"] = {
+        "name": "antigravity-cli",
+        "version": "1.1.28",
+        "model_info": {"name": "gemini-3.8-flash", "provider": "antigravity"},
+    }
+    result["config"] = {
+        "agent": {
+            "name": "antigravity-cli",
+            "model_name": "antigravity/gemini-3.8-flash",
+            "env": {
+                "AGY_AUTH_JSON_PATH": "/wor****son",
+                "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+            },
+            "kwargs": {},
+        }
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_id=judge_credential.credential_id,
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.credential_source is CredentialSource.BYO_API_KEY
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_oauth"
+    assert trial.evaluation_config_digest is not None
+
+
 async def test_funding_source_recomputation_preserves_self_hosted_quantization(
     session, users, monkeypatch
 ) -> None:
