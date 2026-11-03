@@ -75,6 +75,7 @@ healthy_within() {
   fi
 }
 
+# How many sockets listen on port $1 (two while an old and a new copy share it).
 listeners() { ss -Hltn "sport = :$1" | wc -l; }
 
 # Start the new container beside the running one and remove the old once the new listens.
@@ -86,8 +87,7 @@ swap() {
   [[ -n "${old}" && "${old}" != *$'\n'* ]] || return 0
   before="$(listeners "${port}")" || return 0
   compose up -d --no-deps --no-recreate --scale "${service}=2" "${service}" || return 0
-  # Next binds before its handlers load; requests in that moment wait, they do not fail
-  # (none of 1,242 probes failed across two web swaps on beast, 2026-11-02).
+  # Next binds before its handlers load; requests in that moment wait on them, not fail.
   until (($(listeners "${port}") > before)); do
     if ((SECONDS >= deadline)); then
       new="$(compose ps -aq "${service}" | grep -vxF "${old}" || true)"
