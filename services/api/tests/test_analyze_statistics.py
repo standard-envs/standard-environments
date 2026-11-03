@@ -500,7 +500,7 @@ def test_eight_groups_do_not_call_two_tasks_one_group_alone_solved_duplicates():
 
 def test_eight_groups_mark_a_real_duplicate_among_forty_tasks():
     """Two tasks eight groups score in step, among 38 random ones: the pair holds after
-    correcting across 780 pairs, which a 999-ordering sample (p 0.001) cannot."""
+    correcting across 780 pairs, which needs a p under 0.05 / 780."""
     many = [f"c{i:08x}" for i in range(8)]
     rng = np.random.default_rng(7)
     rows = {f"n{t}": rng.random(8).round(3).tolist() for t in range(38)}
@@ -563,9 +563,8 @@ def test_a_tail_of_one_value_is_flagged_flat():
 
 
 def test_length_bias_ranks_tokens_inside_each_task_and_clusters_p_by_task():
-    """Harder tasks use more tokens and score lower, so the pooled rank correlation is
-    negative; inside every task longer runs score a little higher. The board reads the
-    second, with the p-value over tasks."""
+    """Harder tasks take more tokens and score lower, so pooled ranks run negative;
+    inside each task longer runs score higher, which the board reads, p over tasks."""
     noise = [0.0, 0.005, -0.004, 0.002]
     rows = []
     for t in range(8):

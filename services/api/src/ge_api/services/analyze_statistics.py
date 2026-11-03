@@ -32,8 +32,8 @@ FLAT = 1e-9
 DUPLICATE_R = 0.9
 #: Significance level of each per-task and per-pair correlation test, once corrected.
 ALPHA = 0.05
-#: Orderings counted exactly in a correlation test: seven groups' 5,040 at most (24,531
-#: pairs took 0.79 s, 2026-11-03); with more groups, the t test held to the tie floor.
+#: Most orderings a correlation test counts exactly: all 5,040 of seven groups (24,531
+#: pairs in 0.79 s, 2026-11-03). More groups take the t test, held to the tie floor.
 EXACT_ORDERINGS = 5040
 #: Power the smallest detectable gap is stated at, for a two-sided 5% paired t test.
 POWER = 0.80
@@ -123,7 +123,7 @@ def _standard(rows: np.ndarray) -> np.ndarray:
 
 def _tie_floor(rows: np.ndarray) -> np.ndarray:
     """Per row, the share of the orderings of its groups that leave it unchanged: the
-    smallest p any ordering test can give it (1/14 for one group of 14 alone at 1)."""
+    smallest p any ordering test can give it (1/14 when one of 14 groups scored 1)."""
     k = rows.shape[1]
     ordered = np.sort(rows, axis=1)
     starts = np.ones(rows.shape, dtype=bool)
@@ -143,8 +143,8 @@ def _correlation_p(
     zx, zy = _standard(x), _standard(y)
     observed = np.einsum("pk,pk->p", zx, zy)
     if math.factorial(k) > EXACT_ORDERINGS:
-        # The t test, held to the tie floor: two 14-group rows that one group alone
-        # solved read r = 1 and p = 0 to t, and 1/14 to the orderings.
+        # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
+        # the orderings give 1/14, so t is held to that tie floor.
         floor = np.maximum(_tie_floor(x), _tie_floor(y))
         p = np.maximum(_r_pvalue(observed, k), floor)
         chance = 0.0 if threshold is None else float(_r_pvalue(threshold, k)) / 2
@@ -165,8 +165,8 @@ def _correlation_p(
 
 
 def family_p(row: Mapping[str, Any]) -> float:
-    """The p a pair joins its Holm family with: the paired t test's, or the exact sign
-    test's when every difference is equal and not zero, where t is undefined."""
+    """A pair's p in its Holm family: the paired t p, or the exact sign test p when
+    every difference is equal and not zero, which leaves t undefined."""
     return float(row["p_t"] if row["p_t"] is not None else row["p_sign"])
 
 
@@ -556,9 +556,8 @@ def _task_quality(
 def _duplicate_marks(
     shared: Sequence[str], x: np.ndarray, corr: np.ndarray
 ) -> dict[str, Any]:
-    """The task pairs correlated at DUPLICATE_R or more that are significant for this
-    many run groups (Benjamini-Hochberg over every defined pair), and the number of
-    such pairs chance alone would give."""
+    """Task pairs at DUPLICATE_R or more that hold for this many run groups after
+    Benjamini-Hochberg over every defined pair, and how many such pairs chance gives."""
     k = x.shape[1]
     vary = x.std(axis=1) > FLAT
     i, j = np.triu_indices(len(shared), 1)

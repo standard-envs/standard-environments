@@ -1456,8 +1456,8 @@ BOARD_SECTIONS = ("usage", "compared")
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
-#: The fields the current build writes into every board's statistics, held to the same
-#: rule: statistics without `task_corr_marks` were computed before the 2026-11-03 tests.
+#: The fields the current build writes into every board's statistics; a board whose
+#: statistics lack one predates the 2026-11-03 tests and is rebuilt once.
 STATS_FIELDS = ("task_corr_marks",)
 
 
