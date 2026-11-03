@@ -614,6 +614,18 @@ it("ranks each run group's retried attempts for one round apart from its Per rou
   expect(card.show!(patched({ usage: none }), null)).toBe(false);
 });
 
+it("shows Retries per round where the only retry recorded no usage, at $0 with its task named", () => {
+  // As the API stores it for an earlier attempt whose agent started but recorded nothing.
+  const bare = usage(1);
+  bare.rounds = bare.rounds.map((r) => ({ ...r, retried: 0, retried_tasks: 0 }));
+  bare.rounds[0] = { ...bare.rounds[0], retried_tasks: 1 };
+  const v = patched({ usage: bare });
+  const card = CARDS.find((c) => c.id === "c-retried")!;
+  expect(card.show!(v, null)).toBe(true);
+  const built = card.build!(v, { scope: "all", metric: bare.rounds[0].key, tau: "0.5" }, null);
+  expect(tooltipHtml(built.opt)).toContain("1 of 3");
+});
+
 it("says a board stored before usage totals, or with retries inside them, is being rebuilt", () => {
   const ask = { scope: "all", metric: "cost_usd", tau: "0.5" };
   const old = usage(1);

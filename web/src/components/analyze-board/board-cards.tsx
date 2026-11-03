@@ -202,9 +202,9 @@ export const CARDS: Card[] = [
     why: ["Ranked dots on a log scale.", "What one pass over the benchmark costs each run group, in money and in tokens."],
     build: (v, c) => roundTotals(v, c.metric, c.scope) },
   { sector: "cost", id: "c-retried", scope: true, list: usageKeys, info: "retried_total", title: "Retries per round",
-    // Review finding (PR 1418, a board whose retries all spent nothing hides the card) does not hold: the
-    // card ranks retried spend, and no production board has such retries (read-only, 2026-11-02).
-    show: (v) => !!v.m.d.usage?.rounds.some((r) => (r.retried ?? 0) > 0),
+    // Shown where any task had a retry, one that recorded no usage too: its bar is $0 and its tooltip
+    // names the task (16 of 84 earlier attempts on production, 2026-11-02).
+    show: (v) => !!v.m.d.usage?.rounds.some((r) => (r.retried_tasks ?? 0) > 0),
     sub: (v, k) => `${whatWhy(v.m, k).label} of retried attempts for one round: what the attempts a retry replaced spent, per counted run, summed over the tasks the run group covered. Hover for how many tasks had one.`,
     why: ["Sorted bar.", "Shows what each run group loses to attempts a retry replaced, apart from what its counted work cost."],
     build: (v, c) => retriedTotals(v, c.metric, c.scope) },
