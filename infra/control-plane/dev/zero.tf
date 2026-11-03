@@ -192,6 +192,7 @@ output "zero_zone" {
 locals {
   # Checkpoints keep up to max_wal_size (1504 MB) and 1 GiB fired on every write burst
   # (peak 1.4 GiB, 2026-11-03); storage autoresize, unlimited, covers disk utilization.
+  # The measurement stays beside the threshold so the next change can check it.
   zero_storage_alerts = {
     database_wal = {
       name      = "ge-dev-pg WAL above 3 GiB"
@@ -224,7 +225,7 @@ resource "google_monitoring_alert_policy" "zero_storage" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "Cloud SQL WAL stayed above twice what checkpoints keep for five minutes, so something is holding it, most likely the Zero logical slot. Inspect pg_replication_slots retained bytes and consumer lag using infra/zero/README.md. Preserve replication slots while diagnosing."
+    content   = "Cloud SQL WAL stayed above twice what checkpoints keep for five minutes. Something is likely holding it, most often the Zero logical slot, though a long heavy write burst can also exceed max_wal_size, which is a soft limit. Inspect pg_replication_slots retained bytes and consumer lag using infra/zero/README.md. Preserve replication slots while diagnosing."
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]

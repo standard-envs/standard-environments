@@ -92,7 +92,7 @@ The tier is `db-custom-2-13312`: two vCPUs and 13 GiB memory, raised from
 `db-custom-2-8192` (8 GiB) on 2026-10-28 after Cloud SQL killed Postgres for
 running out of memory. Storage starts at 20 GiB SSD with automatic growth. The
 starting disk is already more than one hundred times the measured database size,
-so capacity alerts should drive growth rather than speculative allocation.
+so storage autoresize, not speculative allocation, drives growth.
 
 Memory, not `max_connections` (400 by default at both tiers), limits sessions.
 A backend holds about 10 MiB once it has touched every table (cached table and

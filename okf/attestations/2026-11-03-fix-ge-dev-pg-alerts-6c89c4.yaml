@@ -43,3 +43,17 @@
   status: pass
   method: "Review round 1: read the Zero pilot sentence at line 320 against zero.tf (one database_wal alert at 3221225472, 300 s) and reworded it; searched the note for 80%, 1 GiB, disk alert and capacity alerts: only the line 95 sizing sentence remains, and it still holds under autoresize. The rest of the note was not re-read."
   details: "Line 320 now names the single 3 GiB WAL alert."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T18:13:53Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: reread the WAL alert sentences against zero.tf's documentation text (now 'likely holding', soft max_wal_size per the PostgreSQL 18 WAL docs) and the gcp-control-plane line 95 sizing sentence against the module's storage_auto_resize with no limit; reworded both. The rest of each note was not re-read."
+  details: "WAL alert text says likely, not must; line 95 says autoresize drives growth."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T18:13:53Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: reread the WAL alert sentences against zero.tf's documentation text (now 'likely holding', soft max_wal_size per the PostgreSQL 18 WAL docs) and the gcp-control-plane line 95 sizing sentence against the module's storage_auto_resize with no limit; reworded both. The rest of each note was not re-read."
+  details: "WAL alert text says likely, not must; line 95 says autoresize drives growth."
