@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/aikido-52083655"
+  at: "2026-11-03T15:48:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact policy because landing/package.json, services/zero/package.json and web/package.json changed. Searched these notes for undici, 7.30, 8.12, package.json, pnpm-lock, package-lock, Node, dependency and dependencies. None records an Undici version; the package-manager install, Node runtime and Zero protocol descriptions remain unchanged by the transitive fixes. No whole-note re-read or deployment verification was performed."
+  details: "Undici 7.x moves to 7.30.1 in web, Zero and landing; landing 8.x moves to 8.12.3. Advisory evidence and deployment limits are recorded in okf/research/aikido-undici-2026-11-03.md."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/aikido-52083655"
+  at: "2026-11-03T15:48:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact policy because landing/package.json, services/zero/package.json and web/package.json changed. Searched these notes for undici, 7.30, 8.12, package.json, pnpm-lock, package-lock, Node, dependency and dependencies. None records an Undici version; the package-manager install, Node runtime and Zero protocol descriptions remain unchanged by the transitive fixes. No whole-note re-read or deployment verification was performed."
+  details: "Undici 7.x moves to 7.30.1 in web, Zero and landing; landing 8.x moves to 8.12.3. Advisory evidence and deployment limits are recorded in okf/research/aikido-undici-2026-11-03.md."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/aikido-52083655"
+  at: "2026-11-03T15:48:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact policy because landing/package.json, services/zero/package.json and web/package.json changed. Searched these notes for undici, 7.30, 8.12, package.json, pnpm-lock, package-lock, Node, dependency and dependencies. None records an Undici version; the package-manager install, Node runtime and Zero protocol descriptions remain unchanged by the transitive fixes. No whole-note re-read or deployment verification was performed."
+  details: "Undici 7.x moves to 7.30.1 in web, Zero and landing; landing 8.x moves to 8.12.3. Advisory evidence and deployment limits are recorded in okf/research/aikido-undici-2026-11-03.md."

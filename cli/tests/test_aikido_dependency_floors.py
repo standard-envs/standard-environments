@@ -1,4 +1,4 @@
-"""Keep the October 2026 Aikido security fixes in every shipped lockfile."""
+"""Keep Aikido security fixes in every shipped lockfile."""
 
 import re
 import subprocess
@@ -93,6 +93,72 @@ def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) 
     versions = _node_locked_versions(ROOT / lock, package)
     assert versions, f"{package} missing from {lock}"
     assert all(Version(version) >= Version(floor) for version in versions), versions
+
+
+UNDICI_FLOORS = {7: Version("7.30.1"), 8: Version("8.12.2")}
+UNDICI_LOCK_MAJORS = {
+    "web/pnpm-lock.yaml": (7, 8),
+    "services/zero/package-lock.json": (7,),
+    "landing/pnpm-lock.yaml": (7, 8),
+}
+UNDICI_OVERRIDE_MAJORS = {
+    "web/pnpm-lock.yaml": (7,),
+    "services/zero/package-lock.json": (7,),
+    "landing/pnpm-lock.yaml": (7, 8),
+}
+
+
+@pytest.mark.parametrize(
+    "lock,major",
+    [(lock, major) for lock, majors in UNDICI_LOCK_MAJORS.items() for major in majors],
+)
+def test_undici_security_floor(lock: str, major: int) -> None:
+    """Require every shipped copy of each affected Undici major to be patched."""
+    all_versions = _node_locked_versions(ROOT / lock, "undici")
+    assert all_versions, f"undici missing from {lock}"
+    assert all(Version(version).major in UNDICI_FLOORS for version in all_versions), (
+        lock,
+        all_versions,
+    )
+    versions = [
+        Version(version) for version in all_versions if Version(version).major == major
+    ]
+    assert versions, f"undici v{major} missing from {lock}"
+    assert all(version >= UNDICI_FLOORS[major] for version in versions), (
+        lock,
+        versions,
+    )
+
+
+@pytest.mark.parametrize("lock", UNDICI_OVERRIDE_MAJORS)
+def test_undici_major_scoped_overrides(lock: str) -> None:
+    """Keep corrective Undici overrides major scoped and above their floors."""
+    import json
+
+    manifest = ROOT / lock.replace("pnpm-lock.yaml", "package.json").replace(
+        "package-lock.json", "package.json"
+    )
+    document = json.loads(manifest.read_text())
+    overrides = (
+        document.get("overrides", {})
+        if lock.endswith("package-lock.json")
+        else document.get("pnpm", {}).get("overrides", {})
+    )
+    actual_overrides = {
+        selector: version
+        for selector, version in overrides.items()
+        if selector == "undici" or selector.startswith("undici@")
+    }
+    expected_selectors = {f"undici@^{major}" for major in UNDICI_OVERRIDE_MAJORS[lock]}
+    assert set(actual_overrides) == expected_selectors, (manifest, actual_overrides)
+    for selector, version in actual_overrides.items():
+        major = int(selector.removeprefix("undici@^"))
+        pinned = Version(version)
+        assert pinned.major == major and pinned >= UNDICI_FLOORS[major], (
+            manifest,
+            selector,
+            version,
+        )
 
 
 @pytest.mark.parametrize("package", ["pypdf", "pillow"])
