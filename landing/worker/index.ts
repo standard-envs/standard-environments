@@ -12,7 +12,7 @@ export default {
   /** Routes the landing page, the contact and comment endpoints and the draft gate; the assets binding serves the rest. */
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === "/" && (request.method === "GET" || request.method === "HEAD")) return landingPage(request, env, fetch);
+    if (pathname === "/" && (request.method === "GET" || request.method === "HEAD")) return landingPage(request, env);
     if (pathname === "/api/contact") return handleContact(request, { ...env, CONTACT_EMAIL: smtpSender(env) });
     if (pathname === "/api/blog-comments") return handleComments(request, env);
     // Encoded, doubled or dotted forms (/blog/%64rafts/, /blog//drafts/) are 307'd to the canonical

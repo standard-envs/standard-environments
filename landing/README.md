@@ -11,12 +11,15 @@ the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, g
 
 The landing's three counts (open benchmarks, tasks you can fork, harnesses) are never in the
 build. `index.astro` ships the strip hidden with empty `data-count` slots. On every request
-for `/`, the Worker reads the app's `GET /api/blog/site-counts` and writes the numbers in
-(`worker/counts.ts`). That route returns one database row, `site_counts`. Postgres triggers
-recount it at commit whenever a publication, a membership or a task's `benchmark` visibility
-changes, and each API start writes Harbor's harness roster size into it. When the read fails
-or a count is missing, the Worker serves the page as built, with no strip and no figure in the
-Create step's sentence.
+for `/`, the Worker reads the `site-counts` key from its `COUNTS` KV binding (namespace
+`ge-landing-counts`) and writes the numbers in (`worker/counts.ts`); it never calls the app.
+The API writes that key. A change to a publication, a membership or a task's `benchmark`
+visibility sends a Postgres notification; the API recounts its `site_counts` row once per
+burst and pushes the row to KV when a count moved, and once at each start, when it also
+records Harbor's harness roster size. The push needs `GE_API_LANDING_KV_TOKEN`, a Cloudflare
+token that can write KV; until it is set, or while a push fails, the key keeps its last value.
+Before any value is stored, or when a stored count is missing, the Worker serves the page as
+built, with no strip and no figure in the Create step's sentence.
 
 ## Preview
 

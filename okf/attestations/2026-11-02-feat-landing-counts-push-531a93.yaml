@@ -1,0 +1,56 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:20Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site Worker paragraph against landing/worker/counts.ts (COUNTS binding, no app call), landing/wrangler.jsonc and web/src/app/api/blog/[...path]/route.ts (ROUTES without site-counts); counts.test.mjs and route.test.ts pass. The rest of the runbook was not re-read."
+  details: "Landing counts push (2026-11-02): the Worker no longer calls the app for the counts, the bridge no longer forwards /blog/site-counts, and with the tunnel or VM down the landing keeps the last stored counts."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Landing counts and web bridge bullets against route.ts ROUTES and route.test.ts (site-counts answers 404) and the removed routers/site_counts.py. The rest of the note was not re-read."
+  details: "Landing counts push (2026-11-02): /blog/site-counts was removed; the Landing counts bullet points to landing/README.md Counts, and the bridge forwards review, reviews and comments only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the site_counts paragraph against migrations/versions/20261102_site_counts_notify.py (notify-only trigger, refresh_site_counts without lock) and services/site_counts.py (SiteCountsPublisher, LandingKv); test_site_counts.py passes (16). The rest of the note was not re-read."
+  details: "Landing counts push (2026-11-02): catalog triggers only send a site_counts notification; the API recounts at most twice per burst and pushes the row to KV, so the landing can lag a burst by a few seconds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for site_counts, site-counts, landing, LISTEN, channel, include_router, lifespan, startup, ALEMBIC_HEAD and tables/__init__. task-qa and gcp-control-plane describe the API's one LISTEN connection, which this change reuses with one more channel and no new connection; the other hits are unrelated. Not otherwise re-read."
+  details: "Attestation only (landing counts push, 2026-11-02): schema_revision moves to 453d5f70e2e0, tables/__init__ drops SiteCountsPending, and main.py swaps the site_counts router and roster task for SiteCountsPublisher on the existing LISTEN connection; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for site_counts, site-counts, landing, LISTEN, channel, include_router, lifespan, startup, ALEMBIC_HEAD and tables/__init__. task-qa and gcp-control-plane describe the API's one LISTEN connection, which this change reuses with one more channel and no new connection; the other hits are unrelated. Not otherwise re-read."
+  details: "Attestation only (landing counts push, 2026-11-02): schema_revision moves to 453d5f70e2e0, tables/__init__ drops SiteCountsPending, and main.py swaps the site_counts router and roster task for SiteCountsPublisher on the existing LISTEN connection; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for site_counts, site-counts, landing, LISTEN, channel, include_router, lifespan, startup, ALEMBIC_HEAD and tables/__init__. task-qa and gcp-control-plane describe the API's one LISTEN connection, which this change reuses with one more channel and no new connection; the other hits are unrelated. Not otherwise re-read."
+  details: "Attestation only (landing counts push, 2026-11-02): schema_revision moves to 453d5f70e2e0, tables/__init__ drops SiteCountsPending, and main.py swaps the site_counts router and roster task for SiteCountsPublisher on the existing LISTEN connection; nothing these notes describe changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for site_counts, site-counts, landing, LISTEN, channel, include_router, lifespan, startup, ALEMBIC_HEAD and tables/__init__. task-qa and gcp-control-plane describe the API's one LISTEN connection, which this change reuses with one more channel and no new connection; the other hits are unrelated. Not otherwise re-read."
+  details: "Attestation only (landing counts push, 2026-11-02): schema_revision moves to 453d5f70e2e0, tables/__init__ drops SiteCountsPending, and main.py swaps the site_counts router and roster task for SiteCountsPublisher on the existing LISTEN connection; nothing these notes describe changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-landing-counts-push"
+  at: "2026-11-02T23:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for site_counts, site-counts, landing, LISTEN, channel, include_router, lifespan, startup, ALEMBIC_HEAD and tables/__init__. task-qa and gcp-control-plane describe the API's one LISTEN connection, which this change reuses with one more channel and no new connection; the other hits are unrelated. Not otherwise re-read."
+  details: "Attestation only (landing counts push, 2026-11-02): schema_revision moves to 453d5f70e2e0, tables/__init__ drops SiteCountsPending, and main.py swaps the site_counts router and roster task for SiteCountsPublisher on the existing LISTEN connection; nothing these notes describe changed."

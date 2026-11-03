@@ -1,4 +1,4 @@
-"""The public site's catalog counts: one row that database triggers keep current."""
+"""The public site's catalog counts: one row the API recounts after catalog writes."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from ge_api.db.base import Base, Timestamp
 
 
 class SiteCounts(Base):
-    """Benchmarks and tasks recount at commit via triggers; harnesses at API start."""
+    """Benchmarks and tasks recount after catalog writes; harnesses at API start."""
 
     __tablename__ = "site_counts"
     __table_args__ = (sa.CheckConstraint("id", name="one_row"),)
@@ -25,14 +25,4 @@ class SiteCounts(Base):
     harnesses: Mapped[int | None] = mapped_column(sa.Integer)
     updated_at: Mapped[datetime] = mapped_column(
         Timestamp, nullable=False, server_default=sa.func.now()
-    )
-
-
-class SiteCountsPending(Base):
-    """A catalog write's transaction, marked once so a deferred trigger recounts it."""
-
-    __tablename__ = "site_counts_pending"
-
-    txid: Mapped[int] = mapped_column(
-        sa.BigInteger, primary_key=True, autoincrement=False
     )

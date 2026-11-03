@@ -14,7 +14,6 @@ predictable rather than accidental.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -75,7 +74,6 @@ from ge_api.routers import (
     run_groups,
     run_purge,
     runs,
-    site_counts,
     skill2env,
     skill_overlays,
     sync_reads,
@@ -122,7 +120,11 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
-from ge_api.services.site_counts import cancel_harness_count, record_harness_count
+from ge_api.services.site_counts import (
+    SITE_COUNTS_CHANNEL,
+    SiteCountsPublisher,
+    landing_kv,
+)
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -241,7 +243,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     original_artifact_storage = None
     warm_tasks = []
     live_tasks = []
-    harness_count: asyncio.Task[None] | None = None
+    site_counts: SiteCountsPublisher | None = None
     listener = None
     cpu_line = start_cpu_line()
     try:
@@ -262,9 +264,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # 191: best-effort, non-blocking -- a broken platform key must not delay
         # boot, and the TTL cache already covers every read that follows.
         warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
-        # Only a deploy moves the Harbor pin, so each start recounts the roster.
-        harness_count = asyncio.create_task(
-            record_harness_count(app.state.sessionmaker)
+        # Catalog writes notify; this recounts once per burst for the landing's KV.
+        site_counts = SiteCountsPublisher(
+            app.state.sessionmaker, landing_kv(api_settings)
         )
         cache = TrialStreamAuthorizationCache()
         listener = TaskShareAuthorizationListener(
@@ -272,11 +274,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             cache,
             cloud_sql_instance=api_settings.cloud_sql_instance,
             cloud_sql_impersonate=api_settings.cloud_sql_impersonate,
-            channels={TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive},
+            channels={
+                TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
+                SITE_COUNTS_CHANNEL: site_counts.receive,
+            },
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
+        # Review (PR 1415): a notice sent while LISTEN reconnects is lost. Accepted:
+        # the count may lag until the next catalog change or API start (every deploy).
+        site_counts.start()
 
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
@@ -311,11 +319,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
-        await cancel_harness_count(harness_count)
         try:
             if listener is not None:
                 await listener.close()
         finally:
+            if site_counts is not None:
+                await site_counts.close()
             try:
                 first_error: Exception | None = None
                 storages = (
@@ -622,7 +631,6 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(blog_drafts.router)
     app.include_router(blog_reviews.router)
     app.include_router(blog_comments.router)
-    app.include_router(site_counts.router)
     app.include_router(agents.router)
     app.include_router(harnesses.router)
     app.include_router(bundles.router)

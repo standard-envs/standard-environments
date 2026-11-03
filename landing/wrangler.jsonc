@@ -22,6 +22,8 @@
     // Where draft readers sign in; BLOG_DRAFT_SECRET (a Worker secret) checks the token it issues.
     "APP_ORIGIN": "https://dev.general-environments.ai"
   },
+  // The landing's counts: the API rewrites the `site-counts` key when a count moves (worker/counts.ts).
+  "kv_namespaces": [{ "binding": "COUNTS", "id": "22a17586ef10451ba5accba8a8155af6" }],
   // The apex is this Worker's custom domain; dev.general-environments.ai stays on the tunnel.
   "routes": [{ "pattern": "general-environments.ai", "custom_domain": true }]
 }

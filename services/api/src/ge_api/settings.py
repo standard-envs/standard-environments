@@ -91,6 +91,10 @@ class ApiSettings(BaseSettings):
     zero_signing_secret: SecretStr | None = None
     #: Signs the token that lets admins and devs open the public site's draft posts.
     blog_draft_signing_secret: SecretStr | None = None
+    #: Where the API pushes the landing's counts (one KV key); all three, or no push.
+    landing_kv_account_id: str = ""
+    landing_kv_namespace_id: str = ""
+    landing_kv_token: SecretStr | None = Field(default=None, exclude=True)
     #: Pool sizing is deliberately small: the API is IO-bound on Postgres and a
     #: large pool on a laptop mostly buys connection-limit errors.
     database_pool_size: int = 10
