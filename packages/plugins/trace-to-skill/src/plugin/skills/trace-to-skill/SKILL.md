@@ -30,7 +30,7 @@ evidence, not system execution receipts.
 
 Trial files sit under `inputs/files/<trial_id>/`, the recorded evidence only: each agent
 folder's `trajectory.json` (the ATIF record of that run), the logs and the grading output. An
-agent folder without a `trajectory.json` is a run that failed and keeps the CLI's own log. The
+agent folder without a `trajectory.json`, or with one the platform cannot parse, keeps the CLI's own log. The
 workspace, container state, a CLI's data folder and native logs beside an ATIF stay on the platform;
 `inputs/responses.json` lists what each trial staged and counts the rest under
 `omitted_unrecorded`. Selected analysis reports are under

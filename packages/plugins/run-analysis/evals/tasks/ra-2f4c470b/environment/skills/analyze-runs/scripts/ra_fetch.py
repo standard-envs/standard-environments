@@ -132,9 +132,9 @@ class RecordedApi:
         if not source.is_file():
             raise NotFound(route)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        # Review (pre-push, 2026-11-02), shown invalid: an agent's write into raw/ reaches
-        # these inputs too, but the final check replays inputs `plugin_exec` stages afresh
-        # into an isolated home, and every script write replaces its file (`write_text`).
+        # Review (PR 1426), shown invalid: inputs/ sits in the same agent-writable home, so a
+        # copy protects nothing; a second replay fetches only files missing from raw/, and
+        # the final check replays inputs `plugin_exec` stages afresh into an isolated home.
         try:
             os.link(source, dest)
         except OSError:  # another filesystem, or a link the system refuses

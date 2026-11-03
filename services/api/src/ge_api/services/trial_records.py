@@ -9,7 +9,7 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Collection, Generator, Iterable, Iterator, Sequence
 from contextlib import closing
 from typing import Any
 from uuid import UUID, uuid4
@@ -50,7 +50,7 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
-#: 2 (2026-11-02): an agent folder with no ATIF records its CLI log.
+#: 2: an agent folder with no ATIF a copy can read records its CLI log.
 RECORD_VERSION = 2
 #: What a run file holds, by where it sits past its trial and step folders. The next
 #: kind of file is a row here; the shapes come from 800 production trials on 2026-11-01.
@@ -97,18 +97,24 @@ def record_kind(path: str, trial_name: str) -> str | None:
     )
 
 
-def recorded(paths: Iterable[str], trial_name: str, agent_name: str) -> dict[str, str]:
+def recorded(
+    paths: Iterable[str],
+    trial_name: str,
+    agent_name: str,
+    unreadable: Collection[str] = (),
+) -> dict[str, str]:
     """The kind each of *paths* records as: what `RECORDED_PATHS` names, plus the CLI's
-    own log in an agent folder with no ATIF, which holds a run that failed."""
+    log in an agent folder with no ATIF, or only one no copy parses (*unreadable*)."""
     # Review (pre-push, 2026-11-02), edge: a listed trajectory.json the platform will
     # not serve counts its run as finished; only a protected slice refuses one: none is.
     listed = set(paths)
+    present = listed.difference(unreadable)
     log = f"agent/{agent_log_name(agent_name)}"
     kinds: dict[str, str] = {}
     for path in listed:
         kind = record_kind(path, trial_name)
         failed = locate(path, trial_name)[1] == log
-        if kind is None and failed and path.removesuffix(log) + ATIF not in listed:
+        if kind is None and failed and path.removesuffix(log) + ATIF not in present:
             kind = "log"
         if kind is not None:
             kinds[path] = kind
@@ -135,7 +141,7 @@ def storable(value: Any) -> Any:
 
 
 def recorded_paths(
-    resolved: ResolvedTrialArtifacts,
+    resolved: ResolvedTrialArtifacts, unreadable: Collection[str] = ()
 ) -> list[tuple[TrialFileRead, str]]:
     """The run folder's files that record as rows, with their kind, previewable ones
     only: anything else is binary. Blocking."""
@@ -146,7 +152,7 @@ def recorded_paths(
         listing = list_run_files(resolved, pending.pop())
         found += listing.files
         pending += [path for path in listing.directories if walks(path, name)]
-    kinds = recorded((row.path for row in found), name, resolved.agent_name)
+    kinds = recorded((row.path for row in found), name, resolved.agent_name, unreadable)
     return [
         (row, kinds[row.path]) for row in found if row.previewable and row.path in kinds
     ]
@@ -391,13 +397,33 @@ async def save_trial_records(
     if resolved is None:
         return {"state": "unavailable"}
     files = 0
-    try:
-        for row, kind in await run_in_projection_slot(lambda: recorded_paths(resolved)):
+    unreadable: set[str] = set()
+
+    async def copy(rows: list[tuple[TrialFileRead, str]]) -> bool:
+        """Copy *rows*, noting each trajectory no copy can parse; False once gone."""
+        nonlocal files
+        for row, kind in rows:
             copied = await _copy_file(session, trial_id, record_id, resolved, row, kind)
             if copied is None:
-                await _drop(session, record_id)
-                return None
+                return False
             files += copied
+            if kind == "trajectory" and not copied:
+                unreadable.add(row.path)
+        return True
+
+    try:
+        found = await run_in_projection_slot(lambda: recorded_paths(resolved))
+        whole = await copy(found)
+        if whole and unreadable:
+            # A trajectory no copy can read leaves its folder's CLI log the transcript.
+            done = {row.path for row, _ in found}
+            again = await run_in_projection_slot(
+                lambda: recorded_paths(resolved, unreadable)
+            )
+            whole = await copy([(r, k) for r, k in again if r.path not in done])
+        if not whole:
+            await _drop(session, record_id)
+            return None
     finally:
         await resolved.aclose()
     return await _seal(session, trial_id, record_id, revision, files)
@@ -416,6 +442,22 @@ async def _record_at(
             TrialRecord.scrub_version == file_scrub.SCRUB_VERSION,
         )
     )
+
+
+async def record_paths(
+    session: AsyncSession, principal: Principal, trial_id: UUID
+) -> set[str]:
+    """The run paths the trial's current record holds as rows; none without one."""
+    loaded = await authorized_trial(session, principal, trial_id)
+    if loaded is None:
+        return set()
+    record_id = await _record_at(session, trial_id, source_revision(*loaded))
+    if record_id is None:
+        return set()
+    rows = await session.scalars(
+        sa.select(TrialRecordFile.path).where(TrialRecordFile.record_id == record_id)
+    )
+    return set(rows)
 
 
 async def recorded_file(

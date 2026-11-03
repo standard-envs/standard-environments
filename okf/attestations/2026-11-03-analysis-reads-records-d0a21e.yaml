@@ -96,3 +96,24 @@
   status: pass
   method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and plugin-inputs sentences, and dataset-loading-pipeline.md's manifest previewable paragraph against trial_records.recorded, plugin_inputs._stage_trial, trial_artifacts._TEXT_SUFFIXES and _manifest_row, ra_fetch.list_files and fetch_trial, ra_plan.execution_facts and ra_report.download_line. The .patch/.sql paths come from a read-only scan of 7036925a on 2026-11-02. The rest of each note was not re-read."
   details: "Binary files under recorded paths stage with no row; stored trees name .patch/.diff/.sql text; run-analysis carries omitted_unrecorded into facts and the report."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:03:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read run-submission.md's Trial records paragraph and plugin-inputs sentences, task-qa.md's run-folder staging paragraph and ge-analyze-implementation.md's Trial records addition against trial_records.recorded (unreadable), save_trial_records' second copy pass, trial_records.record_paths and plugin_inputs._stage_trial. Grok trial 5a92b9d1's validator-step paths come from a read-only listing on 2026-11-02. The rest of each note was not re-read."
+  details: "A folder whose ATIF no copy parses records its CLI log; staging adds what the trial's current record holds."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:03:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read run-submission.md's Trial records paragraph and plugin-inputs sentences, task-qa.md's run-folder staging paragraph and ge-analyze-implementation.md's Trial records addition against trial_records.recorded (unreadable), save_trial_records' second copy pass, trial_records.record_paths and plugin_inputs._stage_trial. Grok trial 5a92b9d1's validator-step paths come from a read-only listing on 2026-11-02. The rest of each note was not re-read."
+  details: "A folder whose ATIF no copy parses records its CLI log; staging adds what the trial's current record holds."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:03:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read run-submission.md's Trial records paragraph and plugin-inputs sentences, task-qa.md's run-folder staging paragraph and ge-analyze-implementation.md's Trial records addition against trial_records.recorded (unreadable), save_trial_records' second copy pass, trial_records.record_paths and plugin_inputs._stage_trial. Grok trial 5a92b9d1's validator-step paths come from a read-only listing on 2026-11-02. The rest of each note was not re-read."
+  details: "A folder whose ATIF no copy parses records its CLI log; staging adds what the trial's current record holds."

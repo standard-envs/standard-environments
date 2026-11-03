@@ -2498,7 +2498,9 @@ folder or a step folder: `agent/trajectory.json`, `*.log`, `exception.txt`, `ima
 `result.json` and everything under `verifier/`, plus the job-level `harbor.log`, `job.log` and
 `result.json`. Since 2026-11-02 (`RECORD_VERSION` 2) an agent folder, in a trial or a step, that
 holds no `trajectory.json` is a run that failed, and its CLI's own log records too, under the name
-the harness registry gives it (`HarnessLiveProfile.agent_log_name`, `trial_records.recorded`).
+the harness registry gives it (`HarnessLiveProfile.agent_log_name`, `trial_records.recorded`). So
+does a folder whose ATIF no copy parses: the copy notes it and records that folder's log (grok
+trial `5a92b9d1`'s validator step, whose ATIF the whole-file scrub breaks).
 Other raw agent output, `sessions/`, `state/`, `artifacts/` and binary files stay in storage alone;
 a stored tree names `.patch`, `.diff` and `.sql` text since 2026-11-02, so a verifier's `model.patch` records. Rows hold what a reader of the file is served, scrubbed, so a digest cited from rows
 is the file's; Postgres cannot hold NUL or an unpaired surrogate, so those read as U+FFFD and `?`.
@@ -2612,7 +2614,8 @@ The import records that store's scope beside its private snapshot digest; the co
   tree is the exception: the job cannot reach that host, so the worker uploads a scrubbed
   copy. Since 2026-11-02 a plugin run gets only the files the record writer names, on every
   lane (`trial_records.recorded`): trajectories, logs, grading output, and a failed run's CLI
-  log; a binary one among them stages with no row. The workspace under `artifacts/`, state records, configs, a CLI's data
+  log, plus anything the trial's current record holds (`trial_records.record_paths`); a binary
+  one among them stages with no row. The workspace under `artifacts/`, state records, configs, a CLI's data
   folder and a native log beside an ATIF stay in storage. The recorded listing counts them under
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under

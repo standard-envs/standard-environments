@@ -634,6 +634,7 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
     monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
     monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
+    monkeypatch.setattr(plugin_inputs, "record_paths", _holding())
     recorder = SimpleNamespace(
         reads=SimpleNamespace(
             artifact_storage=None,
@@ -703,6 +704,7 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
     monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
+    monkeypatch.setattr(plugin_inputs, "record_paths", _holding())
     recorder = SimpleNamespace(
         reads=SimpleNamespace(
             artifact_storage=None,
@@ -1070,13 +1072,24 @@ def _row(path: str) -> dict[str, Any]:
     }
 
 
+def _holding(paths=frozenset()):  # noqa: ANN001, ANN202
+    """`record_paths` for a trial whose current record holds *paths*."""
+
+    async def record_paths(*_args):  # noqa: ANN002, ANN202
+        """The paths the trial's current record holds."""
+        return set(paths)
+
+    return record_paths
+
+
 async def _staged(  # noqa: ANN202
     monkeypatch,  # noqa: ANN001
     agent,  # noqa: ANN001
     paths,  # noqa: ANN001
+    held=frozenset(),  # noqa: ANN001
 ):
-    """Stage one trial whose run folder holds *paths*, as *agent* ran it; the staged
-    paths and the listing the replay reads."""
+    """Stage one trial whose run folder holds *paths*, as *agent* ran it, and whose
+    current record holds *held*; the staged paths and the listing the replay reads."""
     from types import SimpleNamespace
     from uuid import uuid4
 
@@ -1109,6 +1122,7 @@ async def _staged(  # noqa: ANN202
     monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
     monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
+    monkeypatch.setattr(plugin_inputs, "record_paths", _holding(held))
     recorder = SimpleNamespace(
         reads=SimpleNamespace(
             artifact_storage=None,
@@ -1188,6 +1202,20 @@ async def test_beside_an_atif_no_harness_file_stages(monkeypatch, name: str) -> 
     staged, _ = await _staged(monkeypatch, name, [*beside, f"{agent}/trajectory.json"])
 
     assert staged == {f"{agent}/trajectory.json"}
+
+
+async def test_a_file_the_current_record_holds_stages_beside_an_atif(
+    monkeypatch,
+) -> None:
+    """Grok trial 5a92b9d1, validator step (2026-11-02): its ATIF will not parse, so its
+    record holds the CLI log instead, and the job stages what the record holds."""
+    step = f"{TRIAL}/steps/validator/agent"
+    log = f"{step}/grok-build.txt"
+    paths = {f"{step}/trajectory.json", log, f"{step}/grok-build-cli.log"}
+
+    staged, _ = await _staged(monkeypatch, "grok-build", paths, {log})
+
+    assert staged == {f"{step}/trajectory.json", log}
 
 
 async def test_a_state_snapshot_stays_in_storage(monkeypatch) -> None:

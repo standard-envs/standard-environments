@@ -651,6 +651,24 @@ async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api
     assert steps == 0
 
 
+async def test_a_trajectory_that_will_not_parse_records_its_cli_log(
+    session, users, tmp_path, api_app
+):
+    """Grok trial 5a92b9d1's validator step (2026-11-02) held an ATIF no copy can read
+    beside its CLI log; the log is then the step's one transcript, so it records."""
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"session_id": "s", "steps": [{"step_id": 1, "source": "agent"}')
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": broken})
+    saved = await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    assert saved is not None and saved["state"] == "available"
+    files = await _files(session, await _current(session, trial.trial_id))
+
+    assert "steps/review/agent/trajectory.json" not in files
+    assert files[f"steps/review/agent/{AGENT}.txt"].kind == "log"
+
+
 async def test_a_trajectory_with_its_agent_after_its_steps_stays_a_file(
     session, users, tmp_path, api_app
 ):
