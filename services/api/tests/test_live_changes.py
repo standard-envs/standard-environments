@@ -354,7 +354,7 @@ async def test_the_stream_sends_ready_changes_resync_and_heartbeats(
     wakes.resync()
     assert await anext(frames) == "event: resync\ndata: {}\n\n"
     wakes.wake_all()
-    assert await anext(frames) == ": heartbeat\n\n"
+    assert await anext(frames) == "event: heartbeat\ndata: {}\n\n"
     await frames.aclose()
 
 

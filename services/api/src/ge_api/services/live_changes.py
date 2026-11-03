@@ -21,7 +21,8 @@ from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_reso
 from ge_core.ports.identity import Principal
 
 LIVE_CHANNEL = "ge_live_changes"
-# A quiet stream is woken this often to send a heartbeat the tunnel will not close.
+# A quiet stream is woken this often to send a heartbeat the tunnel will not close;
+# the browser also retries a failed re-read on it.
 HEARTBEAT_SECONDS = 15
 # After a frame a stream (this one or Task QA's) holds this long before the next: a
 # Task QA check measured 59 queries and events peaked at 12 a second.

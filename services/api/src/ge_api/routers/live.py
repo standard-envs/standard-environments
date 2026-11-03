@@ -49,7 +49,7 @@ async def stream(
                     yield f"data: {json.dumps(changed)}\n\n"
                     await asyncio.sleep(BATCH_SECONDS)
                 else:
-                    yield ": heartbeat\n\n"
+                    yield "event: heartbeat\ndata: {}\n\n"
 
     return StreamingResponse(
         frames(),

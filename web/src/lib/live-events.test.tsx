@@ -3,6 +3,8 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { Activity, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "@/data/client";
+
 import { LiveEvents, LiveEventsProvider, readUntil, useLiveSubjects } from "./live-events";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "./live-events.test-support";
 
@@ -46,6 +48,19 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledTimes(4);
     stream.emit("resync");
     expect(invalidate).toHaveBeenCalledTimes(6);
+  });
+
+  it("re-reads a read that failed on the server's next heartbeat, and never one the API refused", async () => {
+    const fails = (error: Error) => () => Promise.reject(error);
+    await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: fails(new ApiRequestError("down", 503)), retry: false });
+    await client.prefetchQuery({ queryKey: ["job", "b"], queryFn: fails(new ApiRequestError("gone", 404)), retry: false });
+    await client.prefetchQuery({ queryKey: ["job", "c"], queryFn: () => Promise.resolve(1) });
+    await client.prefetchQuery({ queryKey: ["job", "d"], queryFn: fails(new TypeError("Failed to fetch")), retry: false });
+    const live = new LiveEvents(client, "/live");
+    for (const id of ["a", "b", "c", "d"]) live.add([`job:${id}`], ["job", id]);
+    await tick();
+    FakeSource.instances[0].emit("heartbeat");
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "d"] }]]);
   });
 
   it("keeps the old stream until the new subject set is ready, then closes every older one", async () => {

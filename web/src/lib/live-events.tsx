@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { hashKey, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
+import { ApiRequestError } from "@/data/client";
 import { API_BASE_URL } from "@/lib/api-base";
 
 /** A query to invalidate, or a read to run again, when one of its subjects changes;
@@ -129,6 +130,9 @@ export class LiveEvents {
       this.dropped = false;
     });
     stream.addEventListener("resync", () => this.rerun(() => true));
+    // The server's one heartbeat timer retries a failed read, so a change whose re-read
+    // failed is not lost; an API refusal (4xx) is final and is not asked again.
+    stream.addEventListener("heartbeat", () => this.rerun((s) => this.failed(s)));
     stream.onmessage = (event: MessageEvent<string>) => {
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
       const now = Date.now();
@@ -164,6 +168,14 @@ export class LiveEvents {
   }
 
   /** Re-read every matching subscription once: invalidate its queries or run its read. */
+  /** Whether this subscription's last read failed for a reason a retry can fix. */
+  private failed(subscription: Subscription): boolean {
+    if (typeof subscription.key === "function") return false;
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key }).some(({ state }) =>
+      state.status === "error" && !(state.error instanceof ApiRequestError && state.error.status < 500));
+  }
+
+  /** Re-read every subscription that matches, or only the one given. */
   private rerun(matches: (s: Subscription) => boolean, only?: Subscription): void {
     for (const subscription of only ? [only] : this.subscriptions) {
       if (!matches(subscription)) continue;

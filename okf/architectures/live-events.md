@@ -43,6 +43,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
   second. No page re-reads on a timer.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
+  A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
+  heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
   A hidden tab holds no stream; showing it reopens the stream and re-reads once.
 - A stream carries only subject names ("this changed"), never data. Access is checked once,
   when the tab subscribes, with the read rules Zero and REST use (`sync_reads`). A subject
@@ -96,8 +98,9 @@ through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` 
 subjects it kept, then one `data:` frame per batch of changed subjects. After a frame it holds
 `BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
-runs one heartbeat timer per process while any stream is open, which also keeps the tunnel
-from closing an idle stream.
+runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
+`event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
+tab retries any subscription whose last read failed.
 
 ## Browser: one EventSource, many queries
 
