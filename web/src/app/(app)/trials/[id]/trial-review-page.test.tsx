@@ -6,6 +6,7 @@ import type { Transcript } from "@/contracts";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
+import * as reviewsApi from "@/data/human-reviews-client";
 import { trialDetail } from "@/data/trial.test-support";
 import * as hooks from "@/data/hooks";
 import { trialDetailQuery } from "@/data/trial-detail-query";
@@ -72,6 +73,18 @@ it("uses the page's authorized detail for the retained verifier", async () => {
   await waitFor(() => expect(api.fetchApiTrial).toHaveBeenCalledTimes(1));
   await screen.findByText("Not graded");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith(`/trials/${TRIAL}`))).toBe(false);
+});
+
+it("lists saved preference decisions when the trial has no readable verdict", async () => {
+  const preference = { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1 };
+  vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+    trial_id: TRIAL, job_id: RUN_JOB, human_preference: preference as reviewsApi.TrialHumanReview["human_preference"],
+    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51Z" }],
+  });
+  renderPage(TRIAL, undefined, { human_preference: preference });
+
+  await screen.findByText("Not graded");
+  expect(await screen.findByRole("region", { name: "Human preference" })).toHaveTextContent("Preferred 1 of 1");
 });
 
 it("names a worked no-answer's 0 without claiming a board counts this trial", async () => {

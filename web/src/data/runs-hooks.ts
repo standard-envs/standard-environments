@@ -21,6 +21,8 @@ import {
   type RunTrialSummary,
 } from "./runs-client";
 import { createRunTrialSummaryLoader } from "./run-trial-summary-loader";
+import { queryKeys } from "./hooks";
+import { humanReviewKeys } from "./human-reviews-client";
 
 const trialSummaryLoaders = new WeakMap<QueryClient, ReturnType<typeof createRunTrialSummaryLoader>>();
 
@@ -34,6 +36,20 @@ export const runKeys = {
   trialSummary: (userId: string, trialId: string) => ["runs", "trial-summary", userId, trialId] as const,
   trialSummaries: (userId: string, trialIds: readonly string[]) => ["runs", "trial-summaries", userId, trialIds] as const,
 };
+
+/** Refetch every read that counts saved decisions: run lists, task trial lists, trial pages.
+ *  Each call names its key prefix; a predicate-only invalidation purges the benchmark cache. */
+export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
+  const runs = runKeys.list("", {})[0];
+  // Trial summaries cache a run's evidence, which counts no decision.
+  const summaries = new Set<unknown>([runKeys.trialSummary("", "")[1], runKeys.trialSummaries("", [])[1]]);
+  const [taskRoot, , , taskRuns] = queryKeys.taskRuns("", "");
+  return Promise.all([
+    client.invalidateQueries({ queryKey: [runs], predicate: ({ queryKey }) => !summaries.has(queryKey[1]) }),
+    client.invalidateQueries({ queryKey: humanReviewKeys.trial("", "").slice(0, 1) }),
+    client.invalidateQueries({ queryKey: [taskRoot], predicate: ({ queryKey }) => queryKey[3] === taskRuns }),
+  ]).then(() => undefined);
+}
 
 /** Cache completed details by viewer and share serial bounded reads across mounted tables. */
 export function useRunTrialSummaries(userId: string, trialIds: readonly string[]) {

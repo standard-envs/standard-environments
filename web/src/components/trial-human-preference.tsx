@@ -10,7 +10,8 @@ import {
   humanReviewKeys,
   type TrialHumanReview,
 } from "@/data/human-reviews-client";
-import { humanPreferenceFromWire, preferenceLabel, ranksByPreference, type MachineResultRole } from "@/lib/human-preference";
+import type { MachineResultRole } from "@/contracts/atif";
+import { humanPreferenceFromWire, preferenceLabel, ranksByPreference } from "@/lib/human-preference";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 import { useRunHumanReview, type ReviewedRun } from "./human-review-run";

@@ -3,11 +3,14 @@
 import pytest
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
+from test_custom_benchmark_rounds_api import _trial as _graded_trial
 from test_human_review_across_groups import _versions
 from test_human_reviews import EDITOR, OWNER, VIEWER, _cohort, _open
 
-from ge_api.db.tables import RunGroupTask, Trial
+from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask, Task, Trial
 from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewSample
+from ge_api.db.tables.jobs import REPLACE_GRADING
+from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
 
 
@@ -145,8 +148,8 @@ async def test_a_task_score_launch_reports_its_role_and_counts_nothing_unsaved(
 async def test_a_launch_that_opted_out_of_review_does_not_await_one(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
-    """Codex review (PR 1424): `human_review_enabled = false` keeps an explicit
-    `execution_integrity` role with no review, so the read says no review is coming."""
+    """`human_review_enabled = false` keeps an explicit `execution_integrity` role
+    with no review, so the read says no review is coming."""
     _, group_id, task_id, _ = await _cohort(
         client,
         session,
@@ -237,3 +240,63 @@ async def test_a_version_the_reviewer_hid_is_not_counted_as_judged(
         assert len(body["decisions"]) == listed, version
         preference = body["human_preference"]
         assert (preference["preferred_count"], preference["decided_count"]) == counts
+
+
+async def test_a_regrade_reads_the_launch_and_decisions_of_the_run_it_grades(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A grading replacement joins no run group; opened directly or listed, it still
+    reads its run's role and that run's decisions, since it grades the same output."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id)
+    favorite = opened["candidates"][0]["candidate_id"]
+    await _save(client, path, opened, "favorite", [favorite])
+    source = await session.get(Trial, await _trial_of(session, favorite))
+    task = await session.get(Task, task_id)
+    # As `retry_grading_job` writes the job and the score projection its grade row.
+    job, regrade = await _graded_trial(
+        session,
+        await session.get(RunGroup, group_id),
+        task,
+        member=False,
+        submitted_by=OWNER,
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(
+            retry_of_trial_id=source.trial_id,
+            source_agent_job_id=source.job_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+    )
+    await project_family(session, task.org, task.name)
+    await session.commit()
+    expected = _counts(1, 1)
+
+    read = await client.get(
+        f"/trials/{regrade.trial_id}/human-review", headers=as_user(OWNER)
+    )
+    detail = await client.get(f"/trials/{regrade.trial_id}", headers=as_user(OWNER))
+    listed = await client.get(
+        "/trials", params={"job_id": str(job.job_id)}, headers=as_user(OWNER)
+    )
+    runs = await client.get(
+        "/runs", params={"task_id": str(task_id)}, headers=as_user(OWNER)
+    )
+
+    assert read.json()["human_preference"] == expected
+    [decision] = read.json()["decisions"]
+    assert decision["chosen"] is True
+    assert detail.json()["human_preference"] == expected
+    assert [item["human_preference"] for item in listed.json()["items"]] == [expected]
+    [run] = [item for item in runs.json()["items"] if item["job_id"] == str(job.job_id)]
+    assert run["human_preference"] == expected

@@ -80,7 +80,7 @@ it("says no decision is saved yet while the review is still open", async () => {
 });
 
 it("adds nothing for a launch that opted out of review, which no round will ever judge", async () => {
-  // `human_review_enabled = false` keeps the integrity role and prepares no round (Codex, PR 1424).
+  // `human_review_enabled = false` keeps the integrity role and prepares no round.
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
     human_preference: { machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 }, decisions: [],
   }));

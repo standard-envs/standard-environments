@@ -1,10 +1,7 @@
-import type { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { ApiRequestError, requestErrorDetail } from "./client";
-import { queryKeys } from "./hooks";
-import { runKeys } from "./runs-hooks";
 
 const outcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
 const decisionWireSchema = z.object({
@@ -106,17 +103,6 @@ export type TrialHumanReview = z.infer<typeof trialDecisionsWireSchema>;
 /** Read every reviewer's saved decision on rounds that showed one trial's output. */
 export async function fetchTrialHumanReview(trialId: string, signal?: AbortSignal): Promise<TrialHumanReview> {
   return trialDecisionsWireSchema.parse(await request(`/trials/${encodeURIComponent(trialId)}/human-review`, { signal }));
-}
-
-/** Refetch every read that counts saved decisions: run lists, task trial lists, trial pages. */
-export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
-  const runs = runKeys.list("", {})[0];
-  // Trial summaries cache a run's evidence, which counts no decision.
-  const summaries = new Set<unknown>([runKeys.trialSummary("", "")[1], runKeys.trialSummaries("", [])[1]]);
-  const trial = humanReviewKeys.trial("", "")[0];
-  const [taskRoot, , , taskRuns] = queryKeys.taskRuns("", "");
-  return client.invalidateQueries({ predicate: ({ queryKey }) => (queryKey[0] === runs && !summaries.has(queryKey[1]))
-    || queryKey[0] === trial || (queryKey[0] === taskRoot && queryKey[3] === taskRuns) });
 }
 
 /** Read a reviewer's existing presentation and saved decision. */

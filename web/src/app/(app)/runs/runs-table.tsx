@@ -77,11 +77,13 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
 interface SortableColumn {
   readonly key: RunSort;
   readonly label: string;
+  /** What the order follows, when the column can show something else. */
+  readonly title?: string;
 }
 
 const SORTABLE: readonly SortableColumn[] = [
   { key: "status", label: "Status" },
-  { key: "reward", label: "Reward" },
+  { key: "reward", label: "Reward", title: "Sorts by the grader's reward; a reviewed run shows people's preference instead" },
   { key: "submitted_at", label: "Submitted" },
 ];
 
@@ -353,6 +355,7 @@ function SortHeader({
       <button
         type="button"
         className="section-label hover:text-text"
+        title={column.title}
         onClick={() => onSort(column.key)}
       >
         {column.label}

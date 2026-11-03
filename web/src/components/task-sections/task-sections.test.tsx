@@ -452,6 +452,16 @@ describe("TaskRunsSection", () => {
     expect(within(screen.getByText("0.00").closest("td")!).queryByText("reward")).toBeNull();
   });
 
+  it("names no grader dimension beside a reviewed run's preference", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...runs().items[1], reward: 1, rewardDimension: "output_integrity", humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const cell = (await screen.findByRole("link", { name: "Preferred 1 of 1" })).closest("td")!;
+    expect(within(cell).queryByText("output_integrity")).toBeNull();
+  });
+
   it("colours a partial score distinctly from a pass and a failure", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [1, 0.6, 0].map((reward, index) => ({ ...runs().items[0], trialId: `t${index}`, agent: `agent-${index}`, reward, href: `/bench/t${index}` })),

@@ -83,7 +83,7 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
   expect(viewport.scrollTop).toBe(0);
 });
 
-/** Codex review (PR 1424): a run's counts span its outputs, so they link to no single trial's narrower read. */
+/** A run's counts span its outputs, so they link to no single trial's narrower read. */
 it("names a multi-trial run's preference without linking it to one of its trials", () => {
   const both = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 },
     trialIds: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"] });

@@ -259,13 +259,16 @@ judged. A decision counts when it is a presentation's current revision, and only
 outputs of the versions its reviewer showed (`shown_task_ids`; an empty list, saved before
 versions were recorded, is every version). A skip judges nothing, so it is in neither
 count. A favorite chooses its candidate, and a tie chooses every candidate it names. The role comes from the launch's `RunGroupTask` through
-`group_job_membership`, so a run in no group has none.
+`group_job_membership`, so a run in no group has none. A regrade or another judge's
+grading joins no group, so it reads the run it grades through `trial_grades`: that run's
+role, counts and decisions, on its own trial page and in every list.
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
   `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,
   `preferred_count` and `decided_count`. `review_enabled` is whether the launch kept a
   review snapshot: a task that sets `human_review_enabled = false` keeps its role, but no
-  round is ever prepared for it. Each page costs two queries, not one per row. A run counts each
+  round is ever prepared for it. Each page costs three queries, not one per row (about
+  2 ms for the regrade lookup on a 50-run page, production 2026-11-03). A run counts each
   decision once, however many of its outputs the round showed.
 - `GET /trials/{id}/human-review` lists every reviewer's current decision on each round
   that showed the trial's output: reviewer, round, the blind label, outcome, whether it
@@ -278,13 +281,16 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
   (a value between 0 and 1 keeps its number) instead of an overall score. A regrade's
   job joins no run group, so the panel keeps the regraded trial's role on its grading.
 - The trial page adds a Human preference section listing those decisions, with Review
-  task outputs opening the task's newest round as the run menu does.
+  task outputs opening the task's newest round as the run menu does. It takes the role
+  from the page's trial detail read, so a missing or unreadable verdict hides none of it.
 - The reward cell on the Runs page, the benchmark's Runs list and the task page reads
   "Preferred n of m", or "Awaiting review" before any decision, linked to that section,
   also when the grader wrote no reward (review preparation does not need one). A run
   holding more than one trial counts across all of them, so its cell links to no single
   trial. The benchmark list keeps its number on a configuration row that sums several
-  runs, and on a trial row whose run holds more than one trial.
+  runs, and on a trial row whose run holds more than one trial. The task page names no
+  grader dimension beside a preference. The Runs page's Reward sort still orders by the
+  grader's reward, and its header says so.
 - A launch that opted out of review keeps the grader's result in those cells and adds no
   Human preference section to the trial page, since no decision will come. The trial page's Gradings of
   this run table keeps each grading's number, since it compares judges of one run.
@@ -292,6 +298,8 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
 A `task_score` launch, and a run no group launched, keep their reward everywhere.
 Saving a decision invalidates the run lists, task trial and trial decision reads, so
 these counts refresh without polling; cached trial summaries count no decision and stay.
+Each invalidation names its key prefix (`invalidatePreferenceReads` in
+`web/src/data/runs-hooks.ts`), because a keyless one purges the persisted benchmark cache.
 
 ## Reading documents
 

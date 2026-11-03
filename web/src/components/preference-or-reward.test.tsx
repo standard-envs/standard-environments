@@ -31,7 +31,7 @@ describe("a run's reward cell", () => {
   });
 
   it("keeps the grader's result when the launch opted out of review", () => {
-    // `human_review_enabled = false` keeps the role and prepares no round (Codex, PR 1424).
+    // `human_review_enabled = false` keeps the role and prepares no round.
     cell({ machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 });
     expect(screen.getByText("1.00")).toBeInTheDocument();
     expect(screen.queryByText("Awaiting review")).toBeNull();

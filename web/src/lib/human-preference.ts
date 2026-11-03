@@ -1,10 +1,10 @@
 /** A launch's declared machine-result role and the saved human preference on its output. */
 
 import { z } from "zod";
+import { MACHINE_RESULT_ROLES, type MachineResultRole } from "@/contracts/atif";
 
 /** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
-export const machineResultRoleSchema = z.enum(["task_score", "execution_integrity"]);
-export type MachineResultRole = z.infer<typeof machineResultRoleSchema>;
+export const machineResultRoleSchema = z.enum(MACHINE_RESULT_ROLES);
 
 /** Whether a launch's people, not its grader, rank its outputs. */
 export function ranksByPreference(role: MachineResultRole | null | undefined): boolean {

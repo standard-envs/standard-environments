@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./client";
+import { cacheableKey } from "@/lib/benchmark-cache/protocol";
 import { queryKeys } from "./hooks";
-import { runKeys } from "./runs-hooks";
+import { invalidatePreferenceReads, runKeys } from "./runs-hooks";
 import {
   fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, fetchRunHumanReview, humanReviewKeys, invalidatePreferenceReads,
+  fetchHumanReviewEvidence, fetchRunHumanReview, humanReviewKeys,
   openHumanReview, saveHumanReview,
 } from "./human-reviews-client";
 
@@ -121,4 +122,20 @@ it("refreshes every read that counts saved decisions after a save, and nothing e
   await invalidatePreferenceReads(client);
   expect(counted.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true]);
   expect(untouched.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, false, false, false]);
+});
+
+it("names a key prefix the benchmark cache leaves alone on every refresh after a save", async () => {
+  // `observeInvalidation` purges every persisted benchmark snapshot for a keyless or benchmark key.
+  const client = new QueryClient();
+  const keys: unknown[] = [];
+  const original = client.invalidateQueries.bind(client);
+  client.invalidateQueries = ((filters, options) => {
+    keys.push(filters?.queryKey);
+    return original(filters, options);
+  }) as typeof client.invalidateQueries;
+  await invalidatePreferenceReads(client);
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    expect(Array.isArray(key) && key.length > 0 && !cacheableKey(key) && key[0] !== "custom-benchmarks").toBe(true);
+  }
 });

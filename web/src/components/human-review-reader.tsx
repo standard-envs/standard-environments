@@ -3,10 +3,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
+import { invalidatePreferenceReads } from "@/data/runs-hooks";
 import { markRedline, type MarkedRedline } from "@/lib/document-redline";
 import {
   fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview,
-  saveHumanReview, invalidatePreferenceReads,
+  saveHumanReview,
   humanReviewKeys, type HumanReview, type HumanReviewDocument, type HumanReviewOutcome,
   type HumanReviewSave,
 } from "@/data/human-reviews-client";

@@ -61,6 +61,7 @@ import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 const TRIAL_PANE_FLOORS = { left: 360, right: 380 };
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
+import { trialDetailQuery } from "@/data/trial-detail-query";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 
 const TRAJECTORY = "agent/trajectory.json";
@@ -137,6 +138,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
     ...trialVerifierQuery(queryClient, trialId, identity.userId),
     enabled: apiTrial,
   });
+  // The page's one detail read; it declares the launch's result role.
+  const detail = useQuery({ ...trialDetailQuery(trialId, identity.userId), enabled: apiTrial });
 
   /* "you see all traces available in the run" (principal, round 2). */
   const traces = useQuery({
@@ -303,37 +306,40 @@ export function TrialReview({ trialId }: { trialId: string }) {
         />
         <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
           {apiTrial ? (
-            verifierData ? (
-              <>
-                <ModuleHost
-                  layout={trialReviewLayout}
-                  slot="verifier"
-                  // `validityGate` is null on purpose: `showGate` is false in
-                  // this layout, and the gate is a fact about the task version
-                  // rather than about this trial.
-                  resources={{ ...resources, verifier: verifierData, validityGate: null }}
-                  actions={actions}
-                  capabilities={capabilities}
+            <>
+              {verifierData ? (
+                <>
+                  <ModuleHost
+                    layout={trialReviewLayout}
+                    slot="verifier"
+                    // `validityGate` is null on purpose: `showGate` is false in
+                    // this layout, and the gate is a fact about the task version
+                    // rather than about this trial.
+                    resources={{ ...resources, verifier: verifierData, validityGate: null }}
+                    actions={actions}
+                    capabilities={capabilities}
+                  />
+                  <TrialGradings trialId={trialId} devUserId={identity.userId} />
+                </>
+              ) : (
+                <Absent
+                  title={verifier.isPending ? "Loading verdict…" : "Not graded"}
+                  detail={
+                    verifier.isPending
+                      ? "Reading this trial's rewards."
+                      : "No verifier result was recorded for this trial. The trajectory above is still the run that happened."
+                  }
                 />
-                <TrialGradings trialId={trialId} devUserId={identity.userId} />
-                <TrialHumanPreference
-                  trialId={trialId}
-                  role={verifierData.machineResultRole}
-                  taskId={associatedTaskId ?? null}
-                  taskName={transcript?.taskName ?? null}
-                  devUserId={identity.userId}
-                />
-              </>
-            ) : (
-              <Absent
-                title={verifier.isPending ? "Loading verdict…" : "Not graded"}
-                detail={
-                  verifier.isPending
-                    ? "Reading this trial's rewards."
-                    : "No verifier result was recorded for this trial. The trajectory above is still the run that happened."
-                }
+              )}
+              {/* People's decisions stand apart from the grader's: an unreadable verdict hides none. */}
+              <TrialHumanPreference
+                trialId={trialId}
+                role={detail.data?.human_preference?.machine_result_role}
+                taskId={associatedTaskId ?? null}
+                taskName={transcript?.taskName ?? null}
+                devUserId={identity.userId}
               />
-            )
+            </>
           ) : (
             <ModuleHost
               layout={trialReviewLayout}
