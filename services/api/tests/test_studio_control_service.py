@@ -314,10 +314,11 @@ async def test_a_failed_progress_read_keeps_the_stored_progress(monkeypatch) -> 
     )
     stored: list[StudioLoadProgress | None] = []
 
-    async def store(_: object, __: object, held: object, progress: object) -> None:
+    async def store(_: object, __: object, held: object, progress: object) -> bool:
         """Record each write, then let the load finish."""
         stored.append(progress)  # type: ignore[arg-type]
         held.state = "loaded"  # type: ignore[attr-defined]
+        return True
 
     monkeypatch.setattr(studio_control, "_store_progress", store)
     await asyncio.wait_for(
@@ -354,10 +355,11 @@ async def test_an_adopted_follow_ends_at_a_normal_loads_lease(monkeypatch) -> No
     )
     stored: list[StudioLoadProgress | None] = []
 
-    async def store(_: object, __: object, held: object, progress: object) -> None:
+    async def store(_: object, __: object, held: object, progress: object) -> bool:
         """Record each write as the lease-guarded store would make it."""
         stored.append(progress)  # type: ignore[arg-type]
         held.stored = progress  # type: ignore[attr-defined]
+        return True
 
     monkeypatch.setattr(studio_control, "_store_progress", store)
     jobs = {uuid4(): job}
@@ -387,11 +389,12 @@ async def test_one_slow_studio_does_not_hold_up_another_loads_progress(monkeypat
     monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
     stored: list[StudioLoadProgress | None] = []
 
-    async def store(_: object, __: object, held: object, progress: object) -> None:
+    async def store(_: object, __: object, held: object, progress: object) -> bool:
         """Record each write and let the answered load finish."""
         stored.append(progress)  # type: ignore[arg-type]
         held.stored = progress  # type: ignore[attr-defined]
         held.state = "loaded"  # type: ignore[attr-defined]
+        return True
 
     monkeypatch.setattr(studio_control, "_store_progress", store)
 
@@ -446,10 +449,11 @@ async def test_an_adopted_follow_ends_at_its_lease_when_studio_is_unreachable(
     )
     stored: list[StudioLoadProgress | None] = []
 
-    async def store(_: object, __: object, held: object, progress: object) -> None:
+    async def store(_: object, __: object, held: object, progress: object) -> bool:
         """Record each write as the lease-guarded store would make it."""
         stored.append(progress)  # type: ignore[arg-type]
         held.stored = progress  # type: ignore[attr-defined]
+        return True
 
     monkeypatch.setattr(studio_control, "_store_progress", store)
     jobs = {uuid4(): job}

@@ -148,7 +148,10 @@ A load whose job died with its process (a deploy or crash mid-load) is adopted b
 progress read that finds Studio loading with no job for that endpoint: the read stores the
 progress, registers a job for the follower, and the follower ends that job when Studio goes
 idle or once it has followed it for the lease a load started here gets, clearing the columns
-so the page hears the end. The load form retries a failed
+so the page hears the end. During a release the old and new API share the port, so another
+process may end the load and clear the row first; the follower's lease-guarded clear then
+changes nothing, and it sends the owner's `endpoints:` subject itself so the page reads again.
+The load form retries a failed
 progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
 re-reads an unchanged load.
 

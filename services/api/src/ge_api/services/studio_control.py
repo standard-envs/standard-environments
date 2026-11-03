@@ -8,10 +8,11 @@ import logging
 import secrets as _secrets
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -35,6 +36,7 @@ from ge_api.services.endpoints import (
     refresh_endpoint,
     routing_snapshot,
 )
+from ge_api.services.live_changes import LIVE_CHANNEL
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import (
     EndpointTransport,
@@ -168,10 +170,11 @@ async def _store_progress(
     endpoint_id: UUID,
     job: StudioLoadJob,
     stored: StudioLoadProgress | None,
-) -> None:
-    """Write `stored` to the endpoint row while `job`'s lease still holds it."""
+) -> bool:
+    """Write `stored` to the endpoint row while `job`'s lease still holds it, and say
+    whether it did: a lease another process moved or cleared leaves the row as it is."""
     async with sessionmaker() as session:
-        await session.execute(
+        result = await session.execute(
             sa.update(ModelEndpoint)
             .where(
                 ModelEndpoint.endpoint_id == endpoint_id,
@@ -181,6 +184,22 @@ async def _store_progress(
         )
         await session.commit()
     job.stored = stored
+    return bool(cast(CursorResult[Any], result).rowcount)
+
+
+async def _wake_endpoint_pages(
+    sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
+) -> None:
+    """Send the endpoint owner's `endpoints:` subject, as the row's trigger would."""
+    async with sessionmaker() as session:
+        await session.execute(
+            sa.select(
+                sa.func.pg_notify(
+                    LIVE_CHANNEL, sa.func.concat("endpoints:", ModelEndpoint.user_id)
+                )
+            ).where(ModelEndpoint.endpoint_id == endpoint_id)
+        )
+        await session.commit()
 
 
 async def _follow_one(
@@ -208,13 +227,21 @@ async def _follow_one(
     if stored == job.stored or job.state != "loading":
         return
     try:
-        await _store_progress(sessionmaker, endpoint_id, job, stored)
+        wrote = await _store_progress(sessionmaker, endpoint_id, job, stored)
     except Exception:
         # `stored` stays unchanged, so the next tick writes it again.
         logger.warning("storing load progress failed for %s", endpoint_id)
         return
     if ended:
         jobs.pop(endpoint_id, None)
+        if wrote:
+            return
+        # The load ended in another process, which cleared the row; this process's last
+        # reply may have said it was loading, so wake the page to read again.
+        try:
+            await _wake_endpoint_pages(sessionmaker, endpoint_id)
+        except Exception:
+            logger.warning("waking pages for %s failed", endpoint_id)
 
 
 async def _follow_loads(
