@@ -63,6 +63,7 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
+    SKILL_OVERLAY_OPTION,
     reasoning_effort_kwarg,
 )
 from ge_api.services.group_owners import benchmark_owner
@@ -264,7 +265,12 @@ async def complete_gap(
             "this deployment cannot pin a CLI version, so it cannot match the round"
         )
     in_flight = await _tasks_in_flight(
-        session, principal, gap.source, progress.configuration, admitted=gap.admitted
+        session,
+        principal,
+        gap.source,
+        progress.configuration,
+        admitted=gap.admitted,
+        admitted_models=gap.admitted_models,
     )
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
@@ -401,6 +407,8 @@ async def _newest_first(
         )
     )
     published = {version: at for version, at in rows.all()}
+    # Review 1444: an admitted version with no catalog row sorts last rather than being
+    # dropped; production (2026-11-03) has no saved group naming an uncataloged release.
     oldest = datetime.min.replace(tzinfo=UTC)
     return sorted(
         dict.fromkeys(versions),
@@ -798,6 +806,8 @@ async def _current_tasks(
         )
     ).all()
     by_id = {task.task_id: (task, name) for task, name in rows}
+    # Review 1444: one family per benchmark in practice; production (2026-11-03) has no
+    # benchmark holding two members of one family, so the last row read is that member.
     by_family = {(task.org, task.name): (task, name) for task, name in rows}
     current = {}
     for key, task in keyed.items():
@@ -1190,6 +1200,7 @@ async def _tasks_in_flight(
     configuration: DatasetLeaderboardProgressConfigurationRead,
     *,
     admitted: dict[str, list[str]] | None = None,
+    admitted_models: HarnessModels | None = None,
 ) -> dict[UUID, UUID]:
     """Each task one of this caller's completions that would fill this round's row is
     still running, retries included, mapped to its group: never planned twice."""
@@ -1198,6 +1209,9 @@ async def _tasks_in_flight(
             RunGroupAttemptSlot.task_id,
             RunGroupAttemptSlot.group_id,
             RunGroup.launch_request,
+            JobSubmission.harbor_job_config[SKILL_OVERLAY_CONFIG_KEY][
+                "manifest_digest"
+            ].astext,
         )
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
         .join(
@@ -1221,8 +1235,14 @@ async def _tasks_in_flight(
     )
     return {
         task: group
-        for task, group, launch in rows
-        if _launches_round_model((launch or {}).get("run"), configuration, admitted)
+        for task, group, launch, overlay in rows
+        if _launches_round_model(
+            (launch or {}).get("run"),
+            configuration,
+            admitted,
+            admitted_models or {},
+            overlay or "",
+        )
     }
 
 
@@ -1230,11 +1250,14 @@ def _launches_round_model(
     run: dict[str, Any] | None,
     configuration: DatasetLeaderboardProgressConfigurationRead,
     admitted: dict[str, list[str]] | None = None,
+    admitted_models: HarnessModels | None = None,
+    overlay: str = "",
 ) -> bool:
-    """Whether a stored completion fills the row: an exact row's CLI, version and
-    options, or a pooled row's (`admitted`) model, effort and an admitted version."""
+    """Whether a stored completion fills the row: an exact row's CLI, version, options
+    and overlay, or a pooled row's (`admitted`) model, effort and admitted version."""
     if run is None:
         return True
+    provider, name = configuration.model_provider, configuration.model_name
     targets = run.get("targets") or []
     pairs = (
         [(target.get("harness"), target.get("provider_model_id")) for target in targets]
@@ -1252,29 +1275,31 @@ def _launches_round_model(
 
     def fills(harness: str | None, model: str | None) -> bool:
         """Whether this launch's `harness` and `model` count toward the row."""
-        if harness is None or not (
-            model is None or _is_round_model(model, configuration.model_name)
-        ):
+        # A launch spells `provider/model`, as the identity reads it; a bare name holds.
+        if harness is None or model not in (None, name, f"{provider}/{name}"):
             return False
         pinned = pins.get(harness)
         if admitted is not None:
             # A pooled row merges every other option; a launch naming no effort holds.
             effort = options.get(reasoning_effort_kwarg(harness))
+            listed = (admitted_models or {}).get(harness, {}).get(pinned or "")
             return (
                 harness in admitted
                 and (pinned is None or pinned in admitted[harness])
                 and (effort is None or str(effort) == configuration.reasoning_effort)
+                and (not listed or (provider, name) in map(tuple, listed))
             )
         names = {option.name for option in user_facing_launch_options(harness)}
         names.add(TASK_CONTINUATION_KEY)
         return (
             harness == configuration.harness
             and pinned in (None, configuration.harness_version)
-            and {name: value for name, value in options.items() if name in names}
+            and overlay == (configuration.agent_options.get(SKILL_OVERLAY_OPTION) or "")
+            and {key: value for key, value in options.items() if key in names}
             == {
-                name: value
-                for name, value in configuration.agent_options.items()
-                if name in names
+                key: value
+                for key, value in configuration.agent_options.items()
+                if key in names
             }
         )
 

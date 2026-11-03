@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as clientApi from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
-import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "@/data/dataset-client";
+import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type RoundCompletion } from "@/data/dataset-client";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
 import { RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
@@ -49,7 +49,7 @@ function mount(rounds: readonly RowRound[]) {
   return { rerender: (next: readonly RowRound[]) => rerender(panel(next)) };
 }
 
-afterEach(() => {
+afterEach(/** Unmount the panel and restore every spied API. */ () => {
   cleanup();
   vi.restoreAllMocks();
 });
@@ -159,7 +159,6 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
   });
 
   it("renders its action and missing-task list without a duplicate React key", /** Browser walk 2026-11-03: the action and the list shared one key. */ () => {
-    // Browser walk 2026-11-03: both children of one round shared the round's key.
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
 
@@ -223,6 +222,32 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
 
     await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null));
     expect(await screen.findByRole("combobox", { name: "CLI version" })).toHaveValue("0.155.0");
+  });
+
+  it("keeps only the newest re-plan when an older one answers last", /** Review 1444: a late answer must not replace the confirm the caller sees. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const answers: Array<(completion: RoundCompletion) => void> = [];
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const ready: RoundCompletion = { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] };
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+    /** Leave the round's judge and pick it again, which re-plans. */
+    const replan = async () => {
+      await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+      await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    };
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await act(async () => answers[0]!(ready));
+    await replan();
+    await replan();
+    await act(async () => answers[2]!(ready));
+    await act(async () => answers[1]!({ kind: "refused", reason: "stale refusal", judgeReplaceable: false }));
+
+    expect(screen.queryByText("stale refusal")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch 1 task" })).toBeEnabled();
   });
 
   it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** Review 1444: a judge's subscription cap must not post as `null`. */ async () => {

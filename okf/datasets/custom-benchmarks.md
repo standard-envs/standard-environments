@@ -980,10 +980,11 @@ newest replayable run among the row's stored config digests on the caller's own 
 handles the judge and regrades alike, and answers within 30 seconds under the caller's
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
-For an exact row its stored launch names the round's CLI, model, CLI version and options
-(continuation included). A pooled row merges every option but reasoning effort, so there the
-launch needs the round's model and effort on a CLI and version the group admits (a launch
-naming no effort holds). Another model's row, or an exact row at another CLI version or with
+For an exact row its stored launch names the round's CLI, `provider/model`, CLI version and
+options (continuation included), and its job's skill overlay digest is the row's. A pooled
+row merges every option but reasoning effort, so there the launch needs the round's
+`provider/model` and effort on a CLI and version the group admits, and a comparison group's
+model list for that version must include the model (a launch naming no effort holds). Another model's row, or an exact row at another CLI version or with
 continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member.
 The model, reasoning, harness and options stay locked; the judge may change. An exact
@@ -996,7 +997,8 @@ run would be "Model not allowed"; a version with no list admits every model. A r
 Cancel, and each new `Complete this round` click return the plan to the default version (so a
 version the group stopped admitting cannot stick); a refusal that only asks for another judge
 keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
-types one, so a new judge's subscription cap is not posted as none. These are refused with 409
+types one, so a new judge's subscription cap is not posted as none, and only the newest
+re-plan's answer shows. These are refused with 409
 and the reason, never planned:
 - a caller `POST /run-groups` would refuse on this benchmark: a view-only share, or an
   archived or deleting benchmark (`require_launchable`); the page hides `Complete this round`

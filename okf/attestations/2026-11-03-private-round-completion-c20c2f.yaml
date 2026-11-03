@@ -105,3 +105,15 @@
   kind: reread
   status: pass
   method: "Review round 4 on PR 1444: re-read the Complete this round paragraph's version-pick sentence against web/src/components/round-completion.tsx (prepare now clears harnessVersion and plans on the default version)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:14:15Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now compares provider/model, the job's skill overlay manifest digest for exact rows, and a comparison group's per-version model list for pooled rows) and web/src/components/round-completion.tsx (a plan-read counter keeps only the newest re-plan)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:14:15Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now compares provider/model, the job's skill overlay manifest digest for exact rows, and a comparison group's per-version model list for pooled rows) and web/src/components/round-completion.tsx (a plan-read counter keeps only the newest re-plan)."

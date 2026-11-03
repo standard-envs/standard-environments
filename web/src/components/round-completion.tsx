@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
@@ -150,6 +150,8 @@ export function CompleteRoundAction({
   // Set once the caller types a cap or spend limit; until then each plan's defaults show.
   const [edited, setEdited] = useState(false);
   const [replanning, setReplanning] = useState(false);
+  // Counts plan reads; only the newest re-plan may write, and a launch drops older ones.
+  const planRead = useRef(0);
   const { identity } = useIdentity();
   /** The plan under `chosen` and `version`, the picked CLI version unless one is given. */
   const fetchPlan = (chosen: CompletionJudge | null, version: string | null = harnessVersion) =>
@@ -171,6 +173,7 @@ export function CompleteRoundAction({
   /** Read the first plan, on the round's default CLI version, and open the confirm or
    * say why it cannot open; a pick a refused launch left behind is dropped. */
   const prepare = async (chosen: CompletionJudge | null) => {
+    planRead.current += 1;
     setState({ step: "preparing" });
     setEdited(false);
     setHarnessVersion(null);
@@ -186,19 +189,22 @@ export function CompleteRoundAction({
   /** Re-plan inside the open confirm on a judge or version change; leaving the
    * confirm would unmount the picker and drop the pick. */
   const replan = async (chosen: CompletionJudge | null, version: string | null = harnessVersion) => {
+    const read = (planRead.current += 1);
     setReplanning(true);
     try {
       const completion = await fetchPlan(chosen, version);
+      if (read !== planRead.current) return;
       if (!edited || (state.step === "confirm" && state.plan === null)) prefill(completion);
       // A pick the server refused would refuse every later plan; the next asks anew.
       // A refusal that only asks for another judge keeps the pick.
       if (completion.kind === "refused" && !completion.judgeReplaceable) setHarnessVersion(null);
       setState(planned(completion));
     } catch (error) {
+      if (read !== planRead.current) return;
       setHarnessVersion(null);
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
-      setReplanning(false);
+      if (read === planRead.current) setReplanning(false);
     }
   };
   /** Re-plan, since a contributor may have filled tasks, then launch what the confirm showed.
@@ -210,6 +216,8 @@ export function CompleteRoundAction({
     limit: number | null,
     spendLimit: number | null,
   ) => {
+    planRead.current += 1;
+    setReplanning(false);
     setState({ step: "launching" });
     const groupIds: string[] = [];
     try {

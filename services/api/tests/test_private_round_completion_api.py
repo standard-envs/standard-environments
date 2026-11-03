@@ -158,6 +158,56 @@ async def test_a_running_completion_holds_only_rows_its_version_and_options_fill
     assert set(held) == {tasks[1].task_id}
 
 
+async def test_a_running_completion_holds_no_row_of_another_provider_overlay_or_list(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a completion fills no exact row under another provider or skill
+    overlay, nor a pooled row whose model list for its version leaves the model out."""
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import TaskSource, _tasks_in_flight
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(USER)
+    )
+    assert launched.status_code == 202, launched.text
+    round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    other_provider = round_model.model_copy(update={"model_provider": "openrouter"})
+    overlaid = round_model.model_copy(
+        update={
+            "agent_options": {
+                **round_model.agent_options,
+                "skill_overlay": f"sha256:{'a' * 64}",
+            }
+        }
+    )
+    version = round_model.harness_version
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    assert set(await _tasks_in_flight(session, caller, source, round_model)) == {
+        tasks[1].task_id
+    }
+    assert await _tasks_in_flight(session, caller, source, other_provider) == {}
+    assert await _tasks_in_flight(session, caller, source, overlaid) == {}
+    assert (
+        await _tasks_in_flight(
+            session,
+            caller,
+            source,
+            round_model,
+            admitted={"codex": [version]},
+            admitted_models={"codex": {version: [("openai", "gpt-5.5")]}},
+        )
+        == {}
+    )
+
+
 async def test_a_pooled_row_holds_a_running_completion_of_any_option_it_merges(
     client, session, users, fake_catalogs
 ) -> None:
