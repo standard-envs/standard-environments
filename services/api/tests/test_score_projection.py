@@ -1182,6 +1182,36 @@ async def test_a_family_whose_retained_usage_sums_an_earlier_attempt_is_queued_o
     assert await queue_lineage_retained(sessions) == 0
 
 
+async def test_a_start_up_repair_projects_each_family_in_its_own_commit(
+    session, users, monkeypatch
+):
+    """The start-up passes queue one family per commit, so no transaction projects them
+    all: 70 families held one transaction for 7 minutes on 2026-11-03."""
+    from ge_api.db.tables import Task
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    for task in tasks:
+        await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    held: list[set[tuple[str, str]]] = []
+    project = score_projection.drain
+
+    async def recording(drained, queued):
+        held.append({(row.task_org, row.task_name) for row in queued})
+        return await project(drained, queued)
+
+    monkeypatch.setattr(score_projection, "drain", recording)
+    stale = sa.select(Task.org, Task.name).where(
+        Task.name.in_([task.name for task in tasks])
+    )
+    assert await score_projection._queue_families(_sessions(session), stale) == 2
+    assert held == [{(task.org, task.name)} for task in tasks] or held == [
+        {(task.org, task.name)} for task in reversed(tasks)
+    ]
+    assert [await _queued(session, task) for task in tasks] == [[], []]
+
+
 async def test_a_lineage_whose_stored_retained_differs_only_in_coverage_is_queued(
     session, users
 ):
