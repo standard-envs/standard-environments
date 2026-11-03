@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
-import { humanPreferenceWireSchema } from "@/lib/human-preference";
+import {
+  humanPreferenceWireSchema, humanReviewOutcomeSchema as outcomeSchema, type HumanReviewOutcome,
+} from "@/lib/human-preference";
 import { ApiRequestError, requestErrorDetail } from "./client";
 
-const outcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
 const decisionWireSchema = z.object({
   revision: z.number().int().nonnegative(), outcome: outcomeSchema,
   selected_candidate_ids: z.array(z.string().uuid()), notes: z.string(),
@@ -48,7 +49,7 @@ export function humanReviewFromWire(wire: z.infer<typeof humanReviewWireSchema>)
   };
 }
 export type HumanReview = ReturnType<typeof humanReviewFromWire>;
-export type HumanReviewOutcome = z.infer<typeof outcomeSchema>;
+export type { HumanReviewOutcome };
 export type HumanReviewExport = z.infer<typeof exportWireSchema>;
 export type HumanReviewDocument = "original" | "revised" | "redline";
 export interface HumanReviewSave {

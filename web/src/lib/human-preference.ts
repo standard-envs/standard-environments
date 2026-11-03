@@ -2,7 +2,10 @@
 
 import { z } from "zod";
 import { MACHINE_RESULT_ROLES, type MachineResultRole } from "@/contracts/atif";
-import type { HumanReviewOutcome } from "@/data/human-reviews-client";
+
+/** A reviewer's categorical decision on a round: one favorite, a tie, none acceptable, or a skip. */
+export const humanReviewOutcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
+export type HumanReviewOutcome = z.infer<typeof humanReviewOutcomeSchema>;
 
 /** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
 export const machineResultRoleSchema = z.enum(MACHINE_RESULT_ROLES);
