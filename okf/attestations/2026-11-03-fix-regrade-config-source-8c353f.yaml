@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:50Z"
+  kind: reread
+  status: pass
+  method: "Read the new regrade credential-source paragraph against configuration_credential_source and its three call sites in results.py and evaluation_config_backfill.py; the rest of the note was not re-read."
+  details: "A regrade's configuration is proven under its source agent job's credential source."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:51Z"
+  kind: reread
+  status: pass
+  method: "Read the live-ingest paragraph's new sentence against configuration_credential_source and its call sites; the rest of the note was not re-read."
+  details: "A regrade's configuration is proven under its source agent job's credential source."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because results.py or run-submission.md changed; searched it for credential_source, configuration_credential_source, evaluation_config and regrade configuration, found no statement this change alters; did not read the rest."
+  details: "No change: the regrade configuration's credential source is described in run-submission.md and run-outcome-classification.md."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because results.py or run-submission.md changed; searched it for credential_source, configuration_credential_source, evaluation_config and regrade configuration, found no statement this change alters; did not read the rest."
+  details: "No change: the regrade configuration's credential source is described in run-submission.md and run-outcome-classification.md."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because results.py or run-submission.md changed; searched it for credential_source, configuration_credential_source, evaluation_config and regrade configuration, found no statement this change alters; did not read the rest."
+  details: "No change: the regrade configuration's credential source is described in run-submission.md and run-outcome-classification.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because results.py or run-submission.md changed; searched it for credential_source, configuration_credential_source, evaluation_config and regrade configuration, found no statement this change alters; did not read the rest."
+  details: "No change: the regrade configuration's credential source is described in run-submission.md and run-outcome-classification.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because results.py or run-submission.md changed; searched it for credential_source, configuration_credential_source, evaluation_config and regrade configuration, found no statement this change alters; did not read the rest."
+  details: "No change: the regrade configuration's credential source is described in run-submission.md and run-outcome-classification.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:49:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because results.py or run-submission.md changed; searched it for credential_source, configuration_credential_source, evaluation_config and regrade configuration, found no statement this change alters; did not read the rest."
+  details: "No change: the regrade configuration's credential source is described in run-submission.md and run-outcome-classification.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:56:08Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade credential-source paragraph, now including the backfill's re-prove arm, against configuration_credential_source, its three call sites and backfill_evaluation_configs' selection; the rest of the note was not re-read."
+  details: "A regrade's configuration is proven under its source agent job's credential source; the backfill re-proves mis-stamped regrades."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-config-source"
+  at: "2026-11-03T16:56:09Z"
+  kind: reread
+  status: pass
+  method: "Read the live-ingest paragraph's regrade sentence against configuration_credential_source and backfill_evaluation_configs' selection; the rest of the note was not re-read."
+  details: "A regrade's configuration is proven under its source agent job's credential source; the backfill re-proves mis-stamped regrades."

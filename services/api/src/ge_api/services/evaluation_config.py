@@ -171,6 +171,16 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def configuration_credential_source(
+    own: CredentialSource, source_agent: CredentialSource | None
+) -> CredentialSource:
+    """The credential source a trial's configuration is proven under: a regrade's
+    source agent job's, where its agent ran, else (none recorded) the trial's own."""
+    if source_agent is None or source_agent is CredentialSource.UNKNOWN:
+        return own
+    return source_agent
+
+
 def predates_gcp_role_isolation(
     environment: str, submitted_at: datetime, harbor_job_config: Mapping[str, object]
 ) -> bool:
