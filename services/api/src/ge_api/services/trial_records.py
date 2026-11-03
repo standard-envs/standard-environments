@@ -155,7 +155,7 @@ def recorded_paths(
     name = resolved.trial_dir.name
     found: list[TrialFileRead] = []
     # An agent folder with no readable ATIF is walked whole, for its CLI's nested logs;
-    # a stored tree's manifest is read once for every directory the walk lists.
+    # for a stored tree, one manifest read backs every directory the walk lists.
     failed: list[str] = []
     listing_of = run_file_pages(resolved)
     pending = [""]
