@@ -54,3 +54,45 @@
   status: pass
   method: "Review round 1: re-read the pending job in .github/workflows/migrate-database.yml (lines 46-90: the newest-run-not-success branch and the git diff over versions/, schema_revision.py and publication.json) against the trigger sentence."
   details: "The trigger sentence names all three changed paths and the recovery run after a failed migration, instead of 'exactly when a merge carries a migration'."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:09:50Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: checked the title and description against the body and migrate-database.yml's pending job; the body was re-read in full earlier in this PR."
+  details: "Title is 'Runbook: Cloud SQL Migrations on Merge' (no approval gate exists); the description names all three changed paths and the recovery run."
+- note: "okf/README.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:09:51Z"
+  kind: reread
+  status: pass
+  method: "Changed one index entry's link text to the runbook's new frontmatter title; the link target is unchanged. Other index prose not re-read."
+  details: "The migrations runbook is listed under its new title."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:11:35Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: read the VM-startup and operations claims against infra/zero/startup.sh (Docker key sha256 pin, fstab entry, docker.service RequiresMountsFor, ge-zero.service ExecStartPre mountpoint, Restart=on-failure RestartSec=30), start.sh (metadata-server token, latest secret version, mv into place, compose pull and up), services/zero/src/config.ts (SQLITE_TMPDIR and TMPDIR), compose.yaml (read_only), infra/zero/README.md (publication, bootstrap, prerequisites, cost, rollback) and zero.tf's zero_enabled default false; bootstrap.sql's grants were not re-read."
+  details: "Completes the re-read: the startup, secret-retry, SSD-mount and Docker-key claims match infra/zero. No body change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:11:36Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: read the deployer sentence against infra/control-plane/dev/billing_job.tf:102-117 (deployer_updates_billing_job, deployer_acts_as_runtime) and plugin_run.tf's deployer grants."
+  details: "The deployer summary names the billing job's release rights and that they let it run any image as the runtime account."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:11:37Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: re-read the Release sequence opening against migrate-database.yml lines 76-87 (the git diff over versions/, schema_revision.py and publication.json)."
+  details: "The opening trigger list also names services/zero/publication.json."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:12:52Z"
+  kind: reread
+  status: pass
+  method: "Review round 2, completing the previous record: read infra/zero/bootstrap.sql (10 lines): the Zero login gets REPLICATION, CONNECT, CREATE and schema USAGE, and the publication with its column grants comes from publication.json via bootstrap.py, as the note says."
+  details: "Every infra/zero source the note relies on has now been read. No body change."

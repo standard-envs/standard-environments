@@ -1,7 +1,7 @@
 ---
 type: runbook
-title: "Runbook: Approved Cloud SQL Migrations"
-description: "Migrate the GE database after every merge that added a migration, or on an owner dispatch that makes the same decision; Deploy follows."
+title: "Runbook: Cloud SQL Migrations on Merge"
+description: "Migrate the GE database after a merge whose migrations, schema revision or Zero publication changed since the last applied run (or while the newest migration run has not succeeded), or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook
@@ -35,14 +35,14 @@ implements: []
 supersedes: []
 ---
 
-# Runbook: Approved Cloud SQL Migrations
+# Runbook: Cloud SQL Migrations on Merge
 
 ## Release sequence
 
 Every merge runs `Migrate database` once its `Build images` run succeeds (a merge's
 run is skipped while `DEPLOY_PAUSED` is `true`). Its `pending` job starts the migrate
-job when `services/api/migrations/versions/` or the schema revision changed since the
-last successful deployment to the migration environment, or when the newest such
+job when `services/api/migrations/versions/`, the schema revision or
+`services/zero/publication.json` changed since the last successful deployment to the migration environment, or when the newest such
 deployment did not succeed, since the head is then unknown and only a successful run
 clears it. It reads those deployment records, which only real migrate runs create, and
 diffs that range with `git` (no file cap) up to the commit it migrates: the commit CI

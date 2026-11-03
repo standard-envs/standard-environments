@@ -162,7 +162,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
 - [Runbook: Main VM](runbooks/main-vm.md)
 - [Runbook: Nightly Database Dumps](runbooks/nightly-database-dumps.md)
-- [Runbook: Approved Cloud SQL Migrations](runbooks/approved-database-migrations.md)
+- [Runbook: Cloud SQL Migrations on Merge](runbooks/approved-database-migrations.md)
 - [Runbook: Controlled Taxonomy Rollout](runbooks/controlled-taxonomy-rollout.md)
 - [Runbook: Dataset Image Readiness and Pre-Publish](runbooks/dataset-image-readiness.md)
 - [Runbook: Local WorkOS Setup](runbooks/local-workos-setup.md)
