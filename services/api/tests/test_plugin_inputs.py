@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
@@ -119,9 +119,11 @@ def _evidence(body: dict[str, Any]) -> dict[str, Any]:
 async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
     client, session, users, tmp_path: Path, api_app
 ) -> None:
-    """Every recorded body equals the route's answer to the launcher, and each staged
-    file equals its scrubbed download; the archive is listed but never staged."""
-    from test_trial_artifacts_api import LEAKED, RUNNER
+    """Every recorded body is the route's answer to the launcher, its file listing cut
+    to what records as rows, and each staged file equals its scrubbed download."""
+    from test_trial_artifacts_api import AGENT, LEAKED, RUNNER
+
+    from ge_api.services.trial_records import recorded as recorded_kinds
 
     trial, job, lane_outputs = await _batch_trial(
         session, tmp_path, submitted_by=RUNNER
@@ -143,7 +145,12 @@ async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
             served = await client.get(route, headers=headers)
             assert served.status_code == 200, route
             if route.endswith("/files"):
-                assert body["files"] == served.json()["files"]
+                rows = served.json()["files"]
+                kinds = recorded_kinds(
+                    (r["path"] for r in rows), trial.trial_name, AGENT
+                )
+                assert body["files"] == [r for r in rows if r["path"] in kinds]
+                assert body["omitted_unrecorded"] == len(rows) - len(body["files"])
             elif route.startswith("/tasks/"):
                 # The bundle link is signed per read; everything else is the route's.
                 assert {**body, "download_url": None} == {
@@ -184,11 +191,10 @@ async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
         f"/tasks/{job.task_id}",
         f"/trials/{trial.trial_id}/files",
     }
-    assert any(path.endswith(".tar.gz") for path in listed)
-    assert not any(path.endswith(".tar.gz") for path in staged)
-    assert {prefix + path for path in listed if not path.endswith(".tar.gz")} == set(
-        staged
-    )
+    # The trial's workspace archive under `artifacts/` records nothing: never listed.
+    assert any(path.endswith("/agent/trajectory.json") for path in listed)
+    assert not any("/artifacts/" in path for path in listed)
+    assert {prefix + path for path in listed} == set(staged)
 
 
 async def test_another_users_job_is_neither_recorded_nor_staged(
@@ -245,7 +251,7 @@ async def test_a_tree_is_read_with_the_recording_session_out_of_its_transaction(
 async def test_the_plugin_replays_the_recording_into_its_run_index(
     session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`ra_fetch --recorded` on the staged inputs indexes the job and copies its files,
+    """`ra_fetch --recorded` on the staged inputs indexes the job and links its files,
     with no platform URL or key set."""
     from test_trial_artifacts_api import RUNNER
 
@@ -287,7 +293,8 @@ async def test_the_plugin_replays_the_recording_into_its_run_index(
     assert execution["trial_id"] == str(trial.trial_id)
     folder = out / execution["files"]["dir"]
     assert (folder / trial.trial_name / "agent" / "trajectory.json").is_file()
-    assert [o["reason"] for o in execution["files"]["omitted"]] == ["archive"]
+    # Its one archive sits under `artifacts/`, which records nothing, so none is listed.
+    assert execution["files"]["omitted"] == []
     # A task with no layered bundle answers 409 on its tree: nothing is recorded, and
     # the plugin counts it as its own problem.
     assert f"/tasks/{job.task_id}/tree" not in await _responses(storage, entries)
@@ -390,10 +397,9 @@ async def test_a_cut_listing_is_walked_by_directory_into_every_file(
     listed = {
         row["path"] for row in (await _responses(storage, walked))[route]["files"]
     }
-    expected = {
-        row["path"] for row in (await _responses(storage, whole))[route]["files"]
-    }
-    assert len(expected) > 2
+    first = (await _responses(storage, whole))[route]
+    expected = {row["path"] for row in first["files"]}
+    assert expected and len(first["files"]) + first["omitted_unrecorded"] > 2
     assert listed == expected
     assert {e.path for e in walked} == {e.path for e in whole}
 
@@ -593,6 +599,8 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
     class Resolved:
         """A trial's artifacts that note when they are closed."""
 
+        agent_name = "codex"
+        trial_dir = PurePosixPath(f"jobs/run/{TRIAL}")
         tree = None
 
         async def aclose(self) -> None:
@@ -605,7 +613,7 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
 
     async def stage_file(storage, resolved, path):  # noqa: ANN001, ANN202
         """One file fails at once; the others are still reading."""
-        if path == "bad":
+        if path.endswith("/bad.json"):
             raise OSError("read failed")
 
         def read() -> None:
@@ -621,7 +629,7 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
         return None
 
     listing = {
-        "files": [{"path": name, "downloadable": True} for name in ("bad", "a", "b")]
+        "files": [_row(f"{TRIAL}/verifier/{name}.json") for name in ("bad", "a", "b")]
     }
     monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
@@ -666,6 +674,8 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     class Resolved:
         """A trial's artifacts that note when they are closed."""
 
+        agent_name = "codex"
+        trial_dir = PurePosixPath(f"jobs/run/{TRIAL}")
         tree = None
 
         async def aclose(self) -> None:
@@ -689,7 +699,7 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
         await asyncio.to_thread(read)
         return None
 
-    listing = {"files": [{"path": name, "downloadable": True} for name in ("a", "b")]}
+    listing = {"files": [_row(f"{TRIAL}/verifier/{name}.json") for name in ("a", "b")]}
     monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
     monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
@@ -1067,7 +1077,6 @@ async def _staged(  # noqa: ANN202
 ):
     """Stage one trial whose run folder holds *paths*, as *agent* ran it; the staged
     paths and the listing the replay reads."""
-    from pathlib import PurePosixPath
     from types import SimpleNamespace
     from uuid import uuid4
 
@@ -1127,19 +1136,26 @@ async def test_a_job_is_given_the_recorded_evidence_alone(monkeypatch) -> None:
     assert recorded["omitted_unrecorded"] == len(UNRECORDED)
 
 
-async def test_an_agent_folder_without_an_atif_keeps_every_file(monkeypatch) -> None:
-    """Nothing replaced the native log, so it is the run's only transcript."""
-    natives = {
-        f"{TRIAL}/agent/codex.txt",
-        f"{TRIAL}/agent/sessions/2026/11/02/rollout.jsonl",
+async def test_a_failed_runs_agent_folder_stages_its_cli_log_alone(monkeypatch) -> None:
+    """A real opencode trial with no ATIF (production, 2026-11-02): its CLI log is
+    the record, not the 5,324-file data folder the CLI left beside it."""
+    agent = f"{TRIAL}/agent"
+    data = f"{agent}/opencode/xdg-data"
+    left = {
+        f"{data}/fastmcp/version_cache.json",
+        f"{data}/opencode/log/opencode.log",
+        f"{data}/opencode/opencode.db",
+        f"{data}/opencode/opencode.db-wal",
+        f"{data}/opencode/snapshot/global/42099b4af021e53fd8fd4e056c2568d7c2e3ffa8/HEAD",
     }
-    workspace = f"{TRIAL}/artifacts/workspace/funcy/calc.py"
 
     staged, _ = await _staged(
-        monkeypatch, "codex", [*natives, f"{TRIAL}/result.json", workspace]
+        monkeypatch,
+        "opencode",
+        [*left, f"{agent}/opencode.txt", f"{TRIAL}/result.json"],
     )
 
-    assert staged == {*natives, f"{TRIAL}/result.json"}
+    assert staged == {f"{agent}/opencode.txt", f"{TRIAL}/result.json"}
 
 
 async def test_each_step_is_paired_with_its_own_atif(monkeypatch) -> None:

@@ -21,22 +21,29 @@
   details: "Plugin jobs now stage a trial's recorded evidence alone; none of these notes describes staging."
 - note: "okf/architectures/task-qa.md"
   by: "claude/analysis-reads-records"
-  at: "2026-11-03T01:32:04Z"
+  at: "2026-11-03T02:28:08Z"
   kind: reread
   status: pass
-  method: "Re-read the run-folder staging paragraph of task-qa.md, the plugin-inputs sentences of run-submission.md's Where run files live, and the Trial records section of ge-analyze-implementation.md against plugin_inputs._stage_trial and _evidence, trial_records.RECORDED_PATHS and locate, and ra_fetch.RecordedApi.download. The 7036925a figures come from a read-only production measurement through _evidence on 2026-11-02. The rest of each note was not re-read."
-  details: "Every plugin job gets recorded evidence plus each agent folder with no trajectory.json; omit_native_logs and the staging-side system_state rule are gone; the replay moves files."
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and its plugin-inputs sentences in Where run files live, ge-analyze-implementation.md's Trial records addition, and run-analysis-evals.md's suggestion-check step bullet and Dataset 0.10.0 entry against trial_records.recorded, agent_log, RECORD_VERSION, plugin_inputs._stage_trial, ra_fetch.RecordedApi.download and generate.steps. The 7036925a figures were re-measured read-only through trial_records.recorded on 2026-11-02 (2,660 files, 169.7 MiB). The rest of each note was not re-read."
+  details: "Plugin jobs stage what trial_records.recorded names; a failed run's CLI log records under its registry name (RECORD_VERSION 2); the replay hard-links staged files; ra-6596d796 has no check step because its inputs hold no criterion files."
 - note: "okf/architectures/run-submission.md"
   by: "claude/analysis-reads-records"
-  at: "2026-11-03T01:32:04Z"
+  at: "2026-11-03T02:28:08Z"
   kind: reread
   status: pass
-  method: "Re-read the run-folder staging paragraph of task-qa.md, the plugin-inputs sentences of run-submission.md's Where run files live, and the Trial records section of ge-analyze-implementation.md against plugin_inputs._stage_trial and _evidence, trial_records.RECORDED_PATHS and locate, and ra_fetch.RecordedApi.download. The 7036925a figures come from a read-only production measurement through _evidence on 2026-11-02. The rest of each note was not re-read."
-  details: "Every plugin job gets recorded evidence plus each agent folder with no trajectory.json; omit_native_logs and the staging-side system_state rule are gone; the replay moves files."
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and its plugin-inputs sentences in Where run files live, ge-analyze-implementation.md's Trial records addition, and run-analysis-evals.md's suggestion-check step bullet and Dataset 0.10.0 entry against trial_records.recorded, agent_log, RECORD_VERSION, plugin_inputs._stage_trial, ra_fetch.RecordedApi.download and generate.steps. The 7036925a figures were re-measured read-only through trial_records.recorded on 2026-11-02 (2,660 files, 169.7 MiB). The rest of each note was not re-read."
+  details: "Plugin jobs stage what trial_records.recorded names; a failed run's CLI log records under its registry name (RECORD_VERSION 2); the replay hard-links staged files; ra-6596d796 has no check step because its inputs hold no criterion files."
 - note: "okf/strategy/ge-analyze-implementation.md"
   by: "claude/analysis-reads-records"
-  at: "2026-11-03T01:32:04Z"
+  at: "2026-11-03T02:28:08Z"
   kind: reread
   status: pass
-  method: "Re-read the run-folder staging paragraph of task-qa.md, the plugin-inputs sentences of run-submission.md's Where run files live, and the Trial records section of ge-analyze-implementation.md against plugin_inputs._stage_trial and _evidence, trial_records.RECORDED_PATHS and locate, and ra_fetch.RecordedApi.download. The 7036925a figures come from a read-only production measurement through _evidence on 2026-11-02. The rest of each note was not re-read."
-  details: "Every plugin job gets recorded evidence plus each agent folder with no trajectory.json; omit_native_logs and the staging-side system_state rule are gone; the replay moves files."
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and its plugin-inputs sentences in Where run files live, ge-analyze-implementation.md's Trial records addition, and run-analysis-evals.md's suggestion-check step bullet and Dataset 0.10.0 entry against trial_records.recorded, agent_log, RECORD_VERSION, plugin_inputs._stage_trial, ra_fetch.RecordedApi.download and generate.steps. The 7036925a figures were re-measured read-only through trial_records.recorded on 2026-11-02 (2,660 files, 169.7 MiB). The rest of each note was not re-read."
+  details: "Plugin jobs stage what trial_records.recorded names; a failed run's CLI log records under its registry name (RECORD_VERSION 2); the replay hard-links staged files; ra-6596d796 has no check step because its inputs hold no criterion files."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and its plugin-inputs sentences in Where run files live, ge-analyze-implementation.md's Trial records addition, and run-analysis-evals.md's suggestion-check step bullet and Dataset 0.10.0 entry against trial_records.recorded, agent_log, RECORD_VERSION, plugin_inputs._stage_trial, ra_fetch.RecordedApi.download and generate.steps. The 7036925a figures were re-measured read-only through trial_records.recorded on 2026-11-02 (2,660 files, 169.7 MiB). The rest of each note was not re-read."
+  details: "Plugin jobs stage what trial_records.recorded names; a failed run's CLI log records under its registry name (RECORD_VERSION 2); the replay hard-links staged files; ra-6596d796 has no check step because its inputs hold no criterion files."

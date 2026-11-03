@@ -1019,17 +1019,18 @@ storage) stages its report alone and never refuses; the skill tells the refiner 
 trace proves nothing. Names are listed first so a `home/<x>` is left out when
 `home/<x>.trajectory.json` was retained; unpaired natives, `cli/*` and `.atif-status.json`
 receipts stay.
-Since 2026-11-02 every plugin gets a benchmark trial's recorded evidence alone
-(`plugin_inputs._evidence`): the files `trial_records.RECORDED_PATHS` names (trajectories, logs,
-grading output), plus every file of an agent folder, in a trial or a step, that holds no
-`trajectory.json`, because its native log is then the run's only transcript. On 2026-11-02, 391 of
-6,794 complete trial records had no trajectory. Everything else stays in storage: the
-workspace under `artifacts/`, container state snapshots, configs, and any native log or stderr
-beside an ATIF. The recorded listing names only what was staged and counts the rest under
+Since 2026-11-02 every plugin gets what a benchmark trial records as rows, by the record writer's
+own rule (`trial_records.recorded`): trajectories, logs and grading output in the trial and each
+step, plus, in an agent folder with no `trajectory.json` (a run that failed), the CLI's own log
+under the name the harness registry gives it. On 2026-11-02, 391 of 6,794 complete trial records
+had no trajectory; their agent folders also held CLI data folders (5,324 files for one opencode
+run), which stay in storage. So do the workspace under `artifacts/`, container state snapshots,
+configs, and any native log or stderr beside an ATIF. The recorded listing names only what was staged and counts the rest under
 `omitted_unrecorded`. Cause: analysis `17b804ea` of run group `7036925a` (254 trials) staged
 46,747 files and 3.35 GiB, mostly a Rust build under `artifacts/`, and the 8 GiB job ran out of
-memory. The same trials now stage 2,660 files and 169.7 MiB. The run-analysis replay moves each
-staged file into `raw/` instead of copying it, since the job's filesystem is held in memory.
+memory. The same trials now stage 2,660 files and 169.7 MiB. The run-analysis replay hard-links each
+staged file into `raw/` instead of copying it, since the job's filesystem is held in memory; the
+inputs stay whole for the final check's second replay, and a copy is the fallback.
 A run's recorded `/trials/{id}` bodies leave out the launcher's grading retry choices, on every
 lane and for both run-reading plugins, so the `grading_*` fields stay at their defaults. Working
 them out read `task.toml` from every version of the task for every trial, and neither plugin

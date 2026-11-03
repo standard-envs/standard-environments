@@ -573,18 +573,21 @@ def test_recorded_inputs_replay_the_same_index_and_files(api, tmp_path, capsys):
     assert files(replay) == files(live)
 
 
-def test_a_replay_moves_each_staged_file_into_the_run_folder(api, tmp_path, capsys):
-    """A Cloud Run job's filesystem is held in memory, so each fetched file is held
-    once: in raw/, with its staged copy gone."""
+def test_a_replay_holds_each_staged_file_once_and_can_run_again(api, tmp_path, capsys):
+    """A Cloud Run job's filesystem is held in memory, so raw/ links each staged file
+    instead of copying it; the inputs stay whole for the final check's second replay."""
+    import os
+
     recorded = _recording(WORLD, tmp_path / "inputs")
-    staged = [p for p in (recorded / "files").rglob("*") if p.is_file()]
-    replay = tmp_path / "replay"
+    staged = {p.stat().st_ino for p in (recorded / "files").rglob("*") if p.is_file()}
 
-    code, _, _ = fetch(replay, capsys, EARLY, RERUN, extra=("--recorded", str(recorded)))
+    first, _, index = fetch(tmp_path / "replay", capsys, EARLY, RERUN, extra=("--recorded", str(recorded)))
+    again, _, rerun = fetch(tmp_path / "again", capsys, EARLY, RERUN, extra=("--recorded", str(recorded)))
 
-    moved = [p for p in staged if not p.exists()]
-    assert code == 0 and moved
-    assert len(moved) == len([p for p in (replay / "raw").rglob("*") if p.is_file()])
+    fetched = [p for p in (tmp_path / "replay" / "raw").rglob("*") if p.is_file()]
+    assert first == again == 0 and fetched
+    assert {os.stat(p).st_ino for p in fetched} <= staged
+    assert rerun == index
 
 
 def test_run_json_names_each_tasks_report_file(api, out, capsys):

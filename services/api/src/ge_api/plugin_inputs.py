@@ -61,7 +61,7 @@ from ge_api.services.trial_artifacts import (
     stored_run_file,
 )
 from ge_api.services.trial_projection import load_trial_detail
-from ge_api.services.trial_records import locate, record_kind
+from ge_api.services.trial_records import recorded
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -78,8 +78,6 @@ from ge_core.run_plugins import (
 RESPONSES_FILE = "responses.json"
 #: Where a run's files sit inside the inputs folder.
 _RUN_FILES = "files/"
-#: An agent folder's ATIF copy of the run.
-ATIF_FILE = "trajectory.json"
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
 #: Tree entries read per call while recording a task's tree, the route's maximum.
@@ -342,7 +340,9 @@ async def _stage_trial(
     # (`plugin_runs.launch_plugin_run` names the decision).
     try:
         whole = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
-        evidence = _evidence(whole["files"], resolved.trial_dir.name)
+        name, agent = resolved.trial_dir.name, resolved.agent_name
+        kinds = recorded((row["path"] for row in whole["files"]), name, agent)
+        evidence = [row for row in whole["files"] if row["path"] in kinds]
         listing = {**whole, "files": evidence}
         listing["omitted_unrecorded"] = len(whole["files"]) - len(evidence)
         recorder.responses[f"/trials/{trial_id}/files"] = listing
@@ -423,24 +423,6 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
         cut = cut or page.truncated
     # A directory past the cap stays cut; replay then names it a `listing_cut`.
     return {"files": files, "truncated": cut, "directories": []}
-
-
-def _evidence(rows: list[dict[str, Any]], trial_name: str) -> list[dict[str, Any]]:
-    """The listed files a job gets: those that record as rows (`RECORDED_PATHS`), and
-    each file of an agent folder with no ATIF, whose native log is its transcript."""
-    paths = {row["path"] for row in rows}
-
-    def unpaired(path: str) -> bool:
-        """Whether *path* sits in a trial's or a step's agent folder with no ATIF."""
-        inner = locate(path, trial_name)[1]
-        folder = path.removesuffix(inner) + "agent/"
-        return inner.startswith("agent/") and folder + ATIF_FILE not in paths
-
-    return [
-        row
-        for row in rows
-        if record_kind(row["path"], trial_name) is not None or unpaired(row["path"])
-    ]
 
 
 def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:

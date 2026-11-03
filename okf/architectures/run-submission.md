@@ -2496,8 +2496,10 @@ outline columns and the whole step) and `trial_record_text` (64 KiB chunks of a 
 file). `RECORDED_PATHS` in `services/trial_records.py` says which paths record, inside the trial
 folder or a step folder: `agent/trajectory.json`, `*.log`, `exception.txt`, `image-build-*`,
 `result.json` and everything under `verifier/`, plus the job-level `harbor.log`, `job.log` and
-`result.json`. Raw agent output, `sessions/`, `state/`, `artifacts/` and binary files stay in
-storage alone. Rows hold what a reader of the file is served, scrubbed, so a digest cited from rows
+`result.json`. Since 2026-11-02 (`RECORD_VERSION` 2) an agent folder, in a trial or a step, that
+holds no `trajectory.json` is a run that failed, and its CLI's own log records too, under the name
+the harness registry gives it (`HarnessLiveProfile.agent_log_name`, `trial_records.recorded`).
+Other raw agent output, `sessions/`, `state/`, `artifacts/` and binary files stay in storage alone. Rows hold what a reader of the file is served, scrubbed, so a digest cited from rows
 is the file's; Postgres cannot hold NUL or an unpaired surrogate, so those read as U+FFFD and `?`.
 The worker copies at the end of a run's workflow in batches of about 1 MiB, each in its own
 transaction, and makes the copy current only once whole, so a reader never sees part of one.
@@ -2607,11 +2609,10 @@ The import records that store's scope beside its private snapshot digest; the co
   route's own code (`ge_core.file_scrub`) and places it under `files/<trial_id>/`, in the
   trusted parent before the agent starts (`plugin_exec.stage_run_files`). A local lane's
   tree is the exception: the job cannot reach that host, so the worker uploads a scrubbed
-  copy. Since 2026-11-02 a plugin run gets a trial's recorded evidence alone, on every lane:
-  the files `trial_records.RECORDED_PATHS` names, plus every file of an agent folder with no
-  `trajectory.json`, because its native log is then the run's only transcript
-  (`plugin_inputs._evidence`). The workspace under `artifacts/`, state records, configs and a
-  native log beside an ATIF stay in storage. The recorded listing counts them under
+  copy. Since 2026-11-02 a plugin run gets what records as rows alone, on every lane, by the
+  record writer's own rule (`trial_records.recorded`): trajectories, logs, grading output, and a
+  failed run's CLI log. The workspace under `artifacts/`, state records, configs, a CLI's data
+  folder and a native log beside an ATIF stay in storage. The recorded listing counts them under
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the

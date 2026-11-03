@@ -125,14 +125,17 @@ class RecordedApi:
         return self._responses[route]
 
     def download(self, route: str, dest: Path, **params: Any) -> None:
-        """Move the staged file a download route names, so it is held once: a Cloud Run
-        job's filesystem is held in memory."""
+        """Link the staged file a download route names: a Cloud Run job's filesystem is
+        held in memory, so a link holds it once and the inputs stay whole to replay."""
         trial_id = route.split("/")[2]
         source = self._root / "files" / trial_id / params["path"]
         if not source.is_file():
             raise NotFound(route)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(source, dest)
+        try:
+            os.link(source, dest)
+        except OSError:  # another filesystem, or a link the system refuses
+            shutil.copyfile(source, dest)
 
 
 def credentials() -> tuple[str, str]:
