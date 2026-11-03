@@ -55,6 +55,8 @@ export const boardSchema = z.object({
     rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number(),
       retried: z.number().optional(), retried_tasks: z.number().optional() })),
     shared: z.array(z.object({ a: z.string(), b: z.string(), key: z.string(), tasks: z.number(), a_total: z.number(), b_total: z.number() })),
+  // Review finding (PR 1418, a round with `retried` but no `retried_tasks`) does not hold: one build
+  // writes both, and none stored before it wrote either.
   }).optional().transform((u) => (u?.rounds.every((r) => r.retried !== undefined) ? u : undefined)),
   // The run groups the field statistics compare and how many tasks they all share; a board stored before it has none.
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),

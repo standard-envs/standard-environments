@@ -50,16 +50,23 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
   }).sort((a, b) => b.fresh - a.fresh);
 }
 
+/** A score and its field median as printed, a decimal longer while they read alike (0.51 against 0.5125). */
+function apart(mean: number, median: number): [string, string] {
+  let [a, b] = [fmt("fraction", mean), fmt("fraction", median)];
+  for (let d = 3; a === b && d <= 6; d++) [a, b] = [mean.toFixed(d), median.toFixed(d)];
+  return [a, b];
+}
+
 /** One run group's line: its new trials, its worst tasks and its failures. */
 function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
   const failures = [row.agent ? `${row.agent} agent` : "", row.system ? `${row.system} system` : ""].filter(Boolean).join(", ");
   return <li>
     <span className="font-medium">{m.label[row.id]}</span>
     <span className="text-muted"> · {row.fresh} new{failures ? ` · failed: ${failures}` : ""}</span>
-    {row.tasks.length ? <ul className="ml-4 text-muted">{row.tasks.map((found) => <li key={found.task}>
-      {m.taskName(found.task)} scored <span className="font-mono">{fmt("fraction", found.mean)}</span>, field median <span className="font-mono">{fmt("fraction", found.median)}</span>
+    {row.tasks.length ? <ul className="ml-4 text-muted">{row.tasks.map((found) => { const [score, median] = apart(found.mean, found.median); return <li key={found.task}>
+      {m.taskName(found.task)} scored <span className="font-mono">{score}</span>, field median <span className="font-mono">{median}</span>
       {found.issues ? ` · ${found.issues} open issue${found.issues === 1 ? "" : "s"}` : ""}
-    </li>)}</ul> : null}
+    </li>; })}</ul> : null}
   </li>;
 }
 

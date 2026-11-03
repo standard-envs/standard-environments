@@ -532,7 +532,8 @@ is another partition's board.
 
 The Worth analyzing card (`worth-analyzing.tsx`) shows over the lineup while a trial is new,
 and stores nothing. A run group's tasks furthest under the field median come from `cells`
-and `task_field`, each printed by its full task name as "scored X, field median Y"; its failures from `outcomes`, and its open issues from the reader's own
+and `task_field`, each printed by its full task name as "scored X, field median Y", a decimal longer while
+the two read alike (5 of 207 listed tasks on production, 2026-11-02); its failures from `outcomes`, and its open issues from the reader's own
 issue read, because a stored board reaches people a private report does not. Analyze what is
 new posts a `jobs` analysis of those trials through `AnalyzeButton`, then shows a link to that
 analysis until the count is next read, because `_active_launch` stops returning a run once its

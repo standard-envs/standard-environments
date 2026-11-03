@@ -191,3 +191,15 @@ it("says what a task scored and the field's median, not a bare gap under it", as
   expect(card.textContent).toContain(`${shaped.taskName(task)} scored 0.00, field median 1.00`);
   expect(card.textContent).not.toContain("under the median");
 });
+
+it("prints a score and median that round alike with the decimals that tell them apart", async () => {
+  // Production's code-review board lists ge-x543 at 0.51 against a field median of 0.5125 (2026-11-02).
+  const m = model(), id = m.ids[0], task = m.tasks[0];
+  const shaped = model({
+    cells: [{ config: id, task, key: "reward", mean: 0.51, n: 1, lo: null, hi: null, sd: null }],
+    task_field: [{ key: "reward", task, mean: 0.5125, median: 0.5125, n: 2, lo: null, hi: null, q1: null, q3: null }],
+  });
+  mount(shaped, (url) => url.includes("new-trials") ? { trial_ids: ["trial-0a"], launch_job_ids: [], launch_trial_ids: [] } : []);
+  const card = await screen.findByRole("region", { name: "Worth analyzing" });
+  expect(card.textContent).toContain(`${shaped.taskName(task)} scored 0.510, field median 0.512`);
+});
