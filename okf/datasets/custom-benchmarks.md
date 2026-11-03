@@ -468,6 +468,18 @@ distinct siblings. A group retry copies the source's `draft_revision_runs` row, 
 the worker's ingest stamps such a job's trials with the slot's task id
 (`slot_task_id`), because the draft's digest names no task row.
 
+A counted regrade grades on the task's newest version (`latest_regrade_choice`), so benchmark
+scoring (`private_group_scope` in `custom_benchmark_run_scores.py`, read by the leaderboard,
+model groups, Run scores and Analyze) keys each trial to the slot its lineage root launched in,
+and fills it with a trial of the slot's committed version, its recorded draft, or a newer indexed
+version of the slot's task (`pinned_version_of`): the last grade of a lineage is the one that
+counts, and a model group's version range decides which versions it admits. A newer version counts
+only for a reader who may read it (`visible_to`), as every retry-lineage read of a changed task
+requires; a View-grant reader without that access sees the slot uncounted. Both rules read stored
+trials, so they apply alike to every execution lane (Docker, GCP Batch, AWS Batch, Hugging Face
+Jobs). Before 2026-11-03 the slot was matched on the trial's own task, so such a regrade counted
+nowhere and two RandomBench groups each read one task short (Gemini 3.8 Flash at 253/254).
+
 `POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
 stores its launch (`run_groups.launch_request`: the selection mode and the request's
 `run` part), and the rerun submits it again as a new group through the same steps
