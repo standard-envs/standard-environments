@@ -968,9 +968,8 @@ async def _source_job(
     *,
     judges: Sequence[DatasetLeaderboardProgressJudgeConfigurationRead] | None = None,
 ) -> tuple[JobSubmission, dict[str, Any], str]:
-    """The newest replayable job that produced one of these digests, with that digest
-    and its stored configuration: one the caller's route holds first, then no route;
-    one graded by a judge in `judges` (what the confirm shows) before any other."""
+    """The newest replayable job behind these digests, with its digest and document;
+    caller-funded first, then routeless, then a shown judge within the first tier."""
     produced = (
         Trial.evaluation_config_digest.in_(config_digests),
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -991,9 +990,10 @@ async def _source_job(
         .where(this_job, source.credential_id == funded.c.credential_id)
         .where(*_usable(principal, source.provider, source.kind))
     )
+    tier = sa.case((held, 0), (~sa.exists().where(this_job), 1), else_=2)
     jobs = (
-        await session.scalars(
-            sa.select(JobSubmission)
+        await session.execute(
+            sa.select(JobSubmission, tier)
             .join(Trial, Trial.job_id == JobSubmission.job_id)
             # A retired lane's jobs are left out here: nothing can launch on one.
             .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
@@ -1010,8 +1010,7 @@ async def _source_job(
             # digest has 292 jobs, read in 0.25 s warm, against 0.6 s for `_round_gap`
             # first, and a digest grows only by finished runs. A limit here hid sources.
             .order_by(
-                held.desc(),
-                (~sa.exists().where(this_job)).desc(),
+                tier,
                 sa.func.max(Trial.finished_at).desc().nulls_last(),
                 JobSubmission.job_id,
             )
@@ -1020,7 +1019,11 @@ async def _source_job(
     unloadable = False
     shown = None if judges is None else [_judge_key(judge) for judge in judges]
     fallback: tuple[JobSubmission, dict[str, Any], str] | None = None
-    for job in jobs:
+    fallback_tier = 0
+    for job, job_tier in jobs:
+        # Review 1444: a shown judge never outranks a run the caller can fund better.
+        if fallback is not None and job_tier > fallback_tier:
+            break
         try:
             execution_snapshot(job)
         except RunGroupRefused:
@@ -1045,7 +1048,8 @@ async def _source_job(
         # The digest leaves the judge out, so the source's judge must be one shown.
         if shown is None or _shown_judge(document) in shown:
             return job, document, digest
-        fallback = fallback or (job, document, digest)
+        if fallback is None:
+            fallback, fallback_tier = (job, document, digest), job_tier
     if fallback is not None:
         return fallback
     if unloadable:

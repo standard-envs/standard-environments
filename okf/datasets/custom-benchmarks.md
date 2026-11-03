@@ -978,7 +978,7 @@ spend limit only when it launches through the gateway, so a panel at rest makes 
 the row and its round. It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
 preferring one graded by a judge the round shows when the caller keeps its judge (the digest
-leaves the judge out), passing over a run whose skill overlay the caller has no copy of (so a pooled row can
+leaves the judge out; the preference stays inside the best funding tier the caller has), passing over a run whose skill overlay the caller has no copy of (so a pooled row can
 replay a plain run it also pools; with none left it refuses as an overlay to upload),
 handles the judge and regrades alike (a private round regrades only a trial one of this
 benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's

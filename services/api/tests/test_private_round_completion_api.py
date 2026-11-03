@@ -795,6 +795,70 @@ async def test_a_round_replays_a_run_of_a_judge_its_confirm_shows(
     assert job.job_id == children[0].job_id
 
 
+async def test_a_shown_judge_never_outranks_a_source_the_caller_can_fund(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: the judge preference applies within a funding tier, so a shown-judge
+    run on a key the caller lacks does not displace the run their own key funds."""
+    from datetime import UTC, datetime
+
+    from test_round_completion_api import OTHER, _other_credential
+
+    from ge_api.db.tables import JobCredential, Trial
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import _source_job
+    from ge_core.models.credential import CredentialKind, CredentialRole
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, _, children, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    shown = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    await _score(session, children[1], harness_version="0.155.0")
+    other = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[1].job_id)
+    )
+    other.evaluation_config = {
+        **other.evaluation_config,
+        "judge": {
+            "backend": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "effort": "high",
+        },
+    }
+    other.finished_at = datetime(2026, 10, 1, tzinfo=UTC)
+    # The shown-judge run rode OTHER's ChatGPT sign-in, a kind the caller holds none of.
+    theirs = _other_credential(kind=CredentialKind.OAUTH_SUBSCRIPTION, hint="codex")
+    mine = _other_credential(user_id=USER)
+    session.add_all([theirs, mine])
+    await session.flush()
+    await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id.in_([child.job_id for child in children]),
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    session.add_all(
+        JobCredential(job_id=job_id, role=CredentialRole.AGENT, credential_id=key)
+        for job_id, key in (
+            (children[0].job_id, theirs.credential_id),
+            (children[1].job_id, mine.credential_id),
+        )
+    )
+    await session.commit()
+    session.expire_all()  # the children's loaded `credentials` predate the bindings
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    assert OTHER != USER
+
+    job, _, _ = await _source_job(
+        session, caller, frozenset({ROUND_DIGEST}), judges=shown.judges
+    )
+
+    assert job.job_id == children[1].job_id
+
+
 async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running(
     client, session, users, fake_catalogs
 ) -> None:

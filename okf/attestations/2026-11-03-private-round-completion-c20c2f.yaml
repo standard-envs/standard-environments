@@ -171,3 +171,15 @@
   kind: reread
   status: pass
   method: "Review round 12 on PR 1444: re-read the current-member sentence against services/round_completion.py _current_tasks, which now filters members by task_access.visible_to(principal) as passed from _row_gap by private_round_gap and model_group_round_gap."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:51:59Z"
+  kind: reread
+  status: pass
+  method: "Review round on 2eed944 (PR 1444): re-read both judge-preference sentences against services/round_completion.py _source_job, whose loop now stops at the first job of a worse funding tier (held, routeless, other) once a replayable fallback is kept."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:51:59Z"
+  kind: reread
+  status: pass
+  method: "Review round on 2eed944 (PR 1444): re-read both judge-preference sentences against services/round_completion.py _source_job, whose loop now stops at the first job of a worse funding tier (held, routeless, other) once a replayable fallback is kept."
