@@ -120,14 +120,56 @@ def test_undici_security_floor(lock: str, major: int) -> None:
         lock,
         all_versions,
     )
-    versions = [
-        Version(version) for version in all_versions if Version(version).major == major
-    ]
-    assert versions, f"undici v{major} missing from {lock}"
-    assert all(version >= UNDICI_FLOORS[major] for version in versions), (
+    versions = [Version(version) for version in all_versions]
+    assert any(version.major == major for version in versions), (
+        lock,
+        major,
+        versions,
+    )
+    assert all(version >= UNDICI_FLOORS[version.major] for version in versions), (
         lock,
         versions,
     )
+
+
+@pytest.mark.parametrize(
+    "nested_version,rejected", [("8.0.0", True), ("8.12.2", False)]
+)
+def test_undici_floor_checks_nested_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_version: str, rejected: bool
+) -> None:
+    """Check nested newer-major copies against their own security floor."""
+    import json
+
+    lock = tmp_path / "services/zero/package-lock.json"
+    lock.parent.mkdir(parents=True)
+    lock.write_text(
+        json.dumps(
+            {
+                "name": "zero",
+                "lockfileVersion": 3,
+                "requires": True,
+                "packages": {
+                    "": {"name": "zero", "dependencies": {"undici": "7.30.1"}},
+                    "node_modules/undici": {"version": "7.30.1"},
+                    "node_modules/example": {
+                        "version": "1.0.0",
+                        "dependencies": {"undici": nested_version},
+                    },
+                    "node_modules/example/node_modules/undici": {
+                        "version": nested_version
+                    },
+                },
+            }
+        )
+    )
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+
+    if rejected:
+        with pytest.raises(AssertionError):
+            test_undici_security_floor("services/zero/package-lock.json", 7)
+    else:
+        test_undici_security_floor("services/zero/package-lock.json", 7)
 
 
 @pytest.mark.parametrize("lock", UNDICI_OVERRIDE_MAJORS)

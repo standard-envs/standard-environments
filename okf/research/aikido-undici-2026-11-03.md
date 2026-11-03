@@ -85,7 +85,7 @@ Image rebuilds, deployment and an Aikido rescan require separate evidence.
 ## Local verification
 
 The regression fails on all four vulnerable copies in the original lockfiles; web's existing 8.12.3 passes.
-After the update, all 54 tests in `cli/tests/test_aikido_dependency_floors.py` pass.
+The initial dependency update passes all 54 tests in `cli/tests/test_aikido_dependency_floors.py`.
 Frozen installs with lifecycle scripts disabled succeed for all three package roots under Node 24.22.1.
 The installed versions are web 7.30.1 and 8.12.3, Zero 7.30.1, and landing 7.30.1 and 8.12.3.
 Dependency policy, strict OKF validation and OKF impact checks pass.
@@ -115,5 +115,16 @@ The image builder and test have identical hashes across those commits.
 The baseline failure stops the hook before the full web and landing suites.
 The remaining checks above cover the affected consumers; the broader suites remain unrun.
 Publication uses the repository's documented baseline-red `--no-verify` exception and records the failure in the PR description.
-The independent headless review covers the implementation commit `cefc5085f`; this follow-up changes only this verification record.
+The independent headless review covers the implementation commit `cefc5085f`; the later review correction is described below.
 Commands and outputs remain in the worktree's ignored `.review/` directory.
+
+## Review correction
+
+The custom test review on `3f64666` found that Zero's configured cases covered only Undici 7.
+A newly nested Undici 8 copy would pass the known-major guard without a floor check.
+The guard now checks every locked copy against the floor for its actual major, including copies outside the configured presence cases.
+The new regression adds a nested Undici 8 copy to a temporary Zero npm lockfile and checks both a vulnerable release and the patched boundary.
+Before the correction, the 8.0.0 rejection case fails with `DID NOT RAISE`, while the 8.12.2 control passes.
+After the correction, all 56 security-floor tests and scoped Ruff checks pass.
+The outputs are retained in `.review/undici-floor-review-red.log` and `.review/undici-floor-review-green.log`.
+This correction changes the regression and this note; dependency versions and runtime behavior are unchanged.
