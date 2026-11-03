@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -116,6 +117,88 @@ async def test_license_only_change_is_accepted_and_persisted(
     # manifest_digest stays the admitted record: run_groups.py folds it into
     # cohort identity (task_set_digest, BenchmarkIdentity.dataset_digest).
     assert row.manifest_digest == canonical_import.manifest_digest
+
+
+async def test_dateless_publication_accepts_the_same_revision_with_a_date(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """A rerun that now resolves the upstream date is a duplicate, not a conflict."""
+    publisher = publisher_factory(valid_storage())
+    dateless = _revise_manifest(
+        canonical_import, provenance_update={"source_published_at": None}
+    )
+    first = await publisher.publish(dateless)
+    assert first.status == "accepted"
+    held = datetime(2026, 2, 12, tzinfo=UTC)
+    row = await _published_row(session, first.dataset_identity)
+    row.source_published_at = held
+    await session.commit()
+
+    dated = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 13, tzinfo=UTC)},
+    )
+    second = await publisher.publish(dated)
+
+    assert second.status == "duplicate"
+    assert second.dataset_identity == first.dataset_identity
+    assert await canonical_publication_count(session) == 1
+    row = await _published_row(session, second.dataset_identity)
+    assert row.manifest_digest == dateless.manifest_digest
+    assert row.source_published_at == held
+
+
+async def test_dated_publication_refuses_a_different_date(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """A stored date is never overridden: a rerun carrying another one is refused."""
+    publisher = publisher_factory(valid_storage())
+    stored = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 12, tzinfo=UTC)},
+    )
+    first = await publisher.publish(stored)
+    assert first.status == "accepted"
+
+    other = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 13, tzinfo=UTC)},
+    )
+    second = await publisher.publish(other)
+
+    assert second.status == "refused"
+    assert [item.code for item in second.diagnostics] == ["identity_conflict"]
+    row = await _published_row(session, first.dataset_identity)
+    assert row.manifest_digest == stored.manifest_digest
+
+
+async def test_dateless_row_refuses_a_dated_rerun(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """A row still without a date would lose the new one, so the rerun is refused."""
+    publisher = publisher_factory(valid_storage())
+    dateless = _revise_manifest(
+        canonical_import, provenance_update={"source_published_at": None}
+    )
+    first = await publisher.publish(dateless)
+    assert first.status == "accepted"
+
+    dated = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 13, tzinfo=UTC)},
+    )
+    second = await publisher.publish(dated)
+
+    assert second.status == "refused"
+    assert [item.code for item in second.diagnostics] == ["identity_conflict"]
+    row = await _published_row(session, first.dataset_identity)
+    assert row.source_published_at is None
 
 
 async def test_known_to_known_license_resubmission_is_still_refused(
