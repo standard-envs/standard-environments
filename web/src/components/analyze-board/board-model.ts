@@ -343,9 +343,13 @@ export const pIs = (v: number | null | undefined) => { const s = fp(v); return s
 export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
 /** What a paired test with identical differences shows in place of a p-value. */
 export const ALL_EQUAL = "all differences equal";
-/** A paired test's raw p as shown: none when every difference is equal and not zero, where the t statistic is undefined. */
-export const rawP = (r: { p_t: number | null; delta: number }) => (r.p_t === null && r.delta !== 0 ? ALL_EQUAL : pIs(r.p_t));
+/** Whether every difference of a pair is equal and not zero, which leaves its t statistic undefined. */
+export const allEqual = (r: { p_t: number | null; delta: number }) => r.p_t === null && r.delta !== 0;
+/** A paired test's raw p as shown, through *show*: none when every difference is equal and not zero. */
+export const rawP = (r: { p_t: number | null; delta: number }, show = pIs) => (allEqual(r) ? ALL_EQUAL : show(r.p_t));
+/** " (n = k)" when fewer than five tasks back a figure, else nothing: a pair's gap and a group's ability use it. */
+export const fewN = (n: number | undefined) => (n !== undefined && n < 5 ? ` (n = ${n})` : "");
 /** A gap with the task count beside it when fewer than five tasks back it. */
-export const gapN = (r: { delta: number; n: number }) => `${signed(r.delta)}${r.n < 5 ? ` (n = ${r.n})` : ""}`;
+export const gapN = (r: { delta: number; n: number }) => `${signed(r.delta)}${fewN(r.n)}`;
 /** A missing or non-numeric value. */
 export const bad = (v: number | null | undefined): v is null | undefined => v === null || v === undefined || Number.isNaN(v);

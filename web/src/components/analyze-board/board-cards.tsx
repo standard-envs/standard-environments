@@ -4,7 +4,7 @@ import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logScale, metricRows, outcomes,
   pairName, rankChart, ranked, REBUILDING, rerun, retriedTotals, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
-import { ALL_EQUAL, bad, DIRECTION, failedBy, fmt, fp, gapN, meta, pIs, say, setName, signed, whatWhy, type Model } from "./board-model";
+import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -150,7 +150,7 @@ export const CARDS: Card[] = [
     why: ["Dot and interval, ranked.", "The same reading as the leaderboard, on a scale that adjusts for task difficulty."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).flatMap((id) => {
       const a = v.m.d.stats.irt_ability[id];
-      return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se, note: a.too_few_tasks ? "too few tasks to place" : undefined }] : [];
+      return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se, note: fewN(a.tasks).trim() || undefined }] : [];
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
 
   { sector: "reliability", id: "r-passk", scope: true, widens: true, taus: true, info: "pass_at_k", title: "pass@k and pass^k", show: (v) => reran(v, true),
@@ -369,7 +369,7 @@ function Tests({ v }: { v: View }) {
     <thead><tr className="border-b border-border-soft">{["Pair (first minus second)", "Tasks", "Gap", "95% paired t interval", "Paired t p", "Holm p", "Wilcoxon p", "Sign test p", "McNemar only-first/only-second, p", "Smallest detectable gap", "Normalized gain"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{pairs.map((r) => <tr key={`${r.a}|${r.b}`} className="border-b border-border-soft">
       <td className="px-2 py-1.5">{v.m.label[r.a]} vs {v.m.label[r.b]}</td><td className={TD}>{r.n}</td><td className={TD}>{gapN(r)}</td>
-      <td className={TD}>{signed(r.ci_low)} to {signed(r.ci_high)}</td><td className={TD}>{r.p_t === null && r.delta !== 0 ? ALL_EQUAL : fp(r.p_t)}</td><td className={TD}>{r.p_holm !== undefined ? fp(r.p_holm) : "–"}</td>
+      <td className={TD}>{signed(r.ci_low)} to {signed(r.ci_high)}</td><td className={TD}>{rawP(r, fp)}</td><td className={TD}>{r.p_holm !== undefined ? fp(r.p_holm) : "–"}</td>
       <td className={TD}>{fp(r.p_wilcoxon)}</td><td className={TD}>{fp(r.p_sign)}</td><td className={TD}>{r.mcnemar_a_only}/{r.mcnemar_b_only}, {pIs(r.p_mcnemar)}</td>
       <td className={TD}>{fmt("p", r.mde)}</td><td className={TD}>{fmt("fraction", r.normalized_gain)}</td>
     </tr>)}</tbody>

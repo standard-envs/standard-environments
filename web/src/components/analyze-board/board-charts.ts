@@ -1,6 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { ALL_EQUAL, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
+import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -512,7 +512,7 @@ export function headToHead(v: View): Built {
       yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${gapN(r)}  ${pHolm(r.p_holm) !== undefined ? `${pIs(r.p_holm)} Holm` : `${rawP(r)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
-        return tip(v, r.b, [["Gap", gapN(r)], ["95% paired t interval", `${signed(r.ci_low)} to ${signed(r.ci_high)}`], ["Paired t p", r.p_t === null && r.delta !== 0 ? ALL_EQUAL : fp(r.p_t)],
+        return tip(v, r.b, [["Gap", gapN(r)], ["95% paired t interval", `${signed(r.ci_low)} to ${signed(r.ci_high)}`], ["Paired t p", rawP(r, fp)],
           ["Holm-adjusted p", pHolm(r.p_holm) !== undefined ? fp(r.p_holm) : "not in the family"], ["Smallest detectable gap", fmt("p", r.mde)],
           ["Shared tasks", String(r.n)], ["Won · tied · lost", w ? `${w.a_wins} · ${w.ties} · ${w.b_wins}` : "–"]], "gap");
       } }),
@@ -552,7 +552,7 @@ export function headToHead(v: View): Built {
       return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${gapN(r)} (paired t ${signed(r.ci_low)} to ${signed(r.ci_high)})<br>Holm ${pIs(r.p_holm)} · raw ${rawP(r)}<br>Smallest detectable gap ${fmt("p", r.mde)}` + tipNote(v, "gap"); } }),
     series: [{ type: "heatmap", data: cells, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 4 },
       label: { show: true, color: DARK_LABEL, fontFamily: v.T.mono, fontSize: 11, lineHeight: 15,
-        formatter: (p: Params) => { const r = (p.data as Cell).r; return `${gapN(r)}\n${r.p_holm !== undefined ? pIs(r.p_holm) : `${r.p_t === null && r.delta !== 0 ? "all equal" : pIs(r.p_t)}*`}`; } } }] } };
+        formatter: (p: Params) => { const r = (p.data as Cell).r; return `${gapN(r)}\n${r.p_holm !== undefined ? pIs(r.p_holm) : `${allEqual(r) ? "all equal" : pIs(r.p_t)}*`}`; } } }] } };
 }
 
 /** Rank intervals from the task bootstrap, with Holm tiers. */

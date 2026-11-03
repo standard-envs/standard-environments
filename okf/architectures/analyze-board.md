@@ -371,10 +371,19 @@ names up to three pairs that hold after the Holm adjustment, or says none does),
 fit and length bias (2026-11-03: within each task, output tokens ranked against demeaned reward, from five
 trials, the p-value clustered by task). Also from 2026-11-03: a task's discrimination is stored as none when
 it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
-(Benjamini-Hochberg across tasks at the compared group count); `task_corr_marks` lists the pairs at r >= 0.9
-that are significant for that count and the number chance alone would give; a pair whose differences are all
-equal and non-zero stores `p_t` none and joins no Holm family; `cvar20_flat` flags a one-valued tail; and
-`irt_ability` carries `too_few_tasks` when a group's SE exceeds the spread of the others' abilities.
+(Benjamini-Hochberg across tasks over `_correlation_p`); `task_corr_marks` lists the pairs at r >= 0.9
+that the same test holds significant and the number of such pairs chance alone would give.
+`_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings; 24,531
+pairs took 0.79 s); with more it takes the t test on r, raised to the share of orderings that leave a tied
+row unchanged. A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
+the 120 orderings give that pattern (RandomBench, 2026-11-03: 0 of 9,453 pairs marked, against 199 under
+the t test); a sample of 999 orderings, tried first, could never mark a real duplicate across hundreds of
+pairs, since its smallest p is 0.001. A pair whose differences are all equal and non-zero (spread under
+1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
+verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
+decides from six tasks up; `cvar20_flat` flags a one-valued tail; `irt_ability` carries each group's
+`tasks`, the scored tasks that place it; and length bias takes rho over the tasks whose trials differ in
+length.
 On a model setup's board (2026-11-02), `compared_set` receives every model group with
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
@@ -910,7 +919,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (the card states how many pairs are significant and how many chance alone gives).
 - **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
   differences shows "all differences equal" instead of a p, a gap on fewer than five tasks shows its
-  n, a Rasch ability the data cannot place shows "too few tasks to place", a one-valued CVaR tail
+  n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, a one-valued CVaR tail
   reads "worst 20% all equal", Trial outcomes counts attempts including those a retry replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average.
 - **A fraction ranking starts at zero** unless a value drawn falls below it, as an

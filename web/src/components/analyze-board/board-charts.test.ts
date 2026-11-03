@@ -1091,15 +1091,17 @@ it("shows a paired test's task count beside a gap on fewer than five tasks and n
   expect((row.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: heat.data[0] })).toContain("all differences equal");
 });
 
-it("marks a Rasch ability whose placement is too uncertain, and a tail of one value, on their rows", () => {
-  const v = patched({ stats: { ...stored.stats, irt_ability: { c0: { ability: 0.5, se: 3, too_few_tasks: true }, c1: { ability: -0.2, se: 0.4, too_few_tasks: false } },
+it("marks a Rasch ability placed on under five tasks with its count, and a tail of one value, on their rows", () => {
+  const v = patched({ stats: { ...stored.stats, irt_ability: { c0: { ability: 0.5, se: 3, tasks: 1 }, c1: { ability: -0.2, se: 0.4, tasks: 254 } },
     config: { ...stored.stats.config, c0: { ...stored.stats.config.c0, cvar20_flat: true, cvar20: 0 } } } });
   const card = (id: string) => CARDS.find((c) => c.id === id)!;
   const state = { scope: "all", metric: "cvar20", tau: "0.5" };
   const labels = (id: string) => { const [bars] = card(id).build!(v, state, null).opt.series as { label?: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[]; return bars; };
   const irt = labels("q-irt"), tail = labels("r-measures");
   const text = (bars: ReturnType<typeof labels>, cfg: string) => bars.label?.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === cfg), value: 0 }) ?? JSON.stringify(bars);
-  expect(JSON.stringify(card("q-irt").build!(v, state, null).opt)).toContain("too few tasks to place");
+  const irtOpt = JSON.stringify(card("q-irt").build!(v, state, null).opt);
+  expect(irtOpt).toContain("(n = 1)");
+  expect(irtOpt).not.toContain("(n = 254)");
   expect(text(tail, "c0")).toContain("worst 20% all equal (0.00)");
   expect(irt).toBeDefined();
 });

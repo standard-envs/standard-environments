@@ -29,7 +29,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import ComparisonOriginRequest
 from ge_api.services.analyses import analysis_facts
-from ge_api.services.analyze_statistics import holm, pair
+from ge_api.services.analyze_statistics import family_p, holm, pair
 from ge_api.services.improvement_issues import readable_issue_on
 from ge_api.services.metric_registry import (
     PASS_MEASURE,
@@ -98,7 +98,7 @@ def _measure_rows(
         if (row := pair(str(group), str(baseline), keyed)) is not None
     }
     adjusted = dict(
-        zip(paired, holm([row["p_t"] for row in paired.values()]), strict=True)
+        zip(paired, holm([family_p(row) for row in paired.values()]), strict=True)
     )
     rows = []
     for group in siblings:

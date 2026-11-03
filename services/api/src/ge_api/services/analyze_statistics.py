@@ -7,11 +7,11 @@ import math
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
-from itertools import combinations
+from itertools import combinations, permutations
 from typing import Any, NamedTuple
 
 import numpy as np
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 from scipy.spatial.distance import jensenshannon
 
 #: Fixed seed, so a recomputation of unchanged rows stores identical intervals.
@@ -32,6 +32,9 @@ FLAT = 1e-9
 DUPLICATE_R = 0.9
 #: Significance level of each per-task and per-pair correlation test, once corrected.
 ALPHA = 0.05
+#: Orderings counted exactly in a correlation test: seven groups' 5,040 at most (24,531
+#: pairs took 0.79 s, 2026-11-03); with more groups, the t test held to the tie floor.
+EXACT_ORDERINGS = 5040
 #: Power the smallest detectable gap is stated at, for a two-sided 5% paired t test.
 POWER = 0.80
 #: Tool-class shares compared across attempts for action consistency.
@@ -107,14 +110,64 @@ def benjamini_hochberg(pvals: Sequence[float]) -> list[float]:
 def _r_pvalue(r: Any, n: int) -> Any:
     """Two-sided p of Pearson r over `n` points under no correlation (t at n - 2)."""
     with np.errstate(invalid="ignore", divide="ignore"):
-        t = np.asarray(r) * np.sqrt((n - 2) / (1 - np.square(r)))
+        r = np.clip(np.asarray(r, dtype=float), -1.0, 1.0)
+        t = r * np.sqrt((n - 2) / (1 - np.square(r)))
     return 2 * stats.t.sf(np.abs(t), n - 2)
 
 
-def _unplaced(ability: np.ndarray, se: float, i: int) -> bool:
-    """True when group `i`'s SE exceeds the spread of the other groups' abilities."""
-    others = np.delete(ability, i)
-    return bool(len(others) >= 2 and se > others.std(ddof=1))
+def _standard(rows: np.ndarray) -> np.ndarray:
+    """Each row centred and scaled to unit length, so a dot product is Pearson r."""
+    centred = rows - rows.mean(axis=1, keepdims=True)
+    return centred / np.linalg.norm(centred, axis=1, keepdims=True)
+
+
+def _tie_floor(rows: np.ndarray) -> np.ndarray:
+    """Per row, the share of the orderings of its groups that leave it unchanged: the
+    smallest p any ordering test can give it (1/14 for one group of 14 alone at 1)."""
+    k = rows.shape[1]
+    ordered = np.sort(rows, axis=1)
+    starts = np.ones(rows.shape, dtype=bool)
+    starts[:, 1:] = np.diff(ordered, axis=1) > FLAT
+    runs = np.cumsum(starts, axis=1) - 1
+    counts = np.zeros(rows.shape, dtype=int)
+    np.add.at(counts, (np.repeat(np.arange(len(rows)), k), runs.ravel()), 1)
+    return np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
+
+
+def _correlation_p(
+    x: np.ndarray, y: np.ndarray, threshold: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Two-sided p of Pearson r between matched rows of `x` and `y` (rows by groups),
+    and each row's chance of reaching `threshold` when group order means nothing."""
+    k = x.shape[1]
+    zx, zy = _standard(x), _standard(y)
+    observed = np.einsum("pk,pk->p", zx, zy)
+    if math.factorial(k) > EXACT_ORDERINGS:
+        # The t test, held to the tie floor: two 14-group rows that one group alone
+        # solved read r = 1 and p = 0 to t, and 1/14 to the orderings.
+        floor = np.maximum(_tie_floor(x), _tie_floor(y))
+        p = np.maximum(_r_pvalue(observed, k), floor)
+        chance = 0.0 if threshold is None else float(_r_pvalue(threshold, k)) / 2
+        return p, np.full(len(x), chance)
+    # Every ordering, counted exactly: a t test reads two five-group rows scored
+    # 1, 1, 0, 0, 0 alike as p = 0, where 12 of the 120 orderings give them.
+    order = np.array(list(permutations(range(k))))
+    hits, reach = np.zeros(len(x)), np.zeros(len(x))
+    step = max(1, 2_000_000 // (len(order) * k))
+    for lo in range(0, len(x), step):
+        r = np.einsum("pk,pok->po", zx[lo : lo + step], zy[lo : lo + step][:, order])
+        hits[lo : lo + step] = (
+            np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
+        ).sum(1)
+        if threshold is not None:
+            reach[lo : lo + step] = (r >= threshold - 1e-12).sum(1)
+    return hits / len(order), reach / len(order)
+
+
+def family_p(row: Mapping[str, Any]) -> float:
+    """The p a pair joins its Holm family with: the paired t test's, or the exact sign
+    test's when every difference is equal and not zero, where t is undefined."""
+    return float(row["p_t"] if row["p_t"] is not None else row["p_sign"])
 
 
 def rasch(
@@ -162,7 +215,7 @@ def rasch(
             c: {
                 "ability": num(ability[i]),
                 "se": num(se[i]),
-                "too_few_tasks": _unplaced(ability, se[i], i),
+                "tasks": sum(1 for cell, _ in cells if cell == c),
             }
             for i, c in enumerate(ids)
         },
@@ -325,11 +378,11 @@ def pair(
     d = np.array([means[a][t] - means[b][t] for t in shared])
     sd = d.std(ddof=1)
     row: dict[str, Any] = {"a": a, "b": b, "n": n, "delta": num(d.mean())}
-    if sd > 0:
+    if sd > FLAT:
         row["p_t"] = num(2 * stats.t.sf(abs(d.mean() / (sd / math.sqrt(n))), n - 1))
     else:
-        # Equal differences leave the t statistic undefined unless the mean is 0.
-        row["p_t"] = 1.0 if d.mean() == 0 else None
+        # Equal differences (0.6 - 0.4 and 0.4 - 0.2 among them) leave t undefined.
+        row["p_t"] = 1.0 if abs(d.mean()) <= FLAT else None
     row["p_wilcoxon"] = (
         num(stats.wilcoxon(d).pvalue) if n >= 5 and np.any(d != 0) else None
     )
@@ -484,9 +537,9 @@ def _task_quality(
             }
         )
     scored = [i for i, row in enumerate(tasks) if row["discrimination"] is not None]
-    adjusted = benjamini_hochberg(
-        [float(_r_pvalue(tasks[i]["discrimination"], k)) for i in scored]
-    )
+    rests = np.array([np.delete(x, i, axis=0).mean(0) for i in scored]).reshape(-1, k)
+    p_disc, _ = _correlation_p(x[scored].reshape(-1, k), rests)
+    adjusted = benjamini_hochberg(p_disc.tolist())
     for i, q in zip(scored, adjusted, strict=True):
         tasks[i]["discrimination_significant"] = bool(q < ALPHA)
     # A task every configuration scored alike has no correlation; `num` stores None.
@@ -511,13 +564,14 @@ def _duplicate_marks(
     i, j = np.triu_indices(len(shared), 1)
     keep = vary[i] & vary[j] & np.isfinite(corr[i, j])
     i, j, r = i[keep], j[keep], corr[i, j][keep]
-    q = np.asarray(benjamini_hochberg(_r_pvalue(r, k)))
+    p, reach = _correlation_p(x[i], x[j], DUPLICATE_R)
+    q = np.asarray(benjamini_hochberg(p.tolist()))
     high = r >= DUPLICATE_R
     return {
         "threshold": DUPLICATE_R,
         "groups": k,
         "pairs": int(len(r)),
-        "chance": num(len(r) * float(_r_pvalue(DUPLICATE_R, k)) / 2),
+        "chance": num(float(reach.sum())),
         "marks": [
             [shared[a], shared[b]]
             for a, b in zip(i[high & (q < ALPHA)], j[high & (q < ALPHA)], strict=True)
@@ -596,8 +650,11 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     g = len(clusters)
     se = math.sqrt(g / (g - 1) * sum(sc**2 for sc in scores)) / sxx
     p = float(2 * stats.t.sf(abs(beta / se), g - 1)) if se > 0 else None
+    # Tasks whose trials share one length carry no ranks, so rho is taken over the rest.
+    cx = np.concatenate([gx for gx, _ in clusters])
+    cy = np.concatenate([gy for _, gy in clusters])
     return {
-        "rho": num(np.corrcoef(x, y)[0, 1]),
+        "rho": num(np.corrcoef(cx, cy)[0, 1]) if cy.std() > 0 else None,
         "p": num(p),
         "n": len(points),
         "tasks": g,
@@ -677,12 +734,8 @@ def group_statistics(
         and (row := pair(a, b, on_shared if {a, b} <= on_shared.keys() else means))
     ]
     lookup = {(r["a"], r["b"]): r for r in pairs}
-    family = [
-        p
-        for p in combinations(members, 2)
-        if p in lookup and lookup[p]["p_t"] is not None
-    ]
-    adjusted_p = holm([lookup[p]["p_t"] for p in family])
+    family = [p for p in combinations(members, 2) if p in lookup]
+    adjusted_p = holm([family_p(lookup[p]) for p in family])
     for (a, b), adjusted in zip(family, adjusted_p, strict=True):
         lookup[(a, b)]["p_holm"] = adjusted
         lookup[(b, a)]["p_holm"] = adjusted

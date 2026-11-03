@@ -5,6 +5,7 @@ import math
 import statistics
 import warnings
 
+import numpy as np
 import pytest
 from scipy import stats as scipy_stats
 
@@ -473,9 +474,46 @@ def test_task_pairs_are_marked_duplicates_only_when_significant_for_the_group_co
     assert len(marked["marks"]) == 6 and marked["groups"] == 8
 
 
-def test_a_pair_of_equal_differences_stores_no_p_and_no_holm_adjustment():
-    """c0 beats c1 by exactly 0.5 on every task: main stored p = 0.0; now none, n stays,
-    and Holm runs over the pairs that have a p."""
+def test_two_tasks_five_groups_scored_alike_are_not_marked_duplicates():
+    """Five groups score two tasks 1, 1, 0, 0, 0: a t test reads r = 1 as p = 0, but 12
+    of the 120 orderings of the groups give that pattern too, so it is not marked."""
+    rows = {"a": [1.0, 1.0, 0.0, 0.0, 0.0], "b": [1.0, 1.0, 0.0, 0.0, 0.0]}
+    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(GROUPS)}
+    marks = group_statistics(_scored(by_group), GROUPS, GROUPS)["task_corr_marks"]
+    assert marks["pairs"] == 1 and marks["marks"] == []
+    assert marks["chance"] == pytest.approx(0.1)
+
+
+def test_eight_groups_do_not_call_two_tasks_one_group_alone_solved_duplicates():
+    """Two tasks only c0 of eight solved read r = 1 and p = 0 to a t test; only 1 in 8
+    orderings of the groups puts the solve on the same group, so they are not marked."""
+    many = [f"c{i:08x}" for i in range(8)]
+    rows = {
+        "a": [1.0] + [0.0] * 7,
+        "b": [1.0] + [0.0] * 7,
+        "c": [0.1 * i for i in range(8)],
+    }
+    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
+    marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
+    assert marks["marks"] == []
+
+
+def test_eight_groups_mark_a_real_duplicate_among_forty_tasks():
+    """Two tasks eight groups score in step, among 38 random ones: the pair holds after
+    correcting across 780 pairs, which a 999-ordering sample (p 0.001) cannot."""
+    many = [f"c{i:08x}" for i in range(8)]
+    rng = np.random.default_rng(7)
+    rows = {f"n{t}": rng.random(8).round(3).tolist() for t in range(38)}
+    rows["dup1"] = [0.05 + 0.11 * i for i in range(8)]
+    rows["dup2"] = [0.06 + 0.11 * i + 0.003 * (i % 2) for i in range(8)]
+    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
+    marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
+    assert ["dev-admin/dup1", "dev-admin/dup2"] in marks["marks"]
+
+
+def test_a_pair_of_equal_differences_stores_no_t_p_and_joins_holm_by_its_sign_test():
+    """c0 beats c1 by exactly 0.5 on six tasks: no t p (main stored 0.0), and the pair
+    joins the Holm family with its sign test p, 2 / 2**6."""
     values = [
         TrialValue(
             g, f"dev-admin/t{i}", "reward", v + (0.04 * i if j == 2 else 0), f"{g}-{i}"
@@ -485,8 +523,9 @@ def test_a_pair_of_equal_differences_stores_no_p_and_no_holm_adjustment():
     ]
     out = group_statistics(values, GROUPS[:3], GROUPS[:3])
     flat = next(p for p in out["pairs"] if (p["a"], p["b"]) == (GROUPS[0], GROUPS[1]))
-    assert flat["p_t"] is None and flat["n"] == 6 and "p_holm" not in flat
-    assert out["omnibus"]["holm_family"] == 2
+    assert flat["p_t"] is None and flat["n"] == 6
+    assert flat["p_sign"] == pytest.approx(2 / 2**6) and flat["p_holm"] is not None
+    assert out["omnibus"]["holm_family"] == 3
     same = group_statistics(
         [
             TrialValue(g, f"o/t{i}", "reward", 0.5, f"{g}-{i}")
@@ -497,6 +536,20 @@ def test_a_pair_of_equal_differences_stores_no_p_and_no_holm_adjustment():
         GROUPS[:3],
     )
     assert next(p for p in same["pairs"])["p_t"] == 1.0
+
+
+def test_a_group_behind_the_leader_by_a_constant_gap_is_its_own_tier():
+    """c1 trails c0 by 0.5 on all ten tasks: its sign test (2 / 2**10) separates it from
+    the leader, where leaving it out of the Holm family read it as no different."""
+    values = [
+        TrialValue(
+            g, f"dev-admin/t{i}", "reward", v + (0.04 * i if j == 2 else 0), f"{g}-{i}"
+        )
+        for j, (g, v) in enumerate(zip(GROUPS[:3], [1.0, 0.5, 0.25], strict=True))
+        for i in range(10)
+    ]
+    tiers = group_statistics(values, GROUPS[:3], GROUPS[:3])["tiers"]
+    assert tiers[GROUPS[1]] != tiers[GROUPS[0]]
 
 
 def test_a_tail_of_one_value_is_flagged_flat():
@@ -538,15 +591,36 @@ def test_length_bias_ranks_tokens_inside_each_task_and_clusters_p_by_task():
     assert bias["p"] < 0.05 and bias["tasks"] == 8 and bias["n"] == 32
 
 
-def test_rasch_marks_a_group_whose_se_exceeds_the_spread_of_the_others():
-    """One scored task cannot place a group among four that ran twenty."""
+def test_length_bias_takes_rho_over_tasks_whose_trials_differ_in_length():
+    """A task whose four trials all wrote 500 tokens has no length ranks; its rewards
+    no longer dilute rho, which matches the board without that task."""
+    rows = []
+    for t in range(6):
+        for j in range(4):
+            trial = f"{t}-{j}"
+            rows += [
+                TrialValue("c0", f"dev-admin/t{t}", "reward", 0.5 + 0.1 * j, trial),
+                TrialValue("c0", f"dev-admin/t{t}", "output_tokens", 900 + j, trial),
+            ]
+    alone = length_bias(rows)
+    for j, reward in enumerate([0.0, 1.0, 0.0, 1.0]):
+        rows += [
+            TrialValue("c0", "dev-admin/same", "reward", reward, f"s-{j}"),
+            TrialValue("c0", "dev-admin/same", "output_tokens", 500, f"s-{j}"),
+        ]
+    assert length_bias(rows)["rho"] == pytest.approx(alone["rho"])
+
+
+def test_rasch_stores_how_many_tasks_place_each_group():
+    """A group on one scored task stores tasks = 1 beside four that ran twenty, so the
+    card can say so; four groups close together are not flagged for it."""
     tasks = [f"t{i}" for i in range(20)]
     cells = {
         (g, t): level + (0.05 if i % 2 else -0.05)
-        for g, level in zip(GROUPS[:4], LEVELS[:4], strict=True)
+        for g, level in zip(GROUPS[:4], [0.52, 0.5, 0.49, 0.48], strict=True)
         for i, t in enumerate(tasks)
     }
     cells[(GROUPS[4], "t0")] = 1.0
     ability, _ = rasch(cells, GROUPS, tasks)
-    assert ability[GROUPS[4]]["too_few_tasks"] is True
-    assert ability[GROUPS[0]]["too_few_tasks"] is False
+    assert ability[GROUPS[4]]["tasks"] == 1
+    assert [ability[g]["tasks"] for g in GROUPS[:4]] == [20, 20, 20, 20]

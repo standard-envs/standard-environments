@@ -81,7 +81,7 @@ export const boardSchema = z.object({
     tasks: z.array(z.object({ task: z.string(), field_mean: num, spread: num, discrimination: num, discrimination_significant: z.boolean().optional(), snr: num.optional(), saturated: z.boolean() })),
     task_corr: z.array(z.object({ a: z.string(), b: z.string(), r: num })),
     task_corr_marks: duplicateMarksSchema.nullable().optional(),
-    irt_ability: z.record(z.string(), z.object({ ability: num, se: num, too_few_tasks: z.boolean().optional() })),
+    irt_ability: z.record(z.string(), z.object({ ability: num, se: num, tasks: z.number().optional() })),
     irt_difficulty: z.record(z.string(), z.object({ difficulty: num, se: num })),
     length_bias: lengthBiasSchema.nullable(),
     pass_taus: z.array(z.number()),
