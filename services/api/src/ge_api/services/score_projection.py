@@ -781,6 +781,22 @@ QUEUE_COLUMNS = (
 )
 
 
+async def _queue_families(
+    sessions: async_sessionmaker[AsyncSession], stale: Any
+) -> int:
+    """Queue each (org, name) family *stale* selects, whole, in one commit; returns how
+    many."""
+    async with sessions() as session:
+        families = (await session.execute(stale)).all()
+    if families:
+        async with sessions() as session, session.begin():
+            session.add_all(
+                ScoreRefreshQueue(task_org=org, task_name=name)
+                for org, name in families
+            )
+    return len(families)
+
+
 # Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
 # code-version hash was withdrawn by the principal (2026-10-22); after a projector,
 # TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
@@ -804,15 +820,7 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
         )
         .distinct()
     )
-    async with sessions() as session:
-        families = (await session.execute(stale)).all()
-    if families:
-        async with sessions() as session, session.begin():
-            session.add_all(
-                ScoreRefreshQueue(task_org=org, task_name=name)
-                for org, name in families
-            )
-    return len(families)
+    return await _queue_families(sessions, stale)
 
 
 async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
@@ -838,15 +846,7 @@ async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -
         .where(receipt.trial_id != TrialOutcome.trial_id, ~agent_spent_sql(receipt))
         .distinct()
     )
-    async with sessions() as session:
-        families = (await session.execute(stale)).all()
-    if families:
-        async with sessions() as session, session.begin():
-            session.add_all(
-                ScoreRefreshQueue(task_org=org, task_name=name)
-                for org, name in families
-            )
-    return len(families)
+    return await _queue_families(sessions, stale)
 
 
 #: Retained columns a run's counted receipt sets; the old projector summed its lineage.
@@ -860,6 +860,9 @@ _RETAINED_COUNTED = (
     "known_cached_tokens",
 )
 _STORED = ", ".join(f"o.retained_{name}" for name in _RETAINED_COUNTED)
+# Review (PR 1429, a malformed count aborts this scan) does not hold: stored receipts
+# hold validated counts (a payload count "1.5" stores the set as null), and the cast ran
+# over all production outcomes without error (2026-11-03).
 _RETAINED_STALE = sa.text(
     f"""
 SELECT DISTINCT o.task_org, o.task_name
@@ -882,15 +885,7 @@ async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> 
     attempts, as projected before 2026-11-03; returns how many."""
     # Read-only on production (2026-11-03): 40 families, 50 outcomes, 0.12 s; the 2,992
     # runs with no earlier attempt all match, and a re-projected family no longer does.
-    async with sessions() as session:
-        families = (await session.execute(_RETAINED_STALE)).all()
-    if families:
-        async with sessions() as session, session.begin():
-            session.add_all(
-                ScoreRefreshQueue(task_org=org, task_name=name)
-                for org, name in families
-            )
-    return len(families)
+    return await _queue_families(sessions, _RETAINED_STALE)
 
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
