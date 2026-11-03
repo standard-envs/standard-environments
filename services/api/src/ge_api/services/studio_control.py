@@ -190,21 +190,18 @@ async def _follow_one(
     sessionmaker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Read one load's progress from Studio and store it if it changed."""
+    # An adopted load has no task to end it: a started load's lease does, checked before
+    # the read so an unreachable Studio cannot extend it, or Studio going idle does.
+    expired = job.task is None and datetime.now(UTC) - job.started_at > _ADOPTED_LEASE
     live = None
-    if job.follow is not None:
+    if job.follow is not None and not expired:
         try:
             live = await fetch_load_progress(*job.follow)
         except Exception:
             # A failed read is not an empty snapshot; keep what is stored.
             logger.debug("load progress unavailable for %s", endpoint_id)
             return
-    # An adopted load has no task to end it: Studio going idle ends it, or
-    # a started load's lease does, so a stuck load is not read forever.
-    ended = (
-        job.task is None
-        and live is not None
-        and (live.phase is None or datetime.now(UTC) - job.started_at > _ADOPTED_LEASE)
-    )
+    ended = expired or (job.task is None and live is not None and live.phase is None)
     stored = None if ended else _stored_progress(job, live)
     if stored == job.stored or job.state != "loading":
         return

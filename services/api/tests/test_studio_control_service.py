@@ -416,3 +416,42 @@ async def test_one_slow_studio_does_not_hold_up_another_loads_progress(monkeypat
     finally:
         hang.set()
         follower.cancel()
+
+
+async def test_an_adopted_follow_ends_at_its_lease_when_studio_is_unreachable(
+    monkeypatch,
+) -> None:
+    """A failing read cannot extend an adopted load's lease: it ends unread."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+
+    async def fetch(*_: object) -> StudioLoadProgress:
+        """Studio no longer answers."""
+        raise ConnectionError("unreachable")
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
+    lease = timedelta(seconds=studio_control._SETTINGS_LEASE_SECONDS + 1)
+    job = studio_control.StudioLoadJob(
+        load_request_id="adopted",
+        gateway_alias="a",
+        started_at=datetime.now(UTC) - lease,
+        follow=(object(), object()),  # type: ignore[arg-type]
+        stored=StudioLoadProgress("loading_weights", 50, 100, 0.5),
+    )
+    stored: list[StudioLoadProgress | None] = []
+
+    async def store(_: object, __: object, held: object, progress: object) -> None:
+        """Record each write as the lease-guarded store would make it."""
+        stored.append(progress)  # type: ignore[arg-type]
+        held.stored = progress  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(studio_control, "_store_progress", store)
+    jobs = {uuid4(): job}
+    await asyncio.wait_for(studio_control._follow_loads(jobs, None), timeout=2)  # type: ignore[arg-type]
+    assert stored == [None] and jobs == {}
