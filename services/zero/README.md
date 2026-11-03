@@ -2,7 +2,7 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.10.0**, published **2026-10-09T11:33:59.661Z**, resolved on 2026-10-26 from the npm registry. The lockfile was resolved with `npm install --before=2026-10-12T15:24:50Z`; dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.8`, [released 2026-03-27](https://github.com/npm/cli/releases/tag/v10.9.8), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.1; use Node 24.22.1 locally too, not the workstation's Node 26.
+The exact `@rocicorp/zero` pin is **1.11.1**, published **2026-10-19T12:12:39.488Z**, resolved on 2026-11-03 from the npm registry. The lockfile was resolved with `npm install --before=2026-10-20T00:00:00Z`; dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.8`, [released 2026-03-27](https://github.com/npm/cli/releases/tag/v10.9.8), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.1; use Node 24.22.1 locally too, not the workstation's Node 26.
 
 ## Identity and authorization
 
@@ -41,7 +41,7 @@ For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_
 
 Local web development also needs `npm ci --prefix services/zero` to resolve shared-source imports. The hosted web image stages the shared Zero sources declared in [`images/web/Dockerfile`](../../images/web/Dockerfile), using its pinned Zero/Zod packages to compile them.
 
-The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build use `docker build -f services/zero/Dockerfile -t IMAGE .` from the repository root. The base is the official Zero image at the npm pin's version (1.10.0), so its SQLite native runtime matches the cache version; `web/package.json` pins the same client version, and `cli/tests/test_aikido_dependency_floors.py` fails when the three differ. Dependabot's `zero` group moves both npm pins in one pull request; the base tag and its digest (`docker buildx imagetools inspect ghcr.io/rocicorp/zero:<version>`) move in that pull request by hand, since GHCR gives Dependabot no publish date to apply its 14-day cooldown to. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
+The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build use `docker build -f services/zero/Dockerfile -t IMAGE .` from the repository root. The base is the official Zero image at the npm pin's version (1.11.1), so its SQLite native runtime matches the cache version; `web/package.json` pins the same client version, and `cli/tests/test_aikido_dependency_floors.py` fails when the three differ. Dependabot's `zero` group moves both npm pins in one pull request; the base tag and its digest (`docker buildx imagetools inspect ghcr.io/rocicorp/zero:<version>`) move in that pull request by hand, since GHCR gives Dependabot no publish date to apply its 14-day cooldown to. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
 
 ## Stored custom-benchmark leaderboard pages
 

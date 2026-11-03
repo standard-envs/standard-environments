@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-zero-1-11-1"
+  at: "2026-11-03T01:29:12Z"
+  kind: reread
+  status: pass
+  method: "Read the pin paragraph against services/zero/package.json and package-lock.json (@rocicorp/zero 1.11.1), web/package.json and pnpm-lock.yaml (1.11.1), services/zero/Dockerfile (ghcr.io/rocicorp/zero:1.11.1@sha256:b27fe690...), deploy.yml's Zero step (released before the web) and web/src/lib/zero-reads.tsx (useZeroRows and useZeroAnalysisFiles wait for a complete resultType; useZeroDisplay and zero-leaderboard-page.ts's useOwnedZeroLeaderboardPage show a row as it arrives; the client is built with kvStore \"mem\"). The 1.11 client and cached-result facts are from Zero's 1.11 release notes. The rest of the note was not re-read, and the 2026-10-28 measurements were taken on 1.10.0 and not re-run."
+  details: "Zero 1.10.0 -> 1.11.1; the paragraph says 1.11 clients need a 1.11 cache (Deploy releases Zero first) and which zero-reads.tsx reads wait for complete (lists) and which show cached rows as they did unknown ones (single-row display hooks)."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-zero-1-11-1"
+  at: "2026-11-03T01:29:13Z"
+  kind: reread
+  status: pass
+  method: "Read the oxfmt override entry against both lockfiles (oxfmt 0.65.0, tinypool 2.1.2 under the override) and oxfmt 0.65.0's manifest on npm (tinypool 2.1.0). The rest of the note was not re-read."
+  details: "Zero 1.11.1 brings oxfmt 0.65.0, which still pins tinypool 2.1.0, so the 2.1.2 override stays."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/deps-zero-1-11-1"
+  at: "2026-11-03T01:29:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/zero-display-sync.md changed (Zero 1.10.0 -> 1.11.1). Searched this note for zero and rocicorp: the Board bullet describes replicated columns and the stored-row fallback with no version, and the Size bullet records a 2026-10-31 measurement taken on zero-cache 1.10 that was not re-run on 1.11. The rest of the note was not read."
+  details: "The Zero version under the campaign board moved; nothing this note states changes, and its measurement predates 1.11."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-zero-1-11-1"
+  at: "2026-11-03T01:29:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/package.json changed, where only the @rocicorp/zero pin moves (1.10.0 -> 1.11.1). Searched the note for zero and rocicorp: the only hit is the word zero in a field-null sentence (line 518). The rest of the note was not read."
+  details: "A web pin this note does not use moved; its text is unchanged."
