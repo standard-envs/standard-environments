@@ -128,7 +128,7 @@ ol.steps span { font-size: 13px; color: var(--muted); line-height: 1.45; }
 }
 
 /* Tables */
-.tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+.tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 12px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -151,7 +151,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
 
   <div class="facts" role="list">
     <div class="fact" role="listitem"><b>57</b><span>agent harnesses pinned, from Claude Code and Codex to benchmark reference agents</span></div>
-    <div class="fact" role="listitem"><b>2 VMs</b><span>per trial: the agent works on one, a separate clean machine grades</span></div>
+    <div class="fact" role="listitem"><b>2 VMs</b><span>per trial: the agent works on one, a separate clean machine grades; a task with steps or a shared verifier is graded in place</span></div>
     <div class="fact" role="listitem"><b>1 key</b><span>per gateway job, with its own budget, revoked when the job ends</span></div>
     <div class="fact" role="listitem"><b>0 files</b><span>of any trial kept on the control-plane host: rows in Cloud SQL, files in GCS</span></div>
   </div>
@@ -163,7 +163,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     </div>
     <figure>
       <div class="scroll">
-        <svg viewBox="0 0 1280 520" role="img" aria-label="System map. Users reach a web app and API on Google Cloud. A Temporal workflow per job hands the run to workers, which launch an agent VM and a separate grader VM on GCP Batch and plugin jobs on Cloud Run. Only declared files pass from agent to grader. Results come back as Pub/Sub events and are ingested into Cloud SQL, which Zero replicates to keep pages live. Trials call models directly or through a budgeted platform gateway.">
+        <svg viewBox="0 0 1280 520" role="img" aria-label="System map. Users reach a web app and API on Google Cloud. A Temporal workflow per job hands the run to workers, which launch an agent VM and a separate grader VM on GCP Batch and plugin jobs on Cloud Run. Only declared files pass from agent to grader, through the content store; a task with steps or a shared verifier is graded in place on its agent VM. Results come back as Pub/Sub events and are ingested into Cloud SQL, which Zero replicates to keep pages live. Trials call models directly or through a budgeted platform gateway, and the grader calls its judge model with its own credential.">
           <defs>
             <marker id="arr" class="mk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
             <marker id="arr-run" class="mk run" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
@@ -271,17 +271,21 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <!-- edges: one trial's path -->
           <path class="edge run" d="M736 254 H790 V189 H826" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="808" y="182" text-anchor="middle">launch</text>
-          <path class="edge run" d="M918 216 V270" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="926" y="248">declared files only</text>
           <path class="edge run" d="M828 299 H778 V286 H738" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="803" y="313" text-anchor="middle">events</text>
           <text class="lbl run" x="803" y="325" text-anchor="middle">Pub/Sub</text>
           <path class="edge run" d="M668 290 V366 H404 V418" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="536" y="361" text-anchor="middle">ingest: one outcome per trial</text>
           <path class="edge run" d="M918 328 V418" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="926" y="374">task in, files out</text>
+          <text class="lbl run" x="926" y="350">task + files in</text>
+          <text class="lbl run" x="926" y="362">results out</text>
+          <path class="edge run" d="M1010 208 H1040 V450 H1010" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="1048" y="396">task in,</text>
+          <text class="lbl run" x="1048" y="408">declared files out</text>
 
           <!-- edges: models -->
+          <path class="edge" d="M1010 300 H1068 V206 H1096" marker-end="url(#arr)"/>
+          <text class="lbl" x="1025" y="294" text-anchor="middle">judge</text>
           <path class="edge" d="M1008 189 H1096" marker-end="url(#arr)"/>
           <text class="lbl" x="1052" y="182" text-anchor="middle">budgeted key</text>
           <path class="edge" d="M1008 174 H1048 V99 H1096" marker-end="url(#arr)"/>
@@ -298,7 +302,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <span><i class="swatch"></i>Coordination and model calls</span>
         <span><i class="swatch local"></i>Runs on the developer's own machine</span>
       </div>
-      <figcaption>A trial starts as a run submitted in the web app. The API starts a Temporal workflow per job, a worker launches the agent VM, and only the files the task declares go on to a separate grader VM. Each phase's state change arrives as a Pub/Sub event that wakes that job's workflow, one batched reconcile catches any missed event, and the worker stores one outcome per trial in Cloud SQL. Zero replicates those rows so open pages update live. Sign-in is invite-only through WorkOS.</figcaption>
+      <figcaption>A trial starts as a run submitted in the web app. The API starts a Temporal workflow per job, a worker launches the agent VM, and only the files the task declares go through the content store to a separate grader VM; a task with steps or a shared verifier is graded in place on its agent VM. Each phase's state change arrives as a Pub/Sub event that wakes that job's workflow, one batched reconcile catches any missed event, and the worker stores one outcome per trial in Cloud SQL. Zero replicates those rows so open pages update live. Sign-in is invite-only through WorkOS.</figcaption>
     </figure>
   </section>
 
@@ -312,7 +316,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
       <li><b>Admit</b><span>A durable Temporal workflow per job admits it under the concurrent-VM ceiling and survives restarts.</span></li>
       <li><b>Act</b><span>GCP Batch starts an agent VM that pulls the task by digest. The agent works with the task's apps and MCP servers.</span></li>
       <li><b>Ship</b><span>Only the files the task declares are hashed into the content store, with a completion marker.</span></li>
-      <li><b>Grade</b><span>A clean grader VM builds the verifier and scores those files: tests, heuristics or an LLM rubric.</span></li>
+      <li><b>Grade</b><span>A clean grader VM builds the verifier and scores those files: tests, heuristics or an LLM rubric. A task with steps or a shared verifier is graded in place on its agent VM instead.</span></li>
       <li><b>Classify</b><span>Ingest decides one outcome per trial: scored, no answer, failed attempt, or void.</span></li>
       <li><b>Compare</b><span>Leaderboards, Analyze boards and human review all read that stored outcome.</span></li>
     </ol>
@@ -321,7 +325,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <section aria-labelledby="trust-h">
     <div class="prose">
       <h2 id="trust-h">Why a score can be trusted</h2>
-      <p class="muted">The agent being measured never shares a machine with the thing measuring it. That separation is what makes the results verifiable.</p>
+      <p class="muted">The agent being measured does not share a machine with the thing measuring it, except a task with steps or a shared verifier, which is graded in place. That separation is what makes the results verifiable.</p>
     </div>
     <div class="trust">
       <div class="zone">
