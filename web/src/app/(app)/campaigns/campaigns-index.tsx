@@ -11,6 +11,7 @@ import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { useCampaigns } from "@/data/campaigns-hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { useIdentity } from "@/lib/identity";
+import { formatViewerTimestamp } from "@/lib/utils";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
 
 const START_HREF = "/benchmarks?campaign=start";
@@ -27,6 +28,17 @@ function Figure({ label, value }: { label: string; value: string }) {
       <dt>{label}</dt>
       <dd className="text-text">{value}</dd>
     </div>
+  );
+}
+
+/** When a campaign was added, in the viewer's own time zone. */
+function AddedAt({ createdAt }: { createdAt: number }) {
+  const iso = new Date(createdAt).toISOString();
+  return (
+    <p className="mt-2 flex items-baseline gap-2 font-mono">
+      <span className="shrink-0 text-[10px] uppercase tracking-[0.06em] text-faint">Added</span>
+      <time dateTime={iso} className="truncate text-[11.5px] text-text">{formatViewerTimestamp(iso)}</time>
+    </p>
   );
 }
 
@@ -65,6 +77,7 @@ function CampaignTile({ campaign }: { campaign: Campaign }) {
       </div>
       <div className="mt-3">
         <CampaignSetupFields campaign={campaign} compact />
+        <AddedAt createdAt={campaign.createdAt} />
       </div>
       {neverRan ? null : (
         <>
@@ -141,9 +154,8 @@ export function CampaignsIndex() {
   // full page of campaigns; production holds none yet.
   const shown = useMemo(() => {
     const live = new Map(Array.isArray(liveRows) ? liveRows.map((row) => [row.campaignId, row]) : []);
-    // Newest first by the time the list read sorts on, so a card that changes section lands in place.
-    const listedAt = (row: Campaign) => row.completedAt ?? row.endedAt ?? row.createdAt;
-    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) })).sort((a, b) => listedAt(b) - listedAt(a));
+    // Newest added first, as the list read sorts, so a card that changes section lands in place.
+    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) })).sort((a, b) => b.createdAt - a.createdAt);
   }, [rows, liveRows]);
   const total = campaigns.data?.total ?? 0;
   const paused = ids.length > 0 && (!replica || (liveRows !== undefined && !Array.isArray(liveRows)));

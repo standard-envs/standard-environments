@@ -74,7 +74,7 @@ supersedes: []
 
 Production is one e2-standard-2 VM, `ge-dev-main`, on the `ge-dev-app` VPC. It egresses
 from one reserved address (`terraform output main_vm_egress_ip`, 2026-10-02) and admits
-only IAP SSH; there is no Cloud NAT. Compose runs the API, web, one worker, the WorkOS identity sync
+only IAP SSH; there is no Cloud NAT. Compose runs the API, web, the main worker (the shared, control and imports queues), `score-worker` and `finish-worker` (one queue each), the WorkOS identity sync
 from the two images built on beast. The API, worker and identity sync each open Cloud SQL
 in-process with IAM login (`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy
 or socket; web talks only to the API. The worker
@@ -89,7 +89,7 @@ is commented out; a pilot reports on when explicitly enabled with a usable signi
 The static report also applies the token route's signing-key gate and reports its
 refusal when the key is absent or too short; it does not prove replica health.
 
-`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. See [pilot operations](../../infra/zero/README.md).
+`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Production runs the pilot. `infra/control-plane/dev/dev.auto.tfvars` sets `zero_enabled = true` and the repository variable `NEXT_PUBLIC_GE_ZERO_URL` is set (both 2026-10-19, #1086). Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. See [pilot operations](../../infra/zero/README.md).
 
 The web build stages `services/zero/src` whole, as the Zero image does, so a shared
 file the web starts importing (the handler, `kinds.ts`) needs no list edit; Next builds
@@ -142,7 +142,7 @@ default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no atte
 `main_vm_enabled = true` is already set in `infra/control-plane/dev/dev.auto.tfvars`; run
 `mise run control-plane:tf:plan`, review it, and apply the saved plan. From a bare project, the plan adds
 the instance, its scratch disk, the empty secrets and the grants below, the release
-bucket, the deployer account and its workload identity pool, and a Cloud SQL connections alert at 300. The
+bucket, the deployer account and its workload identity pool, and the Cloud SQL memory and lock-wait alerts (see Alerts below). The
 first boot stops at the first secret with no version; step 3 reruns it.
 
 The CAS bucket's `gePocCasRuntime` role predates Terraform and grants no delete. Since
@@ -390,7 +390,7 @@ Three workflows run in turn for every merge:
 
 | Workflow | When | What it does |
 |---|---|---|
-| Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release |
+| Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image (a warning, not a failure, if it fails) |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
 | Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment |
 
@@ -525,7 +525,7 @@ follows [approved migrations](approved-database-migrations.md) (a rerun of its f
 never starts Deploy, so dispatch Migrate), and a bad release is rolled back as described
 above.
 
-Build images and Deploy pass `GH_TOKEN` to `build_hosted_image.py`, because a build resolves its baked CLIs from GitHub's releases and an anonymous lookup shares 60 calls an hour per address. A failed build ending in `releases are unavailable` means that lookup failed; rerunning the failed Build images run restarts the chain.
+Build images and Deploy pass the job's token to `build_hosted_image.py` as `GE_RELEASES_TOKEN`, because a build resolves its baked CLIs from GitHub's releases and an anonymous lookup shares 60 calls an hour per address. It is not passed as `GH_TOKEN`: beast's git gets GitHub logins from `gh`, which reads `GH_TOKEN` first, and the job's token cannot clone the private `harbor-patches`. A failed build ending in `releases are unavailable` means that lookup failed; rerunning the failed Build images run restarts the chain.
 
 Localhost reads the shared Cloud SQL database unless it runs the isolated stack
 ([isolated worktree dev stack](isolated-worktree-dev-stack.md)), and a fast-forwarded
@@ -819,7 +819,7 @@ authorize a needed image build; no VM process receives the publication private k
 
 ## Compute usage metering (2026-10-18)
 
-The main VM alone sets `GE_WORKER_USAGE_CLOSE_ENABLED=true`, so its worker closes finished jobs' open usage attempts every 6 hours. Half an hour later Cloud Scheduler starts the `ge-billing` Cloud Run job, which imports the billing export and splits it as the runtime account. Each release points the job at the control-plane image (`deploy.yml`). Its `GE_WORKER_BILLING_EXPORT_TABLE` comes from `var.billing_export_table`, and `GE_API_BILLING_EXPORT_TABLE` names the same table for the API. The runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`). `gcloud run jobs executions list --job ge-billing --region us-east1` shows each pass.
+The main VM alone sets `GE_WORKER_USAGE_CLOSE_ENABLED=true`, so its worker closes finished jobs' open usage attempts every 6 hours. Half an hour later Cloud Scheduler starts the `ge-billing` Cloud Run job, which imports the billing export and splits it as the runtime account. Each release points the job at the control-plane image (`deploy.yml`). Its `GE_WORKER_BILLING_EXPORT_TABLE` comes from `var.billing_export_table`, and `GE_API_BILLING_EXPORT_TABLE` names the same table for the API. The runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it ([compute usage metering](../architectures/compute-usage-metering.md)). `gcloud run jobs executions list --job ge-billing --region us-east1` shows each pass.
 
 Each release built since the job exists names `billing_job` in its payload, and Deploy points the job at that digest. A rollback past that point names none, so the job keeps the image that can run. Terraform creates the job on a placeholder image and ignores later image changes. Apply before the first release reaches Deploy so that release sets the image; otherwise set it once with `gcloud run jobs update ge-billing --region us-east1 --image <the release's control-plane digest> --quiet`.
 

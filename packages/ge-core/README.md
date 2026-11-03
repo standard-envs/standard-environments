@@ -7,7 +7,7 @@ changes here are expensive — precision matters more than volume.
 src/ge_core/
 ├── ports/      protocols application code depends on
 ├── models/     domain entities (SPEC §7.1 categories A, B, C)
-├── adapters/   concrete implementations (local only, for now)
+├── adapters/   concrete implementations: local, plus GCS, KMS, GCP Batch and Cloud Run
 └── config.py   the local ↔ cloud switch
 ```
 

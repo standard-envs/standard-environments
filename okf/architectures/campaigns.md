@@ -81,7 +81,7 @@ No new topic or per-task timer exists. While a campaign fills, `claim_readiness_
 
 ## Reads
 
-- **List.** The Campaigns tab is the landing page: tiles in Filling, Running and History (complete and ended, newest finish first), each naming its model, harness and reasoning. A filling tile shows how many tasks are pledged and how many remain.
+- **List.** The Campaigns tab is the landing page: tiles in Filling, Running and History (complete and ended), each section newest added first by `created_at`, each tile naming its model, harness and reasoning and the time it was added in the viewer's time zone. A filling tile shows how many tasks are pledged and how many remain.
 - **What is tested.** A board opens on a band naming the benchmark, model, harness and reasoning, which reads "default" when none was locked. While it fills, the board shows pledge progress in place of the score.
 - **Who is up.** Running now groups the running tiles by contributor, each linking to its live run. Each contributor has one colour, derived from `contributor_ref` so no user id reaches the browser. That colour outlines their pledged tiles, fills their running ones, and marks their finished ones beside the score colour.
 
@@ -96,4 +96,4 @@ No new topic or per-task timer exists. While a campaign fills, `claim_readiness_
 
 The launcher takes a `campaign` prop; while the campaign fills its action reads "Pledge tasks" and its notice says pledged tasks wait until every task is pledged and the last pledge starts them all. On a join it seeds its card from `setup`, hides what the setup owns, and leaves the credential, spend limit and concurrency. A snapshot stores option values as `str(value)`, so `lockedTarget` gives each back the kind its launch option declares. The server compares what the launch resolved and refuses a mismatch, so the form is a convenience, not the lock.
 
-"Give back" cancels the viewer's groups: started tasks finish and count, and the rest return to open.
+"Give them back" (`campaign-join.tsx`) cancels the viewer's groups: started tasks finish and count, and the rest return to open.
