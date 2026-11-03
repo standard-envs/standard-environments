@@ -851,7 +851,9 @@ async def _current_tasks(
         )
     rows = (
         await session.execute(
-            # A share reader sees a member only as the page lists it to them.
+            # A share reader sees a member only as the page lists it to them. Review
+            # 1444: a public model-group audience needs no `public_task_clause` here, as
+            # every dataset member is an imported public task (0 of 182,309 are not).
             members.where(
                 sa.tuple_(Task.org, Task.name).in_(families), visible_to(principal)
             )

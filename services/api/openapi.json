@@ -36570,10 +36570,13 @@
             "description": "No custom benchmark with this id that the caller owns"
           },
           "409": {
-            "description": "The benchmark is archived or the change conflicts"
+            "description": "The round is complete, moved or refused (judge refusal: object)"
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Run-group requests that complete one private Standard row's round",
@@ -36999,10 +37002,13 @@
             "description": "No custom benchmark with this id that the caller owns"
           },
           "409": {
-            "description": "The benchmark is archived or the change conflicts"
+            "description": "The round is complete, moved or refused (judge refusal: object)"
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "The tasks one private Standard row's next round still misses",
@@ -38490,6 +38496,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -38499,6 +38508,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Benchmark Round Completion",
@@ -38674,6 +38686,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -38683,6 +38698,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Benchmark Round Gap",
@@ -39822,6 +39840,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -39831,6 +39852,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Run-group requests that complete one incomplete round exactly",
@@ -40645,6 +40669,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -40654,6 +40681,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Dataset Round Completion",
@@ -40857,6 +40887,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -40866,6 +40899,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Dataset Round Gap",

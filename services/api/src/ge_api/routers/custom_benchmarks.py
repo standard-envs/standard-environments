@@ -27,6 +27,7 @@ from ge_api.deps import (
     LiveRelays,
 )
 from ge_api.routers.round_completion_http import (
+    ROUND_COMPLETION_ERRORS,
     admitted_round_read,
     completion_read,
     judge_override,
@@ -607,7 +608,7 @@ async def read_benchmark_leaderboard(
 @router.get(
     "/{benchmark_id}/leaderboard/round-gap",
     response_model=DatasetLeaderboardProgressRead,
-    responses={**_ERRORS},
+    responses={**_ERRORS, **ROUND_COMPLETION_ERRORS},
     summary="The tasks one private Standard row's next round still misses",
 )
 async def read_private_round_gap(
@@ -649,7 +650,7 @@ async def read_private_round_gap(
 @router.get(
     "/{benchmark_id}/leaderboard/completion",
     response_model=RoundCompletionRead,
-    responses={**_ERRORS},
+    responses={**_ERRORS, **ROUND_COMPLETION_ERRORS},
     summary="Run-group requests that complete one private Standard row's round",
 )
 async def read_private_round_completion(

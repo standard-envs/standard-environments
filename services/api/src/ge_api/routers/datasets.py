@@ -35,6 +35,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.routers.round_completion_http import (
+    ROUND_COMPLETION_ERRORS,
     admitted_round_read,
     completion_read,
     judge_override,
@@ -613,6 +614,7 @@ async def read_dataset_analyze_new_trials(
 @router.get(
     "/{dataset_id}/leaderboard/completion",
     response_model=RoundCompletionRead,
+    responses=ROUND_COMPLETION_ERRORS,
     summary="Run-group requests that complete one incomplete round exactly",
 )
 async def get_round_completion(

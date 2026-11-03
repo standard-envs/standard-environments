@@ -20,6 +20,7 @@ from ge_api.leaderboard_model_schemas import (
 )
 from ge_api.routers.custom_benchmarks import http_error
 from ge_api.routers.round_completion_http import (
+    ROUND_COMPLETION_ERRORS,
     admitted_round_read,
     completion_read,
     judge_override,
@@ -420,6 +421,7 @@ async def _completion_read(
 @router.get(
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/round-gap",
     response_model=DatasetLeaderboardProgressRead,
+    responses=ROUND_COMPLETION_ERRORS,
 )
 async def benchmark_round_gap(
     owner_id: UUID,
@@ -448,6 +450,7 @@ async def benchmark_round_gap(
 @router.get(
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/completion",
     response_model=RoundCompletionRead,
+    responses=ROUND_COMPLETION_ERRORS,
 )
 async def benchmark_round_completion(
     owner_id: UUID,
@@ -481,6 +484,7 @@ async def benchmark_round_completion(
 @router.get(
     "/datasets/{owner_id}/leaderboard/model-groups/round-gap",
     response_model=DatasetLeaderboardProgressRead,
+    responses=ROUND_COMPLETION_ERRORS,
 )
 async def dataset_round_gap(
     owner_id: UUID,
@@ -510,6 +514,7 @@ async def dataset_round_gap(
 @router.get(
     "/datasets/{owner_id}/leaderboard/model-groups/completion",
     response_model=RoundCompletionRead,
+    responses=ROUND_COMPLETION_ERRORS,
 )
 async def dataset_round_completion(
     owner_id: UUID,

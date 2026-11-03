@@ -109,7 +109,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
       {/* Only the current revision is completed: a new run joins it, never a historical one. */}
       {revision === null && !data.source_unavailable ? (
         <RowRoundProgress
-          rounds={incompleteRowRounds([...data.items, ...data.incomplete], (row, roundNumber) => ({
+          rounds={incompleteRowRounds([...data.items, ...data.incomplete], /** The Standard round this row completes, under the shown group and partition. */ (row, roundNumber) => ({
             kind: "standard",
             benchmarkId,
             configurationId: row.configuration_id,
@@ -117,7 +117,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
             groupId: data.group_id ?? null,
             partitionId: data.partition_id ?? null,
           }))}
-          runsHref={(groupId) => `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
+          runsHref={/** The benchmark's Runs view opened on a launched group. */ (groupId) => `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
           canLaunch={canEdit}
         />
       ) : null}

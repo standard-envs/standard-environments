@@ -626,7 +626,8 @@ launcher's judge picker; a judge change re-plans inside the open confirm. A refu
 the round's judge route causes (the caller holds no credential of its provider and kind)
 answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
 confirm opens with the model locked, that reason shown and "Choose another judge" picked. Since 2026-11-03 the route's admission, deadline, judge parsing and 409/503 shapes live
-in `routers/round_completion_http.py`, which the private and model-group completions share;
+in `routers/round_completion_http.py`, which the private and model-group completions share
+and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publishes in OpenAPI;
 the response adds `harness_versions` (the round's one version here) and `harness_version`.
 The panel moved to `web/src/components/round-completion.tsx` unchanged, except that its
 spend-limit setting is read when a gateway confirm opens rather than when the panel shows.

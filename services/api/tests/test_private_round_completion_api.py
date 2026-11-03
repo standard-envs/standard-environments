@@ -1174,6 +1174,26 @@ async def test_a_member_the_reader_cannot_see_never_fills_their_round(
     assert seen[key].task_id == newer.task_id
 
 
+async def test_every_round_completion_route_publishes_its_refusal_and_outage(
+    client,
+) -> None:
+    """Review 1444: the shared handler answers a refusal with 409 and a timeout or
+    unreadable bundle with 503, so every completion and round-gap route says so."""
+    paths = (await client.get("/openapi.json")).json()["paths"]
+    routes = {
+        path: operation["get"]["responses"]
+        for path, operation in paths.items()
+        if path.endswith(("/completion", "/round-gap")) and "/leaderboard/" in path
+    }
+
+    assert len(routes) >= 5, sorted(routes)
+    assert {
+        path: sorted({"409", "503"} - set(responses))
+        for path, responses in routes.items()
+        if not {"409", "503"} <= set(responses)
+    } == {}
+
+
 async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(
     client, session, users, fake_catalogs
 ) -> None:
