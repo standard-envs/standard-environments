@@ -206,6 +206,9 @@ class RepoPrompts:
             if parsed is None:
                 continue
             spec, version = parsed
+            # Review (PR 1447, an entry with `..` read as a plain skill) does not hold
+            # for any plugin: each entry is `src/plugin/skills/<name>/SKILL.md`, in
+            # the normalized form the tree uses.
             if _joined(root, spec.entry) == f"{folder}/{SKILL_FILE}":
                 return self._baked_skill(root, spec, version)
         return None
@@ -240,9 +243,10 @@ class RepoPrompts:
 
     def files(self) -> dict[str, TreeEntry]:
         """Every skill and template file the repository declares, by path."""
-        held = self.skill_paths()
+        skills = self.skills().values()
+        held = {e.path for skill in skills for e in skill.files}
         found = {e.path: e for e in template_files(self.tree, self.prompts, held)}
-        for skill in self.skills().values():
+        for skill in skills:
             found.update({e.path: e for e in skill.files})
         return found
 

@@ -176,6 +176,7 @@ class _Blobs:
     """A stand-in for `GithubApp.blob`: this repository's tracked bytes, by blob sha."""
 
     def __init__(self, tree: list[TreeEntry]) -> None:
+        """Index the tree's blob paths by sha."""
         self.paths = {e.sha: e.path for e in tree if e.kind == "blob"}
 
     async def blob(self, token: str, full_name: str, sha: str):
