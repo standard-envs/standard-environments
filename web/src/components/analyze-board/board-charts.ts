@@ -395,8 +395,12 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const listed = (by: Map<string, string[]>) => [...by].map(([part, names]) => `${part} for ${names.join(", ")}`).join("; ");
   const note = [gaps.size ? `Not recorded, so these bars share out the other parts: ${listed(gaps)}.` : "",
     short.size ? `Measured on fewer tasks than the other parts, so its share mixes samples: ${listed(short)}.` : ""].filter(Boolean).join(" ");
+  /** The label after a share bar: its total, then the grading that followed the run. */
+  const endLabel = (id: string) => fmt(o.unit, total(id)) + (later(id) ? `  then ${later(id)} grading` : "");
+  // The margin holds the longest end label: a fixed 150 px cut "10.6 min  then 75 s grading" (2026-11-03).
+  const right = o.share ? Math.max(0, ...ids.map((id) => endLabel(id).length)) * CHAR_PX + 16 : 30;
   return { h: rowsHeight(ids.length) + 20, missing, note: note || undefined, opt: { ...base(v),
-    grid: { left: 18, right: o.share ? (o.after ? 150 : 70) : 30, top: 34, bottom: 28, containLabel: true },
+    grid: { left: 18, right, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     // Quarter steps end on 100%; four automatic splits put 90% against it.
     xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
@@ -413,7 +417,7 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       data: ids.map((id) => { const x = val(p, id);
         return { value: o.share && !bad(x) ? x / total(id) : x, name: v.m.label[id], cfg: id, itemStyle: { opacity: hot(v, id) || !v.lineup.length ? 1 : 0.42, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } }; }),
       label: o.share ? { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11,
-        formatter: (q: Params) => (last(ids[q.dataIndex]) === j ? fmt(o.unit, total(ids[q.dataIndex])) + (later(ids[q.dataIndex]) ? `  then ${later(ids[q.dataIndex])} grading` : "") : "") } : undefined,
+        formatter: (q: Params) => (last(ids[q.dataIndex]) === j ? endLabel(ids[q.dataIndex]) : "") } : undefined,
     })) } };
 }
 

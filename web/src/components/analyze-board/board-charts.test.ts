@@ -1108,12 +1108,16 @@ it("marks a Rasch ability placed on under five tasks with its count, and a tail 
 
 it("splits a trial's wall time into setup and agent work and puts grading after it as its own span", () => {
   const timed = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds", "wall_seconds"].flatMap((key) =>
-    ["c0", "c1"].map((config) => ({ ...stored.configs[0], key, config, value: key === "verifier_seconds" ? 40 : 10, mean: 10 })));
+    // RandomBench's shape (2026-11-03): about ten minutes of agent work, then 75 s of grading.
+    ["c0", "c1"].map((config) => ({ ...stored.configs[0], key, config, value: { verifier_seconds: 75, agent_execution_seconds: 600 }[key] ?? 10, mean: 10 })));
   const v = patched({ configs: [...stored.configs.filter((c) => c.key !== "wall_seconds"), ...timed] });
   const built = CARDS.find((c) => c.id === "t-split")!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
   const series = built.opt.series as { name: string; label?: { formatter: (p: unknown) => string } }[];
   expect(series.map((x) => x.name)).not.toContain("Grading");
-  expect(series.map((x) => x.label?.formatter({ dataIndex: 0 })).join("")).toMatch(/then .* grading/);
+  const end = series.map((x) => x.label?.formatter({ dataIndex: 0 })).join("");
+  expect(end).toMatch(/then .* grading/);
+  // The right margin fits the end label at about 6.5 px a character, so it is never cut.
+  expect((built.opt.grid as { right: number }).right).toBeGreaterThanOrEqual(end.length * 6.5);
 });
 
 it("counts every attempt in Trial outcomes and gives Failure signals the attempt-level rate beside the task average", () => {
