@@ -974,7 +974,7 @@ async def _source_job(
     route: str | None = None,
 ) -> tuple[JobSubmission, dict[str, Any], str]:
     """The newest replayable job behind these digests, with its digest and document;
-    caller-funded, then routeless; in its first tier, the shown judge and route win."""
+    caller-funded, then routeless; then a shown, fundable judge and the shown route."""
     produced = (
         Trial.evaluation_config_digest.in_(config_digests),
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -996,9 +996,21 @@ async def _source_job(
         .where(*_usable(principal, source.provider, source.kind))
     )
     tier = sa.case((held, 0), (~sa.exists().where(this_job), 1), else_=2)
+    # A kept judge replays on the caller's key of the source judge's kind, as below.
+    judging, judge_key = aliased(JobCredential), aliased(UserCredential)
+    judged = (
+        judging.job_id == JobSubmission.job_id,
+        judging.role == CredentialRole.JUDGE,
+    )
+    fundable = sa.or_(
+        ~sa.exists().where(*judged),
+        sa.exists()
+        .where(*judged, judge_key.credential_id == judging.credential_id)
+        .where(*_usable(principal, judge_key.provider, judge_key.kind)),
+    )
     jobs = (
         await session.execute(
-            sa.select(JobSubmission, tier)
+            sa.select(JobSubmission, tier, fundable)
             .join(Trial, Trial.job_id == JobSubmission.job_id)
             # A retired lane's jobs are left out here: nothing can launch on one.
             .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
@@ -1025,7 +1037,7 @@ async def _source_job(
     shown = None if judges is None else [_judge_key(judge) for judge in judges]
     fallback: tuple[JobSubmission, dict[str, Any], str] | None = None
     fallback_tier, fallback_fit = 0, -1
-    for job, job_tier in jobs:
+    for job, job_tier, judge_held in jobs:
         # Review 1444: a shown judge never outranks a run the caller can fund better.
         if fallback is not None and job_tier > fallback_tier:
             break
@@ -1050,11 +1062,13 @@ async def _source_job(
                 .limit(1)
             )
         ).one()
-        # The digest leaves the judge and route out, so prefer a source matching both.
-        fit = (shown is None or _shown_judge(document) in shown) + (
-            route is None or document.get("credential_source") == route
+        # The digest leaves judge and route out: prefer both shown, on a judge key held.
+        fit = (
+            (shown is None or _shown_judge(document) in shown)
+            + (route is None or document.get("credential_source") == route)
+            + (shown is None or bool(judge_held))
         )
-        if fit == 2:
+        if fit == 3:
             return job, document, digest
         if fit > fallback_fit:
             fallback, fallback_tier, fallback_fit = (
@@ -1333,6 +1347,7 @@ async def _tasks_in_flight(
             JobSubmission.harbor_job_config[SKILL_OVERLAY_CONFIG_KEY][
                 "manifest_digest"
             ].astext,
+            JobGatewayRoute.model,
         )
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
         .join(
@@ -1343,6 +1358,7 @@ async def _tasks_in_flight(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
+        .outerjoin(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
         .where(
             RunGroup.submitted_by == principal.user_id,
             source.holds(),
@@ -1356,13 +1372,14 @@ async def _tasks_in_flight(
     )
     return {
         task: group
-        for task, group, launch, overlay in rows
+        for task, group, launch, overlay, routed in rows
         if _launches_round_model(
             (launch or {}).get("run"),
             configuration,
             admitted,
             admitted_models or {},
             overlay or "",
+            routed,
         )
     }
 
@@ -1404,6 +1421,7 @@ def _launches_round_model(
     admitted: dict[str, list[str]] | None = None,
     admitted_models: HarnessModels | None = None,
     overlay: str = "",
+    routed: str | None = None,
 ) -> bool:
     """Whether a stored completion fills the row: an exact row's CLI, version, options
     and overlay, or a pooled row's (`admitted`) model, effort and admitted version."""
@@ -1427,6 +1445,9 @@ def _launches_round_model(
 
     def fills(harness: str | None, model: str | None) -> bool:
         """Whether this launch's `harness` and `model` count toward the row."""
+        # A self-hosted alias resolves through the running job's route, like identities.
+        if model is not None and is_self_hosted_alias(model):
+            model = routed
         # A launch spells `provider/model`, as the identity reads it; a bare name holds.
         if harness is None or model not in (None, name, f"{provider}/{name}"):
             return False

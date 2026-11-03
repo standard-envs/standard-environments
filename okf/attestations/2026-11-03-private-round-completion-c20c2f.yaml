@@ -195,3 +195,15 @@
   kind: reread
   status: pass
   method: "Review round on 6aac860 (PR 1444): re-read both replay-source sentences against services/round_completion.py _source_job, which now scores each first-tier job on the shown judge and the shown credential route (complete_gap passes progress.configuration.credential_source) and returns the first matching both."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:45:29Z"
+  kind: reread
+  status: pass
+  method: "Review round on b663549 (PR 1444): re-read the Complete this round paragraphs against round_completion.py (_tasks_in_flight now outer-joins JobGatewayRoute.model and _launches_round_model resolves an sh- alias through it; _source_job adds a judge-fundable term mirroring _own_credential) and web round-completion.tsx (per-field edited flags; dropPicks after a non-replaceable refusal)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:45:29Z"
+  kind: reread
+  status: pass
+  method: "Review round on b663549 (PR 1444): re-read the Complete this round paragraphs against round_completion.py (_tasks_in_flight now outer-joins JobGatewayRoute.model and _launches_round_model resolves an sh- alias through it; _source_job adds a judge-fundable term mirroring _own_credential) and web round-completion.tsx (per-field edited flags; dropPicks after a non-replaceable refusal)."

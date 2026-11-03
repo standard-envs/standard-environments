@@ -608,6 +608,10 @@ with the edited cap, to
 `POST /run-groups`, so admission, spend and the platform-funding rule apply as usual.
 On a gateway round the confirm also shows "Spend at most $N per task", pre-filled from
 the plan and blank for the Settings number; an edited amount is posted the same way.
+Since 2026-11-03 each field the caller has not typed in refreshes from every new plan (a
+judge or version re-plan, or a launch that finds the round changed), and a refusal another
+judge cannot fix drops the judge and version picks, so the next "Complete this round" asks
+with the round's own.
 Since 2026-10-08 the judge is not the round's identity: optional `judge=NAME=value`
 selectors and `judge_credential_id` replace the source's judge env and credential in the
 plan (and its idempotency key), and the response's `regrades` names each missing task
@@ -630,7 +634,10 @@ A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rou
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
 is still running is left out only of a round that completion fills (an exact row's CLI, version,
 options and skill overlay, or a pooled row's model, effort and an admitted CLI version); before 2026-11-03 it
-was left out of every round on the dataset.
+was left out of every round on the dataset. A self-hosted completion targets its endpoint's
+`sh-` alias, so its model is read from the running job's gateway route (`self-hosted/...`,
+the name the round's identity carries). The replayed source also prefers, among its first
+funding tier, a run whose judge key the caller holds a usable key of the same kind for.
 
 The dataset Tasks view alone enables its task page, taxonomy facets and membership
 count queries. Runs and Analyze keep the dataset header read without those task reads.

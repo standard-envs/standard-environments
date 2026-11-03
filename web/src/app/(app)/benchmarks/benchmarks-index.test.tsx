@@ -1087,6 +1087,32 @@ describe("BenchmarksPage", () => {
       expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
     });
 
+    it("drops a chosen judge the server refuses at launch, so a retry asks anew", async () => {
+      // Review 1444: a judge key revoked in another tab refused every retry with the picker hidden.
+      const user = userEvent.setup();
+      stubJudgePicker();
+      let revoked = false;
+      const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+        async (_target, judge) => judge && revoked
+          ? { kind: "refused", reason: "the chosen judge credential is not one of your live credentials", judgeReplaceable: false }
+          : { kind: "ready", missingTaskCount: 2, requests: [{ idempotency_key: judge ? "with-judge" : "round-judge" }], regrades: [] },
+      );
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+      await user.click(await screen.findByRole("radio", { name: "Choose another judge" }));
+      await user.selectOptions(await screen.findByRole("combobox", { name: "judge" }), "codex");
+      await user.selectOptions(await screen.findByRole("combobox", { name: /^judge model/ }), "gpt-5.6-sol");
+      await waitFor(() => expect(plan.mock.lastCall?.[1]).toEqual(expect.objectContaining({ credentialId: JUDGE_CREDENTIAL_ID })));
+      revoked = true;
+      await user.click(screen.getByRole("button", { name: "Launch 2 tasks" }));
+      expect(await screen.findByText("the chosen judge credential is not one of your live credentials")).toHaveAttribute("role", "alert");
+      await user.click(screen.getByRole("button", { name: "Complete this round (2 tasks)" }));
+
+      await waitFor(() => expect(plan.mock.lastCall?.[1]).toBeNull());
+      expect(await screen.findByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
+    });
+
     it("re-plans under a chosen judge and regrades with the same judge", async () => {
       const user = userEvent.setup();
       stubJudgePicker();

@@ -147,8 +147,8 @@ function CompleteRoundAction({
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
   const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
-  // Set once the caller types a cap or spend limit; until then each plan's defaults show.
-  const edited = useRef(false);
+  // Which fields the caller typed in; an untouched one shows each plan's default.
+  const edited = useRef({ cap: false, spend: false });
   const [replanning, setReplanning] = useState(false);
   // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
@@ -164,22 +164,31 @@ function CompleteRoundAction({
       ? { step: "confirm", plan: null, refusal: completion.reason }
       : { step: "refused", message: completion.reason };
   };
-  /** Pre-set the cap and spend limit from a ready plan. */
-  const prefill = (completion: RoundCompletion) => {
+  /** Pre-set the cap and spend limit from a ready plan: the untouched ones, or `all`. */
+  const prefill = (completion: RoundCompletion, all = false) => {
     if (completion.kind !== "ready") return;
-    setCap(planCap(completion));
-    setSpend(planSpendLimit(completion));
+    if (all || !edited.current.cap) setCap(planCap(completion));
+    if (all || !edited.current.spend) setSpend(planSpendLimit(completion));
+  };
+  /** Drop the judge and version picks after a refusal another judge cannot fix: they
+   * would refuse every later plan, so the next asks anew. */
+  const dropPicks = (completion: RoundCompletion) => {
+    if (completion.kind !== "refused" || completion.judgeReplaceable) return;
+    setHarnessVersion(null);
+    setJudge(null);
+    setChoosingJudge(false);
   };
   /** Read the first plan, on the round's default CLI version, and open the confirm or
    * say why it cannot open; a pick a refused launch left behind is dropped. */
   const prepare = async (chosen: CompletionJudge | null) => {
     planRead.current += 1;
     setState({ step: "preparing" });
-    edited.current = false;
+    edited.current = { cap: false, spend: false };
     setHarnessVersion(null);
     try {
       const completion = await fetchPlan(chosen, null);
       prefill(completion);
+      dropPicks(completion);
       if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
       setState(planned(completion));
     } catch (error) {
@@ -194,10 +203,9 @@ function CompleteRoundAction({
     try {
       const completion = await fetchPlan(chosen, version);
       if (read !== planRead.current) return;
-      if (!edited.current || (state.step === "confirm" && state.plan === null)) prefill(completion);
-      // A pick the server refused would refuse every later plan; the next asks anew.
+      prefill(completion, state.step === "confirm" && state.plan === null);
       // A refusal that only asks for another judge keeps the pick.
-      if (completion.kind === "refused" && !completion.judgeReplaceable) setHarnessVersion(null);
+      dropPicks(completion);
       setState(planned(completion));
     } catch (error) {
       if (read !== planRead.current) return;
@@ -223,6 +231,7 @@ function CompleteRoundAction({
     try {
       const plan = await fetchPlan(judge);
       if (plan.kind !== "ready") {
+        dropPicks(plan);
         setState(planned(plan));
         return;
       }
@@ -231,7 +240,7 @@ function CompleteRoundAction({
         JSON.stringify(plan.regrades) !== JSON.stringify(confirmed.regrades)
       ) {
         // Untouched fields take the new plan's defaults, or a stale one would post as an override.
-        if (!edited.current) prefill(plan);
+        prefill(plan);
         setState({ step: "confirm", plan, changed: true });
         return;
       }
@@ -387,7 +396,7 @@ function CompleteRoundAction({
                 aria-label="Tasks at a time"
                 className="input w-16"
                 onChange={(event) => {
-                  edited.current = true;
+                  edited.current.cap = true;
                   setCap(event.target.value);
                 }}
               />
@@ -398,7 +407,7 @@ function CompleteRoundAction({
               userId={identity.userId}
               value={spend}
               onChange={(value) => {
-                edited.current = true;
+                edited.current.spend = true;
                 setSpend(value);
               }}
             /> : null}

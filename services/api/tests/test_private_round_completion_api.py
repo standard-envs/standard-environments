@@ -271,6 +271,63 @@ async def test_a_running_completion_holds_no_row_of_another_provider_overlay_or_
     )
 
 
+async def test_a_running_self_hosted_completion_holds_its_round_through_its_route(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a self-hosted completion targets the endpoint's `sh-` alias, so the
+    running job's route model, the round's `self-hosted/` name, is what it fills."""
+    from ge_api.db.tables import JobGatewayRoute, RunGroup
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import TaskSource, _tasks_in_flight
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(USER)
+    )
+    assert launched.status_code == 202, launched.text
+    alias = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
+    model = "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    group = await session.get(RunGroup, UUID(launched.json()["group_id"]))
+    run = {
+        **group.launch_request["run"],
+        "targets": [{"harness": "codex", "provider_model_id": alias}],
+    }
+    run.pop("agents", None), run.pop("models", None)
+    group.launch_request = {**group.launch_request, "run": run}
+    job_id = (await _children(session, launched))[0].job_id
+    session.add(
+        JobGatewayRoute(
+            job_id=job_id,
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{job_id}",
+            model=model,
+            max_budget_usd=1.0,
+            token_id=f"gateway-token-{job_id}",
+            secret_ref=f"secret://gateway/{job_id}",
+            funding_route="platform",
+            deployment_alias=alias,
+        )
+    )
+    await session.commit()
+    round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    provider, _, name = model.partition("/")
+    self_hosted = round_model.model_copy(
+        update={"model_provider": provider, "model_name": name}
+    )
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    assert set(await _tasks_in_flight(session, caller, source, self_hosted)) == {
+        tasks[1].task_id
+    }
+    assert await _tasks_in_flight(session, caller, source, round_model) == {}
+
+
 async def test_a_pooled_row_holds_a_running_completion_of_any_option_it_merges(
     client, session, users, fake_catalogs
 ) -> None:
@@ -917,6 +974,71 @@ async def test_a_round_replays_a_run_on_the_credential_route_its_confirm_shows(
     job, _, _ = await _source_job(
         session, caller, frozenset({ROUND_DIGEST}), route="byo_oauth"
     )
+    assert job.job_id == children[0].job_id
+
+
+async def test_a_round_replays_a_shown_judge_whose_key_the_caller_can_fund(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a round can show one judge on two key routes, so a newer source
+    whose judge rode a ChatGPT sign-in the caller lacks yields to their API key's."""
+    from datetime import UTC, datetime
+
+    from test_round_completion_api import _other_credential
+
+    from ge_api.db.tables import JobCredential, Trial
+    from ge_api.schemas import DatasetLeaderboardProgressJudgeConfigurationRead
+    from ge_api.services.dataset_leaderboard import shown_judge
+    from ge_api.services.round_completion import _source_job
+    from ge_core.models.credential import CredentialKind, CredentialRole
+    from ge_core.ports.identity import Principal, Role
+
+    _, _, children, _ = await _private_source(client, session, fake_catalogs)
+    await _score(session, children[1], harness_version="0.155.0")
+    theirs = _other_credential(kind=CredentialKind.OAUTH_SUBSCRIPTION, hint="codex")
+    mine = _other_credential(user_id=USER)
+    session.add_all([theirs, mine])
+    await session.flush()
+    judges = []
+    for child, credential, route in (
+        (children[0], mine, "byo_api_key"),
+        (children[1], theirs, "byo_oauth"),
+    ):
+        session.add(
+            JobCredential(
+                job_id=child.job_id,
+                role=CredentialRole.JUDGE,
+                credential_id=credential.credential_id,
+            )
+        )
+        trial = await session.scalar(
+            sa.select(Trial).where(Trial.job_id == child.job_id)
+        )
+        judge = {
+            "backend": "codex",
+            "model": "gpt-5.6-sol",
+            "effort": "low",
+            "credential_source": route,
+            "credential_provider": "openai",
+        }
+        trial.evaluation_config = {**trial.evaluation_config, "judge": judge}
+        judges.append(
+            DatasetLeaderboardProgressJudgeConfigurationRead.model_validate(
+                {**shown_judge(judge), "trial_count": 1}
+            )
+        )
+    newer = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[1].job_id)
+    )
+    newer.finished_at = datetime(2026, 10, 1, tzinfo=UTC)
+    await session.commit()
+    session.expire_all()  # the children's loaded `credentials` predate the bindings
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    job, _, _ = await _source_job(
+        session, caller, frozenset({ROUND_DIGEST}), judges=judges
+    )
+
     assert job.job_id == children[0].job_id
 
 
