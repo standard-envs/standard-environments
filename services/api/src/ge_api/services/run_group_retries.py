@@ -198,13 +198,21 @@ _CANCEL_RETRYABLE = (RunStatus.FAILED, RunStatus.CANCELLED)
 
 def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
     """Runs this group's cancel stopped: every failed or cancelled one while it is
-    cancelled, and once a retry reopened it, those stamped before that reopen."""
+    cancelled, and once a retry reopened it, those that ended before that reopen."""
     stopped = JobSubmission.status.in_(_CANCEL_RETRYABLE)
     if group.cancel_requested_at is not None:
         return stopped
     if group.reopened_at is None:
         return sa.false()
-    return sa.and_(stopped, JobSubmission.cancel_requested_at <= group.reopened_at)
+    # An unstamped failure stays with Retry failed and the scheduler, as on any group.
+    return sa.and_(
+        stopped,
+        JobSubmission.finished_at <= group.reopened_at,
+        sa.or_(
+            JobSubmission.status == RunStatus.CANCELLED,
+            JobSubmission.cancel_requested_at.is_not(None),
+        ),
+    )
 
 
 def _cancel_stopped(group: RunGroup, source: JobSubmission) -> bool:
@@ -215,14 +223,18 @@ def _cancel_stopped(group: RunGroup, source: JobSubmission) -> bool:
         return True
     return (
         group.reopened_at is not None
-        and source.cancel_requested_at is not None
-        and source.cancel_requested_at <= group.reopened_at
+        and source.finished_at is not None
+        and source.finished_at <= group.reopened_at
+        and (
+            source.status is RunStatus.CANCELLED
+            or source.cancel_requested_at is not None
+        )
     )
 
 
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
-    """The failed current slots an operator retry replaces. Retry-state counts and
-    prices this same set, so the panel never offers a run the retry would skip."""
+    """The current slots an operator retry replaces: failed ones, and any a group
+    cancel stopped. Retry-state counts and prices this same set."""
     if group.cancel_requested_at is not None:
         # Retrying a cancelled group reopens it: every slot the cancel left failed or
         # cancelled reruns, whatever stamp the cancel or the scheduler left on it.

@@ -325,6 +325,8 @@ function GroupRow({
     expanded && mayControl,
   );
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
+  /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */
+  const hasStoppableWork = hasNonterminalChild || (retryState.data?.pendingCount ?? 0) > 0;
   /** Cancel, pause and resume each change the group row and the list it sits in. */
   const refreshGroup = async () => {
     await Promise.all([
@@ -663,7 +665,7 @@ function GroupRow({
                     } finishing and grading`}
                   </span>
                 ) : null}
-                {mayControl && (paused || hasNonterminalChild) ? (
+                {mayControl && (paused || hasStoppableWork) ? (
                   <button
                     type="button"
                     disabled={pausing.isPending}
@@ -680,7 +682,7 @@ function GroupRow({
                       : paused ? "Resume group" : "Pause group"}
                   </button>
                 ) : null}
-                {hasNonterminalChild && mayControl ? (
+                {hasStoppableWork && mayControl ? (
                   <button
                     type="button"
                     disabled={cancellation.isPending}

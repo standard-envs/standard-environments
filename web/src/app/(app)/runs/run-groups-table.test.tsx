@@ -1812,7 +1812,45 @@ it("labels a paused group paused while only running trials are left", async () =
   expect(await screen.findByText("paused")).toBeInTheDocument();
 });
 
+it("offers Pause and Cancel while only automatic retries remain", async () => {
+  const failedChildren = groupWire().children.map((child) => ({ ...child, status: "failed" }));
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 2,
+            retryable_count: 0,
+            unavailable_count: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire({ children: failedChildren })));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  // Every child failed, but the scheduler may still create replacement trials.
+  expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
+});
+
 it("retries a cancelled group's stopped trials under its own label and reason", async () => {
+  /** A JSON response with the given status. */
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
       status,

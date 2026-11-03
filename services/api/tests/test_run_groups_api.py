@@ -2985,6 +2985,53 @@ async def test_a_partly_retried_cancelled_group_still_offers_what_it_stopped(
     assert second.json()["created_count"] == 4
 
 
+async def test_a_partly_retried_cancelled_group_keeps_its_fail_fast_slots(
+    client, session, users
+) -> None:
+    """Fail-fast siblings are cancelled with no cancel stamp, so a capped reopening
+    retry must still leave the ones it skipped retryable."""
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-fail-fast"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source, *siblings = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert source is not None
+    source.status = source.terminal_status = RunStatus.FAILED
+    source.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    # As `fail_fast_queued_run_group_siblings` writes them: no cancel stamp.
+    for sibling in siblings:
+        assert sibling is not None
+        sibling.status = RunStatus.CANCELLED
+        sibling.last_error = "environment_image_unavailable"
+        sibling.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    first = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-fail-fast-1", "max_replacements": 4},
+        headers=as_user(USER),
+    )
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+
+    assert first.status_code == 202, first.text
+    assert (first.json()["affected_count"], first.json()["created_count"]) == (12, 4)
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 8
+
+
 async def test_retrying_a_cancelled_group_reruns_what_it_stopped_and_reopens_it(
     client, session, users
 ) -> None:

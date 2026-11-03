@@ -1155,9 +1155,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `9d2f6b8e4a17`); `retry-state` prices them and lineage names their reason. The retry
   clears `run_groups.cancel_requested_at` and any earlier `paused_at` and stamps
   `run_groups.reopened_at` (revision `e3b8c1f04a26`) before it creates replacements,
-  and puts all three back if none was created. A slot the cancel stopped before that
-  reopen stays retryable on the reopened group (`_cancel_stopped_clause`), so a retry
-  that `max_replacements` cut short leaves the rest for the next one. Regrade
+  and puts all three back if none was created. A slot the cancel stopped that ended
+  before that reopen (cancelled, or failed with a cancel stamp) stays retryable on the
+  reopened group (`_cancel_stopped_clause`), so a retry that `max_replacements` cut
+  short leaves the rest for the next one, fail-fast siblings with no stamp included;
+  an unstamped failure stays with Retry failed and the scheduler, as on any group. Regrade
   (`_operator_regrade_candidates`) offers nothing on a cancelled group, so only this
   retry reopens one. The runs table labels the button "Retry cancelled group". Result recovery re-terminalizes the same job and is not
   a replacement, so a finished result can still be read back. The runs table shows
@@ -1171,7 +1173,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
   is no timed resume. The runs table shows a "paused" chip and line and a Resume group
-  button beside Cancel group.
+  button beside Cancel group; Pause and Cancel show while a child is live or a failure
+  awaits automatic retry.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children
