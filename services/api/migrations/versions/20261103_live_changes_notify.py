@@ -107,7 +107,10 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "last_probe_at",
             "probe_reason",
             "studio_load_expires_at",
-            "studio_load_progress",
+            "studio_load_phase",
+            "studio_load_bytes_loaded",
+            "studio_load_bytes_total",
+            "studio_load_fraction",
         ),
     ),
     (

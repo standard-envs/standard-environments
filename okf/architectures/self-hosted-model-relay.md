@@ -304,12 +304,13 @@ rows are never rewritten.
    `refresh_endpoint`, the same probe-and-register path as a manual refresh,
    so `loaded`, `parallel_slots`, `context_length`, and quantization update
    from the server's own `/v1/status`. `GET …/load-progress` combines the
-   process-local job state with the progress stored on
-   `model_endpoints.studio_load_progress`: Studio has no progress push, so one
+   process-local job state with the progress stored in the `model_endpoints`
+   columns `studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`
+   and `studio_load_fraction`: Studio has no progress push, so one
    follower per process (`_follow_loads`) reads every running load's
    `/v1/load-progress` every 2 s and stores it when it changes, and the
    `model_endpoints` trigger sends the `endpoints:` event the load form re-reads on
-   (2026-11-03). The load clears the column with its lease. `POST …/unload` sends `POST /v1/unload` then
+   (2026-11-03). The load clears the columns with its lease. `POST …/unload` sends `POST /v1/unload` then
    refreshes the same way, and cancels a load of that endpoint still waiting
    for running trials, which would otherwise send `/v1/load` once they drain. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,

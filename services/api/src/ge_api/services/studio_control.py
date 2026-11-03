@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -127,6 +127,27 @@ def _stored_progress(job: StudioLoadJob, live: StudioLoadProgress | None) -> dic
     }
 
 
+#: The `model_endpoints` column that stores each Studio progress field.
+_PROGRESS_COLUMNS = {
+    item.name: f"studio_load_{item.name}" for item in fields(StudioLoadProgress)
+}
+
+
+def _progress_columns(stored: dict | None) -> dict[str, object]:
+    """Column values for a stored progress row; all null when no load runs."""
+    return {
+        column: (stored or {}).get(name) for name, column in _PROGRESS_COLUMNS.items()
+    }
+
+
+def _row_progress(endpoint: ModelEndpoint) -> StudioLoadProgress | None:
+    """The follower's last stored progress for `endpoint`, or None when none is."""
+    values = {
+        name: getattr(endpoint, column) for name, column in _PROGRESS_COLUMNS.items()
+    }
+    return None if values["bytes_loaded"] is None else StudioLoadProgress(**values)
+
+
 def _ensure_follower(
     jobs: dict[UUID, StudioLoadJob],
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -167,7 +188,7 @@ async def _follow_loads(
                             ModelEndpoint.endpoint_id == endpoint_id,
                             ModelEndpoint.studio_load_expires_at == job.lease_until,
                         )
-                        .values(studio_load_progress=stored)
+                        .values(**_progress_columns(stored))
                     )
                     await session.commit()
                 job.stored = stored
@@ -660,7 +681,7 @@ async def begin_load(
                         ModelEndpoint.endpoint_id == endpoint_id,
                         ModelEndpoint.studio_load_expires_at == lease_until,
                     )
-                    .values(studio_load_expires_at=None, studio_load_progress=None)
+                    .values(studio_load_expires_at=None, **_progress_columns(None))
                 )
                 await lease_session.commit()
 
@@ -736,8 +757,7 @@ async def progress(
     ) or _model_row(endpoint, gateway_alias)
     if job is not None and job.state != "loaded":
         # The follower stores a running load's progress; the read serves that row.
-        stored = endpoint.studio_load_progress if job.state == "loading" else None
-        live = StudioLoadProgress(**stored) if stored else None
+        live = _row_progress(endpoint) if job.state == "loading" else None
         return StudioProgressView(state=job.state, job=job, progress=live)
     if tracked is not None and tracked.state == "loading":
         # Another alias is loading; the endpoint-wide live phase is its

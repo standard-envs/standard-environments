@@ -496,17 +496,19 @@ async def test_the_follower_stores_a_running_loads_progress_and_the_read_serves_
 
     await asyncio.wait_for(stored(), timeout=2)
     row = ModelEndpoint.endpoint_id == UUID(endpoint_id)
-    stored_row = await session.scalar(
-        sa.select(ModelEndpoint.studio_load_progress).where(row)
+    columns = (
+        ModelEndpoint.studio_load_phase,
+        ModelEndpoint.studio_load_bytes_loaded,
+        ModelEndpoint.studio_load_bytes_total,
+        ModelEndpoint.studio_load_fraction,
     )
-    assert stored_row == progress
+    stored_row = (await session.execute(sa.select(*columns).where(row))).one()
+    assert tuple(stored_row) == ("loading_weights", 50, 100, 0.5)
     # The read answers from the row: a value only the row holds is what it returns.
     await session.execute(
         sa.update(ModelEndpoint)
         .where(row)
-        .values(
-            studio_load_progress={**progress, "phase": "from the row", "fraction": 0.25}
-        )
+        .values(studio_load_phase="from the row", studio_load_fraction=0.25)
     )
     read = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
@@ -520,11 +522,9 @@ async def test_the_follower_stores_a_running_loads_progress_and_the_read_serves_
     blocking.release.set()
     await job.task
     cleared = await session.execute(
-        sa.select(
-            ModelEndpoint.studio_load_progress, ModelEndpoint.studio_load_expires_at
-        ).where(row)
+        sa.select(*columns, ModelEndpoint.studio_load_expires_at).where(row)
     )
-    assert tuple(cleared.one()) == (None, None)
+    assert tuple(cleared.one()) == (None, None, None, None, None)
 
 
 async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(

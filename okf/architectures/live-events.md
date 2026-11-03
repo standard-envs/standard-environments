@@ -113,10 +113,11 @@ page's one-click retry of failed sets.
 Unsloth Studio has no progress push (`GET /v1/load-progress` is a snapshot; recorded
 OpenAPI probe, 2026-10-04). A process that runs loads runs one follower across all of them
 (`_follow_loads` in `studio_control.py`): every 2 s it reads each running load's snapshot and
-stores it on `model_endpoints.studio_load_progress` when it changed, which the
-`model_endpoints` trigger turns into an `endpoints:` event. The load form re-reads the
-progress route on that event, and the route serves the stored row instead of asking Studio.
-The load task clears the column with its lease. Load state and errors still live in the
+stores it when it changed, one `model_endpoints` column per Studio field
+(`studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`,
+`studio_load_fraction`). The `model_endpoints` trigger turns that write into an `endpoints:`
+event, the load form re-reads the progress route on it, and the route serves the stored row
+instead of asking Studio. The load task clears the columns with its lease. Load state and errors still live in the
 process-local job registry, as before.
 
 ## Out of scope
