@@ -63,7 +63,9 @@ requires a successful push-triggered CI run for the exact SHA, before loading th
 dependency credential or installing dependencies, again immediately before authenticating
 to GCP, and once more before upgrading. A newer migration on `main` refuses the run and
 is applied by its own commit's run. The migrate job
-therefore runs exactly when a merge carries a migration, and that merge's release
+therefore runs when the migrations, `schema_revision.py` or `services/zero/publication.json`
+changed since the last applied run, and as a recovery run after any merge while the newest
+migration run has not succeeded (the head is unknown until one does); that merge's release
 waits on it. The `database-migration-dev` environment has a `main` branch policy and no
 required reviewers (GitHub API, 2026-11-02), so nothing waits on a person: the owner actor
 and workflow restrictions are the authorization boundary.

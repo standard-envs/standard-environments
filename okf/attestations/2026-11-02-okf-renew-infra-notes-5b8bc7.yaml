@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync changed, and that change is its stale_after date alone. Searched campaigns.md for Zero publication, columns and kinds: nothing restated there changed. Body not re-read."
   details: "No change needed."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:02:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: re-read the pending job in .github/workflows/migrate-database.yml (lines 46-90: the newest-run-not-success branch and the git diff over versions/, schema_revision.py and publication.json) against the trigger sentence."
+  details: "The trigger sentence names all three changed paths and the recovery run after a failed migration, instead of 'exactly when a merge carries a migration'."
