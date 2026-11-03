@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analyze-card-fixes"
+  at: "2026-11-03T15:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md, which it depends on, changed; searched campaigns.md for discrimination, task_corr, length_bias, cvar20 and irt_ability, found none; did not read the rest"
