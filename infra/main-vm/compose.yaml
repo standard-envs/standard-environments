@@ -60,7 +60,8 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    # A port the next release's api can share while this one still serves (ge-release.sh).
+    # Shares the port with the next release's api (ge-release.sh). A rollback to an image built
+    # before ge_api.serve (2026-11-02) also puts `uvicorn ge_api.main:app` back here.
     command: [python, -m, ge_api.serve, --host=127.0.0.1, --port=8001]
 
   worker:

@@ -83,7 +83,7 @@ swap() {
   local service="$1" port="$2" old before new deadline=$((SECONDS + HEALTH_TIMEOUT))
   old="$(compose ps -q "${service}")" || return 0
   [[ -n "${old}" ]] || return 0
-  before="$(listeners "${port}")"
+  before="$(listeners "${port}")" || return 0
   compose up -d --no-deps --no-recreate --scale "${service}=2" "${service}" || return 0
   until (($(listeners "${port}") > before)); do
     if ((SECONDS >= deadline)); then

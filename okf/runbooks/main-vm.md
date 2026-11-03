@@ -139,7 +139,9 @@ container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=
 the container number (`ge-api-2`, then `ge-api-3`). If the new container does not listen within
 `GE_HEALTH_TIMEOUT_SECONDS`, the release removes it and the plain `compose up` recreates the
 service as before. That fallback also runs once, the first time the old container predates port
-sharing. Before this change, compose stopped the old `api` and `web` and started nothing until
+sharing. Compose does not travel with the image: a rollback to a control-plane image built
+before `ge_api.serve` existed also needs the `api` command in `/opt/ge/compose.yaml` put back to
+`uvicorn ge_api.main:app --host=127.0.0.1 --port=8001`, or that api cannot start. Before this change, compose stopped the old `api` and `web` and started nothing until
 the worker drain ended, and the API then spent ~53 s importing: in the 2026-11-03 01:47 UTC
 release, web was down 34 s and the API 84 s. The worker containers are not swapped. They still
 stop and then start, and Temporal holds their work meanwhile.

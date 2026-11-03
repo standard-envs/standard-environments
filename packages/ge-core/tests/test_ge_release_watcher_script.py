@@ -721,3 +721,14 @@ def test_a_service_with_nothing_running_is_left_to_the_plain_up(
     watcher.once()
 
     assert not any("--scale" in call for call in watcher.docker_calls())
+
+
+def test_a_failing_ss_leaves_the_release_to_the_plain_up(watcher: Watcher) -> None:
+    """Review (pre-push): under `set -e` a failing `ss` used to kill the watcher."""
+    (Path(watcher.env["PATH"].split(":")[0]) / "ss").write_text("#!/bin/sh\nexit 1\n")
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert not any("--scale" in call for call in watcher.docker_calls())
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
