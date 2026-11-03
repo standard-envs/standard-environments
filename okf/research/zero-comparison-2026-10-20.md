@@ -1,3 +1,19 @@
+---
+type: research
+title: "Prepared comparison read mechanism experiment"
+description: "Measured read time, SQL calls and JSON parity of prepared custom benchmark comparisons against the per-viewer document they replaced; the 80% target was not met."
+tags: [zero, performance, leaderboard, evidence]
+status: draft
+sources:
+  - id: zero-display-sync
+    resource: "okf/architectures/zero-display-sync.md"
+  - id: pr-1123
+    resource: "https://github.com/davidbzyk/general-environments/pull/1123"
+generated:
+  by: "codex/zero-comparison"
+  at: "2026-10-20T18:57:56Z"
+---
+
 # Prepared comparison read mechanism experiment
 
 2026-10-20; local arm64 Mac, Python 3.13.12, repository Cloud SQL connector and root `.env` configuration; no credential values retained.
