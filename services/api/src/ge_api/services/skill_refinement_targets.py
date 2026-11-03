@@ -33,12 +33,12 @@ async def prompt_sources(
     """Return eligible overlay sources alongside their actual enabled skill roots."""
     base = await workspace.load_base(db, principal, benchmark_id)
     repo = await workspace.open_repo(db, base, github, principal)
-    folders = workspace.skill_files(repo.tree, repo.prompts.skills)
+    skills = repo.skills()
     return {
         path: source
-        for path, source in workspace.skill_source_paths(folders).items()
+        for path, source in workspace.skill_source_paths(skills).items()
         if editable_overlay_path(path)
-    }, list(folders)
+    }, list(skills)
 
 
 async def prompt_default_paths(

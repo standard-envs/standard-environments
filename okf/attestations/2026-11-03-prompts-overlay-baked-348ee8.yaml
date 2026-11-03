@@ -1,0 +1,48 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/prompts-overlay-baked"
+  at: "2026-11-03T18:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read prompt_workspaces.py (RepoPrompts.skills, Skill, _members_digest, _skill_members, _mirror_targets, build_overlays cache check), prompt_discovery.py (RepoRead.plugins, _plugin_manifests), run_plugins.py (skill_layout, copy_skill, publish_skill, parse_skill_manifest) and the migration against the note text; ran the layout, cache, run_plugins and Prompts suites. Not read: web listing code beyond the skill path/file fields."
+  details: "Prompts skills from a plugin repository are the plugin's baked skill (scripts, config, templates, VERSION); committed overlay cache keyed on a members digest; mirrors use the overlay path."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/prompts-overlay-baked"
+  at: "2026-11-03T18:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read prompt_workspaces.py (RepoPrompts.skills, Skill, _members_digest, _skill_members, _mirror_targets, build_overlays cache check), prompt_discovery.py (RepoRead.plugins, _plugin_manifests), run_plugins.py (skill_layout, copy_skill, publish_skill, parse_skill_manifest) and the migration against the note text; ran the layout, cache, run_plugins and Prompts suites. Not read: web listing code beyond the skill path/file fields."
+  details: "Prompts skills from a plugin repository are the plugin's baked skill (scripts, config, templates, VERSION); committed overlay cache keyed on a members digest; mirrors use the overlay path."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/prompts-overlay-baked"
+  at: "2026-11-03T18:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read prompt_workspaces.py (RepoPrompts.skills, Skill, _members_digest, _skill_members, _mirror_targets, build_overlays cache check), prompt_discovery.py (RepoRead.plugins, _plugin_manifests), run_plugins.py (skill_layout, copy_skill, publish_skill, parse_skill_manifest) and the migration against the note text; ran the layout, cache, run_plugins and Prompts suites. Not read: web listing code beyond the skill path/file fields."
+  details: "Prompts skills from a plugin repository are the plugin's baked skill (scripts, config, templates, VERSION); committed overlay cache keyed on a members digest; mirrors use the overlay path."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/prompts-overlay-baked"
+  at: "2026-11-03T18:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read prompt_workspaces.py (RepoPrompts.skills, Skill, _members_digest, _skill_members, _mirror_targets, build_overlays cache check), prompt_discovery.py (RepoRead.plugins, _plugin_manifests), run_plugins.py (skill_layout, copy_skill, publish_skill, parse_skill_manifest) and the migration against the note text; ran the layout, cache, run_plugins and Prompts suites. Not read: web listing code beyond the skill path/file fields."
+  details: "Prompts skills from a plugin repository are the plugin's baked skill (scripts, config, templates, VERSION); committed overlay cache keyed on a members digest; mirrors use the overlay path."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/prompts-overlay-baked"
+  at: "2026-11-03T18:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because prompt-workspaces.md changed. Searched the note for overlay, skill-layout and template statements; found none affected. Did not re-read the comparison sections."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/prompts-overlay-baked"
+  at: "2026-11-03T20:12:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-skill and cached committed overlay paragraph of prompt-workspaces.md against prompt_discovery.py (_repo_read_input, fetch_repo_read, _plugin_manifests), prompt_workspaces.py (RepoPrompts.skills, _plugin_skill, _members_digest, build_overlays) and run_plugins.py (skill_layout). The rest of the note was not re-read."
+  details: "The plugin manifests are read at or above every declared or picked skill root, so an owner's pick of a plugin skill folder holds the whole baked skill too."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T21:04:13Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "PR 1447 round 1: read prompt_discovery._plugin_manifests, plugin_manifest_paths, refuse_unread_manifests and prompt_workspaces.open_repo, _skill_members and _one_skill_per_name; the edited sentences match that code."

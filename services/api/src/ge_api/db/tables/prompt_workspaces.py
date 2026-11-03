@@ -40,6 +40,8 @@ class PromptWorkspace(Base):
         sa.Uuid, sa.ForeignKey("skill_overlays.overlay_id", ondelete="SET NULL")
     )
     committed_commit: Mapped[str | None] = mapped_column(sa.Text)
+    #: A digest of the members that overlay was built from; a different one rebuilds it.
+    committed_members: Mapped[str | None] = mapped_column(sa.Text)
     #: Skill folders (or folders of them) the owner picked; None reads `ge.toml`.
     picked_skills: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
     #: Other prompt files or globs the owner picked, beside `picked_skills`.

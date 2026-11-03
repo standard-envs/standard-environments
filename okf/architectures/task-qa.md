@@ -865,7 +865,9 @@ start target invalidation without waiting for active refetches, so queued select
 saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
 returning from another browser tab also refreshes these defaults. Users can adjust
 editable files while the complete enabled skill bundle retains unchecked support
-files. Standalone prompt files, task instructions and unrelated plugin/uploaded
+files. A skill whose `SKILL.md` a `plugin.toml` names as its entry is that plugin's whole baked
+skill, so its scripts, config and brief templates are part of the bundle and its prose files are
+eligible. Standalone prompt files, task instructions and unrelated plugin/uploaded
 overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
@@ -948,8 +950,8 @@ copies it to `SkillRefinement.issue_id`, Apply to Prompts copies it to
 `prompt_workspaces.origin_issue_id`, and the overlays read hands it to the launch's arms. Applying a
 refinement with no issue clears it. So does the first skill edit saved onto a workspace with none,
 however the last one went (Discard, saving its committed bytes, or an Apply that restored them), since
-those arms no longer test that change; a template edit left behind holds nothing, because templates
-never enter the arms. The run then lands on the issue as [GE Analyze's measured
+those arms no longer test that change; a `[prompts].files` template edit left behind holds nothing, because those
+templates never enter the arms (a brief template a plugin skill bakes does, as a member of that skill). The run then lands on the issue as [GE Analyze's measured
 verdicts](../strategy/ge-analyze-implementation.md) describe.
 
 Draft application validates the full frozen bundle and selected file boundaries
