@@ -328,6 +328,30 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(cap).toHaveValue(5);
   });
 
+  it("refreshes an untouched cap when Launch finds the round changed", /** Review 1444: the stale blank cap must not post as an override of the new plan's cap. */ async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async () => ({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ run: (calls += 1) === 1 ? {} : { max_concurrency: 2 } }],
+    }));
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+      { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
+    expect(cap).toHaveValue(null);
+    await user.click(screen.getByRole("button", { name: "Launch 1 task" }));
+    const changed = await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(changed).toHaveTextContent("The round changed since you opened this.");
+    expect(within(changed).getByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(2);
+    await user.click(within(changed).getByRole("button", { name: "Launch 1 task" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ run: { max_concurrency: 2 } }));
+  });
+
   it("reads an open missing-task list once while the page re-renders the same round", /** The page rebuilds the target each render; reading by its value keeps one read. */ async () => {
     const user = userEvent.setup();
     const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({ refused: "no longer offered" });

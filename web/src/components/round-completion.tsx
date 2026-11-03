@@ -230,6 +230,8 @@ function CompleteRoundAction({
         JSON.stringify(plan.requests) !== JSON.stringify(confirmed.requests) ||
         JSON.stringify(plan.regrades) !== JSON.stringify(confirmed.regrades)
       ) {
+        // Untouched fields take the new plan's defaults, or a stale one would post as an override.
+        if (!edited.current) prefill(plan);
         setState({ step: "confirm", plan, changed: true });
         return;
       }
