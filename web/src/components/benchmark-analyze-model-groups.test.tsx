@@ -233,6 +233,17 @@ it("hands Task QA the first model group, shown in its panel, when the lineup is 
   expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[0]]));
 });
 
+it("hands Task QA the first model group with graded attempts when the first saved group has none yet", /** A saved group not run yet is a placeholder row with no evidence, which Task QA cannot use. */ async () => {
+  const page = modelPage();
+  const unrun = { ...page.items[0], mean_score: null, completed_rounds: 0, covered_tasks: 0, pass_at_k: {}, evidence: [] };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
+    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? { ...page, items: [unrun, page.items[1]] } : groupsResponse(path));
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`] }));
+  expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[1]]));
+});
+
 /** Serve a stored model board whose rows the setup's two saved groups name, as `modelPage` does. */
 function serveModelBoard() {
   // The board names its rows by the saved groups' names, which the page maps to their ids.
@@ -250,6 +261,15 @@ async function expectEarlyLineup() {
   expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
 }
 
+it("waits for the model page before drawing a model board, and says when it fails", /** The board's rows need the page's group ids, so a failed page read shows its error instead of a board. */ async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
+    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? Promise.reject(new Error("Model page read failed")) : groupsResponse(path));
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  expect(await screen.findByText("Model page read failed")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+});
+
 it("shows the first model group in the board's lineup when that group is the one handed to Task QA", async () => {
   serveModelBoard();
   window.history.replaceState(null, "", "/?view=analyze");
@@ -257,6 +277,20 @@ it("shows the first model group in the board's lineup when that group is the one
   mount("custom");
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
   await expectEarlyLineup();
+});
+
+it("matches a renamed group to its board row by id while the stored board still shows the old name", /** A rename keeps the group's id, and the board is rebuilt later, so its rows are matched by id. */ async () => {
+  const [first, other] = BOARD_READ.board.configurations;
+  const second = { ...first, key: other.key, name: "Late window", group_id: LATE, trial_ids: other.trial_ids, trial_runs: other.trial_runs };
+  const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Earlier name", group_id: EARLY }, second] } };
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}`);
+  withSetup();
+  mount("custom");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Earlier name/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
 });
 
 it("shows the first model group in a dataset board's lineup, as on a benchmark", /** A dataset's model board reads its groups' rows too, so it opens with the first one ticked. */ async () => {

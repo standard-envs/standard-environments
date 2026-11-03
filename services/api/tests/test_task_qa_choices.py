@@ -15,13 +15,14 @@ from test_leaderboard_groups import _save, _settings
 from test_leaderboard_model_lifetime import _setup
 from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
 
+from ge_api import leaderboard_budget
 from ge_api.db.tables import CustomBenchmark
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
     model_group_context,
     model_group_page,
 )
-from ge_api.services.task_qa_choices import evidence_choices
+from ge_api.services.task_qa_choices import _model_group_choice, evidence_choices
 from ge_core.ports.identity import Principal, Role
 
 
@@ -1059,6 +1060,21 @@ async def test_model_groups_are_one_evidence_group_whose_parts_match_the_model_p
     assert set(models["choices"]) == {
         index for part in models["parts"] for index in part["choices"]
     }
+
+
+async def test_model_groups_are_listed_without_a_cell_cap_of_their_own(
+    session, users, monkeypatch
+):
+    """The Model groups choice adds no cell cap: none was measured for it (PR 1446)."""
+    _, saved = await _setup(session, "benchmark", evidence=True)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    benchmark = await session.get(CustomBenchmark, saved.owner.owner_id)
+    result = await evidence_choices(session, principal, benchmark.benchmark_id)
+    monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 1)
+    [models] = await _model_group_choice(
+        session, principal, benchmark, result["executions"]
+    )
+    assert [part["name"] for part in models["parts"]] == ["First model", "Second model"]
 
 
 async def test_a_benchmark_with_no_saved_model_group_lists_none(session, client, users):

@@ -358,7 +358,8 @@ reads gates no other board's read. The document lists `pairs`: each names its gr
 Spearman and Kendall agreement over configurations (from three) and over cases (from
 five).
 
-The document holds the group and partition, the configurations, the metric registry
+The document holds the group and partition, the configurations (on a model setup's board each also
+names its saved group, `name` and `group_id`), the metric registry
 rows (`STORED_METRICS`, then the row `metric_row` gives each recorded reward or criteria
 dimension the board stores), per-configuration-and-task cells, `compared` (the run groups the
 field statistics compare and how many tasks they all share, from `compared_set`), per-task field
@@ -497,7 +498,7 @@ Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: t
 remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by group name; an empty one ticks the first saved group, on benchmarks and datasets alike) and no Standard group bar. The GE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it) and no Standard group bar. An empty lineup ticks the first saved group with graded attempts, on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board. The GE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups reads the settings and the setup's board
 again, so a group saved or a board built since replaces the note. On a dataset, the settings

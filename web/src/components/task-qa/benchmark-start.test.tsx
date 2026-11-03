@@ -47,6 +47,33 @@ it.each([true, false])("starts benchmark conversations from the active group wit
   })));
 });
 
+/** Under Model groups a new chat starts from the saved model groups, the choice the picker and Analyze open on. */
+it("starts benchmark conversations from the model groups when Model groups is the grouping", async () => {
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
+  const inventory = { groups: [
+    { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
+    { id: "models", name: "Model groups", unavailable: false, choices: [1], parts: [{ id: "early", name: "Early window", choices: [1] }] },
+  ], executions: ["standard", "model"].map((id) => ({ run_id: `${id}-run`, job_id: `${id}-job`, task_id: `${id}-task`,
+    task_name: `${id} task`, trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-19" })) };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path === "/sessions" && method === "POST") {
+      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ group_ids: ["model-run"], trial_ids: ["model-trial"], evidence_filter: expect.objectContaining({ comparison_id: "models" }) }),
+  })));
+});
+
 /** Run evidence supplies task scope even when the benchmark-member fallback cannot load. */
 it.each(["pending", "failed", "changed", "removed", "refresh failed"])("rechecks run evidence before starting without benchmark members (%s)", async (state) => {
   let inventory = { groups: [

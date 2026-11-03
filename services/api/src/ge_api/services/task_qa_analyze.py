@@ -141,7 +141,8 @@ async def analyze_context(
         evidence = [
             item for item in row.evidence if not run_id or str(item.group_id) == run_id
         ]
-        if not evidence:
+        # A whole row with no graded attempts (a saved group not run yet) adds none.
+        if not evidence and run_id:
             raise HTTPException(
                 409, "An Analyze row or run is unavailable; refresh Analyze"
             )
@@ -169,6 +170,10 @@ async def analyze_context(
                 "trial_ids": sorted({str(item.trial_id) for item in evidence}),
                 **resolved.extras.get(candidate_id, {}),
             }
+        )
+    if not trials:
+        raise HTTPException(
+            409, "The selected Analyze rows have no graded attempts yet"
         )
     digest = hashlib.sha256(
         json.dumps(sorted(trials), separators=(",", ":")).encode()

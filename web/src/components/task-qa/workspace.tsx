@@ -14,6 +14,8 @@ import { GroupPicker } from "./group-picker";
 import { IssueStart } from "./issue-start";
 import { MAX_SELECTED_RUNS, emptyFilter, executionContext, executionIdentityCount, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
+import { useGroupingChoice } from "@/components/leaderboard-model-groups";
 
 const emptyContext: QaContext = {
   task_ids: [],
@@ -23,17 +25,22 @@ const emptyContext: QaContext = {
   editable_paths: [],
 };
 
-/** Resolve the active shared group into bounded evidence for a new benchmark chat. */
+/** Resolve the active shared group, or the saved model groups under Model groups, into bounded evidence for a new benchmark chat. */
 async function benchmarkEvidenceContext(
   context: QaContext,
   benchmarkId: string,
   selectedGroupId: string | null | undefined,
+  models: boolean,
 ): Promise<{ context: QaContext; choices?: EvidenceChoices }> {
-  const catalog = await fetchLeaderboardGroupsSummary(benchmarkId);
-  const activeGroupId = selectedGroupId ?? catalog.groups[0]?.group_id;
+  const choicesPath = `/benchmarks/${benchmarkId}/evidence-choices`;
+  // Model groups applies once a saved group exists; otherwise the chat starts from Standard, as the picker opens.
+  const modelChoice = GROUPING_ROWS.models.choiceId;
+  let choices = models ? await qaRequest<EvidenceChoices>(choicesPath) : undefined;
+  const onModels = Boolean(choices?.groups.some((item) => item.id === modelChoice && !item.unavailable));
+  const activeGroupId = onModels ? modelChoice : selectedGroupId ?? (await fetchLeaderboardGroupsSummary(benchmarkId)).groups[0]?.group_id;
   if (!activeGroupId) return { context };
 
-  const choices = await qaRequest<EvidenceChoices>(`/benchmarks/${benchmarkId}/evidence-choices`);
+  choices ??= await qaRequest<EvidenceChoices>(choicesPath);
   const group = choices.groups.find((item) => item.id === activeGroupId);
   if (!group || group.unavailable) throw new Error("The active group is unavailable. Choose an available group before starting a conversation.");
 
@@ -103,12 +110,15 @@ export function TaskQaWorkspace({
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
+  // New chats start from the grouping the Leaderboard, Analyze and the evidence picker open on.
+  const grouping = useGroupingChoice({ benchmarkId: benchmarkId ?? "", devUserId: identity.userId ?? "", ownerKind: "custom" });
+  const groupingPending = Boolean(benchmarkId) && grouping.models === undefined;
   const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
   const benchmarkEvidence = useQuery({
-    queryKey: ["task-qa-start-evidence", identity.userId, benchmarkId, navigation.groupId],
-    enabled: open && membersUnavailable,
+    queryKey: ["task-qa-start-evidence", identity.userId, benchmarkId, navigation.groupId, grouping.models === true],
+    enabled: open && membersUnavailable && !groupingPending,
     retry: false,
-    queryFn: () => benchmarkEvidenceContext(emptyContext, benchmarkId!, navigation.groupId),
+    queryFn: () => benchmarkEvidenceContext(emptyContext, benchmarkId!, navigation.groupId, grouping.models === true),
   });
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
   // Bounded run evidence supplies its own task IDs; oversized narrowing retains the benchmark task scope.
@@ -397,7 +407,7 @@ export function TaskQaWorkspace({
                 <p>{analyze.error.message}</p>
                 <div className="flex flex-wrap gap-2">
                   <button className="button-secondary" disabled={creating} onClick={() => void analyze.refetch()}>Retry Analyze selection</button>
-                  <button className="button-secondary" disabled={creating || tasksUnavailable} onClick={() => {
+                  <button className="button-secondary" disabled={creating || tasksUnavailable || groupingPending} onClick={() => {
                     if (benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
                     void create({ withoutAnalyze: true });
                   }}>Start without Analyze selection</button>
@@ -405,7 +415,7 @@ export function TaskQaWorkspace({
               </div> : null}
               <button
                 className="button-primary"
-                disabled={creating || analyzeUnavailable || tasksUnavailable}
+                disabled={creating || analyzeUnavailable || tasksUnavailable || groupingPending}
                 onClick={() => void create()}
               >
                 Start conversation

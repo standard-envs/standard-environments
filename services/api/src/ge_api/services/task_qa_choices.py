@@ -239,11 +239,6 @@ async def _model_group_choice(
     context = await model_group_context(db, owner)
     if not context.groups:
         return []
-    if (
-        len(context.groups) * max(len(choices), 1)
-        > leaderboard_budget.MAX_AGGREGATION_CELLS
-    ):
-        raise capacity_error()
     try:
         families = setup_families(context)
     except BenchmarkRevisionNotFound:

@@ -19,6 +19,7 @@ from test_leaderboard_model_lifetime import _setup
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 
 from ge_api.db.tables import Analysis, AnalysisJob, CustomBenchmark
+from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
@@ -473,6 +474,11 @@ def test_a_standard_selection_names_its_group_and_a_model_selection_does_not():
 async def model_selected(session, users):
     """A saved setup of two groups of one model, with graded evidence."""
     _, saved = await _setup(session, "benchmark", evidence=True)
+    return await _model_selection(session, saved)
+
+
+async def _model_selection(session, saved):
+    """The owner's selection of every group on the model page, and its trials."""
     benchmark = await session.get(CustomBenchmark, saved.owner.owner_id)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     context = await model_group_context(
@@ -492,6 +498,47 @@ async def model_selected(session, users):
         ).hexdigest(),
     )
     return benchmark, principal, page, selection, trials
+
+
+async def test_an_empty_model_group_adds_no_attempts_to_a_handoff(session, users):
+    """A saved group with no graded attempts yet is handed off as a row with none beside
+    the groups that have them; a selection with no attempts at all is refused."""
+    _, saved = await _setup(session, "benchmark", evidence=True)
+    current = await groups.read_model_settings(session, saved)
+    unrun = current.groups[0].model_copy(
+        update={"group_id": uuid4(), "name": "Unrun model", "model_name": "unrun-model"}
+    )
+    saved = await groups.write_model_settings(
+        session,
+        saved,
+        groups.LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=current.task_ids,
+            groups=[*current.groups, unrun],
+        ),
+    )
+    await drain_score_queue(session)
+    benchmark, principal, page, selection, trials = await _model_selection(
+        session, saved
+    )
+    assert [row.model_group_name for row in page.items if not row.evidence] == [
+        "Unrun model"
+    ]
+
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+
+    rows = {row["model_group"]: row for row in context["analyze_snapshot"]["rows"]}
+    assert rows["Unrun model"]["scored_attempts"] == 0
+    assert rows["Unrun model"]["trial_ids"] == []
+    assert context["trial_ids"] == trials
+    selection.candidate_ids = [f"group:{unrun.group_id}"]
+    selection.evidence_digest = hashlib.sha256(b"[]").hexdigest()
+    with pytest.raises(HTTPException) as error:
+        await analyze_context(session, principal, benchmark.benchmark_id, selection)
+    assert error.value.status_code == 409
+    assert "no graded attempts" in error.value.detail
 
 
 async def test_handoff_resolves_model_group_rows_and_keeps_groups_of_one_model_apart(

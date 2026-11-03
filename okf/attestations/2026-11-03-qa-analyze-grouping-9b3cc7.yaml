@@ -139,3 +139,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because analyze-board.md and task-qa.md changed. Searched each for 'used handoff', 'model_lineup', 'first saved group', 'Open Analyze to resolve', 'analyze_selection' and 'baseline_id': no matches. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T20:35:47Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Round 5 of PR 1446: read analyze_stats._selection (board rows now store group_id), benchmark-analyze.tsx modelRowId/asked/modelBoard, task_qa_analyze.analyze_context (empty whole rows, no-attempt refusal), workspace.tsx benchmarkEvidenceContext and leaderboard-model-groups.tsx refresh; the edited sentences match that code."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T20:35:47Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Round 5 of PR 1446: read analyze_stats._selection (board rows now store group_id), benchmark-analyze.tsx modelRowId/asked/modelBoard, task_qa_analyze.analyze_context (empty whole rows, no-attempt refusal), workspace.tsx benchmarkEvidenceContext and leaderboard-model-groups.tsx refresh; the edited sentences match that code."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T20:38:28Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Round 5 of PR 1446: read task_qa_choices._model_group_choice after the model-group cell guard was removed; the budget passage now says the Model groups choice has no cell limit of its own and keeps the response limit."

@@ -402,7 +402,9 @@ Models choices, a ticked part's id goes into the frozen `model_keys` filter (sto
 holding model-key digests keep working on Standard groups), and the picker opens on it
 when the page's grouping is Model groups: the viewer's remembered choice, else the saved
 setup's opening view, as Analyze resolves it. Choosing a group in the picker sets that
-grouping. A benchmark with no saved model group skips the model-group read.
+grouping. A benchmark with no saved model group skips the model-group read. A new chat
+with no Analyze handoff starts from the same grouping: under Model groups, the saved
+model groups' executions. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.
 
 Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
@@ -414,7 +416,8 @@ before 2026-11-03 keeps its `baseline_id`, ignored (`QaAnalyzeSelection` drops i
 `task_qa_analyze.py` resolves it: Standard reads the saved group's leaderboard page
 (`row:<configuration id>`), Models the setup's model page (`group:<model group id>`, since
 two groups of one model share a configuration id; no group or partition). A model row's
-snapshot carries `model_group`, the group's name. The server reuses canonical
+snapshot carries `model_group`, the group's name. A saved group with no graded attempts yet
+is frozen as a row with none; a selection with no graded attempts at all is refused. The server reuses canonical
 leaderboard eligibility and checks the exact graded-attempt checksum before freezing
 row identity, harness configuration and membership; unbalanced graded attempts remain
 included. Each frozen row, or run narrowed from one, states `mean_score` and
@@ -455,7 +458,8 @@ selectable, but any hidden indexed trial disables inferred job-agent choices for
 job so its identity cannot return as a trial-less fallback.
 Choices read their eligible trials, execution inventory and legacy projection through
 one `ReadBudget`, with a 10,000-choice expansion limit, a 250,000-cell projection limit
-and an 8 MiB serialized response limit.
+and an 8 MiB serialized response limit. The Model groups choice has no cell limit of its own,
+since none was measured for it; the 8 MiB response limit still bounds it.
 Configured-agent matching shares its 250,000-cell allowance across all run/job
 batches in one inventory request; small individual jobs cannot reset that allowance.
 Saved-group matching runs the leaderboard's own SQL rule (`classify_executions`), where
