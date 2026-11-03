@@ -165,8 +165,8 @@ def test_a_path_says_what_it_records(path, kind):
 
 @pytest.mark.parametrize("agent", [*sorted(HARNESS_LIVE_PROFILES), "new-cli"])
 def test_a_failed_runs_cli_log_records_under_its_registered_name(agent):
-    """An agent folder with no ATIF failed; its CLI's own log, by the name the harness
-    registry gives it, is the record, and no other file of that folder is."""
+    """An agent folder with no ATIF failed; its CLI's own log records, by the name the
+    harness registry gives it, while a file outside `FAILED_RUN_LOGS` there does not."""
     row = HARNESS_LIVE_PROFILES.get(agent)
     log = row.agent_log_name if row else f"{agent}.txt"
     failed = [f"{TRIAL}/agent/{log}", f"{TRIAL}/agent/state.db", f"{TRIAL}/trial.log"]
