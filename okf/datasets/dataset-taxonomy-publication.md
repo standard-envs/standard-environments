@@ -559,7 +559,7 @@ refreshes when its browser window regains focus, and clamps a selection whose
 round completed between refreshes so remaining incomplete rounds stay reachable.
 A completion leaves out tasks a starting or open campaign of the same round holds as claimed or
 running, matched on the campaign's digest once a task scored and on its locked harness,
-version, effort and model before that, so nobody pays for one task twice (since
+version, effort, provider and model before that (the provider since 2026-11-03), so nobody pays for one task twice (since
 2026-10-31, on every lane). When those tasks are all that is missing, the plan answers 409
 saying a campaign is running them; a returned task or an ended campaign's task is planned.
 Both views show a round's frozen model values after its model and variant

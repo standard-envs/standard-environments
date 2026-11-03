@@ -1357,10 +1357,8 @@ async def _tasks_in_campaigns(
         )
     )
 
-    # Review finding shown invalid: an unscored campaign matches without provider or
-    # options. No harness, version, effort and model runs on two providers in the data,
-    # and these stored shapes differ. A false match only waits for the first score,
-    # while a false mismatch pays for that task twice.
+    # A campaign stores the identity's provider (`anthropic` in every production row,
+    # 2026-11-03), and one model runs under two providers on antigravity-cli.
     def admits(harness: str, version: str) -> bool:
         """Whether a campaign's CLI release counts toward this round."""
         if gap.admitted is None:
@@ -1378,6 +1376,7 @@ async def _tasks_in_campaigns(
             digest is None
             and admits(harness, version)
             and (effort or PROVIDER_DEFAULT) == configuration.reasoning_effort
+            and provider == configuration.model_provider
             and _is_round_model(f"{provider}/{model}", configuration.model_name)
         )
     }
