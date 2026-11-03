@@ -3090,7 +3090,9 @@ A regrade's configuration is proven under its source agent job's credential sour
 own job carries the judge's (`JobSpec.credential_source`), so until 2026-11-03 a sign-in agent's
 run regraded by an API-key judge was proven under `byo_api_key`, its runner sign-in path was
 refused, the configuration stayed empty and the run counted nowhere once the regrade replaced
-its root. A source job with no recorded source leaves the trial's own.
+its root. A source job with no recorded source leaves the trial's own. The backfill also
+re-proves a regrade whose stated source differs from its source job's (nine regrades stated a
+sign-in judge's `byo_oauth` for a platform agent); the digest leaves the source out, so no round moves.
 
 The launch form shows a "Compact before the context window fills" checkbox on a card
 when the roster row has `compaction: true` and the picked self-hosted model states a

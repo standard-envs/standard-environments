@@ -711,7 +711,8 @@ unresolved. Both also judge the agent's gateway channel by that job's route and 
 grader's by the regrade job's, so a regrade whose credentialed judge left it routeless
 still resolves. A regrade's configuration is likewise proven under the source agent job's
 credential source (`configuration_credential_source`), not the judge's its own job carries, so
-a sign-in agent regraded by an API-key judge resolves (until 2026-11-03 it stayed unresolved).
+a sign-in agent regraded by an API-key judge resolves (until 2026-11-03 it stayed unresolved),
+and `evaluation-config-backfill` re-proves a regrade whose stated source is not its source job's.
 
 A run stored before the change still carries the alias as its model. Its row is not
 rewritten; `evaluation-config-backfill` names it by the endpoint model its route's entry
