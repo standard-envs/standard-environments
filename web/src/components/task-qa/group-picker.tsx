@@ -14,6 +14,10 @@ import { displayModelName } from "@/lib/self-hosted";
 import { useEffect, useRef } from "react";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
+
+/** The evidence group that lists the saved model groups. */
+const MODELS = GROUPING_ROWS.models.choiceId;
 
 import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, clearRunEvidence, filterExecutions, rowIdentityCount, type EvidenceChoices } from "./evidence-selection";
 
@@ -58,9 +62,9 @@ export function GroupPicker({
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
   const defaultGroup = catalog.data?.groups[0]?.group_id;
   // A benchmark with saved model groups opens on them when the page's grouping is Model groups.
-  const hasModelGroups = Boolean(query.data?.groups.some((group) => group.id === "models" && !group.unavailable));
+  const hasModelGroups = Boolean(query.data?.groups.some((group) => group.id === MODELS && !group.unavailable));
   const opensOnModels = hasModelGroups && groupingModels === true;
-  const sharedGroup = opensOnModels ? "models" : navigation.groupId ?? defaultGroup;
+  const sharedGroup = opensOnModels ? MODELS : navigation.groupId ?? defaultGroup;
   const initialGroup = useRef<{ id: string | null } | undefined>(undefined);
   const observedGroup = useRef<string | null | undefined>(undefined);
   const requestedGroup = useRef<string | undefined>(undefined);
@@ -70,7 +74,7 @@ export function GroupPicker({
     initialGroup.current ??= { id: navigation.groupId };
     if (observedGroup.current === undefined) {
       if (!query.data || (hasModelGroups && groupingModels === undefined)) return;
-      const initial = opensOnModels ? "models" : initialGroup.current.id ?? defaultGroup;
+      const initial = opensOnModels ? MODELS : initialGroup.current.id ?? defaultGroup;
       if (!initial) return;
       observedGroup.current = initial;
     }
@@ -184,9 +188,9 @@ export function GroupPicker({
             const value = event.target.value;
             observedGroup.current = value === "all" ? sharedGroup : value;
             // The group chosen here is the grouping the Leaderboard and Analyze then follow.
-            if (value === "models" && groupingModels !== true) chooseGrouping("models");
-            else if (value !== "all" && value !== "models" && hasModelGroups && groupingModels !== false) chooseGrouping("standard");
-            if (value !== "all" && value !== "models" && value !== sharedGroup) navigation.chooseComparison(value);
+            if (value === MODELS && groupingModels !== true) chooseGrouping("models");
+            else if (value !== "all" && value !== MODELS && hasModelGroups && groupingModels !== false) chooseGrouping("standard");
+            if (value !== "all" && value !== MODELS && value !== sharedGroup) navigation.chooseComparison(value);
             change({ ...emptyFilter, comparison_id: value });
           }}
         >

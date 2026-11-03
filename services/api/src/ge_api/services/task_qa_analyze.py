@@ -1,7 +1,9 @@
 """Freeze Analyze row and run selections from canonical leaderboard evidence."""
 
+import dataclasses
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -35,6 +37,8 @@ class ResolvedRows:
     partition_id: str | None
     group_name: str
     rows: dict[str, Any]
+    #: Fields a frozen row adds beyond the shared ones, by the grouping that read it.
+    extras: Callable[[Any], dict[str, Any]] = dataclasses.field(default=lambda _row: {})
 
 
 async def _standard_rows(
@@ -83,6 +87,7 @@ async def _model_rows(
         None,
         "Model groups",
         {f"group:{row.model_group_id}": row for row in [*page.incomplete, *page.items]},
+        lambda row: {"model_group": row.model_group_name},
     )
 
 
@@ -158,11 +163,7 @@ async def analyze_context(
                 ),
                 "run_ids": sorted({str(item.group_id) for item in evidence}),
                 "trial_ids": sorted({str(item.trial_id) for item in evidence}),
-                **(
-                    {"model_group": row.model_group_name}
-                    if hasattr(row, "model_group_name")
-                    else {}
-                ),
+                **resolved.extras(row),
             }
         )
     digest = hashlib.sha256(

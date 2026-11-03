@@ -6,6 +6,7 @@ import { qaRequest, type QaAnalyzeSelection, type QaContext } from "./task-qa-cl
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "./custom-benchmark-leaderboard";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 
 /** Keep selections private to the signed-in user and benchmark. */
 function key(userId: string, benchmarkId: string) { return `ge.task-qa-analyze:${userId}:${benchmarkId}`; }
@@ -13,12 +14,9 @@ function key(userId: string, benchmarkId: string) { return `ge.task-qa-analyze:$
 /** The rows a used handoff left in the URL, recorded so they read as no new request. */
 function usedKey(storageKey: string) { return `${storageKey}:used`; }
 
-/** The URL field each grouping keeps its ticked rows in. */
-const ROW_FIELD = { standard: "compare", models: "model_lineup" } as const;
-
 /** The field a saved handoff's rows live in, from the JSON the handoff was saved as. */
 function rowField(saved: string | null | undefined) {
-  try { return ROW_FIELD[JSON.parse(saved ?? "null")?.grouping === "models" ? "models" : "standard"]; } catch { return ROW_FIELD.standard; }
+  try { return GROUPING_ROWS[JSON.parse(saved ?? "null")?.grouping === "models" ? "models" : "standard"].field; } catch { return GROUPING_ROWS.standard.field; }
 }
 
 /** Compare two row lists by their rows, whatever order the URL holds them in. */
@@ -85,7 +83,7 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   } catch { /* The preview query reports invalid browser preferences. */ }
   // Model groups has one setup per benchmark, so it resolves no Standard group or partition.
   const models = selection?.grouping === "models";
-  const field = ROW_FIELD[models ? "models" : "standard"];
+  const field = GROUPING_ROWS[models ? "models" : "standard"].field;
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), "groups-summary"],
     enabled: enabled && Boolean(benchmarkId && selection && !models && !navigation.groupId),

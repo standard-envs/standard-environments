@@ -233,7 +233,7 @@ async def _model_group_choice(
 ) -> list[dict[str, Any]]:
     """The saved model groups as one choice with a part per group; none when unsaved."""
     owner = ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
-    # One indexed read, as the Leaderboard's opening view, before the context's evidence reads.
+    # One indexed read, as the Leaderboard's opening view, before any evidence read.
     if await default_audience(db, {"custom": owner}) is None:
         return []
     context = await model_group_context(db, owner)

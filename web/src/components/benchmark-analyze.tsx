@@ -8,6 +8,7 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { boardRowId } from "@/components/analyze-board/board-model";
 import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
@@ -125,7 +126,7 @@ function rowCandidates(page: BenchmarkLeaderboardPage | ModelGroupPage, grouping
   const rows = (grouping === "models" ? page.items : [...page.items, ...page.incomplete]).map((row) => {
     const c = row.configuration;
     const saved = row as { model_group_id?: string; model_group_name?: string };
-    const group = saved.model_group_id ? { id: `group:${saved.model_group_id}`, key: saved.model_group_id, name: saved.model_group_name ?? saved.model_group_id } : undefined;
+    const group = saved.model_group_id ? { id: GROUPING_ROWS.models.rowId(saved.model_group_id), key: saved.model_group_id, name: saved.model_group_name ?? saved.model_group_id } : undefined;
     return { row, group, comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
   });
   const names = rows.map(({ comparison }) => configurationName(comparison));
@@ -137,7 +138,7 @@ function rowCandidates(page: BenchmarkLeaderboardPage | ModelGroupPage, grouping
   return rows.map(({ row, group, comparison }, index) => {
     const named = names.indexOf(names[index]) === names.lastIndexOf(names[index]) ? names[index] : `${names[index]} · ${comparison.model_provider}`;
     const label = group ? group.name : named;
-    const id = group?.id ?? `row:${row.configuration_id}`;
+    const id = group?.id ?? GROUPING_ROWS.standard.rowId(row.configuration_id);
     const runs = new Map<string, typeof row.evidence>();
     for (const item of row.evidence) {
       const evidence = runs.get(item.group_id);
@@ -527,7 +528,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   });
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key and its saved name.
   const groupIds = useMemo(() => new Map((modelPage.data?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [modelPage.data]);
-  const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.name ? groupIds.get(c.name) : undefined; return id ? `group:${id}` : boardRowId(c); }, [groupIds]);
+  const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.name ? groupIds.get(c.name) : undefined; return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
@@ -564,8 +565,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // The hidden Standard group's loading, empty and error lines describe rows a model board does not show.
   const standardShown = !modelBoard && !modelDeciding, standardList = showsList && standardShown, listError = standardShown ? list.error : null;
   // Each grouping keeps its ticked rows in its own field; both default to the first row, shown ticked.
-  const askedRows = params.getAll(modelRows ? "model_lineup" : "compare").filter(Boolean);
-  const asked = params.has(modelRows ? "model_lineup" : "compare") ? askedRows : (list.data ?? []).slice(0, 1).map((c) => c.id);
+  const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
+  const askedRows = params.getAll(rowField).filter(Boolean);
+  const asked = params.has(rowField) ? askedRows : (list.data ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
@@ -800,7 +802,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     {modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
-      rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, "model_lineup")} limit={BOARD_LINEUP}
+      rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
