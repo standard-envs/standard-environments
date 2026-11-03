@@ -355,7 +355,10 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   mount(stored.configurations.map((c) => row(c)));
   const section = await screen.findByRole("region", { name: "Consistency and reruns" });
   expect(within(section).getByText("Failure signals")).toBeTruthy();
-  expect(within(section).getByText(/Not offered, the same value wherever measured: Agent failure rate \(0\.00\)/)).toBeTruthy();
+  // A long list (110 grader dimensions on Writing Output Bench) opens from its count.
+  const count = within(section).getByText("1 measure not offered: the same value wherever measured");
+  expect(count.tagName).toBe("SUMMARY");
+  expect(count.closest("details")!.textContent).toContain("Agent failure rate (0.00)");
 });
 
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {
@@ -402,10 +405,57 @@ it("picks a model board's presets from the groups it compares, though none ran e
   // A model board names each row by its saved group, as the builder writes it.
   serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
   const select = mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
   const every = stored.configurations.map((c) => `group:${c.key}`);
   fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
   expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
   fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
   expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+});
+
+/** The stored board as a model board, each row a saved model group as #1382's builder writes it. */
+const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) };
+
+it("names a model board's rows by their model, and calls them model groups", async () => {
+  serve({ board: MODEL_BOARD });
+  mount([`group:${A.key}`]);
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(lineup.textContent).toContain(labelFor(A));
+  expect(lineup.textContent).not.toContain("Model group 1");
+  expect(within(lineup).getByRole("button", { name: "+ Add model group" })).toBeTruthy();
+  expect(screen.getByText(/One model group: every chart shows it on its own/)).toBeTruthy();
+  expect(screen.queryByText(/\brun groups?\b/i)).toBeNull();
+});
+
+it("draws every run group on a card that draws only the lineup when no lineup is chosen", async () => {
+  // Shaped as `usage_totals` stores it: each run group's round, and each pair's sums over the tasks both ran.
+  const usage = { rounds: [{ config: "c0", key: "cost_usd", total: 0.75, tasks: 3 }, { config: "c1", key: "cost_usd", total: 0.5, tasks: 3 }],
+    shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 3, a_total: 0.75, b_total: 0.5 }] };
+  serve({ board: { ...stored, usage } });
+  mount([]);
+  const tests = (await screen.findByRole("heading", { name: /Every paired test/ })).closest("article")!;
+  expect(within(tests).getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+  expect(within(tests).getByText(`${labelFor(A)} vs ${labelFor(B)}`)).toBeTruthy();
+  const totals = screen.getByRole("heading", { name: /Shared-task totals/ }).closest("article")!;
+  expect(within(totals).queryByText(/Add two run groups/)).toBeNull();
+  expect(within(totals).getByText(`${labelFor(A)} vs ${labelFor(B)}`)).toBeTruthy();
+  fireEvent.click(within(totals).getByRole("button", { name: "Lineup" }));
+  expect(within(totals).getByText("Add two run groups to compare their totals.")).toBeTruthy();
+});
+
+it("leaves out the rerun cards on a board where no run group reran a task", async () => {
+  // The stored board ran each task once in both run groups.
+  serve();
+  mount([]);
+  const section = await screen.findByRole("region", { name: "Consistency and reruns" });
+  expect(within(section).queryByText("pass@k and pass^k")).toBeNull();
+  expect(within(section).queryByText("Same task, rerun")).toBeNull();
+  expect(within(section).getByText("Trial outcomes")).toBeTruthy();
+});
+
+it("explains what one round sums in Per round's (i), not what cost is", async () => {
+  serve();
+  mount([]);
+  const about = await screen.findByRole("button", { name: "About Per round" });
+  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/retried attempts spent/);
 });

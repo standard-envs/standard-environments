@@ -71,7 +71,15 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   length_bias: ["Length bias", "Spearman correlation between a trial's output tokens and its reward, in this group.", "A grader that rewards volume more than quality is grading length."],
   discrimination: ["Task discrimination", "Item-rest correlation: how well a task's scores across run groups agree with their scores on all other tasks. Saturated tasks have a field mean ≥ 0.9 or ≤ 0.1, or almost no spread.", "Low-discrimination and saturated tasks add noise or nothing to a ranking."],
   difficulty: ["Task difficulty and discrimination", "Rasch difficulty of each task against its discrimination.", "The best tasks are moderately hard and discriminating; the corners show tasks to fix or drop."],
-  task_corr: ["Task correlation", "Pearson correlation of task scores across the compared run groups. Pairs at 0.9 or above behave like duplicates.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
+  task_corr: ["Task correlation", "Pearson correlation of task scores across the compared run groups, one score per run group. Pairs at 0.9 or above may duplicate each other; with few run groups, unrelated pairs reach that by chance.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
+  round_total: ["Per round", "Each task's mean usage plus what its retried attempts spent, summed over the tasks a run group covered: what one pass over the benchmark used.", "What one pass over the benchmark costs each run group, retries included, in money and in tokens."],
+  shared_totals: ["Shared-task totals", "Two run groups' per-round usage, retried attempts' spend included, summed over only the tasks both have a value on, with their difference and ratio.", "Compares cost and tokens on the same work, so a run group that covered more tasks is not charged for them."],
+  cost_frontier: ["Reward against cost", "Each run group's mean reward against its mean cost per trial, on a log scale. The dashed step joins the run groups no cheaper run group outscores.", "Names the run groups worth considering at each budget; a point under the step is beaten on both."],
+  time_frontier: ["Reward against waiting time", "Each run group's mean reward against its median task wall time, on a log scale. The dashed step joins the run groups no faster run group outscores.", "Names the run groups worth considering when waiting is the constraint."],
+  token_split: ["Where the tokens go", "Tokens per trial split into uncached input, cached input and output, each the median across tasks, drawn as shares of their sum.", "Cached input is billed at a fraction of the price, so the split explains most price gaps between run groups with similar totals."],
+  time_split: ["Where the time goes", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of their sum.", "Separates the agent's own working time from the platform's overhead."],
+  trial_outcomes: ["Trial outcomes", "Counted trials by how they ended: scored, scored with no answer, failed by the agent or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent or the platform."],
+  tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
   snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
 };
 
@@ -164,10 +172,27 @@ export interface Model {
   frontier: (id: string) => Board["frontier"][number] | undefined;
   repeat: (key: string, id: string) => Board["repeats"][number] | undefined;
   statPair: (a: string, b: string) => Board["stats"]["pairs"][number] | undefined;
+  /** A task's name as an axis prints it: the parts every task shares left out. */
   taskShort: (task: string) => string;
+  /** A task's full name, as a tooltip or a sentence prints it. */
+  taskName: (task: string) => string;
   has: (key: string) => boolean;
   /** Run groups by mean reward, then the rest in stored order. */
   order: string[];
+}
+
+/** The start every name shares, cut back to its last `-`, `_` or `.`, so each keeps a word of its own;
+    empty for fewer than two names or none shared. */
+export function sharedStart(names: readonly string[]): string {
+  if (names.length < 2) return "";
+  let start = names[0];
+  for (const name of names) while (!name.startsWith(start)) start = start.slice(0, -1);
+  return start.slice(0, Math.max(start.lastIndexOf("-"), start.lastIndexOf("_"), start.lastIndexOf(".")) + 1);
+}
+
+/** A board's text with its rows' noun: a model board's rows are model groups where Standard's are run groups. */
+export function say(m: Model, text: string): string {
+  return m.d.group.kind === "model" ? text.replace(/\b([Rr])un group/g, (_, r: string) => `${r === "R" ? "M" : "m"}odel group`) : text;
 }
 
 /** Index one stored board document; duplicate labels gain the agent's name. */
@@ -199,14 +224,20 @@ export function buildModel(d: Board): Model {
   const sharing = new Map<string, number>();
   for (const t of d.tasks) sharing.set(t.name, (sharing.get(t.name) ?? 0) + 1);
   const nameOf = new Map(d.tasks.map((t) => [t.task, sharing.get(t.name)! > 1 ? t.task : t.name]));
-  /** A task's shown name: its bare name, or org/name where two orgs share it. */
-  const shown = (t: string) => nameOf.get(t) ?? t;
+  /** A task's full name: its bare name, or org/name where two orgs share it. */
+  const full = (t: string) => nameOf.get(t) ?? t;
+  // Twin names keep their orgs less the start every such org shares, since the 88 px axis would print only
+  // that start (Writing Output Bench's `writing-article/x` and `writing-landing/x` all cut to `writing-ar…`).
+  const twins = new Set(d.tasks.filter((t) => sharing.get(t.name)! > 1).map((t) => t.task));
+  const lead = sharedStart([...twins]);
+  /** A task's name with the org start every twin shares left out. */
+  const shown = (t: string) => (twins.has(t) ? full(t).slice(lead.length) : full(t));
   let suffix = shown(tasks[0] ?? "");
   for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
   suffix = suffix.startsWith("-") ? suffix : "";
-  // Shared labels gain the agent, then the provider, the agent's version and the full model name.
-  // A model group goes by its saved name; a run group by its model and effort.
-  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => cfg[id].name ?? labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => id]));
+  // Shared labels gain the agent, then the provider, the agent's version and the full model name, and
+  // a model group's saved name last: a model board's rows go by their model too (principal, 2026-11-02).
+  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => cfg[id].name ?? null, (id) => id]));
   /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {
@@ -231,6 +262,7 @@ export function buildModel(d: Board): Model {
     repeat: (key, id) => repIdx.get(`${key}|${id}`),
     statPair: (a, b) => spIdx.get(`${a}|${b}`),
     taskShort: (t) => { const name = shown(t); return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name; },
+    taskName: full,
     has: (key) => ids.some((id) => cfgIdx.has(`${key}|${id}`)),
     order: [...ids].sort((a, b) => reward(b) - reward(a)),
   };
@@ -265,7 +297,7 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
   // A model board compares every group with attempts, so its help drops Standard's rule for choosing run groups.
   const what = m.d.group.kind === "model"
     ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", setName(m, "")) : text;
-  return { label: meta(m, key).label, what, why: i?.[2] ?? j?.[1] ?? "" };
+  return { label: meta(m, key).label, what: say(m, what), why: say(m, i?.[2] ?? j?.[1] ?? "") };
 }
 
 /** A board row's selection and Export id: a model group's key (two groups of one model share a
@@ -282,11 +314,11 @@ export const setName = (m: Model, standard: string, one = false) => (m.d.group.k
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "–";
-  // A rate under 0.01 (an agent failure rate of 0.005) keeps a third decimal, and one under 0.001 (an edit
-  // share of 0.0006) a significant digit, so none prints as zero or rounds up to 0.001.
+  // A rate under 0.1 keeps a third decimal (failure rates of 0.0121 and 0.0144 both read 0.01), and one under
+  // 0.001 (an edit share of 0.0006) a significant digit, so none prints as zero or rounds up to 0.001.
   if (unit === "fraction") {
     if (v !== 0 && Math.abs(v) < 0.001) return v.toPrecision(1);
-    return v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+    return v !== 0 && Math.abs(v) < 0.1 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
   }
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;

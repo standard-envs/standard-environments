@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-02T23:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changed (Per round and Shared-task totals with retried spend, model-board labels and wording, twin task names, the (i) rule, the All/Lineup switch on lineup-only cards, windowed task charts, tied ranks, task correlation, and the hidden rerun cards rule) against board-model.ts, board-charts.ts, board-cards.tsx, analyze-board.tsx and usage_totals/RETRIED in analyze_stats.py and analyze_queries.py; the rest of the note was not re-read."
+  details: "Per round and Shared-task totals say they include retried spend; model-board rows go by model and effort and its text says model group; twin task names drop the shared org start; lineup-only cards take All/Lineup; long task charts page 30 tasks; ties and correlation chance stated; pass@k and rerun cards hidden where nothing reran."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-02T23:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it cites analyze-board.md as a source. Searched it for analyze-board, Analyze, run group, lineup and label: its one Analyze sentence (a finished campaign becomes a leaderboard and Analyze row) is unaffected by this web-only change. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-03T00:02:50Z"
+  kind: reread
+  status: pass
+  method: "Read the fraction-format and axis-tick passage against fmt in board-model.ts and tick/valueAxis in board-charts.ts after widening the third-decimal rule to 0.1; the rest of the note was covered by this PR's earlier record or not re-read."
+  details: "A fraction under 0.1 keeps a third decimal; axis ticks print to three significant digits."

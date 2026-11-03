@@ -673,8 +673,12 @@ The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistenc
 reruns, Head to head and significance, Behaviour, Grader agreement, then Tasks. Cost and
 tokens opens with two cards read from `usage`. Per round ranks each run group's one-round
 total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
-its count beside it ("$50.50 · 2 of 255 tasks"). Shared-task totals is a table of the lineup's
-pairs, or a lone lineup run group against every other. Each row gives the tasks both
+its count beside it ("$50.50 · 2 of 255 tasks"). A round's total is each task's mean plus what
+that task's retried attempts spent (`RETRIED`), so it can exceed tasks times the Ranked mean
+cost, which counts the kept attempts only: RandomBench's Model group 1 sums $171.60 over 254
+tasks against $0.608 a trial (2026-11-02). Both cards' captions and (i) say retries are
+included. Shared-task totals is a table of the drawn run groups' pairs, or a lone lineup run
+group against every other. Each row gives the tasks both
 measured, both totals, their difference and their ratio; a ratio over a zero is "not computable".
 A pair with no task both ran that has a value is counted under the table ("18 pairs have no
 task both ran with a value"), a summary that opens to name them; on RandomBench, 18 of the 28
@@ -694,16 +698,25 @@ parts are means, so their end is the total. A part a run group did not record is
 zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
 chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
 tasks than the run group's other parts is a different sample, and the note names it with both
-counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.01 keeps
+counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.1 keeps
 a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
-print as 0.000, nor one of 0.0005 as 0.001.
-A run group is named by its model and effort. Where two share that name, each gains the
-next part that tells them apart: harness, provider, harness version, full model name,
-then its key. A part every same-named run group shares is skipped, so
+print as 0.000, nor one of 0.0005 as 0.001, and RandomBench's failure rates of 0.0121 and 0.0144 no
+longer both print 0.01 (2026-11-02). Axis ticks print to three significant digits, so ticks at
+0.010 and 0.015 are told apart too.
+A run group is named by its model and effort, and so is a model board's row (2026-11-02,
+the principal: a model group shows the model it holds). Where two share that name, each gains
+the next part that tells them apart: harness, provider, harness version, full model name, a
+model group's saved name, then its key. A part every same-named run group shares is skipped, so
 RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A run group
 stored with the effort `provider_default` reads "default effort" ("Haiku 5.5 default effort"). A
 chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
-included, and "By task" task names lie flat, cut at 88 px. A card that draws some lineup
+included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
+the axis prints org/name less the start every such org shares, so Writing Output Bench's
+`writing-article/wordcraft` reads `article/wordcraft` instead of every task cutting to
+`writing-ar…`; tooltips and sentences print the full name. A model board's text says
+"model group" wherever Standard's says "run group" (`say`), in captions, (i) help, empty
+states, tables and the lineup bar. Every chart's (i) explains the chart where the card
+names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
 so does a card that draws none of them. A Ranked row of a run group that ran only some tasks, or
 whose measure covers fewer tasks than it ran (368 stored rows of complete run groups, mostly cost and
@@ -716,7 +729,16 @@ A card with an All/Lineup switch draws only the lineup while the lineup holds at
 one run group but fewer than the board, and every run group when the lineup is empty or
 holds them all, so narrowing the lineup to one run group shows that run group on its own.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
-cards keep following the lineup.
+cards keep following the lineup. The cards that otherwise draw only the lineup (Coverage
+curve, the four By task cards, pass@k, Gap on shared tasks, Every test and Shared-task
+totals, `widens`) have the switch too: under All their lineup is every run group, so a viewer
+who has chosen no lineup sees them drawn instead of "Add a run group". A long task chart
+(the task heatmap, discrimination and correlation) shows 30 tasks at a time with a slider,
+where RandomBench's 254 tasks drew a 7,780 px heatmap. Long lists under a card (measures
+holding one value, saturated tasks) open from a one-line count. Rank intervals say "tied"
+where run groups share a stored rank, whose chance of first counts the ties, and Task
+correlation says how many run groups each r rests on, since with four, chance alone gives
+5% of unrelated pairs an r of 0.9 or more.
 The quality cards list reward, the registry's Quality rows (each grader's reward dimensions
 under its own names), then every stored `judge:` criterion, labelled from its key
 (`judge:x/y` reads "Judge: x y"). The Rubric rows come last: criteria passed, all criteria
@@ -794,6 +816,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   user's owner-only run), applied to the board's and the judge pairing's ids together.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
+- **pass@k and Same task, rerun are left out where nothing reran.** pass@k needs a run group
+  that reran every task and the rerun card one that reran any; on a board with none (every
+  RandomBench model group ran each task once, 2026-11-02) the card would only say so, and the
+  sector's text already names that condition. Every lane's boards alike.
 - **A model setup's board shows no judge pairing.** The pairing is built per
   configuration over all its runs, and model groups of one model share a configuration.
   It would land on one of those groups arbitrarily and cover runs the group's rules leave

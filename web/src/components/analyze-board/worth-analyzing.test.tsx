@@ -179,3 +179,15 @@ it("offers no launch when none of the new trials are the reader's to send", asyn
   expect(card.textContent).toContain("1 of 4 trials");
   expect(within(card).queryByRole("button")).toBeNull();
 });
+
+it("says what a task scored and the field's median, not a bare gap under it", async () => {
+  const m = model(), id = m.ids[0], task = m.tasks[0];
+  const shaped = model({
+    cells: [{ config: id, task, key: "reward", mean: 0, n: 1, lo: null, hi: null, sd: null }],
+    task_field: [{ key: "reward", task, mean: 1, median: 1, n: 2, lo: null, hi: null, q1: null, q3: null }],
+  });
+  mount(shaped, (url) => url.includes("new-trials") ? { trial_ids: ["trial-0a"], launch_job_ids: [], launch_trial_ids: [] } : []);
+  const card = await screen.findByRole("region", { name: "Worth analyzing" });
+  expect(card.textContent).toContain(`${shaped.taskName(task)} scored 0.00, field median 1.00`);
+  expect(card.textContent).not.toContain("under the median");
+});

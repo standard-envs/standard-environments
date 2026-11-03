@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
@@ -41,29 +41,38 @@ function Info({ m, infoKey }: { m: Model; infoKey: string }) {
   </span>;
 }
 
+/** A long list a card names, opened from a one-line count so it never fills the card. */
+function Listed({ summary, items }: { summary: string; items: readonly string[] }) {
+  return <details className="text-xs text-muted"><summary className="cursor-pointer">{summary}</summary><p className="mt-1">{items.join(", ")}.</p></details>;
+}
+
 /** One card: title, controls, and its chart or table. */
-function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
+function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
 }) {
   const [pressed, setScope] = useState<string | null>(null);
   // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
-  const scope = pressed ?? (v.lineup.length && v.lineup.length < v.m.ids.length ? "lineup" : "all");
+  const scope = pressed ?? (board.lineup.length && board.lineup.length < board.m.ids.length ? "lineup" : "all");
+  // A card that draws only the lineup draws every run group as its lineup under All.
+  const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
   /** The note naming measures left out for holding one value wherever they were measured. */
-  const flatNote = flat.length ? <p className="text-xs text-muted">Not offered, the same value wherever measured: {flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`).join(", ")}.</p> : null;
+  const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
+    items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
   const built = useMemo(() => (card.list && !list.length ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
-  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{card.title}</h3>{flatNote}</article>;
+  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   /** A toggle chip's classes, pressed or not. */
   const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="min-w-0"><h3 className="font-medium">{card.title}<Info m={v.m} infoKey={card.list && whatWhy(v.m, metric).what ? metric : card.info ?? metric} /></h3>
-        <p className="text-xs text-muted">{card.sub(v, metric, tau)}</p></div>
+      {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
+      <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} /></h3>
+        <p className="text-xs text-muted">{say(v.m, card.sub(v, metric, tau))}</p></div>
       {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
         <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
     </div>
@@ -74,14 +83,15 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
     {card.table ? card.table(v, state, judge) : built ? <>
-      <EChart built={built} hub={hub} label={card.title} onPick={toggle} labelOf={(key) => v.m.label[key]}
+      <EChart built={built} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
       {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
       {built.missing?.length ? <p className="text-xs text-muted">No value here for: {built.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
-      {built.note ? <p className="text-xs text-muted">{built.note}</p> : null}
+      {built.note ? <p className="text-xs text-muted">{say(v.m, built.note)}</p> : null}
+      {built.listed ? <Listed summary={say(v.m, built.listed.summary)} items={built.listed.items} /> : null}
     </> : null}
     {flatNote}
-    <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
+    <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p>
   </article>;
 }
 
@@ -213,7 +223,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // A model board's groups may each miss tasks; its presets pick from the groups it compares.
   const model = m.d.group.kind === "model", picked = new Set(model ? m.compared : m.complete);
   const presets: [string, string[]][] = [
-    [`Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
+    [say(m, `Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`), m.order],
     ["Top 3 by reward", m.order.filter((id) => m.compared.includes(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
     [`${model ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
@@ -227,7 +237,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
-      <span><b className="font-mono text-text">{m.ids.length}</b> run groups, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
+      <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
     {read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
@@ -243,15 +253,15 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
           {m.cfg[id].complete ? null : <small className="text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count}</small>}
           <button type="button" aria-label={`Remove ${m.label[id]}`} className="text-muted" onClick={() => toggle(id)}>×</button>
         </span>)}
-        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>+ Add run group</button>
+        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>{say(m, "+ Add run group")}</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
-        <span className="text-xs text-muted">{!lineup.length ? "No run group chosen" : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`} Up to {limit}.</span>
+        <span className="text-xs text-muted">{say(m, !lineup.length ? "No run group chosen: every chart shows every run group." : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`)} Up to {limit}.</span>
         {actions ? <span className="ml-auto flex flex-wrap items-center gap-3">{actions(lineup.map((id) => m.cfg[id]), read.data.computed_at)}</span> : null}
       </div>
       {picking ? <div className="space-y-2">
         <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids], i) => <button key={`${i}:${name}`} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
         <div className="max-h-80 overflow-auto"><table className="w-full text-sm">
-          <thead><tr className="border-b border-border-soft text-left text-muted"><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">Run group</th><th className="px-2 py-1 font-medium">Agent</th>
+          <thead><tr className="border-b border-border-soft text-left text-muted"><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">{say(m, "Run group")}</th><th className="px-2 py-1 font-medium">Agent</th>
             <th className="px-2 py-1 text-right font-medium">Mean reward</th><th className="px-2 py-1 text-right font-medium">Cost per trial</th><th className="px-2 py-1 text-right font-medium">Median wall time</th></tr></thead>
           <tbody>{m.order.map((id) => { const f = m.frontier(id), on = lineup.includes(id);
             return <tr key={id} className="border-b border-border-soft">
@@ -263,12 +273,12 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
             </tr>; })}</tbody>
         </table></div>
       </div> : null}
-      <p className="text-xs text-muted">Click a run group&apos;s mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.</p>
+      <p className="text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 
     {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} className="scroll-mt-40 space-y-3">
-      <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{s.blurb}</p></div>
+      <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} />)}</div>
     </section> : null; })}
     <p className="text-xs text-muted">Every value here was calculated when this board&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>

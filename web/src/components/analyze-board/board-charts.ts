@@ -1,13 +1,14 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { bad, failedBy, fmt, fp, meta, pIs, setName, signed, whatWhy, type Model } from "./board-model";
+import { bad, failedBy, fmt, fp, meta, pIs, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
-/** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string }
+/** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
+    `listed` a long list the card opens from a one-line count. */
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] } }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -53,9 +54,18 @@ function base(v: View): Option {
 /** The shared tooltip frame with a chart's own settings on top. */
 const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
 /** A chart that only says why it has nothing to draw. */
-const empty = (v: View, text: string, h = 160): Built => ({
-  h, empty: text, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } },
-});
+const empty = (v: View, text: string, h = 160): Built => {
+  const said = say(v.m, text);
+  return { h, empty: said, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text: said, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } } };
+};
+/** How many task rows a task chart shows at once; RandomBench's 254 tasks drew a 7,780 px heatmap (2026-11-02). */
+const TASK_WINDOW = 30;
+/** A slider that pages a long category axis *TASK_WINDOW* rows at a time, or none when it fits. */
+const taskSlider = (v: View, rows: number, axis: "x" | "y"): Option[] | undefined => (rows > TASK_WINDOW ? [{
+  type: "slider", [`${axis}AxisIndex`]: 0, orient: axis === "y" ? "vertical" : "horizontal", [axis === "y" ? "right" : "bottom"]: 0, [axis === "y" ? "width" : "height"]: 14,
+  startValue: 0, endValue: TASK_WINDOW - 1, showDetail: false, borderColor: v.T.rule, fillerColor: alpha(PALETTE[0], 0.12),
+  handleStyle: { color: v.T.panel, borderColor: v.T.muted }, textStyle: { color: v.T.muted, fontSize: 10 },
+}] : undefined);
 
 /** Rich-text styles for run group names: the run group's own colour swatch, and bold text for the lineup. */
 function richNames(v: View): Option {
@@ -70,6 +80,8 @@ function richNames(v: View): Option {
 const coverage = (v: View, id: string) => (v.m.cfg[id].complete ? "" : ` (${v.m.cfg[id].tasks}/${v.m.cfg[id].task_count} tasks)`);
 /** The widest a run group's name prints beside a plot, in pixels; a longer one is cut and shown whole on hover. */
 const NAME_WIDTH = 180;
+/** About how wide one character of a 10.5 to 11.5 px chart label prints, in pixels. */
+const CHAR_PX = 6.5;
 /** A run group's axis label in `richNames` markup: its own colour swatch, bold when it is in the lineup. */
 function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
@@ -96,11 +108,19 @@ const groupNames = (v: View) => ({
 });
 
 interface AxisOpts { log?: boolean; min?: number; max?: number; scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
+/** Units whose ticks print as plain numbers; the rest carry a sign or suffix (`$`, `s`, `k`, `×`). */
+const PLAIN_TICKS = new Set(["fraction", "count", "plain", "reward"]);
+/** An axis tick to three significant digits, so ticks at 0.010 and 0.015 no longer both print "0.01". */
+export const tick = (n: number) => String(Number(n.toPrecision(3)));
+/** A task axis's names cut at `NAME_WIDTH` as run group names are, each uncut on hover; RandomBench's
+    longest task name left Task discrimination an 85 px plot (2026-11-02). */
+const taskNames = { triggerEvent: true, tooltip: { show: true }, axisLabel: { width: NAME_WIDTH, overflow: "truncate" } };
 /** A value axis labelled in *unit*, linear or log. */
 function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
+  const u = x.unit ?? unit;
   return {
     type: x.log ? "log" : "value", min: x.min, max: x.max, scale: x.scale,
-    axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true, formatter: (n: number) => (x.fmt ? x.fmt(n) : fmt(x.unit ?? unit, n)) },
+    axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true, formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : fmt(u, n)) },
     splitLine: { lineStyle: { color: v.T.rule } }, axisLine: { show: false }, axisTick: { show: false }, splitNumber: x.splitNumber,
     name: x.name, nameLocation: x.nameEnd ? "end" : "middle", nameGap: x.nameEnd ? 10 : (x.nameGap ?? 28),
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
@@ -292,7 +312,7 @@ export function linesByTask(v: View, key: string): Built {
     tooltip: tooltip(v, { trigger: "axis", formatter: (ps: Params[]) => {
       const t = order[ps[0].dataIndex], f = field(t);
       const lines = ps.filter((p) => p.seriesType === "line" && p.seriesName !== "Field median" && !bad(p.value as number)).sort((a, b) => (b.value as number) - (a.value as number));
-      return `<div style="font-weight:600;font-family:${v.T.mono}">${esc(v.m.taskShort(t))}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(whatWhy(v.m, key).label)}</div>`
+      return `<div style="font-weight:600;font-family:${v.T.mono}">${esc(v.m.taskName(t))}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(whatWhy(v.m, key).label)}</div>`
         + lines.map((p) => `<div style="display:flex;justify-content:space-between;gap:18px"><span>${p.marker}${esc(p.seriesName)}</span><span style="font-family:${v.T.mono}">${fmt(unit, p.value as number)}</span></div>`).join("")
         + (f ? `<div style="display:flex;justify-content:space-between;gap:18px;color:${v.T.muted}"><span>Field median · range</span><span style="font-family:${v.T.mono}">${fmt(unit, f.median)} · ${fmt(unit, f.lo)}–${fmt(unit, f.hi)}</span></div>` : "") + tipNote(v, key);
     } }),
@@ -317,7 +337,7 @@ export function spread(v: View, key: string, scope: string): Built {
         return tip(v, r.config, [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Median", fmt(unit, r.median)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]], key);
       }
       const d = item(p);
-      return tip(v, d.cfg!, [["Task", v.m.taskShort(d.task!)], [whatWhy(v.m, key).label, fmt(unit, d.value[0])]], key);
+      return tip(v, d.cfg!, [["Task", v.m.taskName(d.task!)], [whatWhy(v.m, key).label, fmt(unit, d.value[0])]], key);
     } }),
     series: [
       { type: "boxplot", layout: "horizontal", boxWidth: [8, 16], data: rows.map((r) => ({ value: [r.lo, r.q1, r.median, r.q3, r.hi], name: v.m.label[r.config], cfg: r.config,
@@ -395,11 +415,16 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
     // A label layout is a series option; on the chart option ECharts ignores it, and names overlapped.
-    labelLayout: { hideOverlap: true, moveOverlap: "shiftY" },
+    // Every point is named; only a name outside the lineup and off the frontier gives way where names collide.
+    labelLayout: { hideOverlap: !(hot(v, r.config) || r[flag]), moveOverlap: "shiftY", dy: -11 },
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
-    label: { show: hot(v, r.config) || r[flag], position: "right", distance: 6, fontSize: hot(v, r.config) ? 11.5 : 10.5, fontWeight: hot(v, r.config) ? 600 : 400,
-      color: hot(v, r.config) ? v.T.ink : v.T.muted, width: NAME_WIDTH, overflow: "truncate", formatter: () => v.m.label[r.config] },
+    // The layout's `dy` lifts a name above its point's frontier step, overriding a label's own offset; a
+    // panel-coloured backing keeps the dashed line out of the text.
+    label: { show: true, position: "right", distance: 6, fontSize: hot(v, r.config) ? 11.5 : 10.5, fontWeight: hot(v, r.config) ? 600 : 400,
+      color: hot(v, r.config) ? v.T.ink : v.T.muted, backgroundColor: v.T.panel, padding: [1, 3], borderRadius: 2,
+      // ECharts judges overlap on a fixed width's box, so a short name given one hid its neighbour.
+      ...(v.m.label[r.config].length * CHAR_PX > NAME_WIDTH ? { width: NAME_WIDTH, overflow: "truncate" } : {}), formatter: () => v.m.label[r.config] },
     data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
@@ -423,7 +448,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
       return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", held(q.ci_low))} to ${fmt("fraction", held(q.ci_high))}` : "too few tasks"],
-        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : "no"]], field === "cost" ? "cost_usd" : "wall_seconds");
+        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : "no"]], field === "cost" ? "cost_frontier" : "time_frontier");
     } }),
     series } };
 }
@@ -465,7 +490,7 @@ export function headToHead(v: View): Built {
     const wtl = (r: (typeof rows)[number]) => v.m.pair("reward", r.a, r.b);
     return { h: rowsHeight(ids.length), opt: { ...base(v),
       grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
-      xAxis: valueAxis(v, "fraction", { name: `${v.m.label[s]} minus each run group, mean over shared tasks`, nameGap: 30 }),
+      xAxis: valueAxis(v, "fraction", { name: say(v.m, `${v.m.label[s]} minus each run group, mean over shared tasks`), nameGap: 30 }),
       yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${signed(r.delta)}  ${pHolm(r.p_holm) !== undefined ? `${pIs(r.p_holm)} Holm` : `${pIs(r.p_t)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
@@ -518,12 +543,17 @@ export function rankChart(v: View): Built {
   const rows = Object.entries(s.ranks).filter(([c]) => v.m.cfg[c]).map(([c, r]) => ({ config: c, ...r, tier: s.tiers[c] })).sort((a, b) => a.point - b.point);
   if (!rows.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   const ids = rows.map((r) => r.config), k = rows.length;
+  // Ranks are stored with ties at the lowest rank, so tied run groups share a place, and each one counts
+  // a draw where it ties for first: three tied on Writing Output Bench each read "100% chance of first".
+  /** How many other run groups share *r*'s rank. */
+  const ties = (r: (typeof rows)[number]) => rows.filter((x) => x.point === r.point).length - 1;
   return { h: rowsHeight(k), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
     xAxis: valueAxis(v, "plain", { min: 1, max: k, fmt: (n) => String(Math.round(n)), name: "Rank (1 is best)", nameGap: 28 }),
-    yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `#${r.point}  ${r.low}–${r.high}  tier ${r.tier}`))],
-    tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
-      return tip(v, r.config, [["Rank on the shared tasks", `#${r.point}`], ["95% rank interval", `${r.low} to ${r.high}`], ["Chance of ranking first", `${(r.p_first * 100).toFixed(0)}%`], ["Tier", String(r.tier)]], "ranks"); } }),
+    yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `#${r.point}${ties(r) ? " tied" : ""}  ${r.low}–${r.high}  tier ${r.tier}`))],
+    tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], n = ties(r);
+      return tip(v, r.config, [["Rank on the shared tasks", `#${r.point}${n ? `, tied with ${n} other${n === 1 ? "" : "s"}` : ""}`], ["95% rank interval", `${r.low} to ${r.high}`],
+        ["Chance of ranking first or tied for first", `${(r.p_first * 100).toFixed(0)}%`], ["Tier", String(r.tier)]], "ranks"); } }),
     series: [
       { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.low, r.high, i]),
         renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
@@ -547,14 +577,15 @@ export function taskGrid(v: View, key: string): Built {
   const tasks = [...v.m.tasks].sort((a, b) => place(b) - place(a));
   const data = ids.flatMap((id, i) => tasks.flatMap((t, j) => { const c = v.m.cell(key, id, t); return c ? [{ value: [i, j, c.mean], cfg: id, name: v.m.label[id], task: t, n: c.n }] : []; }));
   if (!data.length) return empty(v, "No graded trials in this group");
-  return { h: Math.max(320, tasks.length * 30 + 160), opt: { ...base(v),
-    grid: { left: 18, right: 8, top: 8, bottom: 8, containLabel: true },
+  return { h: Math.max(320, Math.min(tasks.length, TASK_WINDOW) * 30 + 160), opt: { ...base(v),
+    // The top margin keeps the first tilted column name off the canvas edge.
+    grid: { left: 18, right: tasks.length > TASK_WINDOW ? 30 : 8, top: 16, bottom: 8, containLabel: true }, dataZoom: taskSlider(v, tasks.length, "y"),
     // Run group names head the columns: at hundreds of tasks the grid runs thousands of pixels, and names under it are never seen.
     xAxis: { type: "category", position: "top", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v),
       axisLabel: { ...groupNames(v).axisLabel, interval: 0, rotate: 38, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) }, axisLine: { show: false }, axisTick: { show: false } },
-    yAxis: { type: "category", data: tasks.map(v.m.taskShort), inverse: true, axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { show: false }, axisTick: { show: false } },
+    yAxis: { type: "category", data: tasks.map(v.m.taskShort), inverse: true, ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { show: false }, axisTick: { show: false } },
     visualMap: { min: 0, max: 1, dimension: 2, show: false, inRange: { color: ["#f5f8fa", "#d6ebf5", "#9fcfe8", "#5fb0db", "#2d86bb"] } },
-    tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return tip(v, d.cfg!, [["Task", v.m.taskShort(d.task!)], ["Mean reward", fmt(unit, d.value[2])], ["Attempts", String(d.n)]], key); } }),
+    tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return tip(v, d.cfg!, [["Task", v.m.taskName(d.task!)], ["Mean reward", fmt(unit, d.value[2])], ["Attempts", String(d.n)]], key); } }),
     series: [{ type: "heatmap", data, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: v.T.ink, borderWidth: 1.5 } },
       label: { show: tasks.length <= 24, fontFamily: v.T.mono, fontSize: 10.5, color: DARK_LABEL, formatter: (p: Params) => item(p).value[2].toFixed(2) } }] } };
 }
@@ -565,14 +596,15 @@ export function taskQuality(v: View): Built {
   // A task every compared run group scored alike has no discrimination; it is named, not dropped.
   // Review finding (PR 1175, unsaturated tasks with no discrimination drop out) does not apply: no
   // stored task has a null discrimination (2026-10-26).
-  const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskShort(t.task));
+  const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskName(t.task));
   if (!rows.length) return empty(v, flat.length ? `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no task discriminates` : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
-  return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every ${setName(v.m, "compared run group", true)}: ${flat.join(", ")}.` : undefined, opt: { ...base(v),
-    grid: { left: 18, right: 60, top: 8, bottom: 30, containLabel: true },
+  return { h: rowsHeight(Math.min(rows.length, TASK_WINDOW)), listed: flat.length ? { summary: `${flat.length} saturated task${flat.length === 1 ? "" : "s"} scored the same by every ${setName(v.m, "compared run group", true)}`, items: flat } : undefined, opt: { ...base(v),
+    // The right margin holds a bar's "-0.75  saturated" label, about 106 px, and the slider beside it.
+    grid: { left: 18, right: rows.length > TASK_WINDOW ? 130 : 110, top: 8, bottom: 30, containLabel: true }, dataZoom: taskSlider(v, rows.length, "y"),
     xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: "Item-rest correlation", nameGap: 26 }),
-    yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
+    yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[p.dataIndex];
-      return `<b style="font-family:${v.T.mono}">${esc(v.m.taskShort(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
+      return `<b style="font-family:${v.T.mono}">${esc(v.m.taskName(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
         + (r.snr ? `<br>Signal-to-noise ${r.snr.toFixed(2)}` : "") + (r.saturated ? "<br><b>Saturated</b>" : "") + tipNote(v, "discrimination"); } }),
     series: [{ type: "bar", barWidth: "58%", data: rows.map((r) => ({ value: r.discrimination, itemStyle: { color: r.saturated ? "#d6a53a" : r.discrimination! < 0.2 ? "#ef9a5f" : "#3fa7d6", borderRadius: 3 } })),
       label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => (p.value as number).toFixed(2) + (rows[p.dataIndex].saturated ? "  saturated" : "") } }] } };
@@ -587,7 +619,7 @@ export function taskDifficulty(v: View): Built {
     grid: { left: 20, right: 70, top: 30, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "plain", { fmt: (n) => n.toFixed(1), name: "Rasch difficulty (higher is harder)", nameGap: 28, scale: true }),
     yAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: "Discrimination", nameEnd: true }),
-    tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return `<b style="font-family:${v.T.mono}">${esc(v.m.taskShort(d.task!))}</b><br>Difficulty ${d.value[0].toFixed(2)} · discrimination ${d.value[1].toFixed(2)}` + tipNote(v, "difficulty"); } }),
+    tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return `<b style="font-family:${v.T.mono}">${esc(v.m.taskName(d.task!))}</b><br>Difficulty ${d.value[0].toFixed(2)} · discrimination ${d.value[1].toFixed(2)}` + tipNote(v, "difficulty"); } }),
     series: [{ type: "scatter", symbolSize: 11, labelLayout: { hideOverlap: true, moveOverlap: "shiftY" },
       data: rows.map((r) => ({ value: [s.irt_difficulty[r.task].difficulty, r.discrimination], task: r.task, itemStyle: { color: r.saturated ? "#d6a53a" : v.T.dot, borderColor: v.T.panel, borderWidth: 1.2 } })),
       label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 10.5, formatter: (p: Params) => v.m.taskShort(item(p).task!) } }] } };
@@ -599,13 +631,15 @@ export function taskCorr(v: View): Built {
   if (!tasks.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   if (s.task_corr.every((r) => bad(r.r))) return empty(v, `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no correlation is defined`);
   const ix = Object.fromEntries(tasks.map((t, i) => [t, i]));
-  return { h: Math.max(320, tasks.length * 26 + 100), opt: { ...base(v),
-    grid: { left: 18, right: 8, top: 8, bottom: 60, containLabel: true },
-    xAxis: { type: "category", data: tasks.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 10.5, rotate: 40, interval: 0 }, axisLine: { show: false }, axisTick: { show: false } },
-    yAxis: { type: "category", inverse: true, data: tasks.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 10.5 }, axisLine: { show: false }, axisTick: { show: false } },
+  const paged = tasks.length > TASK_WINDOW;
+  return { h: Math.max(320, Math.min(tasks.length, TASK_WINDOW) * 26 + 100), opt: { ...base(v),
+    grid: { left: 18, right: paged ? 30 : 8, top: 8, bottom: paged ? 84 : 60, containLabel: true },
+    dataZoom: paged ? [...taskSlider(v, tasks.length, "x")!, ...taskSlider(v, tasks.length, "y")!] : undefined,
+    xAxis: { type: "category", data: tasks.map(v.m.taskShort), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 10.5, rotate: 40, interval: 0 }, axisLine: { show: false }, axisTick: { show: false } },
+    yAxis: { type: "category", inverse: true, data: tasks.map(v.m.taskShort), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 10.5 }, axisLine: { show: false }, axisTick: { show: false } },
     visualMap: { min: -1, max: 1, dimension: 2, show: false, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#2d86bb"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y, r] = item(p).value;
-      return `<span style="font-family:${v.T.mono}">${esc(v.m.taskShort(tasks[y]))} · ${esc(v.m.taskShort(tasks[x]))}</span><br>r = ${r.toFixed(2)}${r >= 0.9 && x !== y ? " · behaves like a duplicate" : ""}` + tipNote(v, "task_corr"); } }),
+      return `<span style="font-family:${v.T.mono}">${esc(v.m.taskName(tasks[y]))} · ${esc(v.m.taskName(tasks[x]))}</span><br>r = ${r.toFixed(2)} over ${s.omnibus?.configs ?? v.m.compared.length} ${esc(setName(v.m, "run groups"))}${r >= 0.9 && x !== y ? " · may duplicate" : ""}` + tipNote(v, "task_corr"); } }),
     series: [{ type: "heatmap", data: s.task_corr.filter((r) => !bad(r.r)).map((r) => ({ value: [ix[r.b], ix[r.a], r.r] })), itemStyle: { borderColor: v.T.panel, borderWidth: 1.5, borderRadius: 2 },
       label: { show: tasks.length <= 14, fontFamily: v.T.mono, fontSize: 9.5, color: DARK_LABEL, formatter: (p: Params) => { const [x, y, r] = item(p).value; return x === y ? "" : r.toFixed(1); } } }] } };
 }
@@ -621,7 +655,7 @@ export function rerun(v: View, key: string): Built {
       xAxis: { type: "category", data: cells.map((c) => v.m.taskShort(c.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: cells.length > 8 ? 30 : 0, hideOverlap: true }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
       yAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
       tooltip: tooltip(v, { formatter: (p: Params) => { const c = cells[p.dataIndex];
-        return tip(v, id, [["Task", v.m.taskShort(c.task)], ["Mean", fmt("fraction", c.mean)], ["Lowest run", fmt("fraction", c.lo)], ["Highest run", fmt("fraction", c.hi)], ["Runs", String(c.n)]], "run_sd"); } }),
+        return tip(v, id, [["Task", v.m.taskName(c.task)], ["Mean", fmt("fraction", c.mean)], ["Lowest run", fmt("fraction", c.lo)], ["Highest run", fmt("fraction", c.hi)], ["Runs", String(c.n)]], "run_sd"); } }),
       series: [
         { type: "custom", silent: true, encode: { x: 0, y: [1, 2] }, data: cells.map((c, i) => [i, c.lo, c.hi]),
           renderItem: (_p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
@@ -653,7 +687,7 @@ export function outcomes(v: View, scope: string): Built {
     return rows.length ? rows.reduce((s, o) => s + o.trials, 0) : null;
   };
   const used = classes.filter((c) => v.m.ids.some((id) => count(id, c.test) !== null));
-  return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "agent_failure" });
+  return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "trial_outcomes" });
 }
 
 // Review finding (PR 1175, a grader name holding " vs " makes two pairs collide) does not apply:
