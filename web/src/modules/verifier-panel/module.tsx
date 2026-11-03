@@ -15,7 +15,7 @@ import {
   type DerivedDimension,
   type GateRung,
 } from "@/lib/verifier";
-import { ranksByPreference } from "@/lib/human-preference";
+import { integrityLabel, ranksByPreference } from "@/lib/human-preference";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -126,7 +126,9 @@ export default function VerifierPanel({ config, data, actions }: Props) {
           ) : notJudged ? (
             <>No agent output was available to judge.</>
           ) : integrity ? (
-            <>Execution integrity, not a quality score. People rank this output under Human preference.</>
+            data.verifier.reviewEnabled === true
+              ? <>Execution integrity, not a quality score. People rank this output under Human preference.</>
+              : <>Execution integrity, not a quality score. No review round shows this output.</>
           ) : verdict.hasDetails ? (
             <>
               {verdict.passedCount} of {verdict.criteriaCount} criteria
@@ -246,11 +248,6 @@ export default function VerifierPanel({ config, data, actions }: Props) {
       ) : null}
     </div>
   );
-}
-
-/** An integrity check passes at 1; a mean short of it keeps its number. */
-function integrityLabel(reward: number): string {
-  return reward >= 1 ? "passed" : reward <= 0 ? "failed" : reward.toFixed(2);
 }
 
 /* ── one gate rung ────────────────────────────────────────────────────── */

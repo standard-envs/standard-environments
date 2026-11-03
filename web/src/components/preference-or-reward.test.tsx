@@ -8,9 +8,11 @@ import { PreferenceOrReward } from "./preference-or-reward";
 const TRIAL = "9b9bf1e3-0a41-4024-8a9a-c4f31aa1fa89";
 
 /** A reward cell as the runs, benchmark and task tables render it. */
-function cell(wire: Parameters<typeof humanPreferenceFromWire>[0], trialId: string | null = TRIAL) {
+function cell(wire: Parameters<typeof humanPreferenceFromWire>[0], trialId: string | null = TRIAL, reward: number | null = 1) {
   return render(
-    <PreferenceOrReward preference={humanPreferenceFromWire(wire)} trialId={trialId}>1.00</PreferenceOrReward>,
+    <PreferenceOrReward preference={humanPreferenceFromWire(wire)} trialId={trialId} reward={reward}>
+      {reward === null ? "—" : reward.toFixed(2)}
+    </PreferenceOrReward>,
   );
 }
 
@@ -30,11 +32,27 @@ describe("a run's reward cell", () => {
     expect(screen.getByRole("link", { name: "Awaiting review" })).toBeInTheDocument();
   });
 
-  it("keeps the grader's result when the launch opted out of review", () => {
+  it("names the grader's integrity result when the launch opted out of review", () => {
     // `human_review_enabled = false` keeps the role and prepares no round.
     cell({ machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 });
-    expect(screen.getByText("1.00")).toBeInTheDocument();
+    expect(screen.getByText("Integrity passed")).toBeInTheDocument();
+    expect(screen.queryByText("1.00")).toBeNull();
     expect(screen.queryByText("Awaiting review")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("names a failed integrity check, not a score, when no round can show the run", () => {
+    // Production run 508ca2f3: preparation recorded `invalid_completion`, so the read
+    // closes it (`review_enabled: false`) with a 0 integrity reward.
+    cell({ machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 }, TRIAL, 0);
+    expect(screen.getByText("Integrity failed")).toBeInTheDocument();
+    expect(screen.queryByText("0.00")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("keeps an ungraded integrity run's placeholder when no round can show it", () => {
+    cell({ machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 }, TRIAL, null);
+    expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   it("keeps the score of a task-score run and of a run no group launched", () => {
