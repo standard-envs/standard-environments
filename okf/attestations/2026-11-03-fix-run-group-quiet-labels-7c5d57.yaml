@@ -42,3 +42,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because run-submission.md changed; searched each for 'partial (', 'trajectories', 'Harbor metrics' and 'cohort' label text and found no statement of the changed labels or placeholders; not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-run-group-quiet-labels"
+  at: "2026-11-03T13:44:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the completed-runs cost sentence against completed-runs-table.tsx:353 (tooltip = retainedCostLabel full label + pricing_basis) and :423-424 (cell passes includeCoverage=false); the rest of the note was not re-read."
+  details: "The completed-runs cost cell shows the bare estimated amount; its tooltip carries '\u00b7 partial' and the pricing basis."
