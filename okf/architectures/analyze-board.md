@@ -724,8 +724,8 @@ wider field still gets the log axis (48 stored run group lines of turns did not)
 Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
 is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
 its share of the run group's total, with that total printed at the bar's end (Where the time goes
-shares only setup, agent setup and the agent working, the trial's wall time; grading runs after the agent finishes,
-outside wall time, so it follows the bar as its own span, 2026-11-03), so a
+shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
+runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
 run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest. A token part is
 its median across tasks, and medians do not add up to a median total, so the hover names its bar's end
 "Sum of medians"; on RandomBench that sum is within 6% of the median per-task total. The time
@@ -916,7 +916,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **Task correlation says when none is defined.** Where every compared configuration
   scored each task the same, the stored correlations are blank and the card says so.
 - **A task with no discrimination is named under the discrimination card**,
-  not dropped (saturated, or scored alike by every compared group); where every task is one,
+  not dropped (saturated, scored alike by every compared group, or ranked against other tasks that
+  do not vary); where every task is one,
   the card says no task discriminates. A discrimination bar that is not significant for the
   group count is drawn grey, never hidden, as are the difficulty dots and the "may duplicate" dots
   (the card states how many pairs are significant and how many chance alone gives).

@@ -254,7 +254,7 @@ export const CARDS: Card[] = [
     sub: () => "Across tasks, on a log scale: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes",
-    sub: () => "Share of the trial's wall time (start to the agent's finish) in environment setup, agent setup and the agent working. Grading runs after the agent finishes, outside wall time: it follows each bar as its own span.",
+    sub: () => "Environment setup, agent setup and the agent working, each as a share out of the three together. Grading runs after the agent finishes: it follows each bar as its own span.",
     why: ["Stacked share.", "Separates the agent's own working time from overhead, however long a trial runs."],
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,

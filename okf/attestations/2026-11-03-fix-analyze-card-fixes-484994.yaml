@@ -46,3 +46,10 @@
   status: pass
   method: "Re-read the Failure signals sentence against withAttemptRate in board-cards.tsx and the counted CTE in analyze_queries.py on this branch; the rest of the note was stamped earlier on this branch."
   details: "Round 3 on PR 1437: the attempt-level agent-failure rate leaves out void and system failures, as the stored measure does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:26:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Where the time goes and task-discrimination sentences against the t-split caption in board-cards.tsx and taskQuality in board-charts.ts on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Round 4 on PR 1437: the time split names its denominator as the three phases, and a flat rest is named among the reasons a task has no discrimination."

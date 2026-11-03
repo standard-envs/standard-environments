@@ -162,7 +162,7 @@ it("names the saturated tasks no discrimination is defined for, opened from a co
   const rows = [{ task: a, field_mean: 0.5, spread: 0.1, discrimination: 0.4, saturated: false }, { task: b, field_mean: 1, spread: 0, discrimination: null, saturated: true }];
   const v = patched({ stats: { ...stored.stats, tasks: rows } });
   expect(taskQuality(v).note).toBeUndefined();
-  expect(taskQuality(v).listed).toEqual({ summary: "1 task with no discrimination: saturated, or scored alike by every compared run group", items: [v.m.taskName(b)] });
+  expect(taskQuality(v).listed).toEqual({ summary: "1 task with no discrimination: saturated, scored alike by every compared run group, or ranked against other tasks that do not vary", items: [v.m.taskName(b)] });
   const { graphic } = taskQuality(patched({ stats: { ...stored.stats, tasks: [rows[1]] } })).opt as { graphic?: { style: { text: string } } };
   expect(graphic?.style.text).toContain("no task discriminates");
 });
@@ -821,6 +821,21 @@ it("prints a partial run group's measured task count beside its ranked value", (
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
   expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· 3 tasks");
+});
+
+it("states the time split's denominator as the three phases, not wall time", () => {
+  const sub = CARDS.find((c) => c.id === "t-split")!.sub(patched({}), "", "0.5");
+  expect(sub).toMatch(/out of the three together/);
+  expect(sub).not.toMatch(/share of the trial's wall time/i);
+});
+
+it("names a flat rest among the reasons a task has no discrimination", () => {
+  // Three groups score one task 0.2, 0.5 and 0.8 and the other 0.5 each: the varying task's rest is flat.
+  const [a, b] = stored.tasks.map((t) => t.task);
+  const tasks = [{ task: a, field_mean: 0.5, spread: 0.3, discrimination: null, saturated: false }, { task: b, field_mean: 0.5, spread: 0, discrimination: null, saturated: true }];
+  const { graphic } = taskQuality(patched({ stats: { ...stored.stats, tasks } })).opt as { graphic?: { style: { text: string } } };
+  // The empty state wraps its text onto lines, so spaces are compared loosely.
+  expect(graphic?.style.text.replace(/\s+/g, " ")).toMatch(/other tasks that do not vary/);
 });
 
 it("names the sign test a pair of equal differences joins Holm with", () => {
