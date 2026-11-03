@@ -524,8 +524,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const modelPage = useQuery({
     queryKey: [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"],
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
-    enabled: custom && modelRows, refetchOnWindowFocus: false,
+    enabled: modelRows, refetchOnWindowFocus: false,
   });
+  // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
+  // only setup held 5 groups on 2026-11-03, so every saved group is on it.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key and its saved name.
   // Review (PR 1446, duplicate names): a name maps to one id because validate_model_settings refuses
   // case-folded repeats in a setup at every save route; production held 5 groups, 0 repeats, on 2026-11-03.
@@ -569,7 +571,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // Each grouping keeps its ticked rows in its own field; both default to the first row, shown ticked.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const askedRows = params.getAll(rowField).filter(Boolean);
-  const asked = params.has(rowField) ? askedRows : (list.data ?? []).slice(0, 1).map((c) => c.id);
+  const asked = params.has(rowField) ? askedRows : ((modelRows ? groupRows : list.data) ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { analyzePreview, context, mount, queryClient, setupTaskQaTest } from "./test-setup";
+import { analyzePreview, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
 
 let row: qa.QaSession;
@@ -97,6 +97,28 @@ it("starts a plain conversation after a handoff whose rows stay in the URL", asy
   const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[] };
   const rows = saved.candidate_ids.map((id) => `compare=${encodeURIComponent(id)}`).join("&");
   window.history.pushState({}, "", `?view=qa&${rows}`);
+  serveBenchmark(async () => preview);
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  mount("benchmark");
+  try {
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+    await waitFor(() => expect(created()).toHaveLength(1));
+    await waitFor(() => expect(localStorage.getItem(HANDOFF)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await waitFor(() => expect(created()).toHaveLength(2));
+    expect(created()[1]).not.toHaveProperty("analyze_selection");
+    expect(screen.queryByText(/Open Analyze to resolve/)).not.toBeInTheDocument();
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
+/** Analyze keeps each grouping's rows in its own URL field, so a used Model groups handoff leaves Standard rows behind too. */
+it("starts a plain conversation after a Model groups handoff while Standard rows stay in the URL", async () => {
+  const preview = await modelsPreview();
+  window.history.pushState({}, "", "?view=qa&compare=row%3Astale&model_lineup=group%3Aearly");
   serveBenchmark(async () => preview);
   localStorage.removeItem("ge.task-qa:admin:benchmark");
   const user = userEvent.setup();

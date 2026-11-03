@@ -233,20 +233,39 @@ it("hands Task QA the first model group, shown in its panel, when the lineup is 
   expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[0]]));
 });
 
-it("shows the first model group in the board's lineup when that group is the one handed to Task QA", async () => {
+/** Serve a stored model board whose rows the setup's two saved groups name, as `modelPage` does. */
+function serveModelBoard() {
   // The board names its rows by the saved groups' names, which the page maps to their ids.
   const [first, other] = BOARD_READ.board.configurations;
   const second = { ...first, key: other.key, name: "Late window", trial_ids: other.trial_ids, trial_runs: other.trial_runs };
   const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Early window" }, second] } };
   vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
   onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
+}
+
+/** The lineup ticks the Early window group alone. */
+async function expectEarlyLineup() {
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Early window/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
+}
+
+it("shows the first model group in the board's lineup when that group is the one handed to Task QA", async () => {
+  serveModelBoard();
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   mount("custom");
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
-  const lineup = await screen.findByRole("region", { name: "Lineup" });
-  expect(await within(lineup).findByRole("button", { name: /Remove .*Early window/ })).toBeInTheDocument();
-  expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
+  await expectEarlyLineup();
+});
+
+it("shows the first model group in a dataset board's lineup, as on a benchmark", /** A dataset's model board reads its groups' rows too, so it opens with the first one ticked. */ async () => {
+  serveModelBoard();
+  remember("dataset", "models");
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
+  withSetup({ audience: "public" });
+  mount("dataset");
+  await expectEarlyLineup();
 });
 
 it("lists the model groups on the GE Analyze tab under Model groups, with the grouping switch", async () => {

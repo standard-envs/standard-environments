@@ -22,6 +22,15 @@ function rowField(saved: string | null | undefined) {
 /** Compare two row lists by their rows, whatever order the URL holds them in. */
 function rowsKey(rows: string[]) { return JSON.stringify([...rows].sort()); }
 
+/** The URL field and rows a used handoff left, from its record; an older record holds Standard rows alone. */
+function usedRows(raw: string | null) {
+  try {
+    const parsed = JSON.parse(raw || "null");
+    if (parsed && !Array.isArray(parsed)) return { field: String(parsed.field), rows: rowsKey(parsed.rows ?? []) };
+  } catch { /* An unreadable record names no rows. */ }
+  return { field: GROUPING_ROWS.standard.field, rows: raw ?? "" };
+}
+
 /** Observe Analyze changes while Task QA remains mounted in another tab. */
 function subscribe(listener: () => void) {
   window.addEventListener("storage", listener);
@@ -59,7 +68,8 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
   pending.set(storageKey, (pending.get(storageKey) ?? 0) + 1);
   try {
     const field = rowField(localStorage.getItem(storageKey));
-    localStorage.setItem(usedKey(storageKey), rowsKey(new URLSearchParams(window.location.search).getAll(field).filter(Boolean)));
+    const rows = new URLSearchParams(window.location.search).getAll(field).filter(Boolean);
+    localStorage.setItem(usedKey(storageKey), JSON.stringify({ field, rows }));
     localStorage.removeItem(storageKey);
     window.dispatchEvent(new Event("ge-task-qa-analyze"));
   } catch { /* Without browser storage there is no saved handoff to drop. */ }
@@ -83,7 +93,9 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   } catch { /* The preview query reports invalid browser preferences. */ }
   // Model groups has one setup per benchmark, so it resolves no Standard group or partition.
   const models = selection?.grouping === "models";
-  const field = GROUPING_ROWS[models ? "models" : "standard"].field;
+  const consumed = usedRows(used);
+  // With no handoff saved, read the field the used one came from, not the other grouping's rows Analyze kept.
+  const field = saved ? GROUPING_ROWS[models ? "models" : "standard"].field : consumed.field;
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), "groups-summary"],
     enabled: enabled && Boolean(benchmarkId && selection && !models && !navigation.groupId),
@@ -105,7 +117,7 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   const params = new URLSearchParams(saved === null || typeof window === "undefined" ? "" : window.location.search);
   const listed = params.getAll(field).filter(Boolean);
   // Analyze keeps its rows in the URL, so only a newly saved handoff revives used ones.
-  const requested = !saved && used === rowsKey(listed) ? [] : listed;
+  const requested = !saved && consumed.rows === rowsKey(listed) ? [] : listed;
   const changed = params.has(field) && JSON.stringify([...requested].sort()) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
   const mismatch = !models && selection && !resolvingDefault && (selection.group_id !== effectiveGroupId || selection.partition_id !== effectivePartitionId);
   const unavailable = changed || mismatch;
