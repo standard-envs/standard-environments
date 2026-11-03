@@ -39,6 +39,7 @@ function standard(roundNumber: number): RowRound["target"] {
 /** Render the panel for `rounds` inside a query client; `rerender` re-renders it. */
 function mount(rounds: readonly RowRound[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The panel for `next` inside the test's query client. */
   const panel = (next: readonly RowRound[]) => (
     <QueryClientProvider client={client}>
       <RowRoundProgress rounds={next} runsHref={(groupId) => `/benchmarks/custom/bm-1?view=runs&group=${groupId}`} />
@@ -183,7 +184,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
   });
 
-  it("keeps a picked CLI version when only the round's judge route refuses it", /** PR 1444 review: a judge-route refusal says nothing about the version, so the pick stays. */ async () => {
+  it("keeps a picked CLI version when only the round's judge route refuses it", /** Review 1444: a judge-route refusal says nothing about the version, so the pick stays. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
     vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
@@ -204,7 +205,27 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
   });
 
-  it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** PR 1444 review: a judge's subscription cap must not post as `null`. */ async () => {
+  it("starts a new plan from the default version after a launch refuses the pick", /** Review 1444: a version the group stopped admitting must not stick. */ async () => {
+    const user = userEvent.setup();
+    let picked = 0;
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) =>
+      version === "0.156.1" && (picked += 1) > 1
+        ? { kind: "refused", reason: "0.156.1 is not a version this group admits", judgeReplaceable: false }
+        : { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [], harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: version ?? "0.155.0" },
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "CLI version" }), "0.156.1");
+    await user.click(await screen.findByRole("button", { name: "Launch 1 task" }));
+    await screen.findByText("0.156.1 is not a version this group admits");
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null));
+    expect(await screen.findByRole("combobox", { name: "CLI version" })).toHaveValue("0.155.0");
+  });
+
+  it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** Review 1444: a judge's subscription cap must not post as `null`. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
     vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
@@ -236,6 +257,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
   it("reads an open missing-task list once while the page re-renders the same round", /** The page rebuilds the target each render; reading by its value keeps one read. */ async () => {
     const user = userEvent.setup();
     const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({ refused: "no longer offered" });
+    /** A fresh rounds array for the same row, as each page render builds one. */
     const build = () => incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber));
     const { rerender } = mount(build());
 

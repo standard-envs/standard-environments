@@ -993,8 +993,9 @@ newest release first (`harness_versions`), pre-set to the source run's (`harness
 and the confirm's `CLI version` select re-plans on another one. A comparison group's version
 whose model list (`harness_models`) leaves out the round's model is not offered, since its
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
-and Cancel, return the next plan to the default version; a refusal that only asks for another
-judge keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
+Cancel, and each new `Complete this round` click return the plan to the default version (so a
+version the group stopped admitting cannot stick); a refusal that only asks for another judge
+keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
 types one, so a new judge's subscription cap is not posted as none. These are refused with 409
 and the reason, never planned:
 - a caller `POST /run-groups` would refuse on this benchmark: a view-only share, or an

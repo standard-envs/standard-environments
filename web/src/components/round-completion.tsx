@@ -168,12 +168,14 @@ export function CompleteRoundAction({
     setCap(planCap(completion));
     setSpend(planSpendLimit(completion));
   };
-  /** Read the first plan and open the confirm, or say why it cannot open. */
+  /** Read the first plan, on the round's default CLI version, and open the confirm or
+   * say why it cannot open; a pick a refused launch left behind is dropped. */
   const prepare = async (chosen: CompletionJudge | null) => {
     setState({ step: "preparing" });
     setEdited(false);
+    setHarnessVersion(null);
     try {
-      const completion = await fetchPlan(chosen);
+      const completion = await fetchPlan(chosen, null);
       prefill(completion);
       if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
       setState(planned(completion));
@@ -200,7 +202,7 @@ export function CompleteRoundAction({
     }
   };
   /** Re-plan, since a contributor may have filled tasks, then launch what the confirm showed.
-   * PR 1444 review: it re-plans on the shown version, as only the select sets
+   * Review 1444: it re-plans on the shown version, as only the select sets
    * `harnessVersion` and a reset closes the confirm or empties its plan; any other change
    * reopens the confirm as "The round changed" and launches nothing. */
   const launch = async (

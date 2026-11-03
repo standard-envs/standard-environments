@@ -99,3 +99,9 @@
   kind: reread
   status: pass
   method: "Review round 3 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model: exact rows match CLI, version and options; pooled rows match model, effort via reasoning_effort_kwarg and an admitted harness and version) and web/src/components/round-completion.tsx (the edited flag lets each ready re-plan refresh an untouched cap and spend limit)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:49:44Z"
+  kind: reread
+  status: pass
+  method: "Review round 4 on PR 1444: re-read the Complete this round paragraph's version-pick sentence against web/src/components/round-completion.tsx (prepare now clears harnessVersion and plans on the default version)."

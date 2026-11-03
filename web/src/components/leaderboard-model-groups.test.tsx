@@ -239,7 +239,7 @@ it("offers the closest partly covered group round under the group's name and com
   );
 });
 
-it("offers a group round's Complete only to a reader who may run the benchmark, and on any dataset", /** PR 1444 review: a view-only share cannot launch it. */ async () => {
+it("offers a group round's Complete only to a reader who may run the benchmark, and on any dataset", /** Review 1444: a view-only share cannot launch it. */ async () => {
   modelUrl();
   const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, mean_score: 0.5, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, unfinished: true });
   const handler = /** Return one unfinished group beside its settings. */ (url: string) => url.includes("/settings") ? settings() : page({ items: [unfinished], total: 1, incomplete: [unfinished] });

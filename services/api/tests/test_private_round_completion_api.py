@@ -121,7 +121,7 @@ async def test_a_running_completion_holds_its_tasks_only_for_the_model_it_runs(
 async def test_a_running_completion_holds_only_rows_its_version_and_options_fill(
     client, session, users, fake_catalogs
 ) -> None:
-    """PR 1444 review: a running completion fills no exact row at another CLI version
+    """Review 1444: a running completion fills no exact row at another CLI version
     or continuation setting, but does fill a pooled row that admits its version."""
     from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
     from ge_api.services.round_completion import TaskSource, _tasks_in_flight
@@ -161,7 +161,7 @@ async def test_a_running_completion_holds_only_rows_its_version_and_options_fill
 async def test_a_pooled_row_holds_a_running_completion_of_any_option_it_merges(
     client, session, users, fake_catalogs
 ) -> None:
-    """PR 1444 review: a pooled row merges all options but effort, so a plain completion
+    """Review 1444: a pooled row merges all options but effort, so a plain completion
     fills a round a continuation trial stands for; a run at another effort does not."""
     from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
     from ge_api.services.round_completion import TaskSource, _tasks_in_flight
@@ -426,7 +426,7 @@ async def _model_row(client, base: str, **params) -> dict:
 async def test_a_plan_is_offered_only_to_a_caller_who_may_launch_it(
     route, client, session, users, fake_catalogs
 ) -> None:
-    """PR 1444 review: `POST /run-groups` refuses a view-only share and an archived
+    """Review 1444: `POST /run-groups` refuses a view-only share and an archived
     benchmark, so the plan refuses them first and says why."""
     benchmark, *_ = await _private_source(client, session, fake_catalogs)
     if route == "standard":

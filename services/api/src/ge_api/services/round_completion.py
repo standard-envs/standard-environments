@@ -176,6 +176,9 @@ class TaskSource:
     """Where a completion's runs launch from: a published dataset or a private
     benchmark, exactly one of them, as `RunGroupSubmitRequest` names it."""
 
+    # Review 1444: every constructor (`round_completion`, `private_round_gap`,
+    # `model_group_round_gap`) passes exactly one non-null id, so the both-or-neither
+    # state never occurs; a check or a union would guard a case nothing builds.
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
 

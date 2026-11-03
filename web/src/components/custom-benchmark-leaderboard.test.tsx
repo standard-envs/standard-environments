@@ -78,7 +78,7 @@ it("offers Complete this round for a partly covered round on the current revisio
   await waitFor(() => expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument());
 });
 
-it("shows a reader who cannot run the benchmark its round without Complete this round", /** PR 1444 review: a view-only share or an archived benchmark cannot launch it. */ async () => {
+it("shows a reader who cannot run the benchmark its round without Complete this round", /** Review 1444: a view-only share or an archived benchmark cannot launch it. */ async () => {
   mount(undefined, false);
   const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
   expect(round).toHaveTextContent("1/10 tasks complete · 9 remaining");
