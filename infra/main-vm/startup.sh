@@ -114,9 +114,9 @@ systemctl enable ge-web-egress
 systemctl restart ge-web-egress
 
 # Cloudflare's own release package, pinned by version and sha256 (KTD8).
-# A new package, token or unit sets tunnel_changed, and only then does this script restart
-# a running tunnel.
-tunnel_changed=0
+# A new package, token or unit leaves this marker until the tunnel restarts onto it, so a
+# boot that fails in between still restarts on its rerun; nothing else restarts a running tunnel.
+restart_tunnel=/run/ge-cloudflared-restart
 if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLARED_VERSION}" ]]; then
   deb="$(mktemp --suffix=.deb)"
   curl -fsSL --proto '=https' -o "${deb}" \
@@ -124,7 +124,7 @@ if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLA
   echo "${CLOUDFLARED_SHA256}  ${deb}" | sha256sum -c -
   apt-get install -y "${deb}"
   rm -f "${deb}"
-  tunnel_changed=1
+  touch "${restart_tunnel}"
 fi
 
 if ! blkid "${DATA_DEVICE}" >/dev/null; then
@@ -170,7 +170,7 @@ gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
 # The tunnel's ingress (hostname to 127.0.0.1:3000) lives in Cloudflare with the token.
 install -d -m 0700 /etc/cloudflared
 if secret ge-main-cloudflared-token >/etc/cloudflared/token.new 2>/dev/null; then
-  cmp -s /etc/cloudflared/token.new /etc/cloudflared/token || tunnel_changed=1
+  cmp -s /etc/cloudflared/token.new /etc/cloudflared/token || touch "${restart_tunnel}"
   mv /etc/cloudflared/token.new /etc/cloudflared/token
   cat >/etc/systemd/system/cloudflared.service.new <<'UNIT'
 [Unit]
@@ -189,7 +189,7 @@ RestartSec=5
 WantedBy=multi-user.target
 UNIT
   unit=/etc/systemd/system/cloudflared.service
-  cmp -s "${unit}.new" "${unit}" || tunnel_changed=1
+  cmp -s "${unit}.new" "${unit}" || touch "${restart_tunnel}"
   mv "${unit}.new" "${unit}"
   tunnel=1
 else
@@ -241,8 +241,9 @@ systemctl daemon-reload
 if ((tunnel)); then
   systemctl enable cloudflared
   # A restart drops the site (Cloudflare 1033) until the tunnel reconnects.
-  if ((tunnel_changed)) || ! systemctl is-active --quiet cloudflared; then
+  if [[ -e "${restart_tunnel}" ]] || ! systemctl is-active --quiet cloudflared; then
     systemctl restart cloudflared
+    rm -f "${restart_tunnel}"
   fi
 fi
 systemctl enable ge-release

@@ -21,7 +21,7 @@ def _block(text: str, start: str, end: str, *, keep_end: bool = False) -> str:
 
 
 def _tunnel_script(tmp_path: Path) -> str:
-    """Return the boot script's cloudflared blocks with ``/etc`` under ``tmp_path``."""
+    """Return the boot script's cloudflared blocks, rooted in ``tmp_path``."""
     text = STARTUP.read_text()
     blocks = [
         _block(text, "# Cloudflare's own release package", "\nif ! blkid"),
@@ -29,7 +29,8 @@ def _tunnel_script(tmp_path: Path) -> str:
         _block(text, "if ((tunnel)); then", "\nfi\n", keep_end=True),
     ]
     root = tmp_path / "root"
-    script = "\n".join(blocks).replace("/etc/", f"{root}/etc/")
+    script = "\n".join(blocks[:2]) + "\n${FAIL_BEFORE_START:+false}\n" + blocks[2]
+    script = script.replace("/etc/", f"{root}/etc/").replace("/run/", f"{root}/run/")
     log = tmp_path / "calls"
     stubs = (
         "set -euo pipefail\numask 077\n"
@@ -43,11 +44,16 @@ def _tunnel_script(tmp_path: Path) -> str:
         "[[ $1 != is-active || $ACTIVE == 1 ]]; }\n"
     )
     (root / "etc/systemd/system").mkdir(parents=True, exist_ok=True)
+    (root / "run").mkdir(exist_ok=True)
     return stubs + script
 
 
-def _boot(tmp_path: Path, *, token: str, installed: str, active: bool) -> list[str]:
-    """Run the tunnel blocks once and return the commands they called."""
+def _boot(
+    tmp_path: Path, *, token: str, installed: str, active: bool, fail: bool = False
+) -> list[str]:
+    """Run the tunnel blocks once and return the commands they called.
+
+    ``fail`` stops it before the tunnel start, as a later failed secret read would."""
     secrets = tmp_path / "secrets"
     secrets.mkdir(exist_ok=True)
     (secrets / "ge-main-cloudflared-token").write_text(token)
@@ -55,11 +61,16 @@ def _boot(tmp_path: Path, *, token: str, installed: str, active: bool) -> list[s
     log.unlink(missing_ok=True)
     done = subprocess.run(
         ["bash", "-c", _tunnel_script(tmp_path)],
-        env={**os.environ, "INSTALLED": installed, "ACTIVE": "1" if active else "0"},
+        env={
+            **os.environ,
+            "INSTALLED": installed,
+            "ACTIVE": "1" if active else "0",
+            "FAIL_BEFORE_START": "1" if fail else "",
+        },
         capture_output=True,
         text=True,
     )
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == (1 if fail else 0), done.stderr
     return log.read_text().splitlines() if log.exists() else []
 
 
@@ -106,3 +117,21 @@ def test_a_changed_unit_restarts_the_tunnel(tmp_path: Path) -> None:
     calls = _boot(tmp_path, token="eyJhIjoiMSJ9", installed=PINNED, active=True)
     assert "RestartSec=5" in unit.read_text()
     assert "systemctl restart cloudflared" in calls
+
+
+@pytest.mark.parametrize(
+    ("token", "installed"),
+    [("eyJhIjoiMiJ9", PINNED), ("eyJhIjoiMSJ9", "2025.9.0")],
+    ids=["new-token", "new-version"],
+)
+def test_a_boot_that_failed_after_the_change_restarts_on_its_rerun(
+    tmp_path: Path, token: str, installed: str
+) -> None:
+    """A rerun after a failed boot finds identical files but still owes the restart."""
+    _boot(tmp_path, token="eyJhIjoiMSJ9", installed="", active=False)
+    failed = _boot(tmp_path, token=token, installed=installed, active=True, fail=True)
+    assert "systemctl restart cloudflared" not in failed
+    calls = _boot(tmp_path, token=token, installed=PINNED, active=True)
+    assert "systemctl restart cloudflared" in calls
+    again = _boot(tmp_path, token=token, installed=PINNED, active=True)
+    assert "systemctl restart cloudflared" not in again

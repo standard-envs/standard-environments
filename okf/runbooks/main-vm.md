@@ -281,6 +281,7 @@ every push and logged nothing.
    metadata change applies in place and does not reboot the VM.
 
    ```
+   mkdir -p $HOME/.cache/ge-tf
    mise exec -- terraform -chdir=infra/control-plane/dev plan -out=$HOME/.cache/ge-tf/main.tfplan
    mise exec -- terraform -chdir=infra/control-plane/dev apply $HOME/.cache/ge-tf/main.tfplan
    ```
@@ -292,7 +293,7 @@ every push and logged nothing.
    | `compose.yaml` only | Copy the compose file into place (below) | The containers whose compose entry changed |
    | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`, `identity-sync`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
-   | `startup.sh`, `ge-release.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. `cloudflared` restarts only for a new token, unit or package, or when it is not running |
+   | `startup.sh`, `ge-release.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
 
    The API and worker read Temporal client pairs only when they start, so rotating the pairs
    ends in a VM restart (temporal-server runbook), not in either step here.
