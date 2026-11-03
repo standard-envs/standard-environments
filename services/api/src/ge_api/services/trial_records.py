@@ -106,9 +106,8 @@ def recorded(
     unreadable: Collection[str] = (),
     unsure: Collection[str] = (),
 ) -> dict[str, str]:
-    """The kind each of *paths* records as: what `RECORDED_PATHS` names, plus the CLI's
-    logs in an agent folder with no ATIF, or only one no copy parses (*unreadable*), and
-    the CLI's own log beside an ATIF nothing has parsed yet (*unsure*)."""
+    """The kind each of *paths* records as: `RECORDED_PATHS`, the CLI's logs in an agent
+    folder whose ATIF is absent or *unreadable*, and its log beside an *unsure* ATIF."""
     # Review (pre-push, 2026-11-02), edge: a listed trajectory.json the platform will
     # not serve counts its run as finished; only a protected slice refuses one: none is.
     listed = set(paths)
@@ -165,6 +164,10 @@ def recorded_paths(
         listing = listing_of(directory)
         found += listing.files
         atif = directory.removesuffix("agent") + ATIF
+        # Review (PR 1428), shown invalid: a stored tree, all production keeps, lists a
+        # directory whole from one manifest read, so no cap hides its ATIF; the largest
+        # failed walk (268 directories) took 0.31 s. A dev host's local tree caps each
+        # directory's files, visits and depth in `_run_directory`.
         if locate(directory, name)[1] == "agent" and atif not in {
             row.path for row in listing.files if row.path not in unreadable
         }:
