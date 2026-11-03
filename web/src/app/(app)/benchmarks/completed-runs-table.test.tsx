@@ -1012,6 +1012,22 @@ it("sums a configuration's votes on its summary row, leading when one of its run
   expect(screen.queryByText("1.00")).toBeNull();
 });
 
+it("opens each run's votes under its own row in an expanded configuration", async () => {
+  const user = userEvent.setup();
+  const config = { digest: "same-config", modelProvider: "xai", modelName: "grok-4.7", modelQuantization: null, harness: "grok-build", harnessVersion: "1.0.70", reasoningEffort: "xhigh", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["9102d13f-0000-4000-8000-000000000001"], evaluationConfigurations: [config],
+    humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 2, leading: true } });
+  const second = { ...first, jobId: "b", trialIds: ["9102d13f-0000-4000-8000-000000000002"],
+    humanPreference: { role: "execution_integrity" as const, reviewEnabled: true, preferred: 0, decided: 1, leading: false } };
+  const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue(votesRead("favorite", [PICK]));
+  renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[first, second]} />);
+  await user.click(screen.getByRole("button", { name: "2 trials" }));
+  await user.click(screen.getByRole("button", { name: "Preferred 1 of 2 · Leading: show votes" }));
+  const votes = await screen.findByRole("table", { name: "Votes" });
+  expect(votes.closest("tr")?.previousElementSibling).toHaveAttribute("data-trial-row", "9102d13f-0000-4000-8000-000000000001");
+  expect(read).toHaveBeenCalledWith("9102d13f-0000-4000-8000-000000000001", expect.anything());
+});
+
 it("sums no votes while some of a configuration's runs are still unloaded", () => {
   const config = { digest: "same-config", modelProvider: "xai", modelName: "grok-4.7", modelQuantization: null, harness: "grok-build", harnessVersion: "1.0.70", reasoningEffort: "xhigh", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
   const loaded = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["t1"], trialRewards: { t1: 1 }, evaluationConfigurations: [config],
