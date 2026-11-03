@@ -1153,7 +1153,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   subscription's five-hour limit). `POST /run-groups/{id}/pause` sets
   `run_groups.paused_at` (revision `7c4e2a91b5d3`); `claim_readiness_conditions` then
   claims none of the group's jobs on any lane, so queued trials and retries wait while
-  launched ones finish and grade. `POST /run-groups/{id}/resume` clears it and wakes the
+  launched ones finish and grade; a claim made just before the pause returns to the
+  queue at the pre-launch re-read. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
   is no timed resume. The runs table shows a "paused" chip and line and a Resume group
   button beside Cancel group.

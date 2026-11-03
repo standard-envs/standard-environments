@@ -183,7 +183,7 @@ A run group's `max_concurrency` is checked against that group's running trials, 
 
 `claim_readiness_conditions` leaves out a job pledged to a campaign that is still `filling`, so neither the Studio nor the run-group pass reserves anything for it. Its image preparation still runs. The commit that fills the campaign asks for a dispatcher pass (`okf/architectures/campaigns.md`).
 
-It also leaves out every job of a paused run group (`run_groups.paused_at` set, added 2026-11-03), on every lane, so queued trials and retries wait while launched ones finish. `resume_run_group` clears the column and asks for a dispatcher pass on its commit; nothing polls a paused group.
+It also leaves out every job of a paused run group (`run_groups.paused_at` set, added 2026-11-03), on every lane, so queued trials and retries wait while launched ones finish. A job claimed before the pause committed is handed back at `claim_and_launch`'s pre-launch re-read, unlaunched and with its attempt restored (`defer_unstarted_launch`), the same window a cancel closes. `resume_run_group` clears the column and asks for a dispatcher pass on its commit; nothing polls a paused group.
 
 The runner selects the docker, gke or gcpbatch lane through configured adapters; the AWS
 Batch lane and its acquisition journal were retired on 2026-10-02

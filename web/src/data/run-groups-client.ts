@@ -1125,6 +1125,7 @@ async function controlRunGroup(
   return fromWire(groupWireSchema.parse(payload));
 }
 
+/** Queued trials stop; launched trials finish and grade. */
 export async function cancelRunGroup(groupId: string): Promise<RunGroup> {
   return controlRunGroup(groupId, "cancel");
 }

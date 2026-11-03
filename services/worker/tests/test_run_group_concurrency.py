@@ -358,6 +358,35 @@ async def test_a_paused_group_holds_its_queued_jobs_until_resumed(
     assert job.job_id in await _ready_job_ids(session)
 
 
+async def test_a_pause_after_admission_returns_the_claim_unlaunched(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A pause committed between claim and launch wins, as a cancel does: the claim
+    goes back to the queue unlaunched and keeps its attempt."""
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=None,
+        count=1,
+        environment="docker",
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    paused = await session.get(RunGroup, group_id)
+    paused.paused_at = datetime.now(UTC)
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert runner.submissions == []
+
+
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
     """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(

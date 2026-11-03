@@ -84,6 +84,16 @@ def _held_by_a_paused_group() -> sa.Exists:
     )
 
 
+async def held_by_a_paused_group(session: AsyncSession, job_id: UUID) -> bool:
+    """A fresh read of whether this job's run group is paused right now."""
+    held = await session.scalar(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.job_id == job_id, _held_by_a_paused_group()
+        )
+    )
+    return held is not None
+
+
 def claim_readiness_conditions(
     now: datetime,
     deployment: str | None = None,

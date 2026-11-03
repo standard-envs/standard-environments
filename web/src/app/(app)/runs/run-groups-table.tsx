@@ -1239,6 +1239,7 @@ const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
   cancelled: "warn",
 };
 
+/** The group's one status chip: paused while it holds queued work, else its busiest stage or end state. */
 function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];

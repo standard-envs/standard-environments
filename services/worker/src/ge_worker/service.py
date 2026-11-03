@@ -1683,6 +1683,13 @@ class JobService:
         if job.cancel_requested_at is not None:
             await self._finish_cancellation(session, job)
             return job
+        # A pause committed in the same window wins too: the claim goes back to the
+        # queue unlaunched, keeping its attempt, and admission holds it until resume.
+        if await store.held_by_a_paused_group(session, job.job_id):
+            await store.defer_unstarted_launch(
+                session, job, error=None, retry_in_seconds=0
+            )
+            return job
         # Suspension stops queued execution and spend; terminal on the first
         # claim, without charging a launch attempt (Codex + Devin, PR 239).
         if await self._owner_suspended(session, job):
