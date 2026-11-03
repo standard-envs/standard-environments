@@ -365,13 +365,7 @@ function GroupRow({
   // A rerun and a regrade both replace slots, so both refresh the same reads.
   const refreshAfterRetry = () =>
     Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: ["run-group", devUserId, group.groupId],
-        exact: true,
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["run-groups", devUserId, sourceKey(source)],
-      }),
+      refreshGroup(),
       queryClient.invalidateQueries({
         queryKey: ["run-group-lineage", devUserId, group.groupId],
       }),
@@ -429,13 +423,7 @@ function GroupRow({
     mutationFn: () => recoverRunGroupResults(group.groupId),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-group", devUserId, group.groupId],
-          exact: true,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, sourceKey(source)],
-        }),
+        refreshGroup(),
         queryClient.invalidateQueries({
           queryKey: ["run-group-retry-state", devUserId, group.groupId],
         }),
@@ -1247,7 +1235,11 @@ function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
-  if (group.pausedAt && !group.cancelRequestedAt && group.progress.queuedCount > 0)
+  if (
+    group.pausedAt &&
+    !group.cancelRequestedAt &&
+    group.progress.queuedCount + group.progress.runningCount > 0
+  )
     return { label: "paused", tone: "warn" };
   if (group.progress.runningCount > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };

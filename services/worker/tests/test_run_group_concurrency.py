@@ -426,6 +426,49 @@ async def test_a_pause_during_launch_preparation_stops_the_submit(
     assert runner.submissions == []
 
 
+async def test_a_paused_hand_back_drops_the_activated_gateway_key(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A pause has no end and a minted key lasts 16 days, so the hand-back clears the
+    route's token; the resumed launch's `prepare` mints a fresh key."""
+    from decimal import Decimal
+
+    from test_studio_lane_admission import _GATEWAY_ID
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=None,
+        count=1,
+        environment="docker",
+    )
+    route = JobGatewayRoute(
+        job_id=job.job_id,
+        gateway_id=_GATEWAY_ID,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openai/gpt-4.1",
+        max_budget_usd=Decimal("1.0"),
+        secret_ref=f"secret://gateway/{job.job_id}",
+        token_id="tok-activated",
+    )
+    session.add(route)
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    (await session.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
+    await session.flush()
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    await service.claim_and_launch(session, claimed_job=job)
+    await session.refresh(route)
+
+    assert job.status is RunStatus.PENDING
+    assert route.token_id is None
+
+
 async def test_a_pause_during_runner_preparation_stops_the_submit(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:

@@ -1794,6 +1794,24 @@ it("says a paused group's queued trials wait, and offers Resume beside Cancel", 
   );
 });
 
+it("labels a paused group paused while only running trials are left", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          paused_at: "2026-11-03T16:00:00Z",
+          progress: { ...groupWire().progress, queued_count: 0, running_count: 1 },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  // The summary chip; the child row keeps its own "running" status.
+  expect(await screen.findByText("paused")).toBeInTheDocument();
+});
+
 it("retries a cancelled group's stopped trials under its own label and reason", async () => {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {

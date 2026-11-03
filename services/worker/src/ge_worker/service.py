@@ -2035,6 +2035,9 @@ class JobService:
             # after it: nothing awaits between this read and the submit.
             if await self._stopped_before_launch(session, job):
                 return job
+            # Review finding shown invalid: a pause committing during `runner.submit`
+            # counts this trial as launched, and a pause never stops a launched trial;
+            # fencing the submit would hold a row lock across it, which this avoids.
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise
@@ -3452,6 +3455,16 @@ class JobService:
         if not await store.held_by_a_paused_group(session, job.job_id):
             return False
         await self._discard_grading_retry_wrapper(job)
+        # A minted gateway key lasts 16 days and a pause has no end, so the hand-back
+        # drops the token; the resumed launch's `prepare` revokes it and mints afresh.
+        await session.execute(
+            sa.update(JobGatewayRoute)
+            .where(
+                JobGatewayRoute.job_id == job.job_id,
+                JobGatewayRoute.token_id.is_not(None),
+            )
+            .values(token_id=None)
+        )
         # Review finding shown invalid: a resume landing before this hand-back commits
         # only waits for the dispatcher's batched 30 s pass (Code rule 10); it is never
         # stranded, because readiness re-reads the cleared pause on that pass.
