@@ -10,6 +10,7 @@ from scipy import stats as scipy_stats
 
 from ge_api.services.analyze_statistics import (
     TrialValue,
+    benjamini_hochberg,
     compared_set,
     group_statistics,
     holm,
@@ -160,14 +161,14 @@ def test_a_tie_keeps_fewer_run_groups_on_more_shared_tasks():
 
 
 def test_length_bias_is_reward_against_output_tokens_on_five_trials():
-    """Reward's rank correlation with the trial's output tokens, which every run
-    records; a grader's findings dimension is not taken for a length."""
+    """Within each task, reward's correlation with the trial's output tokens, which
+    every run records; a grader's findings dimension is not taken for a length."""
     rows = []
     for i in range(6):
-        rows.append(TrialValue("c0", f"t{i}", "reward", i / 10, f"r{i}"))
-        rows.append(TrialValue("c0", f"t{i}", "output_tokens", 1000 * i, f"r{i}"))
+        rows.append(TrialValue("c0", f"t{i // 2}", "reward", i / 10, f"r{i}"))
+        rows.append(TrialValue("c0", f"t{i // 2}", "output_tokens", 1000 * i, f"r{i}"))
     bias = length_bias(rows)
-    assert bias["n"] == 6 and bias["spearman"] == pytest.approx(1.0)
+    assert bias["n"] == 6 and bias["tasks"] == 3 and bias["rho"] == pytest.approx(1.0)
     assert length_bias(rows[:8]) is None
     findings = [
         TrialValue("c0", f"t{i}", key, value, f"r{i}")
@@ -410,3 +411,142 @@ def test_a_compared_pair_is_tested_on_the_tasks_the_whole_compared_set_shares():
     assert stats["omnibus"]["tasks"] == 4
     assert rows[("c0", "c1")]["n"] == 4 and "p_holm" in rows[("c0", "c1")]
     assert rows[("c0", "c3")]["n"] == 5 and "p_holm" not in rows[("c0", "c3")]
+
+
+#: Production writes `TrialValue(config key, "org/name", key, value, trial uuid)`
+#: (`_trial_values` in analyze_stats; raw.json of the 2026-11-03 audit shows the rows).
+GROUPS = ["cd534c241", "c3f461fdc", "c6cec51f5", "c8a1f0b27", "c0d94e5a3"]
+LEVELS = [0.9, 0.7, 0.5, 0.3, 0.1]
+
+
+def _scored(by_group, groups=GROUPS):
+    """Reward rows for `{group: {task: reward}}` with production-shaped ids."""
+    return [
+        TrialValue(g, f"dev-admin/{t}", "reward", v, f"{g}-{t}-0")
+        for g in groups
+        for t, v in by_group[g].items()
+    ]
+
+
+def test_discrimination_needs_spread_and_is_graded_by_significance():
+    """A saturated row or one differing by 1e-12 has no discrimination (main stored
+    a correlation for both); an agreeing task is significant, a shuffled one not."""
+    tasks = {f"good{i}": [v + 0.01 * i for v in LEVELS] for i in range(6)}
+    tasks["noise"] = [0.5, 0.9, 0.1, 0.7, 0.3]
+    tasks["flat"] = [0.5, 0.5, 0.5, 0.5, 0.5 + 1e-12]
+    tasks["saturated"] = [1.0, 1.0, 1.0, 0.9, 0.95]
+    by_group = {g: {t: v[i] for t, v in tasks.items()} for i, g in enumerate(GROUPS)}
+    out = group_statistics(_scored(by_group), GROUPS, GROUPS)
+    rows = {t["task"].split("/")[1]: t for t in out["tasks"]}
+    assert rows["flat"]["discrimination"] is None
+    assert rows["saturated"]["discrimination"] is None
+    assert rows["good1"]["discrimination_significant"] is True
+    assert rows["noise"]["discrimination"] is not None
+    assert rows["noise"]["discrimination_significant"] is False
+
+
+def test_benjamini_hochberg_adjusts_in_input_order():
+    """BH multiplies the k-th smallest p by m / k and keeps the running minimum."""
+    assert benjamini_hochberg([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.04, 0.04])
+
+
+def test_task_pairs_are_marked_duplicates_only_when_significant_for_the_group_count():
+    """Three run groups reach r >= 0.9 by chance and are not marked; the board states
+    how many such pairs chance gives. Eight run groups in step are marked."""
+    few = ["cd534c241", "c3f461fdc", "c6cec51f5"]
+    rows = {
+        "a": [0.9, 0.5, 0.1],
+        "b": [0.8, 0.55, 0.2],
+        "c": [0.2, 0.9, 0.3],
+    }
+    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(few)}
+    marks = group_statistics(_scored(by_group, few), few, few)["task_corr_marks"]
+    assert marks["marks"] == [] and marks["groups"] == 3
+    assert marks["chance"] > 0
+    many = [f"c{i:08x}" for i in range(8)]
+    wide = {
+        f"t{k}": [0.1 * i + 0.002 * ((i * (k + 3)) % 5) for i in range(8)]
+        for k in range(4)
+    }
+    by_many = {g: {t: v[i] for t, v in wide.items()} for i, g in enumerate(many)}
+    marked = group_statistics(_scored(by_many, many), many, many)["task_corr_marks"]
+    assert len(marked["marks"]) == 6 and marked["groups"] == 8
+
+
+def test_a_pair_of_equal_differences_stores_no_p_and_no_holm_adjustment():
+    """c0 beats c1 by exactly 0.5 on every task: main stored p = 0.0; now none, n stays,
+    and Holm runs over the pairs that have a p."""
+    values = [
+        TrialValue(
+            g, f"dev-admin/t{i}", "reward", v + (0.04 * i if j == 2 else 0), f"{g}-{i}"
+        )
+        for j, (g, v) in enumerate(zip(GROUPS[:3], [1.0, 0.5, 0.25], strict=True))
+        for i in range(6)
+    ]
+    out = group_statistics(values, GROUPS[:3], GROUPS[:3])
+    flat = next(p for p in out["pairs"] if (p["a"], p["b"]) == (GROUPS[0], GROUPS[1]))
+    assert flat["p_t"] is None and flat["n"] == 6 and "p_holm" not in flat
+    assert out["omnibus"]["holm_family"] == 2
+    same = group_statistics(
+        [
+            TrialValue(g, f"o/t{i}", "reward", 0.5, f"{g}-{i}")
+            for g in GROUPS[:3]
+            for i in range(3)
+        ],
+        GROUPS[:3],
+        GROUPS[:3],
+    )
+    assert next(p for p in same["pairs"])["p_t"] == 1.0
+
+
+def test_a_tail_of_one_value_is_flagged_flat():
+    """Half the attempts at 0 make the worst 20% all zeros: flat. Spread: not."""
+    zeros = {f"t{i}": 0.0 if i < 5 else 0.5 + 0.05 * i for i in range(10)}
+    spread = {f"t{i}": 0.1 * i for i in range(10)}
+    by_group = {g: zeros if i % 2 else spread for i, g in enumerate(GROUPS)}
+    out = group_statistics(_scored(by_group), GROUPS, GROUPS)["config"]
+    assert out[GROUPS[1]]["cvar20_flat"] is True
+    assert out[GROUPS[0]]["cvar20_flat"] is False
+
+
+def test_length_bias_ranks_tokens_inside_each_task_and_clusters_p_by_task():
+    """Harder tasks use more tokens and score lower, so the pooled rank correlation is
+    negative; inside every task longer runs score a little higher. The board reads the
+    second, with the p-value over tasks."""
+    noise = [0.0, 0.005, -0.004, 0.002]
+    rows = []
+    for t in range(8):
+        for j in range(4):
+            trial = f"{t}-{j}"
+            reward = 0.9 - 0.1 * t + 0.02 * j + noise[(t + j) % 4]
+            rows += [
+                TrialValue("c0", f"dev-admin/t{t}", "reward", reward, trial),
+                TrialValue(
+                    "c0",
+                    f"dev-admin/t{t}",
+                    "output_tokens",
+                    1000 * (t + 1) + 10 * j,
+                    trial,
+                ),
+            ]
+    bias = length_bias(rows)
+    pooled = scipy_stats.spearmanr(
+        [r.value for r in rows if r.key == "output_tokens"],
+        [r.value for r in rows if r.key == "reward"],
+    )[0]
+    assert pooled < -0.5 and bias["rho"] > 0.5
+    assert bias["p"] < 0.05 and bias["tasks"] == 8 and bias["n"] == 32
+
+
+def test_rasch_marks_a_group_whose_se_exceeds_the_spread_of_the_others():
+    """One scored task cannot place a group among four that ran twenty."""
+    tasks = [f"t{i}" for i in range(20)]
+    cells = {
+        (g, t): level + (0.05 if i % 2 else -0.05)
+        for g, level in zip(GROUPS[:4], LEVELS[:4], strict=True)
+        for i, t in enumerate(tasks)
+    }
+    cells[(GROUPS[4], "t0")] = 1.0
+    ability, _ = rasch(cells, GROUPS, tasks)
+    assert ability[GROUPS[4]]["too_few_tasks"] is True
+    assert ability[GROUPS[0]]["too_few_tasks"] is False
