@@ -232,9 +232,10 @@ def _write_admission_report(path: Path, report_bytes: bytes) -> None:
 def _approved_source_published_at(
     admission_report: AdmissionReport, fallback: datetime | None
 ) -> datetime | None:
+    """The receipt's dated source publication, else the upstream-resolved date."""
     metadata = admission_report.product_metadata
     if metadata is None or metadata.source_publication_date is None:
-        return fallback if metadata is None else None
+        return fallback
     parsed = parse_source_publication_date(metadata.source_publication_date)
     if parsed is None:
         raise CurationRefused(

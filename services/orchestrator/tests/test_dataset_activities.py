@@ -1826,6 +1826,22 @@ def test_approved_source_published_at_rejects_datetime_spelling(tmp_path: Path) 
     assert caught.value.code == "metadata:source_date_missing"
 
 
+def test_waived_source_date_keeps_the_resolved_upstream_date(tmp_path: Path) -> None:
+    """A receipt that waives the date does not discard the upstream-resolved one."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    assert report.product_metadata is not None
+    report = replace(
+        report,
+        product_metadata=replace(report.product_metadata, source_publication_date=None),
+    )
+    resolved = datetime(2024, 12, 21, tzinfo=UTC)
+
+    assert _approved_source_published_at(report, resolved) == resolved
+    assert _approved_source_published_at(report, None) is None
+
+
 def test_atomic_curation_rejects_changed_source_manifest_with_same_task_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
