@@ -26,11 +26,12 @@ export function decisionLabel({ outcome, chosen }: Pick<Decision, "outcome" | "c
 }
 
 /** Every saved decision on this trial's output, for a launch whose grader checks only
- *  that the run worked (*role*, from the trial read); anyone who can open the trial reads them. */
-export function TrialHumanPreference({ trialId, role, taskId, taskName, devUserId }: {
-  trialId: string; role: MachineResultRole | null | undefined; taskId: string | null; taskName: string | null; devUserId: string;
+ *  that the run worked and that people will review (*role*, *reviewEnabled*: the trial read). */
+export function TrialHumanPreference({ trialId, role, reviewEnabled, taskId, taskName, devUserId }: {
+  trialId: string; role: MachineResultRole | null | undefined; reviewEnabled: boolean | undefined;
+  taskId: string | null; taskName: string | null; devUserId: string;
 }) {
-  const integrity = ranksByPreference(role);
+  const integrity = ranksByPreference(role) && reviewEnabled === true;
   const read = useQuery({
     queryKey: humanReviewKeys.trial(devUserId, trialId),
     queryFn: ({ signal }) => fetchTrialHumanReview(trialId, signal),

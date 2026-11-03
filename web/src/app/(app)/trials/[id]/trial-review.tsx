@@ -335,6 +335,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
               <TrialHumanPreference
                 trialId={trialId}
                 role={detail.data?.human_preference?.machine_result_role}
+                reviewEnabled={detail.data?.human_preference?.review_enabled}
                 taskId={associatedTaskId ?? null}
                 taskName={transcript?.taskName ?? null}
                 devUserId={identity.userId}

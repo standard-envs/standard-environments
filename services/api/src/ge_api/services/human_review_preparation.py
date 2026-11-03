@@ -56,6 +56,7 @@ from ge_api.services.human_review_artifacts import (
     review_scrubber,
 )
 from ge_api.services.human_review_reads import read_human_review
+from ge_api.services.human_review_results import NEVER_REVIEWED
 from ge_api.services.run_group_retries import _agent_indices
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.runs import config_agent_entries
@@ -119,10 +120,11 @@ async def _match_slot(
         )
         == [target_index]
     ]
-    if job.purged_at is not None or job.status == RunStatus.CANCELLED:
-        return _UnavailableSlot("purged" if job.purged_at is not None else "cancelled")
-    if job.status == RunStatus.FAILED:
-        return _UnavailableSlot("execution_failed")
+    if job.purged_at is not None:
+        return _UnavailableSlot("purged")
+    if job.status in NEVER_REVIEWED:
+        cancelled = job.status == RunStatus.CANCELLED
+        return _UnavailableSlot("cancelled" if cancelled else "execution_failed")
     if not matches:
         if receipt_count > 0 and len(job_trials) == receipt_count:
             return _UnavailableSlot("invalid_execution_mapping")

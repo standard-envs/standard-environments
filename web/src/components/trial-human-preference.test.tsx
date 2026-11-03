@@ -47,10 +47,11 @@ beforeEach(() => {
 function mount(
   role: "task_score" | "execution_integrity" = "execution_integrity",
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  reviewEnabled = true,
 ) {
   render(
     <QueryClientProvider client={client}>
-      <TrialHumanPreference trialId={TRIAL} role={role} taskId={TASK} taskName="editorial-skills" devUserId="reviewer" />
+      <TrialHumanPreference trialId={TRIAL} role={role} reviewEnabled={reviewEnabled} taskId={TASK} taskName="editorial-skills" devUserId="reviewer" />
     </QueryClientProvider>,
   );
 }
@@ -79,8 +80,18 @@ it("says no decision is saved yet while the review is still open", async () => {
   expect(within(section).getByText("No decisions saved yet.")).toBeInTheDocument();
 });
 
-it("adds nothing for a launch that opted out of review, which no round will ever judge", async () => {
-  // `human_review_enabled = false` keeps the integrity role and prepares no round.
+it("adds nothing for a run no round will judge, and asks the API nothing for it", async () => {
+  // The trial read's `review_enabled` is false for an opted-out launch and a failed or cancelled run.
+  vi.mocked(fetchTrialHumanReview).mockRejectedValue(new Error("not reached"));
+  mount("execution_integrity", undefined, false);
+  await act(async () => {});
+  expect(screen.queryByRole("region", { name: "Human preference" })).toBeNull();
+  expect(screen.queryByText("Awaiting review")).toBeNull();
+  expect(fetchTrialHumanReview).not.toHaveBeenCalled();
+});
+
+it("adds nothing when the decisions read says no review is coming", async () => {
+  // A page opened before the run settled can hold an older trial read; the decisions read is current.
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
     human_preference: { machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 }, decisions: [],
   }));
@@ -89,7 +100,6 @@ it("adds nothing for a launch that opted out of review, which no round will ever
   await vi.waitFor(() => expect(client.getQueryState(humanReviewKeys.trial("reviewer", TRIAL))?.status).toBe("success"));
   await act(async () => {});
   expect(screen.queryByRole("region", { name: "Human preference" })).toBeNull();
-  expect(screen.queryByText("Awaiting review")).toBeNull();
 });
 
 it("adds nothing to a task-score trial, and asks the API nothing for it", async () => {

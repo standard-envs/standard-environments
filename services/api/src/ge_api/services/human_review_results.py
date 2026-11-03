@@ -10,7 +10,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import RunGroupAttemptSlot, RunGroupTask, Trial, TrialGrade
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroupAttemptSlot,
+    RunGroupTask,
+    Trial,
+    TrialGrade,
+)
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
@@ -27,11 +33,15 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
 from ge_core.human_review import MachineResultRole
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+
+#: Run outcomes preparation never makes a candidate, whatever artifacts they left.
+NEVER_REVIEWED = frozenset({RunStatus.CANCELLED, RunStatus.FAILED})
 
 
 class Launch(NamedTuple):
-    """What a job's launch declared: its machine result's role, and whether people
-    review its outputs (a task can opt out of review and keep the role)."""
+    """A job's declared machine-result role, and whether people will review its
+    output: not when its task opted out, nor once the run failed or was cancelled."""
 
     role: MachineResultRole
     review_enabled: bool
@@ -81,15 +91,20 @@ async def machine_result_roles(
             RunGroupTask.machine_result_role,
             # Review note: a launch keeping a review snapshot has one attempt per model;
             # `prepare_run_group` refuses any other, and production holds none
-            # (2026-11-03), so the snapshot alone says a review can come.
-            RunGroupTask.review_snapshot.is_not(None),
-        ).join(
+            # (2026-11-03), so the snapshot and the run's outcome say a review can come.
+            sa.and_(
+                RunGroupTask.review_snapshot.is_not(None),
+                JobSubmission.status.not_in(list(NEVER_REVIEWED)),
+            ),
+        )
+        .join(
             RunGroupTask,
             sa.and_(
                 RunGroupTask.group_id == membership.c.group_id,
                 RunGroupTask.task_id == membership.c.task_id,
             ),
         )
+        .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
     )
     return {job_id: Launch(role, enabled) for job_id, role, enabled in rows}
 

@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read the regrade paragraph of Reading results against human_review_results.py graded_runs and its callers (runs.py, trials.py, trial_projection.py, human_review_reads.py). Other sections were not re-read."
   details: "Review round 6: graded_runs keeps a regrade's run only when the reader can open it (trial_visible_to, or public tasks signed out)."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T05:46:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review_enabled bullet and the opt-out bullet of Reading results against human_review_results.py (NEVER_REVIEWED, machine_result_roles), human_review_preparation.py _match_slot, and web trial-human-preference.tsx. Other sections were not re-read."
+  details: "Review round 7: review_enabled is false for a failed or cancelled run, and the trial page skips the decisions read when review_enabled is false."

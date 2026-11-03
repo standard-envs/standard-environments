@@ -13,6 +13,7 @@ from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewSamp
 from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
+from ge_core.ports.runner import RunStatus
 
 
 async def _save(client, path, opened, outcome, selected, user=OWNER):
@@ -178,6 +179,42 @@ async def test_a_launch_that_opted_out_of_review_does_not_await_one(
     assert [item["human_preference"] for item in runs.json()["items"]] == [
         _counts(0, 0, review_enabled=False)
     ]
+
+
+@pytest.mark.parametrize("status", [RunStatus.CANCELLED, RunStatus.FAILED])
+async def test_a_run_that_can_never_enter_a_round_does_not_await_one(
+    client, session, users, monkeypatch, bundle_storage, api_app, status
+):
+    """Preparation never makes a cancelled or failed run a candidate, so its row and
+    trial page say no review is coming instead of awaiting one forever."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    trial = await session.scalar(sa.select(Trial).limit(1))
+    # The settled job row of a run its owner cancelled, or one that failed.
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == trial.job_id)
+        .values(status=status)
+    )
+    await session.commit()
+
+    read = await client.get(
+        f"/trials/{trial.trial_id}/human-review", headers=as_user(OWNER)
+    )
+    runs = await client.get(
+        "/runs", params={"task_id": str(task_id)}, headers=as_user(OWNER)
+    )
+
+    assert read.json()["human_preference"] == _counts(0, 0, review_enabled=False)
+    [run] = [i for i in runs.json()["items"] if i["job_id"] == str(trial.job_id)]
+    assert run["human_preference"] == _counts(0, 0, review_enabled=False)
 
 
 async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(
