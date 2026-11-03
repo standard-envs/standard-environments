@@ -63,6 +63,9 @@ RECORDED_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: What else an agent folder with no ATIF records, at any depth: the logs, streams and
 #: stderr a failed CLI leaves (pi sessions, opencode's log folder; 2026-11-03 survey).
 FAILED_RUN_LOGS = re.compile(r"agent/.+\.(?:log|err|jsonl)")
+# Review (PR 1428), shown invalid: no byte quota. These logs came to about 17 MiB over
+# every failed trial (2026-11-03 survey), copies run two at a time, and the database may
+# grow by the principal's rule; a cap waits for a measured need, as for every record.
 #: Directories a recorded file can sit in, read one at a time: a whole-folder listing
 #: stops at `MAX_RUN_FILES`, so thousands of retained outputs could hide a log.
 _WALKED = re.compile(r"|steps|agent|verifier(?:/.+)?")
