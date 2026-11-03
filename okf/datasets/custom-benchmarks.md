@@ -468,6 +468,14 @@ distinct siblings. A group retry copies the source's `draft_revision_runs` row, 
 the worker's ingest stamps such a job's trials with the slot's task id
 (`slot_task_id`), because the draft's digest names no task row.
 
+A counted regrade grades on the task's newest version (`latest_regrade_choice`), so benchmark
+scoring (`private_group_scope` in `custom_benchmark_run_scores.py`, read by the leaderboard,
+model groups, Run scores and Analyze) fills a slot with a trial of the slot's committed
+version, its recorded draft, or any indexed version of the slot's task family, keyed to the
+slot's task: the last grade of a lineage is the one that counts, and a model group's version
+range decides which versions it admits. Before 2026-11-03 such a regrade replaced its run and
+counted nowhere, so a group read one task short (RandomBench, Gemini 3.8 Flash, 253/254).
+
 `POST /run-groups/{id}/rerun` (submitter or admin) replays a group: every group
 stores its launch (`run_groups.launch_request`: the selection mode and the request's
 `run` part), and the rerun submits it again as a new group through the same steps

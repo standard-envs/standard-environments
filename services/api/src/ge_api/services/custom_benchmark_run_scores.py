@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
+    Task,
     Trial,
 )
 from ge_api.leaderboard_serialization import public_configuration
@@ -68,7 +69,10 @@ def private_group_scope(
     )
 
     def ran_in_slot(group_id: Any, slot: Any) -> sa.ColumnElement[bool]:
-        """The trial ran the slot's committed version or its group's recorded draft."""
+        """The trial ran the slot's committed version, its group's recorded draft, or
+        another indexed version of the slot's task, as a counted regrade grades on."""
+        ran = sa.orm.aliased(Task, name="ran_task")
+        pinned = sa.orm.aliased(Task, name="slot_task")
         drafted = (
             sa.select(1)
             .where(
@@ -79,7 +83,28 @@ def private_group_scope(
             .correlate_except(RunGroupTaskRevision)
             .exists()
         )
-        return sa.or_(slot.task_digest == Trial.task_digest, drafted)
+        versioned = (
+            sa.select(1)
+            .select_from(ran)
+            .join(
+                pinned,
+                sa.and_(
+                    pinned.task_id == slot.task_id,
+                    pinned.org == ran.org,
+                    pinned.name == ran.name,
+                ),
+            )
+            .where(ran.task_id == Trial.task_id, ran.digest == Trial.task_digest)
+            .correlate_except(ran, pinned)
+            .exists()
+        )
+        return sa.or_(
+            sa.and_(
+                slot.task_id == Trial.task_id,
+                sa.or_(slot.task_digest == Trial.task_digest, drafted),
+            ),
+            versioned,
+        )
 
     def lineage(statement: sa.Select[Any]) -> sa.Select[Any]:
         """Keep trials of a task some group of this benchmark selected."""
@@ -91,7 +116,6 @@ def private_group_scope(
                 RunGroup.custom_benchmark_id == benchmark_id,
                 benchmark_evaluation_access(principal),
                 run_group_evidence_allowed(principal),
-                RunGroupTask.task_id == Trial.task_id,
                 ran_in_slot(RunGroup.group_id, RunGroupTask),
             )
             .correlate(Trial)
@@ -116,7 +140,6 @@ def private_group_scope(
                 member,
                 sa.and_(
                     member.group_id == group.group_id,
-                    member.task_id == Trial.task_id,
                     ran_in_slot(group.group_id, member),
                 ),
             )
@@ -126,6 +149,7 @@ def private_group_scope(
         restrict_lineage=lineage,
         restrict_rounds=rounds,
         round_pool=sa.cast(group.group_id, sa.Text),
+        slot_task_id=member.task_id,
     )
 
 
