@@ -1,6 +1,5 @@
-"""A finished trial's trajectories, logs and grading output as rows, copied from what a
-reader of each file is served. Raw agent output beside an ATIF and retained outputs stay
-files."""
+"""A finished trial's trajectories, logs and grading output as rows, as a reader of each
+file is served it; raw agent output beside an ATIF and retained outputs stay files."""
 
 from __future__ import annotations
 
@@ -52,15 +51,15 @@ logger = logging.getLogger(__name__)
 
 #: 2: an agent folder with no ATIF a copy can read records its CLI log.
 RECORD_VERSION = 2
+#: An agent folder's ATIF; a folder without one holds a run that failed.
+ATIF = "agent/trajectory.json"
 #: What a run file holds, by where it sits past its trial and step folders. The next
 #: kind of file is a row here; the shapes come from 800 production trials on 2026-11-01.
 RECORDED_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("trajectory", re.compile(r"agent/trajectory\.json")),
+    ("trajectory", re.compile(re.escape(ATIF))),
     ("log", re.compile(r"[^/]+\.log|exception\.txt|image-build-[^/]+")),
     ("grading", re.compile(r"result\.json|verifier/.+")),
 )
-#: An agent folder's ATIF; a folder without one holds a run that failed.
-ATIF = "agent/trajectory.json"
 #: Directories a recorded file can sit in, read one at a time: a whole-folder listing
 #: stops at `MAX_RUN_FILES`, so thousands of retained outputs could hide a log.
 _WALKED = re.compile(r"|steps|agent|verifier(?:/.+)?")
