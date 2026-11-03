@@ -368,6 +368,7 @@ covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
   - "services/api/migrations/versions/20261103_run_group_pause.py"
   - "services/api/migrations/versions/20261103_cancelled_trial_retry.py"
+  - "services/api/migrations/versions/20261103_run_group_reopen.py"
   - "services/api/src/ge_api/services/job_logs.py"
   - "services/api/src/ge_api/services/job_log_redaction.py"
   - "services/api/src/ge_api/services/credentials.py"
@@ -1147,13 +1148,18 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   still placing, holding quota or booting) plus failed ones. A local Harbor pid, a
   running Batch agent VM or any grader phase runs to its terminal and grades.
   While the group stays cancelled the scheduler retries nothing and lineage reports no
-  pending automatic retry. Retrying a cancelled group (principal, 2026-11-03: "a
-  cancleed group can be retried") is the one way back: `_operator_retry_candidates`
+  pending automatic retry. Retrying a cancelled group (principal, 2026-11-03) is the
+  one way back: `_operator_retry_candidates`
   then picks every current slot left failed or cancelled, whatever stamp the cancel
   put on it, cancelled ones under the operator-only reason `cancelled_trial` (revision
   `9d2f6b8e4a17`); `retry-state` prices them and lineage names their reason. The retry
-  clears `run_groups.cancel_requested_at` before it creates replacements, and puts it
-  back if none was created. The runs table labels the button "Retry cancelled group". Result recovery re-terminalizes the same job and is not
+  clears `run_groups.cancel_requested_at` and any earlier `paused_at` and stamps
+  `run_groups.reopened_at` (revision `e3b8c1f04a26`) before it creates replacements,
+  and puts all three back if none was created. A slot the cancel stopped before that
+  reopen stays retryable on the reopened group (`_cancel_stopped_clause`), so a retry
+  that `max_replacements` cut short leaves the rest for the next one. Regrade
+  (`_operator_regrade_candidates`) offers nothing on a cancelled group, so only this
+  retry reopens one. The runs table labels the button "Retry cancelled group". Result recovery re-terminalizes the same job and is not
   a replacement, so a finished result can still be read back. The runs table shows
   "cancelling — … finishing and grading" while a job is live, then "cancelled".
 - **A run-group pause holds the queue** (principal, 2026-11-03, waiting out a
@@ -1169,7 +1175,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children
-  as well as unstarted work and prevents retries. Workers own shutdown and cleanup;
+  as well as unstarted work and prevents automatic retries; its owner can reopen it with
+  Retry cancelled group, as Run again already relaunches it. Workers own shutdown and cleanup;
   neither route returns job/group metadata or grants evidence access. Ordinary owner
   cancellation retains its existing drain behavior and response.
 - **Exhausted result processing names itself.** `_finalize_terminalization_failure`

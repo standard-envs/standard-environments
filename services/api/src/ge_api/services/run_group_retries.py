@@ -196,17 +196,48 @@ def _operator_selectable_clause() -> sa.ColumnElement[bool]:
 _CANCEL_RETRYABLE = (RunStatus.FAILED, RunStatus.CANCELLED)
 
 
+def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
+    """Runs this group's cancel stopped: every failed or cancelled one while it is
+    cancelled, and once a retry reopened it, those stamped before that reopen."""
+    stopped = JobSubmission.status.in_(_CANCEL_RETRYABLE)
+    if group.cancel_requested_at is not None:
+        return stopped
+    if group.reopened_at is None:
+        return sa.false()
+    return sa.and_(stopped, JobSubmission.cancel_requested_at <= group.reopened_at)
+
+
+def _cancel_stopped(group: RunGroup, source: JobSubmission) -> bool:
+    """`_cancel_stopped_clause` for one loaded run, as lineage reads it."""
+    if source.status not in _CANCEL_RETRYABLE:
+        return False
+    if group.cancel_requested_at is not None:
+        return True
+    return (
+        group.reopened_at is not None
+        and source.cancel_requested_at is not None
+        and source.cancel_requested_at <= group.reopened_at
+    )
+
+
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The failed current slots an operator retry replaces. Retry-state counts and
     prices this same set, so the panel never offers a run the retry would skip."""
     if group.cancel_requested_at is not None:
         # Retrying a cancelled group reopens it: every slot the cancel left failed or
         # cancelled reruns, whatever stamp the cancel or the scheduler left on it.
-        return JobSubmission.status.in_(_CANCEL_RETRYABLE)
-    return sa.and_(
-        JobSubmission.status == RunStatus.FAILED,
-        JobSubmission.cancel_requested_at.is_(None),
-        _operator_selectable_clause(),
+        # Review finding shown invalid: a rerun never takes back a campaign task the
+        # cancel returned, since `campaign_cells.follow_jobs` follows only a group that
+        # still holds the cell; it spends the owner's own credential, as Retry failed
+        # and Run again already do.
+        return _cancel_stopped_clause(group)
+    return sa.or_(
+        sa.and_(
+            JobSubmission.status == RunStatus.FAILED,
+            JobSubmission.cancel_requested_at.is_(None),
+            _operator_selectable_clause(),
+        ),
+        _cancel_stopped_clause(group),
     )
 
 
@@ -306,6 +337,8 @@ async def _void_rerun_pairs(
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The failed current slots an operator's Regrade grades again: a grading failure
     whose job ran for one slot only and still names the agent output it would grade."""
+    if group.cancel_requested_at is not None:
+        return sa.false()  # only Retry cancelled group reopens a cancelled group
     sibling = aliased(RunGroupAttemptExecution)
     # Every slot the job ever ran for: one replaced since still left its trial there.
     ran_for_one_slot = (
@@ -709,6 +742,7 @@ async def list_run_group_attempt_execution_history(
                     execution,
                     source,
                     group_cancelled=group.cancel_requested_at is not None,
+                    cancel_stopped=_cancel_stopped(group, source),
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -774,10 +808,12 @@ def _operator_retry_reason(
     source: JobSubmission,
     *,
     group_cancelled: bool,
+    cancel_stopped: bool,
     is_current: bool,
 ) -> SystemErrorKind | None:
-    if group_cancelled and is_current and source.status in _CANCEL_RETRYABLE:
-        # The same slots `_operator_retry_candidates` reruns for a cancelled group.
+    """The reason an operator retry would rerun this execution under, if it would."""
+    if is_current and cancel_stopped:
+        # The slots `_operator_retry_candidates` reruns after a group cancel.
         cancelled_reason = _operator_retry_classification(source).reason
         return (
             cancelled_reason if isinstance(cancelled_reason, SystemErrorKind) else None
@@ -2305,9 +2341,15 @@ async def _retry_run_group_failures(
     skipped_details: Counter[str] = Counter()
     remaining = max_replacements
     reopened_from = group.cancel_requested_at if rows_by_source else None
+    paused_from, last_reopened = group.paused_at, group.reopened_at
     if reopened_from is not None:
-        # Retrying a cancelled group reopens it, so its reruns are admitted and retried.
-        group.cancel_requested_at = None
+        # Retrying a cancelled group reopens it running, with any earlier pause lifted,
+        # so its reruns are admitted and retried.
+        # Review finding shown invalid: an admin operator cancel stops spend but never
+        # locked the group; its owner could already Run again it (`_can_run_again`
+        # ignores cancels), so this grants no relaunch the owner lacked.
+        group.cancel_requested_at = group.paused_at = None
+        group.reopened_at = now
         await session.flush()
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
@@ -2362,8 +2404,9 @@ async def _retry_run_group_failures(
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
     if reopened_from is not None and not replacement_job_ids:
-        # Nothing reran, so the group stays cancelled.
-        group.cancel_requested_at = reopened_from
+        # Nothing reran, so the group stays cancelled, and paused if it was.
+        group.cancel_requested_at, group.paused_at = reopened_from, paused_from
+        group.reopened_at = last_reopened
     if credential_refusal is not None and not replacement_job_ids:
         raise credential_refusal
     request.created_count = len(replacement_job_ids)

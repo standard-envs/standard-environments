@@ -1709,6 +1709,9 @@ async def pause_run_group(
         raise RunGroupNotFound(f"no run group {group_id}")
     if group.cancel_requested_at is not None:
         raise RunGroupRefused("a cancelled run group cannot be paused")
+    # Review finding answered: a paused campaign group keeps its claimed tasks, the
+    # owner's decision (2026-11-03); it pins only its own claimed range, and an admin
+    # can still end a fired campaign through group cancel.
     group.paused_at = group.paused_at or datetime.now(UTC)
     await session.commit()
     return await read_run_group(session, group_id, principal)
