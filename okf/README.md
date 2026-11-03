@@ -210,7 +210,9 @@ Formal JSON and TOML contracts, data models, and specification standards:
 ### 7. [Diagrams](diagrams/)
 Drawings of the system, kept beside the notes they are drawn from:
 - [Platform architecture](diagrams/ge-okf-architecture.png), rendered from its Excalidraw source [`ge-okf-architecture.excalidraw`](diagrams/ge-okf-architecture.excalidraw).
-  It shows where each part runs, the dataset, submission, model-access and storage paths, the thirteen ADRs and the features added since 2026-10-03, with a caption on every component saying what it does (redrawn 2026-10-03, refreshed 2026-10-22).
+  It shows where each part runs, the dataset, submission, model-access and storage paths, the thirteen ADRs and the features added since 2026-10-03, with a caption on every component saying what it does (redrawn 2026-10-03, refreshed 2026-10-22 and 2026-11-02).
+  The 2026-11-02 refresh adds the Pub/Sub job events that wake each workflow, the `ge-billing` Cloud Run job, the main VM's score and finish workers, and a features row for what landed after 2026-10-22.
+- [System design](diagrams/system-design.html), a single self-contained page for a reader new to the system, with five parts: the system map, the life of one run, why a score can be trusted, where it runs, and who owns what; open it from disk. It was drawn at commit `6ec76e2`.
 - [Improvement loop](diagrams/improvement-loop.png), rendered from [`improvement-loop.excalidraw`](diagrams/improvement-loop.excalidraw), drawn from [Analyze board](architectures/analyze-board.md), [Task QA](architectures/task-qa.md), [Task QA comparisons](architectures/task-qa-comparisons.md) and [prompt workspaces](architectures/prompt-workspaces.md).
   It maps each step of LangChain's hill climb to the GE part that does it and draws one lap as a cycle around `improvement_issues`.
   Each step of that lap is marked as run on production by 2026-11-02 or built but never run, beside the first production refinement's verdict and the row counts behind each mark.

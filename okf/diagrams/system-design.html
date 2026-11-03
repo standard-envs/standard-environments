@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>General Environments System Design</title>
+<style>
+/* Layout: one reading column for prose, a wide scrollable figure for the system map,
+   then a numbered run sequence, the trust boundary, and where each piece runs.
+   Tokens come from the product's own DESIGN.md (night-slate, signal-sky, paper). */
+:root {
+  --bg: oklch(0.975 0.004 240);
+  --panel: oklch(1 0 0);
+  --raised: oklch(0.955 0.006 240);
+  --line: oklch(0.9 0.006 240);
+  --line-strong: oklch(0.74 0.014 240);
+  --fg: oklch(0.14 0.012 250);
+  --muted: oklch(0.42 0.014 248);
+  --accent: oklch(0.48 0.13 235);
+  --accent-wash: oklch(0.955 0.03 230);
+  --grader: #197a35;
+  --grader-wash: oklch(0.96 0.035 150);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: oklch(0.235 0.012 242);
+    --panel: oklch(0.27 0.015 242);
+    --raised: oklch(0.305 0.018 242);
+    --line: oklch(0.355 0.018 240);
+    --line-strong: oklch(0.5 0.025 238);
+    --fg: oklch(0.965 0.012 232);
+    --muted: oklch(0.8 0.018 235);
+    --accent: oklch(0.79 0.125 230);
+    --accent-wash: oklch(0.3 0.045 232);
+    --grader: #4ac26b;
+    --grader-wash: oklch(0.3 0.045 150);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: oklch(0.235 0.012 242);
+  --panel: oklch(0.27 0.015 242);
+  --raised: oklch(0.305 0.018 242);
+  --line: oklch(0.355 0.018 240);
+  --line-strong: oklch(0.5 0.025 238);
+  --fg: oklch(0.965 0.012 232);
+  --muted: oklch(0.8 0.018 235);
+  --accent: oklch(0.79 0.125 230);
+  --accent-wash: oklch(0.3 0.045 232);
+  --grader: #4ac26b;
+  --grader-wash: oklch(0.3 0.045 150);
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.55; }
+.wrap {
+  max-width: 1180px; margin: 0 auto;
+  padding-block: 40px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 48px;
+}
+.prose { max-width: 68ch; }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+h1 { font-size: clamp(26px, 4vw, 36px); line-height: 1.15; font-weight: 650; margin: 0 0 14px; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-size: 20px; line-height: 1.3; font-weight: 650; margin: 0 0 8px; text-wrap: balance; }
+p { margin: 0 0 10px; }
+.lede { font-size: 17px; color: var(--fg); }
+.muted { color: var(--muted); }
+code { font-family: var(--mono); font-size: 0.88em; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.fact { border-top: 2px solid var(--accent); padding-top: 10px; display: grid; gap: 2px; min-width: 0; }
+.fact b { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.fact span { font-size: 13px; color: var(--muted); }
+
+section { display: grid; gap: 16px; min-width: 0; align-content: start; }
+figure { margin: 0; display: grid; gap: 12px; min-width: 0; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.scroll svg { display: block; width: 100%; min-width: 980px; height: auto; }
+figcaption { font-size: 13.5px; color: var(--muted); max-width: 80ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.swatch { width: 26px; height: 0; border-top: 2px solid var(--line-strong); }
+.swatch.run { border-top-color: var(--accent); }
+.swatch.local { border: 1.5px dashed var(--line-strong); width: 22px; height: 12px; border-radius: 3px; }
+
+/* System map (inline SVG, styled from the page) */
+.grp { fill: var(--raised); stroke: var(--line); stroke-width: 1; }
+.grp.exec { fill: var(--accent-wash); stroke: var(--line-strong); }
+.node { fill: var(--panel); stroke: var(--line-strong); stroke-width: 1; }
+.node.dash { stroke-dasharray: 5 4; }
+.node.run { stroke: var(--accent); stroke-width: 1.6; }
+.node.grade { stroke: var(--grader); stroke-width: 1.6; }
+.h { fill: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.08em; }
+.t { fill: var(--fg); font-size: 13px; font-weight: 650; }
+.s { fill: var(--muted); font-size: 11px; }
+.lbl { fill: var(--muted); font-size: 10.5px; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.lbl.run { fill: var(--accent); font-weight: 600; }
+.edge { fill: none; stroke: var(--line-strong); stroke-width: 1.4; }
+.edge.run { stroke: var(--accent); stroke-width: 2; }
+.mk path { fill: var(--line-strong); }
+.mk.run path { fill: var(--accent); }
+
+/* Life of a run */
+ol.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; counter-reset: step; }
+ol.steps li { counter-increment: step; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 12px 14px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+ol.steps li::before { content: counter(step); font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--accent); }
+ol.steps b { font-size: 14px; }
+ol.steps span { font-size: 13px; color: var(--muted); line-height: 1.45; }
+
+/* Trust boundary */
+.trust { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 10px; align-items: stretch; }
+.zone { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px 16px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.zone.agent { border-color: var(--accent); background: var(--accent-wash); }
+.zone.grader { border-color: var(--grader); background: var(--grader-wash); }
+.zone h3 { margin: 0; font-size: 15px; }
+.zone ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; }
+.zone .never { color: var(--muted); }
+.cross { display: grid; place-items: center; text-align: center; font-size: 12px; color: var(--muted); width: 92px; }
+.cross b { display: block; font-size: 20px; color: var(--accent); line-height: 1; }
+@media (max-width: 760px) {
+  .trust { grid-template-columns: 1fr; }
+  .cross { width: auto; padding: 2px 0; }
+  .cross b { transform: rotate(90deg); display: inline-block; }
+}
+
+/* Tables */
+.tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.tablebox { overflow-x: auto; min-width: 0; }
+
+footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; max-width: 90ch; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="prose">
+    <p class="eyebrow">General Environments · system design</p>
+    <h1>An open market for verifiable agent tasks</h1>
+    <p class="lede">People author tasks or import whole benchmarks, run any agent harness and model against them on isolated cloud machines, grade the results with deterministic criteria, and compare runs across harnesses, models and credentials.</p>
+    <p class="muted">Execution and grading run on Harbor, the evaluation runtime we build on. General Environments owns everything around it: the marketplace and catalog, credentials and model routing, run coordination, the stored evidence, and the analysis on top.</p>
+  </header>
+
+  <div class="facts" role="list">
+    <div class="fact" role="listitem"><b>57</b><span>agent harnesses pinned, from Claude Code and Codex to benchmark reference agents</span></div>
+    <div class="fact" role="listitem"><b>2 VMs</b><span>per trial: the agent works on one, a separate clean machine grades</span></div>
+    <div class="fact" role="listitem"><b>1 key</b><span>per gateway job, with its own budget, revoked when the job ends</span></div>
+    <div class="fact" role="listitem"><b>0 files</b><span>of any trial kept on the control-plane host: rows in Cloud SQL, files in GCS</span></div>
+  </div>
+
+  <section aria-labelledby="map-h">
+    <div class="prose">
+      <h2 id="map-h">The system</h2>
+      <p class="muted">Read left to right: who uses it, the control plane that coordinates, the machines that run each trial, and the models those trials call. Underneath, four stores each hold one kind of truth.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1280 520" role="img" aria-label="System map. Users reach a web app and API on Google Cloud. A Temporal workflow per job hands the run to workers, which launch an agent VM and a separate grader VM on GCP Batch and plugin jobs on Cloud Run. Only declared files pass from agent to grader. Results come back as Pub/Sub events and are ingested into Cloud SQL, which Zero replicates to keep pages live. Trials call models directly or through a budgeted platform gateway.">
+          <defs>
+            <marker id="arr" class="mk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+            <marker id="arr-run" class="mk run" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+          </defs>
+
+          <!-- groups -->
+          <text class="h" x="16" y="36">PEOPLE AND SOURCES</text>
+          <rect class="grp" x="16" y="48" width="196" height="300" rx="14"/>
+          <text class="h" x="248" y="36">CONTROL PLANE · GOOGLE CLOUD</text>
+          <rect class="grp" x="248" y="48" width="512" height="300" rx="14"/>
+          <text class="h" x="812" y="36">EXECUTION · PER TRIAL</text>
+          <rect class="grp exec" x="812" y="48" width="212" height="300" rx="14"/>
+          <text class="h" x="1084" y="36">MODELS</text>
+          <rect class="grp" x="1084" y="48" width="184" height="300" rx="14"/>
+          <text class="h" x="1024" y="386" text-anchor="end">DATA · ONE AUTHORITY PER STORE</text>
+          <rect class="grp" x="248" y="392" width="776" height="112" rx="14"/>
+
+          <!-- people and sources -->
+          <rect class="node" x="32" y="72" width="164" height="56" rx="9"/>
+          <text class="t" x="44" y="96">Benchmarks and repos</text>
+          <text class="s" x="44" y="114">corpora · GitHub App</text>
+          <rect class="node" x="32" y="160" width="164" height="56" rx="9"/>
+          <text class="t" x="44" y="184">Teams in the browser</text>
+          <text class="s" x="44" y="202">author · run · review</text>
+          <rect class="node dash" x="32" y="264" width="164" height="56" rx="9"/>
+          <text class="t" x="44" y="288">Developers: ge CLI</text>
+          <text class="s" x="44" y="306">Harbor on their machine</text>
+
+          <!-- control plane -->
+          <rect class="node" x="264" y="88" width="136" height="58" rx="9"/>
+          <text class="t" x="276" y="113">Web app</text>
+          <text class="s" x="276" y="131">Next.js · React</text>
+          <rect class="node" x="432" y="88" width="136" height="58" rx="9"/>
+          <text class="t" x="444" y="113">API</text>
+          <text class="s" x="444" y="131">FastAPI · submission</text>
+          <rect class="node" x="600" y="88" width="136" height="58" rx="9"/>
+          <text class="t" x="612" y="113">Temporal</text>
+          <text class="s" x="612" y="131">durable workflows</text>
+          <rect class="node" x="264" y="232" width="136" height="58" rx="9"/>
+          <text class="t" x="276" y="257">Zero</text>
+          <text class="s" x="276" y="275">live page sync</text>
+          <rect class="node" x="432" y="232" width="136" height="58" rx="9"/>
+          <text class="t" x="444" y="257">Orchestrator</text>
+          <text class="s" x="444" y="275">dataset publishing</text>
+          <rect class="node run" x="600" y="232" width="136" height="58" rx="9"/>
+          <text class="t" x="612" y="257">Workers</text>
+          <text class="s" x="612" y="275">launch · wait · ingest</text>
+
+          <!-- execution -->
+          <rect class="node" x="828" y="72" width="180" height="54" rx="9"/>
+          <text class="t" x="840" y="95">Plugin jobs</text>
+          <text class="s" x="840" y="113">Cloud Run · analysis, Task QA</text>
+          <rect class="node run" x="828" y="162" width="180" height="54" rx="9"/>
+          <text class="t" x="840" y="185">Agent VM</text>
+          <text class="s" x="840" y="203">harness · task apps · MCP</text>
+          <rect class="node grade" x="828" y="272" width="180" height="54" rx="9"/>
+          <text class="t" x="840" y="295">Grader VM</text>
+          <text class="s" x="840" y="313">tests · rubric · judge</text>
+
+          <!-- models -->
+          <rect class="node" x="1098" y="72" width="156" height="54" rx="9"/>
+          <text class="t" x="1110" y="95">Model providers</text>
+          <text class="s" x="1110" y="113">frontier and open models</text>
+          <rect class="node" x="1098" y="162" width="156" height="54" rx="9"/>
+          <text class="t" x="1110" y="185">Platform gateway</text>
+          <text class="s" x="1110" y="203">LiteLLM · Cloud Run</text>
+          <rect class="node" x="1098" y="272" width="156" height="54" rx="9"/>
+          <text class="t" x="1110" y="295">Self-hosted servers</text>
+          <text class="s" x="1110" y="313">Ollama, vLLM, LM Studio</text>
+
+          <!-- data -->
+          <rect class="node" x="264" y="420" width="160" height="60" rx="9"/>
+          <text class="t" x="276" y="445">Cloud SQL</text>
+          <text class="s" x="276" y="463">tasks, runs, scores, users</text>
+          <rect class="node" x="440" y="420" width="160" height="60" rx="9"/>
+          <text class="t" x="452" y="445">Credential vault</text>
+          <text class="s" x="452" y="463">KMS-sealed user keys</text>
+          <rect class="node" x="616" y="420" width="160" height="60" rx="9"/>
+          <text class="t" x="628" y="445">Artifact Registry</text>
+          <text class="s" x="628" y="463">images by digest</text>
+          <rect class="node run" x="828" y="420" width="180" height="60" rx="9"/>
+          <text class="t" x="840" y="445">Content store</text>
+          <text class="s" x="840" y="463">GCS · files by SHA-256</text>
+
+          <!-- edges: coordination -->
+          <path class="edge" d="M196 92 H222 V68 H500 V86" marker-end="url(#arr)"/>
+          <text class="lbl" x="360" y="64" text-anchor="middle">imports</text>
+          <path class="edge" d="M196 176 H228 V117 H262" marker-end="url(#arr)"/>
+          <text class="lbl" x="245" y="111" text-anchor="middle">HTTPS</text>
+          <path class="edge" d="M264 261 H240 V204 H198" marker-end="url(#arr)"/>
+          <text class="lbl" x="219" y="219" text-anchor="middle">live</text>
+          <path class="edge" d="M400 117 H430" marker-end="url(#arr)"/>
+          <text class="lbl" x="416" y="110" text-anchor="middle">calls</text>
+          <path class="edge" d="M568 117 H598" marker-end="url(#arr)"/>
+          <text class="lbl" x="584" y="110" text-anchor="middle">starts</text>
+          <path class="edge" d="M668 146 V230" marker-end="url(#arr)"/>
+          <text class="lbl" x="676" y="192">task queues</text>
+          <path class="edge" d="M632 146 V200 H500 V230" marker-end="url(#arr)"/>
+          <text class="lbl" x="566" y="195" text-anchor="middle">dataset workflows</text>
+          <path class="edge" d="M736 240 H772 V99 H826" marker-end="url(#arr)"/>
+          <text class="lbl" x="800" y="93" text-anchor="middle">plugins</text>
+          <path class="edge" d="M332 420 V292" marker-end="url(#arr)"/>
+          <text class="lbl" x="340" y="364">replicates</text>
+
+          <!-- edges: one trial's path -->
+          <path class="edge run" d="M736 254 H790 V189 H826" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="808" y="182" text-anchor="middle">launch</text>
+          <path class="edge run" d="M918 216 V270" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="926" y="248">declared files only</text>
+          <path class="edge run" d="M828 299 H778 V286 H738" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="803" y="313" text-anchor="middle">events</text>
+          <text class="lbl run" x="803" y="325" text-anchor="middle">Pub/Sub</text>
+          <path class="edge run" d="M668 290 V366 H404 V418" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="536" y="361" text-anchor="middle">ingest: one outcome per trial</text>
+          <path class="edge run" d="M918 328 V418" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="926" y="374">task in, files out</text>
+
+          <!-- edges: models -->
+          <path class="edge" d="M1008 189 H1096" marker-end="url(#arr)"/>
+          <text class="lbl" x="1052" y="182" text-anchor="middle">budgeted key</text>
+          <path class="edge" d="M1008 174 H1048 V99 H1096" marker-end="url(#arr)"/>
+          <text class="lbl" x="1042" y="141" text-anchor="end">own key or</text>
+          <text class="lbl" x="1042" y="153" text-anchor="end">subscription</text>
+          <path class="edge" d="M1176 162 V128" marker-end="url(#arr)"/>
+          <text class="lbl" x="1184" y="149">routes</text>
+          <path class="edge" d="M1176 216 V270" marker-end="url(#arr)"/>
+          <text class="lbl" x="1184" y="247">relay</text>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><i class="swatch run"></i>One trial's path, from launch to stored result</span>
+        <span><i class="swatch"></i>Coordination and model calls</span>
+        <span><i class="swatch local"></i>Runs on the developer's own machine</span>
+      </div>
+      <figcaption>A trial starts as a run submitted in the web app. The API starts a Temporal workflow per job, a worker launches the agent VM, and only the files the task declares go on to a separate grader VM. Each phase reports back through a Pub/Sub event, so no job polls for its status, and the worker stores one outcome per trial in Cloud SQL. Zero replicates those rows so open pages update live. Sign-in is invite-only through WorkOS.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="run-h">
+    <div class="prose">
+      <h2 id="run-h">The life of one run</h2>
+      <p class="muted">The same seven steps happen for every trial, whichever harness, model or benchmark is on it.</p>
+    </div>
+    <ol class="steps">
+      <li><b>Submit</b><span>Pick tasks or a benchmark, harnesses, models, credentials and repetitions. The run group freezes that selection.</span></li>
+      <li><b>Admit</b><span>A durable Temporal workflow per job admits it under the concurrent-VM ceiling and survives restarts.</span></li>
+      <li><b>Act</b><span>GCP Batch starts an agent VM that pulls the task by digest. The agent works with the task's apps and MCP servers.</span></li>
+      <li><b>Ship</b><span>Only the files the task declares are hashed into the content store, with a completion marker.</span></li>
+      <li><b>Grade</b><span>A clean grader VM builds the verifier and scores those files: tests, heuristics or an LLM rubric.</span></li>
+      <li><b>Classify</b><span>Ingest decides one outcome per trial: scored, no answer, failed attempt, or void.</span></li>
+      <li><b>Compare</b><span>Leaderboards, Analyze boards and human review all read that stored outcome.</span></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="trust-h">
+    <div class="prose">
+      <h2 id="trust-h">Why a score can be trusted</h2>
+      <p class="muted">The agent being measured never shares a machine with the thing measuring it. That separation is what makes the results verifiable.</p>
+    </div>
+    <div class="trust">
+      <div class="zone">
+        <h3>Control plane</h3>
+        <ul>
+          <li>Launches and watches trials</li>
+          <li>Keeps rows in Cloud SQL and files in GCS</li>
+          <li class="never">Never runs or stores a trial on its own host</li>
+        </ul>
+      </div>
+      <div class="cross" aria-hidden="true"><div><b>→</b>launch</div></div>
+      <div class="zone agent">
+        <h3>Agent VM</h3>
+        <ul>
+          <li>The agent, the task's apps and MCP servers</li>
+          <li>Only agent-scoped credentials: a budgeted gateway key, or the user's own key or subscription</li>
+          <li class="never">By default, never holds the tests, the rubric or the judge's credentials</li>
+        </ul>
+      </div>
+      <div class="cross" aria-hidden="true"><div><b>→</b>declared files only</div></div>
+      <div class="zone grader">
+        <h3>Grader VM</h3>
+        <ul>
+          <li>A fresh instance for every trial</li>
+          <li>Builds the task's verifier and holds the judge's credentials</li>
+          <li class="never">Sees nothing from the agent beyond the declared files</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="tables">
+    <section aria-labelledby="where-h">
+      <h2 id="where-h">Where it runs</h2>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th>Piece</th><th>Runs on</th></tr></thead>
+          <tbody>
+            <tr><td>Web, API, workers</td><td>One Google Cloud VM behind a Cloudflare tunnel, released on every merge</td></tr>
+            <tr><td>Temporal</td><td>Its own VM; workflow history in Cloud SQL</td></tr>
+            <tr><td>Zero</td><td>Its own VM, replicating from Cloud SQL</td></tr>
+            <tr><td>Trials</td><td>GCP Batch, two fresh VMs each</td></tr>
+            <tr><td>Plugins</td><td>Cloud Run jobs</td></tr>
+            <tr><td>Model gateway</td><td>Cloud Run, with its own Cloud SQL key store</td></tr>
+            <tr><td>Dataset conversion</td><td>The build box, which also builds release images</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="own-h">
+      <h2 id="own-h">Who owns what</h2>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th>Layer</th><th>Owns</th></tr></thead>
+          <tbody>
+            <tr><td>Harbor</td><td>Running agents, grading (RewardKit), benchmark adapters, metrics and pass@k, container providers</td></tr>
+            <tr><td>General Environments</td><td>Marketplace and catalog, authoring, credentials and model routing, run coordination and stored evidence, analysis, review and campaigns</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="font-size:13.5px;margin-top:10px">The test for that line: delete our tables, and a plain Harbor installation should remain.</p>
+    </section>
+  </div>
+
+  <footer>
+    Drawn on 2 November 2026 from the general-environments repository at commit <code>6ec76e2</code>: the Terraform under <code>infra/</code>, <code>infra/main-vm/compose.yaml</code>, the lane registry in <code>ge_core/lanes.py</code>, the harness registry in <code>ge_core/harbor/provider_support.py</code>, and the architecture notes in <code>okf/</code>.
+  </footer>
+</div>
+</body>
+</html>
