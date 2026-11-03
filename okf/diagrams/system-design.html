@@ -158,7 +158,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <section aria-labelledby="map-h">
     <div class="prose">
       <h2 id="map-h">The system</h2>
-      <p class="muted">Read left to right: who uses it, the control plane that coordinates, the machines that run each trial, and the models those trials call. Underneath, four stores each hold one kind of truth.</p>
+      <p class="muted">Read left to right: who uses it, the control plane that coordinates, the machines that run each trial, and the models those trials call. Underneath, four control-plane stores each hold one kind of truth; the platform gateway keeps its own key store.</p>
     </div>
     <figure>
       <div class="scroll">
@@ -191,6 +191,13 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <text class="t" x="44" y="288">Developers: ge CLI</text>
           <text class="s" x="44" y="306">Harbor on their machine</text>
 
+          <!-- build box, off Google Cloud -->
+          <text class="h" x="16" y="386">BUILD BOX · OFF GOOGLE CLOUD</text>
+          <rect class="grp" x="16" y="392" width="196" height="112" rx="14"/>
+          <rect class="node dash" x="32" y="418" width="164" height="60" rx="9"/>
+          <text class="t" x="44" y="443">Orchestrator</text>
+          <text class="s" x="44" y="461">converts, publishes datasets</text>
+
           <!-- control plane -->
           <rect class="node" x="264" y="88" width="136" height="58" rx="9"/>
           <text class="t" x="276" y="113">Web app</text>
@@ -204,9 +211,6 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <rect class="node" x="264" y="232" width="136" height="58" rx="9"/>
           <text class="t" x="276" y="257">Zero</text>
           <text class="s" x="276" y="275">live page sync</text>
-          <rect class="node dash" x="432" y="232" width="136" height="58" rx="9"/>
-          <text class="t" x="444" y="257">Orchestrator</text>
-          <text class="s" x="444" y="275">datasets · build box</text>
           <rect class="node run" x="600" y="232" width="136" height="58" rx="9"/>
           <text class="t" x="612" y="257">Workers</text>
           <text class="s" x="612" y="275">launch · wait · ingest</text>
@@ -260,8 +264,8 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <text class="lbl" x="584" y="110" text-anchor="middle">starts</text>
           <path class="edge" d="M668 146 V230" marker-end="url(#arr)"/>
           <text class="lbl" x="676" y="192">task queues</text>
-          <path class="edge" d="M632 146 V200 H500 V230" marker-end="url(#arr)"/>
-          <text class="lbl" x="566" y="195" text-anchor="middle">dataset workflows</text>
+          <path class="edge" d="M620 146 V170 H584 V318 H230 V448 H198" marker-end="url(#arr)"/>
+          <text class="lbl" x="470" y="312" text-anchor="middle">dataset workflows</text>
           <path class="edge" d="M736 240 H772 V99 H826" marker-end="url(#arr)"/>
           <text class="lbl" x="800" y="93" text-anchor="middle">plugins</text>
           <path class="edge" d="M332 420 V292" marker-end="url(#arr)"/>
@@ -270,7 +274,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <!-- edges: one trial's path -->
           <path class="edge run" d="M736 254 H790 V189 H826" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="808" y="182" text-anchor="middle">launch</text>
-          <path class="edge run" d="M828 299 H778 V286 H738" marker-end="url(#arr-run)"/>
+          <path class="edge run" d="M812 299 H778 V286 H738" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="803" y="313" text-anchor="middle">events</text>
           <text class="lbl run" x="803" y="325" text-anchor="middle">Pub/Sub</text>
           <path class="edge run" d="M668 290 V366 H404 V418" marker-end="url(#arr-run)"/>
@@ -316,7 +320,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
       <li><b>Act</b><span>GCP Batch starts an agent VM that pulls the task by digest. The agent works with the task's apps and MCP servers.</span></li>
       <li><b>Ship</b><span>The agent VM ships its whole run folder to the content store as one hashed tree, then writes a completion marker.</span></li>
       <li><b>Grade</b><span>A fresh grader VM builds the verifier and grades from the artifacts the agent phase recorded: tests, heuristics or an LLM rubric. A task with steps or a shared verifier is graded in place on its agent VM instead.</span></li>
-      <li><b>Classify</b><span>Ingest decides one outcome per trial: scored, no answer, failed attempt, or void.</span></li>
+      <li><b>Classify</b><span>Each trial gets one outcome class: scored, unscored, failed or void; a scored trial that gave no answer is flagged.</span></li>
       <li><b>Compare</b><span>Leaderboards, Analyze boards and human review all read that stored outcome.</span></li>
     </ol>
   </section>
@@ -324,7 +328,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <section aria-labelledby="trust-h">
     <div class="prose">
       <h2 id="trust-h">Why a score can be trusted</h2>
-      <p class="muted">The agent being measured does not share a machine with the thing measuring it, except a task with steps or a shared verifier, which is graded in place. That separation is what makes the results verifiable.</p>
+      <p class="muted">The agent being measured does not share a machine with the thing measuring it, except a task with steps or a shared verifier, which is graded in place; a shared verifier also runs inside the agent's container. That separation is what makes the results verifiable.</p>
     </div>
     <div class="trust">
       <div class="zone">
@@ -340,16 +344,17 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <h3>Agent VM</h3>
         <ul>
           <li>The agent, the task's apps and MCP servers</li>
-          <li>The agent's container gets only agent-scoped credentials: a per-job gateway key, or the user's own key or subscription</li>
-          <li class="never">By default, the agent's container never gets the tests, the rubric or the judge's credentials</li>
-          <li>The VM's runner reads the job's one secret payload, judge credential included, and hands that credential only to a verifier</li>
+          <li>The agent's harness gets only agent-scoped credentials: a per-job gateway key, or the user's own key or subscription</li>
+          <li class="never">With a separate verifier, the agent's container never gets the tests, the rubric or the judge's credentials</li>
+          <li>A shared verifier runs in the agent's container, judge credential included</li>
+          <li>The VM's runner reads the job's one secret payload and passes the judge credential only to the verifier, or to a task service whose Compose file names it</li>
         </ul>
       </div>
       <div class="cross" aria-hidden="true"><div><b>→</b>via the content store</div></div>
       <div class="zone grader">
         <h3>Grader VM</h3>
         <ul>
-          <li>A fresh instance for every trial</li>
+          <li>A fresh instance for every separately graded trial</li>
           <li>Builds the task's verifier and holds the judge's credentials</li>
           <li>Grades from the artifacts the agent phase recorded</li>
         </ul>
