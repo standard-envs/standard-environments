@@ -147,6 +147,8 @@ export function CompleteRoundAction({
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
   const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
+  // Set once the caller types a cap or spend limit; until then each plan's defaults show.
+  const [edited, setEdited] = useState(false);
   const [replanning, setReplanning] = useState(false);
   const { identity } = useIdentity();
   /** The plan under `chosen` and `version`, the picked CLI version unless one is given. */
@@ -169,6 +171,7 @@ export function CompleteRoundAction({
   /** Read the first plan and open the confirm, or say why it cannot open. */
   const prepare = async (chosen: CompletionJudge | null) => {
     setState({ step: "preparing" });
+    setEdited(false);
     try {
       const completion = await fetchPlan(chosen);
       prefill(completion);
@@ -184,7 +187,7 @@ export function CompleteRoundAction({
     setReplanning(true);
     try {
       const completion = await fetchPlan(chosen, version);
-      if (state.step === "confirm" && state.plan === null) prefill(completion);
+      if (!edited || (state.step === "confirm" && state.plan === null)) prefill(completion);
       // A pick the server refused would refuse every later plan; the next asks anew.
       // A refusal that only asks for another judge keeps the pick.
       if (completion.kind === "refused" && !completion.judgeReplaceable) setHarnessVersion(null);
@@ -371,12 +374,22 @@ export function CompleteRoundAction({
                 placeholder="all"
                 aria-label="Tasks at a time"
                 className="input w-16"
-                onChange={(event) => setCap(event.target.value)}
+                onChange={(event) => {
+                  setEdited(true);
+                  setCap(event.target.value);
+                }}
               />
               at a time
             </label>
           ) : null}
-          {gateway ? <SpendLimitField userId={identity.userId} value={spend} onChange={setSpend} /> : null}
+          {gateway ? <SpendLimitField
+              userId={identity.userId}
+              value={spend}
+              onChange={(value) => {
+                setEdited(true);
+                setSpend(value);
+              }}
+            /> : null}
           <Button
             variant="primary"
             size="sm"

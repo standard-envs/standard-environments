@@ -61,7 +61,10 @@ from ge_api.services.dataset_leaderboard import (
     dataset_leaderboard,
     progress_configuration,
 )
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
+    reasoning_effort_kwarg,
+)
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
@@ -1225,43 +1228,54 @@ def _launches_round_model(
     configuration: DatasetLeaderboardProgressConfigurationRead,
     admitted: dict[str, list[str]] | None = None,
 ) -> bool:
-    """Whether a stored completion fills the row: the round's CLI, model and options
-    at a version the row counts; one stored before `launch_request` holds its tasks."""
+    """Whether a stored completion fills the row: an exact row's CLI, version and
+    options, or a pooled row's (`admitted`) model, effort and an admitted version."""
     if run is None:
         return True
-    harness = configuration.harness
     targets = run.get("targets") or []
-    models = (
-        [t.get("provider_model_id") for t in targets if t.get("harness") == harness]
+    pairs = (
+        [(target.get("harness"), target.get("provider_model_id")) for target in targets]
         if targets
-        else (run.get("models") or [None])
-        if harness in (run.get("agents") or [])
-        else []
+        else [
+            (agent, model)
+            for agent in run.get("agents") or []
+            for model in run.get("models") or [None]
+        ]
     )
-    versions = (
-        admitted.get(harness, [])
-        if admitted is not None
-        else [configuration.harness_version]
-    )
-    pinned = (run.get("harness_versions") or {}).get(harness)
+    pins = run.get("harness_versions") or {}
     options = dict(run.get("agent_options") or {})
     if run.get("continue_until_budget") is True:
         options[TASK_CONTINUATION_KEY] = True
-    names = {option.name for option in user_facing_launch_options(harness)}
-    names.add(TASK_CONTINUATION_KEY)
-    return (
-        any(
+
+    def fills(harness: str | None, model: str | None) -> bool:
+        """Whether this launch's `harness` and `model` count toward the row."""
+        if harness is None or not (
             model is None or _is_round_model(model, configuration.model_name)
-            for model in models
+        ):
+            return False
+        pinned = pins.get(harness)
+        if admitted is not None:
+            # A pooled row merges every other option; a launch naming no effort holds.
+            effort = options.get(reasoning_effort_kwarg(harness))
+            return (
+                harness in admitted
+                and (pinned is None or pinned in admitted[harness])
+                and (effort is None or str(effort) == configuration.reasoning_effort)
+            )
+        names = {option.name for option in user_facing_launch_options(harness)}
+        names.add(TASK_CONTINUATION_KEY)
+        return (
+            harness == configuration.harness
+            and pinned in (None, configuration.harness_version)
+            and {name: value for name, value in options.items() if name in names}
+            == {
+                name: value
+                for name, value in configuration.agent_options.items()
+                if name in names
+            }
         )
-        and (pinned is None or pinned in versions)
-        and {name: value for name, value in options.items() if name in names}
-        == {
-            name: value
-            for name, value in configuration.agent_options.items()
-            if name in names
-        }
-    )
+
+    return any(fills(harness, model) for harness, model in pairs)
 
 
 async def _tasks_in_campaigns(

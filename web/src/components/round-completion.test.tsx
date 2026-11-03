@@ -204,6 +204,35 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
   });
 
+  it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** PR 1444 review: a judge's subscription cap must not post as `null`. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    let calls = 0;
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async () => ({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ run: (calls += 1) === 1 ? {} : { max_concurrency: 2 } }],
+    }));
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+    /** Leave the round's judge and pick it again, which re-plans. */
+    const replan = async () => {
+      await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+      await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    };
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
+    expect(cap).toHaveValue(null);
+    await replan();
+    await waitFor(() => expect(cap).toHaveValue(2));
+    await user.clear(cap);
+    await user.type(cap, "5");
+    await replan();
+    await waitFor(() => expect(calls).toBe(3));
+    expect(cap).toHaveValue(5);
+  });
+
   it("reads an open missing-task list once while the page re-renders the same round", /** The page rebuilds the target each render; reading by its value keeps one read. */ async () => {
     const user = userEvent.setup();
     const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({ refused: "no longer offered" });

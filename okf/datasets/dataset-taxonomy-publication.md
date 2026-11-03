@@ -623,8 +623,9 @@ The panel moved to `web/src/components/round-completion.tsx` unchanged, except t
 spend-limit setting is read when a gateway confirm opens rather than when the panel shows.
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
-is still running is left out only of a round that completion fills (same model, options and an
-admitted CLI version); before 2026-11-03 it was left out of every round on the dataset.
+is still running is left out only of a round that completion fills (an exact row's CLI, version
+and options, or a pooled row's model, effort and an admitted CLI version); before 2026-11-03 it
+was left out of every round on the dataset.
 
 The dataset Tasks view alone enables its task page, taxonomy facets and membership
 count queries. Runs and Analyze keep the dataset header read without those task reads.

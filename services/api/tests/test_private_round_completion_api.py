@@ -158,6 +158,52 @@ async def test_a_running_completion_holds_only_rows_its_version_and_options_fill
     assert set(held) == {tasks[1].task_id}
 
 
+async def test_a_pooled_row_holds_a_running_completion_of_any_option_it_merges(
+    client, session, users, fake_catalogs
+) -> None:
+    """PR 1444 review: a pooled row merges all options but effort, so a plain completion
+    fills a round a continuation trial stands for; a run at another effort does not."""
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import TaskSource, _tasks_in_flight
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(USER)
+    )
+    assert launched.status_code == 202, launched.text
+    round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    continued = round_model.model_copy(
+        update={
+            "agent_options": {
+                **round_model.agent_options,
+                "continue_until_budget": True,
+            }
+        }
+    )
+    other_effort = round_model.model_copy(
+        update={
+            "reasoning_effort": "xhigh",
+            "agent_options": {"reasoning_effort": "xhigh"},
+        }
+    )
+    pooled = {"codex": [round_model.harness_version]}
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    held = await _tasks_in_flight(session, caller, source, continued, admitted=pooled)
+
+    assert set(held) == {tasks[1].task_id}
+    assert (
+        await _tasks_in_flight(session, caller, source, other_effort, admitted=pooled)
+        == {}
+    )
+
+
 async def test_a_pooled_comparison_row_offers_only_versions_that_admit_its_model(
     client, session, users, fake_catalogs
 ) -> None:

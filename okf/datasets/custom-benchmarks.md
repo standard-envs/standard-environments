@@ -979,11 +979,12 @@ the row and its round. It then plans the way the public completion does: it repl
 newest replayable run among the row's stored config digests on the caller's own credentials,
 handles the judge and regrades alike, and answers within 30 seconds under the caller's
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
-completion is still running when that completion fills this row: its stored launch names the
-round's CLI and model, the same options (continuation included), and a version the row counts,
-the row's own for an exact row or one its group admits for a pooled row
-(`_launches_round_model`). Another model's row, an exact row at another CLI version, or a row
-with continuation on or off still plans those tasks; this holds for public dataset rounds too. The plan launches over this
+completion is still running when that completion fills this row (`_launches_round_model`).
+For an exact row its stored launch names the round's CLI, model, CLI version and options
+(continuation included). A pooled row merges every option but reasoning effort, so there the
+launch needs the round's model and effort on a CLI and version the group admits (a launch
+naming no effort holds). Another model's row, or an exact row at another CLI version or with
+continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member.
 The model, reasoning, harness and options stay locked; the judge may change. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
@@ -993,7 +994,9 @@ and the confirm's `CLI version` select re-plans on another one. A comparison gro
 whose model list (`harness_models`) leaves out the round's model is not offered, since its
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
 and Cancel, return the next plan to the default version; a refusal that only asks for another
-judge keeps the pick. These are refused with 409 and the reason, never planned:
+judge keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
+types one, so a new judge's subscription cap is not posted as none. These are refused with 409
+and the reason, never planned:
 - a caller `POST /run-groups` would refuse on this benchmark: a view-only share, or an
   archived or deleting benchmark (`require_launchable`); the page hides `Complete this round`
   from such a reader (`canEdit`) and still shows the round's progress and missing tasks;
