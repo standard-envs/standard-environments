@@ -2,7 +2,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
-import { groupChangedAt, pageForRead, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { groupChangedAt, pageForRead, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
@@ -63,6 +64,28 @@ it.each([
   expect(out().ids).toBeUndefined();
   expect(out().fallback).toBe(true);
   expect(pageForRead(pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }) as never, extra)).toBeUndefined();
+});
+
+it.each([
+  ["re-reads REST for two sort keys", { sort: ["mean_score:desc", "rank:asc"] }, 1],
+  ["re-reads REST for a column with no stored order", { sort: ["cost:asc"] }, 1],
+  ["leaves a named revision alone, since the row is the current one", { revision: "sha256:old" }, 0],
+  ["leaves a page Zero cuts alone, since Zero shows the change", { sort: ["mean_score:desc"] }, 0],
+])("%s each time the stored row changes", (_name, extra, reads) => {
+  const replica = pageReplica((args) => pageRow(args, { calculation: 1 }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower to the hook as the leaderboard panels do. */
+  function Follower() {
+    const input = { benchmarkId: PAGE_BENCHMARK, ...extra };
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage(input), "revision" in extra ? extra.revision : null);
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  expect(invalidate).not.toHaveBeenCalled();
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  expect(invalidate.mock.calls).toEqual(reads ? [[{ queryKey: ["rest", "page"], exact: true }]] : []);
 });
 
 it("removes the page when its row leaves, reads fresh REST and never shows the old page again", () => {

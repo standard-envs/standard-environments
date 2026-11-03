@@ -843,7 +843,8 @@ and show "Calculated <local time>" from its `computed_at` (hidden for a live
 computation). The groups summary is read over REST beside it; the REST page waits on the
 summary only when no group is named. A named revision, a sort of two or more keys, a
 removed row, a disconnect or a viewer who does not see everything the page covers read
-over REST, which computes live behind admission; revocation and identity changes drop the
+over REST, which computes live behind admission; a two-key or unstored-column sort re-reads
+it each time the stored row changes; revocation and identity changes drop the
 replica result and require a fresh authorized REST read. Background detail reads still
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and
 other lists retain their REST reads. The client replica is memory-only; this does not

@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
-import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupAudienceSchema, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { BenchmarkFreshness } from "./benchmark-freshness";
@@ -106,13 +106,14 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const settingsId = settingsQuery.data?.settings_id;
   const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
+  const restKey = [...ownerKey, "page", { offset, sort: sortKey, freshAfter }];
   const restQuery = useBenchmarkQuery({
-    queryKey: [...ownerKey, "page", { offset, sort: sortKey, freshAfter }],
+    queryKey: restKey,
     // Review (#1382, a pre-save Zero row kept after a save): a definition mark empties
     // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
     // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
     enabled: !live.page && live.fallbackReady,
-    // No timer: REST answers once while Zero shows no page, and Zero's stored row carries each later change.
+    // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
   const pageScope = JSON.stringify([...ownerKey, "page", { offset, sort: sortKey, freshAfter }]);
@@ -121,6 +122,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     useCallback(/** Observe successful page writes without adding a refresh or polling loop. */ (listener: () => void) => queryClient.getQueryCache().subscribe(listener), [queryClient]),
     evidenceSnapshot, evidenceSnapshot,
   );
+  useRestFollowsStoredRow(restKey, live);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
   // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);

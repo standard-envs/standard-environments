@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { GroupWatchToggle } from "@/components/leaderboard-group-watch";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
@@ -172,17 +172,19 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
+  const restKey = pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter });
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
     enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady && (!owner.groupRequired || effectiveGroupId !== null),
-    queryKey: pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter }),
+    queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
-    // No timer: REST answers once while Zero shows no page, and Zero's stored row carries each later change.
+    // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
+  useRestFollowsStoredRow(restKey, live, revision);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });

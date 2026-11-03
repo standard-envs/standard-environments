@@ -2,7 +2,7 @@
 
 import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
-import type { UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
@@ -177,6 +177,21 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || fallbackKey === key || freshAfter > 0),
     freshAfter: enabled ? freshAfter : 0,
   };
+}
+
+/** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
+ *  (two sort keys, an unstored column) follows later scores as a cut page does. */
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number }, revision: string | null = null): void {
+  const client = useQueryClient();
+  const key = hashKey(queryKey);
+  // A named revision's REST page is not the stored row, which is the current revision's.
+  const at = revision === null && live.page === undefined ? live.updatedAt : undefined;
+  const [seen, setSeen] = useState({ key, at, changedAt: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && seen.at !== undefined && at !== undefined ? at : 0 });
+  const changedAt = seen.key === key ? seen.changedAt : 0;
+  useEffect(/** Re-read the REST page once per stored-row change. */ () => {
+    if (changedAt) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [changedAt, key, client]);
 }
 
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */
