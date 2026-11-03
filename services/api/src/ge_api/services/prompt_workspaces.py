@@ -14,7 +14,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing, nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from functools import partial
 from uuid import UUID
@@ -128,6 +128,12 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.repo_manifest import Prompts
 from ge_core.repo_tasks import REGULAR_MODES
+from ge_core.run_plugins import (
+    SkillSpec,
+    parse_skill_manifest,
+    skill_layout,
+    version_file,
+)
 from ge_core.storage_stream import TooLarge, stored_chunks
 
 __all__ = [
@@ -157,6 +163,20 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
+class Skill:
+    """One skill as its task image bakes it: its source blobs, the overlay path of each,
+    and a `VERSION` file when a plugin manifest makes one."""
+
+    name: str
+    files: list[TreeEntry]
+    #: Each source path in the repository, mapped to its path in the overlay.
+    baked: dict[str, str]
+    #: The repository folders the skill spans, for the link check.
+    folders: tuple[str, ...]
+    version: bytes | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class RepoPrompts:
     """The repository at the base commit, read once under the owner's access."""
 
@@ -165,18 +185,78 @@ class RepoPrompts:
     prompts: Prompts
     #: The prompts are the owner's picks rather than the manifest's `[prompts]`.
     picked: bool = False
+    #: Each `plugin.toml` at or above a declared or picked skill root, by path, as text.
+    plugins: Mapping[str, str] = field(default_factory=dict)
+
+    def skills(self) -> dict[str, Skill]:
+        """Every declared skill by folder, each laid out as its task image bakes it."""
+        return {
+            folder: self._plugin_skill(folder) or _plain_skill(folder, files)
+            for folder, files in skill_files(self.tree, self.prompts.skills).items()
+        }
+
+    def _plugin_skill(self, folder: str) -> Skill | None:
+        """The skill a `plugin.toml` above *folder* makes of its `SKILL.md`, or None."""
+        parts = folder.split("/")
+        for end in range(len(parts) - 1, -1, -1):
+            root = "/".join(parts[:end])
+            text = self.plugins.get(f"{root}/plugin.toml" if root else "plugin.toml")
+            parsed = parse_skill_manifest(text) if text is not None else None
+            if parsed is None:
+                continue
+            spec, version = parsed
+            if _joined(root, spec.entry) == f"{folder}/{SKILL_FILE}":
+                return self._baked_skill(root, spec, version)
+        return None
+
+    def _baked_skill(self, root: str, spec: SkillSpec, version: str) -> Skill:
+        """The plugin's `skill_layout` read from the repository tree."""
+        blobs = {e.path: e for e in _regular(self.tree)}
+
+        def listing(include: str) -> list[str]:
+            """The files under one include folder, relative to it."""
+            prefix = _joined(root, include) + "/"
+            return [p[len(prefix) :] for p in blobs if p.startswith(prefix)]
+
+        files: list[TreeEntry] = []
+        baked: dict[str, str] = {}
+        for relative, source in skill_layout(spec, listing).items():
+            if source is not None and (entry := blobs.get(_joined(root, source))):
+                files.append(entry)
+                baked[entry.path] = f"{spec.name}/{relative}"
+        folders = tuple(_joined(root, include) for include in spec.include)
+        entry_folder = _joined(root, spec.entry).rpartition("/")[0]
+        return Skill(
+            spec.name,
+            sorted(files, key=_path),
+            baked,
+            (entry_folder, *folders),
+            version_file(version),
+        )
 
     def files(self) -> dict[str, TreeEntry]:
         """Every skill and template file the repository declares, by path."""
-        found = {e.path: e for e in template_files(self.tree, self.prompts)}
-        for files in skill_files(self.tree, self.prompts.skills).values():
-            found.update({e.path: e for e in files})
+        held = self.skill_paths()
+        found = {e.path: e for e in template_files(self.tree, self.prompts, held)}
+        for skill in self.skills().values():
+            found.update({e.path: e for e in skill.files})
         return found
 
     def skill_paths(self) -> set[str]:
         """Every skill file by path; only these enter a comparison's arms."""
-        folders = skill_files(self.tree, self.prompts.skills)
-        return {e.path for files in folders.values() for e in files}
+        return {e.path for skill in self.skills().values() for e in skill.files}
+
+
+def _joined(root: str, path: str) -> str:
+    """*path* inside the repository folder *root*."""
+    return f"{root}/{path}" if root else path
+
+
+def _plain_skill(folder: str, files: list[TreeEntry]) -> Skill:
+    """A skill that is its folder's files, each under the folder's name."""
+    name = folder.rpartition("/")[2]
+    baked = {e.path: f"{name}/{e.path[len(folder) + 1 :]}" for e in files}
+    return Skill(name, files, baked, (folder,))
 
 
 async def open_repo(
@@ -228,8 +308,10 @@ async def open_repo(
     if picks is not None:
         chosen = prompts_from_picks(picks.picked_skills or [], picks.picked_files or [])
         chosen = chosen.model_copy(update={"mirrors": prompts.mirrors})
-        return RepoPrompts(read.token, report.tree, chosen, picked=True)
-    return RepoPrompts(read.token, report.tree, prompts)
+        return RepoPrompts(
+            read.token, report.tree, chosen, picked=True, plugins=read.plugins
+        )
+    return RepoPrompts(read.token, report.tree, prompts, plugins=read.plugins)
 
 
 def _regular(tree: list[TreeEntry]) -> list[TreeEntry]:
@@ -290,11 +372,17 @@ def _glob_matches(pattern: str, path: str) -> bool:
     return len(wanted) in positions
 
 
-def template_files(tree: list[TreeEntry], prompts: Prompts) -> list[TreeEntry]:
-    """Files matching `[prompts].files` that no declared skill folder already holds."""
-    inside = {
-        e.path for files in skill_files(tree, prompts.skills).values() for e in files
-    }
+def template_files(
+    tree: list[TreeEntry], prompts: Prompts, inside: set[str] | None = None
+) -> list[TreeEntry]:
+    """Files matching `[prompts].files` that no declared skill already holds (*inside*,
+    else the plain skill folders' files)."""
+    if inside is None:
+        inside = {
+            e.path
+            for files in skill_files(tree, prompts.skills).values()
+            for e in files
+        }
     return sorted(
         (
             e
@@ -573,11 +661,14 @@ async def _list_prompts(
         PromptSkillRead(
             folder=folder.rpartition("/")[2],
             path=folder,
-            files=[_file_read(entry, edits) for entry in files],
+            files=[_file_read(entry, edits) for entry in skill.files],
         )
-        for folder, files in skill_files(repo.tree, repo.prompts.skills).items()
+        for folder, skill in repo.skills().items()
     ]
-    templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
+    templates = [
+        _file_read(e, edits)
+        for e in template_files(repo.tree, repo.prompts, repo.skill_paths())
+    ]
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
     tasks, legacy = await list_prompt_tasks(
@@ -1121,22 +1212,33 @@ def _refuse_links(tree: list[TreeEntry], folders: list[str]) -> None:
         )
 
 
-def skill_source_paths(folders: Mapping[str, list[TreeEntry]]) -> dict[str, str]:
+def skill_source_paths(skills: Mapping[str, Skill]) -> dict[str, str]:
     """Map canonical overlay paths to repository files, refusing ambiguous names."""
     names: set[str] = set()
     paths: dict[str, str] = {}
-    for folder, files in folders.items():
-        name = folder.rpartition("/")[2]
-        if name in names:
+    for skill in skills.values():
+        if skill.name in names:
             raise WorkspaceInvalid(
-                f"two skill folders are both named {name}; "
+                f"two skill folders are both named {skill.name}; "
                 "rename one or disable it in Prompts"
             )
-        names.add(name)
-        paths.update(
-            (f"{name}/{entry.path[len(folder) + 1 :]}", entry.path) for entry in files
-        )
+        names.add(skill.name)
+        paths.update((overlay, source) for source, overlay in skill.baked.items())
     return paths
+
+
+def _members_digest(skills: Mapping[str, Skill]) -> str:
+    """A digest of the overlay paths, blob shas and `VERSION` the committed overlay is
+    built from, so a change to any of them rebuilds a cached one."""
+    rows = sorted(
+        (skill.baked[e.path], e.sha) for skill in skills.values() for e in skill.files
+    )
+    versions = sorted(
+        (skill.name, skill.version.hex())
+        for skill in skills.values()
+        if skill.version is not None
+    )
+    return hashlib.sha256(repr((rows, versions)).encode()).hexdigest()
 
 
 def _skill_members(
@@ -1144,16 +1246,15 @@ def _skill_members(
     repo: RepoPrompts,
     storage: ObjectStorage,
     full_name: str,
-    folders: Mapping[str, list[TreeEntry]],
+    skills: Mapping[str, Skill],
     edits: Mapping[str, PromptWorkspaceFile],
     kept: Mapping[str, StoredObject],
 ) -> list[ArchiveMember]:
     """Every skill file as the overlay's top-level folders: edits and kept blobs from
     the content store, the rest from GitHub."""
     members: list[ArchiveMember] = []
-    paths = {source: path for path, source in skill_source_paths(folders).items()}
-    for files in folders.values():
-        for entry in files:
+    for skill in skills.values():
+        for entry in skill.files:
             edit = edits.get(entry.path)
             copy = kept.get(entry.sha)
             source = (
@@ -1165,10 +1266,20 @@ def _skill_members(
             )
             members.append(
                 ArchiveMember(
-                    paths[entry.path],
+                    skill.baked[entry.path],
                     edit.size_bytes if edit else entry.size,
                     REGULAR_MODES[entry.mode],
                     source,
+                )
+            )
+        if skill.version is not None:
+            version = skill.version
+            members.append(
+                ArchiveMember(
+                    f"{skill.name}/VERSION",
+                    len(version),
+                    REGULAR_MODES["100644"],
+                    partial(_once, version),
                 )
             )
     return members
@@ -1233,10 +1344,10 @@ async def build_overlays(
             session, storage, principal, base, create=True
         )
     repo = await open_repo(session, base, github, principal, prepared=prepared)
-    folders = skill_files(repo.tree, repo.prompts.skills)
+    folders = repo.skills()
     if not folders:
         return PromptOverlaysRead()
-    _refuse_links(repo.tree, list(folders))
+    _refuse_links(repo.tree, [f for skill in folders.values() for f in skill.folders])
     if workspace is None:
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
@@ -1253,11 +1364,16 @@ async def build_overlays(
     kept = await kept_blobs(
         session,
         base.source.source_id,
-        [entry.sha for files in folders.values() for entry in files],
+        [entry.sha for skill in folders.values() for entry in skill.files],
     )
     workspace_id, committed_id = workspace.workspace_id, None
     origin_issue_id = workspace.origin_issue_id if edits else None
-    if workspace.committed_commit == commit and workspace.committed_overlay_id:
+    digest = _members_digest(folders)
+    if (
+        workspace.committed_commit == commit
+        and workspace.committed_members == digest
+        and workspace.committed_overlay_id
+    ):
         # It may be another builder's, and a launch reads only its caller's overlays.
         # An admin may launch any of them, so an admin's build keeps the builder's row.
         cached = await session.get_one(SkillOverlay, workspace.committed_overlay_id)
@@ -1281,6 +1397,7 @@ async def build_overlays(
             committed_id,
             commit,
         )
+        refreshed.committed_members = digest
         await session.flush()
     edited_id = committed_id
     if edits:
@@ -1554,16 +1671,17 @@ def _forget_committed_overlay(workspace: PromptWorkspace) -> None:
     """Drop the cached committed overlay, which was built from the previous picks."""
     workspace.committed_overlay_id = None
     workspace.committed_commit = None
+    workspace.committed_members = None
 
 
 def _mirror_targets(
     repo: RepoPrompts, at_head: dict[str, TreeEntry], paths: list[str]
 ) -> dict[str, str]:
-    """Each mirrored copy of an edited skill file, mapped to its edit: the same path in
-    every `[prompts].mirrors` folder on main whose copy of the skill has `SKILL.md`."""
+    """Each mirrored copy of an edited skill file, mapped to its edit: its overlay path
+    in every `[prompts].mirrors` folder on main that has the skill's `SKILL.md`."""
     if not repo.prompts.mirrors:
         return {}
-    folders = list(skill_files(repo.tree, repo.prompts.skills))
+    skills = list(repo.skills().values())
     holders = sorted(
         path
         for path, entry in at_head.items()
@@ -1572,13 +1690,12 @@ def _mirror_targets(
     )
     targets: dict[str, str] = {}
     for path in paths:
-        folder = next((f for f in folders if path.startswith(f + "/")), None)
-        if folder is None:
+        skill = next((s for s in skills if path in s.baked), None)
+        if skill is None:
             continue
-        name, rest = folder.rpartition("/")[2], path[len(folder) + 1 :]
         for holder in holders:
-            if f"{holder}/{name}/{SKILL_FILE}" in at_head:
-                targets[f"{holder}/{name}/{rest}"] = path
+            if f"{holder}/{skill.name}/{SKILL_FILE}" in at_head:
+                targets[f"{holder}/{skill.baked[path]}"] = path
     return targets
 
 

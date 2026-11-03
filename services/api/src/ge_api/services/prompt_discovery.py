@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -137,6 +138,8 @@ class RepoReadInput:
     #: The import's stored tree and parsed manifest, when an earlier read kept them.
     tree: tuple[TreeEntry, ...] | None = None
     manifest: RepoManifest | None = None
+    #: The owner's picked skill roots, which replace `[prompts].skills` when set.
+    picked_skills: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +152,8 @@ class RepoRead:
     full_name: str
     default_branch: str
     reports: tuple[ManifestReport, ...]
+    #: Each `plugin.toml` at or above a declared or picked skill root, by path, as text.
+    plugins: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +183,12 @@ async def _repo_read_input(
 ) -> RepoReadInput:
     """Copy source values, and the import's kept tree, into unattached inputs."""
     kept = await session.get(RepoImportTree, base.imported.import_id)
+    picked = await session.scalar(
+        sa.select(PromptWorkspace.picked_skills).where(
+            PromptWorkspace.benchmark_id == base.benchmark.benchmark_id,
+            PromptWorkspace.picked_skills.is_not(None),
+        )
+    )
     source = RepoSource(**{key: getattr(base.source, key) for key in _SOURCE_FIELDS})
     return RepoReadInput(
         base.benchmark.benchmark_id,
@@ -191,6 +202,7 @@ async def _repo_read_input(
         # builds it rather than keep a parsed tree in process or split it into rows.
         tuple(TreeEntry(**row) for row in kept.tree) if kept else None,
         RepoManifest.model_validate(kept.manifest) if kept else None,
+        tuple(picked or ()),
     )
 
 
@@ -285,7 +297,14 @@ async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRea
             tree=list(prepared.tree),
         )
         return RepoRead(
-            prepared, token, source.full_name, source.default_branch, (kept,)
+            prepared,
+            token,
+            source.full_name,
+            source.default_branch,
+            (kept,),
+            await _plugin_manifests(
+                (kept,), github, token, source.full_name, picked=prepared.picked_skills
+            ),
         )
     reports = (
         [
@@ -306,8 +325,43 @@ async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRea
             report = replace(report, tree=tree)
         loaded.append(report)
     return RepoRead(
-        prepared, token, source.full_name, source.default_branch, tuple(loaded)
+        prepared,
+        token,
+        source.full_name,
+        source.default_branch,
+        tuple(loaded),
+        await _plugin_manifests(
+            loaded, github, token, source.full_name, picked=prepared.picked_skills
+        ),
     )
+
+
+async def _plugin_manifests(
+    reports: Sequence[ManifestReport],
+    github: GithubApp,
+    token: str,
+    full_name: str,
+    *,
+    picked: Sequence[str] = (),
+) -> dict[str, str]:
+    """The `plugin.toml` in each folder at or above a declared or picked skill root, as
+    text; the read cannot know which list `open_repo` applies, so it covers both."""
+    found: dict[str, str] = {}
+    for report in reports:
+        if report.tree is None:
+            continue
+        declared = report.manifest.prompts.skills if report.manifest else []
+        blobs = {e.path: e for e in report.tree if e.kind == "blob"}
+        for root in dict.fromkeys([*declared, *picked]):
+            parts = root.split("/")
+            for end in range(len(parts) + 1):
+                path = "/".join([*parts[:end], "plugin.toml"])
+                if path in blobs and path not in found:
+                    chunks = [
+                        c async for c in github.blob(token, full_name, blobs[path].sha)
+                    ]
+                    found[path] = b"".join(chunks).decode(errors="replace")
+    return found
 
 
 async def lock_source(

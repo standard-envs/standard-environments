@@ -13,9 +13,8 @@ output = "packages/plugins/run-analysis/evals/tasks"
 digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/run-analysis'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:5:2] != ('cases', 'inputs')]; print(h.hexdigest())"]
 
 [prompts]
-# The prompts the app's editor changes. The skill is also baked into every task under `mirrors`,
-# so a prompt-edit pull request writes the same file there too. The brief templates are picked as
-# files: an edit to one reaches the evals when the tasks are generated again.
+# The prompts the app's editor changes. plugin.toml beside src/ makes the skill below the whole
+# skill the image bakes (SKILL.md, scripts, config, brief templates), so an edit reaches the
+# evals through `mirrors` and a run through the Prompts overlay.
 skills = ["packages/plugins/run-analysis/src/plugin/skills"]
-files = ["packages/plugins/run-analysis/src/scripts/templates/*.tmpl"]
 mirrors = ["packages/plugins/run-analysis/evals/tasks/*/environment/skills"]
