@@ -147,3 +147,9 @@
   kind: reread
   status: pass
   method: "Review round 9 on PR 1444: re-read the Complete this round regrade clause against services/round_completion.py _regradable, which now scopes a private source's candidates to group_job_membership of the benchmark's run groups, as custom_benchmark_run_scores.private_group_scope counts them."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:52:47Z"
+  kind: reread
+  status: pass
+  method: "Review round 10 on PR 1444: re-read the current-member sentence against services/round_completion.py _current_tasks, which now keeps every family member newest first and picks the scored task, else a member inside the row gap's task_range."

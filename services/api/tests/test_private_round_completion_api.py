@@ -772,6 +772,46 @@ async def test_a_family_hold_counts_only_members_inside_the_groups_versions(
     assert wide == {**running, newer.task_id: group}
 
 
+async def test_a_family_with_two_members_completes_with_the_one_its_range_admits(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a benchmark may hold v1 and v2 of one family; a v1-only group's
+    round is filled by v1 even when its scored key names v2."""
+    from ge_api.services.round_completion import TaskSource, _current_tasks
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    newer = Task(
+        org=tasks[1].org,
+        name=tasks[1].name,
+        version=2,
+        digest="sha256:" + "7" * 64,
+        archive_digest="sha256:" + "8" * 64,
+        contributor_id=tasks[1].contributor_id,
+        title=tasks[1].title,
+        state=tasks[1].state,
+        provenance=tasks[1].provenance,
+        visibility=tasks[1].visibility,
+    )
+    session.add(newer)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=len(tasks),
+            task_id=newer.task_id,
+            task_digest=newer.digest,
+        )
+    )
+    await session.commit()
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    key = str(newer.task_id)
+
+    narrow, _ = await _current_tasks(session, source, [key], task_range=(1, 1))
+    assert narrow[key].task_id == tasks[1].task_id
+    wide, _ = await _current_tasks(session, source, [key], task_range=(1, 2))
+    assert wide[key].task_id == newer.task_id
+
+
 async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(
     client, session, users, fake_catalogs
 ) -> None:

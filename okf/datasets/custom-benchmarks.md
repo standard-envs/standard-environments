@@ -991,7 +991,9 @@ model list for that version must include the model (a launch naming no effort ho
 pooled row also holds a family whose other member a running completion is on when that
 member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version or with
 continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
-benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member.
+benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
+scored task itself, else its family's newest member, preferring one the group's task-version
+range admits when a benchmark holds several versions of one family.
 The model, reasoning, harness and options stay locked; the judge may change. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,

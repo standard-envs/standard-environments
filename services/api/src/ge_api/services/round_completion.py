@@ -731,7 +731,9 @@ async def _row_gap(
         raise RoundCompletionRefused(
             "this round is complete or no longer offered; refresh the leaderboard"
         )
-    current, names = await _current_tasks(session, source, page.task_keys)
+    current, names = await _current_tasks(
+        session, source, page.task_keys, task_range=task_range
+    )
     if absent := [names.get(key, key) for key in missing_keys if key not in current]:
         raise RoundCompletionRefused(
             f"{', '.join(absent)} is no longer in this benchmark, so the round"
@@ -791,10 +793,14 @@ async def _row_gap(
 
 
 async def _current_tasks(
-    session: AsyncSession, source: TaskSource, keys: list[str]
+    session: AsyncSession,
+    source: TaskSource,
+    keys: list[str],
+    *,
+    task_range: tuple[int, int] | None = None,
 ) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
-    """Each scored task key's current task in `source` (the same task, else its
-    family's member), and every key's task name for a refusal."""
+    """Each scored task key's current task in `source` (the same task, else its family's
+    newest member, preferring one inside `task_range`), and every key's task name."""
     # Review 1444: keys are task ids under Any version too; `comparison_members` puts
     # `*["org","name"]` in each value and keys a family by its first task id. An
     # Any-version private round plans with 200 (checked on worktree code, 2026-11-03).
@@ -827,15 +833,21 @@ async def _current_tasks(
             members.where(sa.tuple_(Task.org, Task.name).in_(families))
         )
     ).all()
-    by_id = {task.task_id: (task, name) for task, name in rows}
-    # Review 1444: one family per benchmark in practice; production (2026-11-03) has no
-    # benchmark holding two members of one family, so the last row read is that member.
-    by_family = {(task.org, task.name): (task, name) for task, name in rows}
+    # A benchmark may hold several versions of one family; the group's range picks.
+    by_family: dict[tuple[str, str], list[tuple[Task, str]]] = {}
+    for task, name in sorted(rows, key=lambda row: row[0].version, reverse=True):
+        by_family.setdefault((task.org, task.name), []).append((task, name))
     current = {}
     for key, task in keyed.items():
-        hit = by_id.get(task.task_id) or by_family.get((task.org, task.name))
-        if hit is not None:
-            member, name = hit
+        family = by_family.get((task.org, task.name), [])
+        inside = [
+            row
+            for row in family
+            if task_range is None or task_range[0] <= row[0].version <= task_range[1]
+        ]
+        same = [row for row in inside or family if row[0].task_id == task.task_id]
+        if hit := (same or inside or family)[:1]:
+            member, name = hit[0]
             current[key] = _CurrentTask(member.task_id, name, member.version)
     return current, {key: task.name for key, task in keyed.items()}
 
@@ -964,6 +976,8 @@ async def _source_job(
         except RunGroupRefused:
             continue
         # A pooled row also pools runs without this overlay; pass one the caller lacks.
+        # Review 1444: one lookup per overlay job stands; production's most overlay jobs
+        # behind one digest is 6 (24 in all, 2026-11-03), so at most 12 short reads.
         record = job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY)
         if isinstance(record, Mapping) and not await own_overlay_like(
             session, principal, record
