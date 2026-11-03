@@ -1,5 +1,6 @@
 """Leaderboard usage follows balanced scored evidence and preserves unknowns."""
 
+import json
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -529,7 +530,7 @@ async def test_the_three_forms_of_the_counted_attempt_split_one_lineage_alike(
                 + EARLIER_RECEIPT_TEXT
             ).bindparams(
                 root=str(root.trial_id),
-                usage=__import__("json").dumps(stored["usage_receipts"]),
+                usage=json.dumps(stored["usage_receipts"]),
             )
         )
     )
