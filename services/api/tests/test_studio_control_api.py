@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import EndpointModel
+from ge_api.deps import get_session
 from ge_api.services.endpoints import EndpointRefused
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -195,6 +196,33 @@ def _fake_ca(tmp_path: Path) -> Path:
     return ca
 
 
+class _FlushOnlyRequestSession:
+    """The request's session with its commit replaced by a flush, so a route's commit
+    cannot release a savepoint that a background load holds on the shared connection."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def __getattr__(self, name: str) -> Any:
+        """Forward every other attribute to the suite's session."""
+        return getattr(self._session, name)
+
+    async def commit(self) -> None:
+        """Write the pending rows without ending the test transaction."""
+        await self._session.flush()
+
+
+def _no_commit_session(override):
+    """Wrap the suite's request override so each request's session flushes on commit."""
+
+    async def _override() -> AsyncIterator[Any]:
+        """Yield the wrapped session with its commit replaced by a flush."""
+        async for suite in override():
+            yield _FlushOnlyRequestSession(suite)
+
+    return _override
+
+
 @pytest.fixture(autouse=True)
 async def relay_services(api_app, tmp_path, session: AsyncSession):
     """A temp secret store, a mocked LiteLLM control plane, and a
@@ -241,6 +269,9 @@ async def relay_services(api_app, tmp_path, session: AsyncSession):
         expire_on_commit=False,
         autoflush=SESSION_AUTOFLUSH,
         join_transaction_mode="create_savepoint",
+    )
+    api_app.dependency_overrides[get_session] = _no_commit_session(
+        api_app.dependency_overrides[get_session]
     )
     yield
     api_app.state.endpoint_transport = None
