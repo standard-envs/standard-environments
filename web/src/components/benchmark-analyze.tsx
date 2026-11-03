@@ -649,10 +649,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, ...ticked } : null : null;
   const handoff = handoffRows ? JSON.stringify(handoffRows) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
+  const preference = grouping.models ? "models" : "standard";
   useEffect(() => {
     if (handoff === null) return;
-    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials));
-  }, [handoff, handoffTrials, identity.userId, source.id]);
+    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials), preference);
+  }, [handoff, handoffTrials, identity.userId, source.id, preference]);
   const histories = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["comparison-history", identity.userId, c.target ?? c.id],
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target!, signal, true),

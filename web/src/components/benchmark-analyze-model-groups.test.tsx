@@ -95,6 +95,16 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
+/** The fallback's Standard handoff records that Model groups was chosen, so Task QA keeps it under that grouping. */
+it("saves the Standard fallback handoff with the Model groups choice it was made under", async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup({ audience: null, settings: settings({ groups: [] }) });
+  mount("custom");
+  expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "standard", preference: "models" }));
+});
+
 it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", /** The fallback note on a dataset names the dataset. */ async () => {
   remember("dataset", "models");
   window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");

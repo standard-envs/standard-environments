@@ -181,3 +181,10 @@
   status: pass
   method: "read against code"
   details: "PR 1446 round 7: read benchmark-analyze.tsx Refresh handler; under modelView it invalidates the modelGroupKey prefix (settings and analyze-rows) on both tabs."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T21:46:30Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "PR 1446 round 9: read task-qa-analyze.ts (preference stored with the handoff, stripped by selectionBody before POST; regrouped needs the handoff grouping and the stored choice both to differ from the active grouping) and benchmark-analyze.tsx (passes grouping.models as preference)."

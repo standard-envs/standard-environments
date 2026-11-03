@@ -53,9 +53,9 @@ export function preparedRevision(objective: string) {
 }
 
 /** Persist the exact rows used by benchmark-start scenarios. */
-export async function analyzePreview() {
+export async function analyzePreview(preference?: "standard" | "models") {
   const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], analysis_ids: [] };
-  await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-high", "trial-medium"]);
+  await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-high", "trial-medium"], preference);
   const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);
   return {
     ...context, group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial-high", "trial-medium"], analyze_selection: saved,

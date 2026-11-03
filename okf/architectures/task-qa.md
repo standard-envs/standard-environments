@@ -427,9 +427,11 @@ keeps its snapshot without them until its evidence selection changes.
 Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.
 Both paths retain their shared row and byte budgets. Revision or attempt drift
-refuses the handoff instead of substituting scope. A grouping change refuses it too: once a
-private benchmark's shared grouping moves to the other of Standard and Model groups, a handoff
-saved under the first is refused ("Open Analyze to resolve…").
+refuses the handoff instead of substituting scope. A grouping change refuses it too. Analyze stores
+with each handoff the grouping the viewer chose; it stays in the browser and is never sent. Once a
+private benchmark's chosen grouping moves and the handoff's rows no longer fit it, the handoff is
+refused ("Open Analyze to resolve…"). A Standard handoff Analyze saved as its fallback while Model
+groups had no usable group stands under Model groups.
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
 permission-only changes preserve server provenance and the original source revision,
 even if that group changes or disappears. Context updates resolve new canonical

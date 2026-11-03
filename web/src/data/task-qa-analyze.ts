@@ -47,19 +47,27 @@ function serverSnapshot() { return null; }
 const pending = new Map<string, number>();
 
 /** Publish selectors with a compact checksum of the exact graded attempts the user saw. */
-export async function rememberQaAnalyzeSelection(userId: string, benchmarkId: string, selection: Omit<QaAnalyzeSelection, "evidence_digest">, trialIds: string[]) {
+export async function rememberQaAnalyzeSelection(userId: string, benchmarkId: string, selection: Omit<QaAnalyzeSelection, "evidence_digest">, trialIds: string[], preference?: "standard" | "models") {
   const storageKey = key(userId, benchmarkId);
   const generation = (pending.get(storageKey) ?? 0) + 1;
   pending.set(storageKey, generation);
   const bytes = new TextEncoder().encode(JSON.stringify([...new Set(trialIds)].sort()));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   if (pending.get(storageKey) !== generation) return;
-  const value = selection.candidate_ids.length ? JSON.stringify({ ...selection, evidence_digest: [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("") }) : "";
+  // `preference` is the viewer's chosen grouping, which a Standard fallback does not match; the server never sees it.
+  const value = selection.candidate_ids.length ? JSON.stringify({ ...selection, evidence_digest: [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""), ...(preference ? { preference } : {}) }) : "";
   try {
     if (localStorage.getItem(storageKey) === value) return;
     localStorage.setItem(storageKey, value);
     window.dispatchEvent(new Event("ge-task-qa-analyze"));
   } catch { /* Task QA requires a resolved selection when browser preferences are disabled. */ }
+}
+
+/** The saved handoff as the server reads it, without the browser-only `preference`. */
+function selectionBody(saved: string) {
+  const body = JSON.parse(saved) as QaAnalyzeSelection & { preference?: string };
+  delete body.preference;
+  return body;
 }
 
 /** Drop the saved handoff once a chat used it or the user discarded it; Analyze republishes on its next visit. */
@@ -120,13 +128,14 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   const requested = !saved && consumed.rows === rowsKey(listed) ? [] : listed;
   const changed = params.has(field) && JSON.stringify([...requested].sort()) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
   const mismatch = !models && selection && !resolvingDefault && (selection.group_id !== effectiveGroupId || selection.partition_id !== effectivePartitionId);
-  // A handoff saved under the other grouping is stale once the shared grouping moves.
-  const regrouped = Boolean(selection) && activeModels !== undefined && models !== activeModels;
+  // A handoff is stale once the chosen grouping moved since it was saved and its rows no longer fit it.
+  const chosen = selection && "preference" in selection ? selection.preference === "models" : models;
+  const regrouped = Boolean(selection) && activeModels !== undefined && models !== activeModels && chosen !== activeModels;
   const unavailable = changed || mismatch || regrouped;
   const query = useQuery({
     queryKey: ["task-qa-analyze-context", userId, benchmarkId, saved],
     enabled: enabled && Boolean(benchmarkId && saved) && !unavailable && !resolvingDefault && !resolutionError,
-    queryFn: ({ signal }) => qaRequest<QaContext>(`/benchmarks/${benchmarkId}/analyze-context`, "POST", JSON.parse(saved!), signal),
+    queryFn: ({ signal }) => qaRequest<QaContext>(`/benchmarks/${benchmarkId}/analyze-context`, "POST", selectionBody(saved!), signal),
     retry: false,
     refetchOnWindowFocus: false,
   });

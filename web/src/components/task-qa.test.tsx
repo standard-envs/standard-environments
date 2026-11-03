@@ -938,6 +938,20 @@ it.each([["models", "standard", "Open Analyze to resolve the selected rows for t
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
 });
 
+/** Analyze shows Standard rows while Model groups has no usable group, so that handoff stands under Model groups. */
+it("keeps a Standard handoff Analyze saved as its fallback while Model groups is the grouping", async () => {
+  const preview = await analyzePreview("models");
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/analyze-context") ? preview : path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
+  mount("benchmark");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Shared comparison", { selector: "strong" });
+  expect(screen.queryByText(/Open Analyze to resolve/)).not.toBeInTheDocument();
+  const posted = vi.mocked(qa.qaRequest).mock.calls.find(([path]) => path.endsWith("/analyze-context"))![2];
+  expect(posted).not.toHaveProperty("preference");
+});
+
 it("blocks a Model groups handoff once the Analyze lineup names other groups", async () => {
   await modelsPreview();
   window.history.replaceState(null, "", "/?model_lineup=group:late");
