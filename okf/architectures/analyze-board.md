@@ -316,9 +316,11 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
-a section `BOARD_SECTIONS` names, or holds a usage round without a field
-`USAGE_ROUND_FIELDS` names, and asks its owner's rebuild, in one commit
-(`backfill_board_sections`). It reads group and dataset boards (`analyze_group_stats`,
+a section `BOARD_SECTIONS` names, holds a usage round without a field
+`USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
+(`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
+change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). On
+production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
 cost cards say the board is being rebuilt. On production (read-only, 2026-11-02) the round

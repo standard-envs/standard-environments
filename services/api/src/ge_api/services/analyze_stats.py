@@ -1456,11 +1456,14 @@ BOARD_SECTIONS = ("usage", "compared")
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
+#: The fields the current build writes into every board's statistics, held to the same
+#: rule: statistics without `task_corr_marks` were computed before the 2026-11-03 tests.
+STATS_FIELDS = ("task_corr_marks",)
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board, a model setup's too, lacking a section `BOARD_SECTIONS`
-    or a round field `USAGE_ROUND_FIELDS` names, for its owner's rebuild; a count."""
+    """Mark each built board, a model setup's too, lacking a section `BOARD_SECTIONS`,
+    a round field `USAGE_ROUND_FIELDS` or a stats field `STATS_FIELDS`; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -1472,11 +1475,15 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     )
     absent = " || ".join(f"!(exists(@.{field}))" for field in USAGE_ROUND_FIELDS)
     unfielded = sa.cast(f"$.usage.rounds[*] ? ({absent})", JSONPATH)
+    stale = " || ".join(f"!(exists(@.{field}))" for field in STATS_FIELDS)
+    # Read-only on production (2026-11-03): 17 boards with statistics, 50 to 89 ms.
+    unstated = sa.cast(f"$.stats ? ({stale})", JSONPATH)
     old = (
         AnalyzeBoardPart.part == BOARD_PART,
         sa.or_(
             sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
+            sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unstated),
         ),
     )
     async with sessions() as session, session.begin():

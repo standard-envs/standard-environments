@@ -4,3 +4,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because analyze-board.md, which it depends on, changed; searched campaigns.md for discrimination, task_corr, length_bias, cvar20 and irt_ability, found none; did not read the rest"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T15:11:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up backfill paragraph against backfill_board_sections and STATS_FIELDS in analyze_stats.py on this branch; the rest of the note was read by the lane's own stamp."
+  details: "The start-up pass also rebuilds boards whose stored statistics predate task_corr_marks."
