@@ -316,7 +316,11 @@ async def complete_gap(
     # Keeping the round's judge replays a run graded by one it shows; another overrides.
     shown = progress.configuration.judges if judge is None else None
     job, document, digest = await _source_job(
-        session, principal, gap.digests, judges=shown
+        session,
+        principal,
+        gap.digests,
+        judges=shown,
+        route=progress.configuration.credential_source,
     )
     configuration, choices = await _launch_configuration(
         session, gap, document, digest, harness_version
@@ -967,9 +971,10 @@ async def _source_job(
     config_digests: frozenset[str],
     *,
     judges: Sequence[DatasetLeaderboardProgressJudgeConfigurationRead] | None = None,
+    route: str | None = None,
 ) -> tuple[JobSubmission, dict[str, Any], str]:
     """The newest replayable job behind these digests, with its digest and document;
-    caller-funded first, then routeless, then a shown judge within the first tier."""
+    caller-funded, then routeless; in its first tier, the shown judge and route win."""
     produced = (
         Trial.evaluation_config_digest.in_(config_digests),
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -1019,7 +1024,7 @@ async def _source_job(
     unloadable = False
     shown = None if judges is None else [_judge_key(judge) for judge in judges]
     fallback: tuple[JobSubmission, dict[str, Any], str] | None = None
-    fallback_tier = 0
+    fallback_tier, fallback_fit = 0, -1
     for job, job_tier in jobs:
         # Review 1444: a shown judge never outranks a run the caller can fund better.
         if fallback is not None and job_tier > fallback_tier:
@@ -1045,11 +1050,18 @@ async def _source_job(
                 .limit(1)
             )
         ).one()
-        # The digest leaves the judge out, so the source's judge must be one shown.
-        if shown is None or _shown_judge(document) in shown:
+        # The digest leaves the judge and route out, so prefer a source matching both.
+        fit = (shown is None or _shown_judge(document) in shown) + (
+            route is None or document.get("credential_source") == route
+        )
+        if fit == 2:
             return job, document, digest
-        if fallback is None:
-            fallback, fallback_tier = (job, document, digest), job_tier
+        if fit > fallback_fit:
+            fallback, fallback_tier, fallback_fit = (
+                (job, document, digest),
+                job_tier,
+                fit,
+            )
     if fallback is not None:
         return fallback
     if unloadable:

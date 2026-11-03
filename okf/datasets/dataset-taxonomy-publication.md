@@ -574,10 +574,11 @@ panel position still misses with its exact configuration
 (`services/round_completion.py`). `config_digest` is the digest the panel showed, and a
 mismatch is refused as a moved round. It replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
-env, gateway, lane); when the caller keeps the round's judge it prefers a job graded by a judge
-the round shows, since the digest leaves the judge out (since 2026-11-03; only among jobs of
-the first funding tier below, so it never outranks a job the caller's key can fund, and the
-newest replayable job of that tier when none was). It pins `harness_versions` to the round's observed CLI version, and
+env, gateway, lane); it prefers a job graded by a judge the round shows (when the caller keeps
+its judge) and run on the credential route the round shows (when all its trials used one),
+since the digest leaves both out (since 2026-11-03; only among jobs of the first funding tier
+below, so it never outranks a job the caller's key can fund, and otherwise the closest match,
+newest first). It pins `harness_versions` to the round's observed CLI version, and
 binds the caller's own usable credential with the source's provider and kind per role. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route), then

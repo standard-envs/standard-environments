@@ -859,6 +859,67 @@ async def test_a_shown_judge_never_outranks_a_source_the_caller_can_fund(
     assert job.job_id == children[1].job_id
 
 
+async def test_a_round_replays_a_run_on_the_credential_route_its_confirm_shows(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: the digest leaves the credential route out, so a newer API-key run
+    is passed over for the ChatGPT sign-in run when the round shows `byo_oauth`."""
+    from datetime import UTC, datetime
+
+    from run_groups_api_support import _oauth_credential
+    from test_round_completion_api import _other_credential
+
+    from ge_api.db.tables import JobCredential, Trial
+    from ge_api.services.round_completion import _source_job
+    from ge_core.models.credential import CredentialRole
+    from ge_core.ports.identity import Principal, Role
+
+    _, _, children, _ = await _private_source(client, session, fake_catalogs)
+    await _score(session, children[1], harness_version="0.155.0")
+    sign_in = _oauth_credential(label="caller's ChatGPT sign-in")
+    key = _other_credential(user_id=USER)
+    session.add_all([sign_in, key])
+    await session.flush()
+    await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id.in_([child.job_id for child in children]),
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    for child, credential, route in (
+        (children[0], sign_in, "byo_oauth"),
+        (children[1], key, "byo_api_key"),
+    ):
+        session.add(
+            JobCredential(
+                job_id=child.job_id,
+                role=CredentialRole.AGENT,
+                credential_id=credential.credential_id,
+            )
+        )
+        trial = await session.scalar(
+            sa.select(Trial).where(Trial.job_id == child.job_id)
+        )
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "credential_source": route,
+        }
+    newer = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[1].job_id)
+    )
+    newer.finished_at = datetime(2026, 10, 1, tzinfo=UTC)
+    await session.commit()
+    session.expire_all()  # the children's loaded `credentials` predate the bindings
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    newest, _, _ = await _source_job(session, caller, frozenset({ROUND_DIGEST}))
+    assert newest.job_id == children[1].job_id
+    job, _, _ = await _source_job(
+        session, caller, frozenset({ROUND_DIGEST}), route="byo_oauth"
+    )
+    assert job.job_id == children[0].job_id
+
+
 async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running(
     client, session, users, fake_catalogs
 ) -> None:
