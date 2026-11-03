@@ -324,6 +324,40 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     assert job.job_id in await _ready_job_ids(session)
 
 
+@pytest.mark.parametrize("max_concurrency", [None, 1])
+async def test_a_paused_group_holds_its_queued_jobs_until_resumed(
+    session, users, max_concurrency
+) -> None:
+    """A paused group's jobs wait at admission, capped or not; a sibling runs on."""
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=max_concurrency,
+        count=1,
+    )
+    _other_id, (other,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=max_concurrency,
+        count=1,
+    )
+    paused = await session.get(RunGroup, group_id)
+    paused.paused_at = datetime.now(UTC)
+    await session.flush()
+
+    ready = await _ready_job_ids(session)
+    assert job.job_id not in ready
+    assert other.job_id in ready
+    assert (
+        job.job_id not in (await run_group_concurrency_for_tick(session)).reservations
+    )
+
+    paused.paused_at = None
+    await session.flush()
+
+    assert job.job_id in await _ready_job_ids(session)
+
+
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
     """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(

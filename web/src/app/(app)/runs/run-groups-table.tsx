@@ -24,6 +24,8 @@ import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
   groupBelongsTo,
+  pauseRunGroup,
+  resumeRunGroup,
   recoverRunGroupResults,
   hasAnalyzableSlots,
   retryRunGroupFailures,
@@ -323,20 +325,28 @@ function GroupRow({
     expanded && mayControl,
   );
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
+  /** Cancel, pause and resume each change the group row and the list it sits in. */
+  const refreshGroup = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["run-group", devUserId, group.groupId],
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-groups", devUserId, sourceKey(source)],
+      }),
+    ]);
+  };
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-group", devUserId, group.groupId],
-          exact: true,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, sourceKey(source)],
-        }),
-      ]);
-    },
+    onSuccess: refreshGroup,
   });
+  const pausing = useMutation({
+    mutationFn: (pause: boolean) =>
+      pause ? pauseRunGroup(group.groupId) : resumeRunGroup(group.groupId),
+    onSuccess: refreshGroup,
+  });
+  const paused = Boolean(group.pausedAt) && !group.cancelRequestedAt;
   // A custom benchmark's Run scores lists the new run too, so its read goes stale with it.
   const rerun = useRunAgain(() =>
     Promise.all([
@@ -652,17 +662,47 @@ function GroupRow({
                     } finishing and grading`
                   : "cancelled — queued trials stopped; launched trials finished and graded"}
               </span>
-            ) : hasNonterminalChild && mayControl ? (
-              <button
-                type="button"
-                disabled={cancellation.isPending}
-                onClick={() => { if (mayControl) cancellation.mutate(); }}
-                title="Stops queued trials; running trials finish and grade."
-                className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
-              >
-                {cancellation.isPending ? "Cancelling…" : "Cancel group"}
-              </button>
-            ) : null}
+            ) : (
+              <>
+                {paused ? (
+                  <span role="status" aria-label="Pause" className="text-warn">
+                    {`paused — ${group.progress.queuedCount} queued ${
+                      group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
+                    }; ${group.progress.runningCount} running ${
+                      group.progress.runningCount === 1 ? "trial" : "trials"
+                    } finishing and grading`}
+                  </span>
+                ) : null}
+                {mayControl && (paused || hasNonterminalChild) ? (
+                  <button
+                    type="button"
+                    disabled={pausing.isPending}
+                    onClick={() => pausing.mutate(!paused)}
+                    title={
+                      paused
+                        ? "Queued trials launch again."
+                        : "Holds queued trials and retries; running trials finish and grade."
+                    }
+                    className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                  >
+                    {pausing.isPending
+                      ? paused ? "Resuming…" : "Pausing…"
+                      : paused ? "Resume group" : "Pause group"}
+                  </button>
+                ) : null}
+                {hasNonterminalChild && mayControl ? (
+                  <button
+                    type="button"
+                    disabled={cancellation.isPending}
+                    onClick={() => { if (mayControl) cancellation.mutate(); }}
+                    title="Stops queued trials; running trials finish and grade."
+                    className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
+                  >
+                    {cancellation.isPending ? "Cancelling…" : "Cancel group"}
+                  </button>
+                ) : null}
+              </>
+            )}
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (
@@ -671,6 +711,11 @@ function GroupRow({
             {cancellation.error ? (
               <span role="alert" className="text-err">
                 {cancellation.error.message}
+              </span>
+            ) : null}
+            {pausing.error ? (
+              <span role="alert" className="text-err">
+                {pausing.error.message}
               </span>
             ) : null}
             {hasNonterminalChild || !mayControl ? null : (
@@ -1198,6 +1243,8 @@ function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
+  if (group.pausedAt && !group.cancelRequestedAt && group.progress.queuedCount > 0)
+    return { label: "paused", tone: "warn" };
   if (group.progress.runningCount > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
     if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };

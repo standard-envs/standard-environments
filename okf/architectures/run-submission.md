@@ -366,6 +366,7 @@ covers:
   - "services/api/src/ge_api/db/tables/skill_overlays.py"
   - "services/api/migrations/versions/20261008_skill_overlays.py"
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
+  - "services/api/migrations/versions/20261103_run_group_pause.py"
   - "services/api/src/ge_api/services/job_logs.py"
   - "services/api/src/ge_api/services/job_log_redaction.py"
   - "services/api/src/ge_api/services/credentials.py"
@@ -1148,6 +1149,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   none, and `lineage` reports no pending automatic retry and no operator reason. Result recovery re-terminalizes the same job and is not
   a replacement, so a finished result can still be read back. The runs table shows
   "cancelling — … finishing and grading" while a job is live, then "cancelled".
+- **A run-group pause holds the queue** (principal, 2026-11-03, waiting out a
+  subscription's five-hour limit). `POST /run-groups/{id}/pause` sets
+  `run_groups.paused_at` (revision `7c4e2a91b5d3`); `claim_readiness_conditions` then
+  claims none of the group's jobs on any lane, so queued trials and retries wait while
+  launched ones finish and grade. `POST /run-groups/{id}/resume` clears it and wakes the
+  dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
+  is no timed resume. The runs table shows a "paused" chip and line and a Resume group
+  button beside Cancel group.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children

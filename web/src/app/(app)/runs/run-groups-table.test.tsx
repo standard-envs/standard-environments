@@ -1728,6 +1728,71 @@ it("cancels a nonterminal group, disables the action, and refreshes group state"
   });
 });
 
+it("pauses a nonterminal group through its pause route and refreshes group state", async () => {
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify(groupWire({ paused_at: "2026-11-03T16:00:00Z" })), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : pageResponse(groupWire()),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = renderTable();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(screen.getByRole("button", { name: "Pause group" }));
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl(`/run-groups/${GROUP_ID}/pause`), {
+      method: "POST",
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-group", "dev-contributor", GROUP_ID],
+      exact: true,
+    });
+  });
+});
+
+it("says a paused group's queued trials wait, and offers Resume beside Cancel", async () => {
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify(groupWire()), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : pageResponse(
+            groupWire({
+              paused_at: "2026-11-03T16:00:00Z",
+              progress: { ...groupWire().progress, queued_count: 2, running_count: 1 },
+            }),
+          ),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  expect(await screen.findByText("paused")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("63e9790c"));
+
+  expect(screen.getByRole("status", { name: "Pause" })).toHaveTextContent(
+    "paused — 2 queued trials wait; 1 running trial finishing and grading",
+  );
+  expect(screen.queryByRole("button", { name: "Pause group" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Resume group" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl(`/run-groups/${GROUP_ID}/resume`), {
+      method: "POST",
+    }),
+  );
+});
+
 it("says a cancelled group's launched trials are finishing, and offers no second cancel", async () => {
   vi.stubGlobal(
     "fetch",

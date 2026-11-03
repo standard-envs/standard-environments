@@ -161,6 +161,9 @@ class RunGroup(Base):
     cancel_requested_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
+    #: Set while the group is paused: queued trials and retries wait, launched
+    #: ones finish and grade; cleared by resume.
+    paused_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     selected_task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     total_task_count: Mapped[int | None] = mapped_column(sa.Integer)
     target_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)

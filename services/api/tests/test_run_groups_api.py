@@ -2860,3 +2860,72 @@ async def test_operator_can_stop_private_group_without_reading_child_ids(
         await session.refresh(job)
         assert job.cancel_requested_at is not None
     assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+
+
+async def test_pause_holds_a_group_until_its_owner_resumes_it(
+    client, session, users, monkeypatch
+) -> None:
+    """Pause stamps the group, a stranger can neither pause nor resume it, and the
+    resume commit asks the dispatcher for an admission pass."""
+    from ge_api.db import session as db_session
+
+    wakes: list[bool] = []
+
+    async def wake() -> None:
+        """Record the dispatcher pass the resume commit asks for."""
+        wakes.append(True)
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="pause-resume"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    assert created.json()["paused_at"] is None
+
+    stranger = await client.post(
+        f"/run-groups/{group_id}/pause", headers=as_user("dev-reviewer")
+    )
+    paused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
+
+    assert stranger.status_code == 404, stranger.text
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["paused_at"] is not None
+    stored = await session.get(RunGroup, UUID(group_id))
+    assert stored is not None and stored.paused_at is not None
+
+    monkeypatch.setattr(db_session, "_waker", wake)
+    refused = await client.post(
+        f"/run-groups/{group_id}/resume", headers=as_user("dev-reviewer")
+    )
+    resumed = await client.post(f"/run-groups/{group_id}/resume", headers=as_user(USER))
+    await asyncio.sleep(0)
+
+    assert refused.status_code == 404, refused.text
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["paused_at"] is None
+    assert wakes == [True]
+
+
+async def test_a_cancelled_group_cannot_be_paused(client, session, users) -> None:
+    """Cancel wins: once a group is cancelled, pause is refused and nothing changes."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="pause-after-cancel"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    refused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
+
+    assert refused.status_code == 409, refused.text
+    stored = await session.get(RunGroup, UUID(group_id))
+    assert stored is not None and stored.paused_at is None
