@@ -3,7 +3,3 @@ archive_suffixes = [
   ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst",
   ".zip", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar", ".lz4",
 ]
-
-# A container state record's package trees: 2.33 GiB of a 250-trial selection beside 12 MB of
-# the agent's own output. `/etc` and `/var/www` stay evidence.
-system_state_paths = '[^/]+/(?:steps/[^/]+/)?state/files/(?:usr|var/cache|var/lib|var/log)/'

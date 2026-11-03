@@ -99,8 +99,6 @@ class InputSpec(_Strict):
 
     folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     omit_suffixes_from: str
-    #: Stage `trajectory.json` in place of the native records it pairs with.
-    omit_native_logs: bool = False
 
 
 class InputIntegritySpec(_Strict):
@@ -248,8 +246,6 @@ class Plugin:
     skill_folders: tuple[Path, ...]
     omit_suffixes: tuple[str, ...]
     template: str
-    #: A pattern for the run-folder paths of a state record's system files.
-    system_state_paths: str = ""
 
     @property
     def name(self) -> str:
@@ -389,8 +385,7 @@ def _load(folder: Path) -> Plugin:
     except OSError as exc:
         raise PluginManifestError(f"{name}: no instruction template: {exc}") from exc
     suffixes = tuple(str(suffix) for suffix in suffixes)
-    state = str(fetch_rules.get("system_state_paths", ""))
-    return Plugin(manifest, folder, entry, folders, suffixes, text, state)
+    return Plugin(manifest, folder, entry, folders, suffixes, text)
 
 
 def load_plugins(root: Path) -> tuple[Plugin, ...]:

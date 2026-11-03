@@ -125,13 +125,14 @@ class RecordedApi:
         return self._responses[route]
 
     def download(self, route: str, dest: Path, **params: Any) -> None:
-        """Copy the staged file a download route names."""
+        """Move the staged file a download route names, so it is held once: a Cloud Run
+        job's filesystem is held in memory."""
         trial_id = route.split("/")[2]
         source = self._root / "files" / trial_id / params["path"]
         if not source.is_file():
             raise NotFound(route)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        shutil.move(source, dest)
 
 
 def credentials() -> tuple[str, str]:

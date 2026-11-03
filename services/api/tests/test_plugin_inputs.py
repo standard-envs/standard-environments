@@ -20,13 +20,8 @@ from ge_api.settings import get_api_settings
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import encode_layer_manifest
-from ge_core.live_trajectory import LiveTier
 from ge_core.models.task import TaskVisibility
-from ge_core.native_projection_registry import (
-    HARNESS_LIVE_PROFILES,
-    HarnessLiveProfile,
-    LiveSource,
-)
+from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.plugin_exec import stage_run_files
 from ge_core.ports.identity import Principal, Role
 from ge_core.run_plugins import RUN_FILES_LIST, plugin
@@ -1024,19 +1019,55 @@ async def test_a_row_scoped_jobs_target_reads_only_its_own_trials(
     assert any(e.path.startswith(f"files/{trial.trial_id}/") for e in entries)
 
 
-#: A real multi-step trial folder, as `/trials/{id}/files` lists it (dev, 2026-10-30).
-TRIAL = "sha256-877351a28a67464d9df02ae4c__Xz47WCp"
+#: A real codex trial of run group 7036925a, as `/trials/{id}/files` lists it
+#: (production, 2026-11-02): the job folder's own files sit beside the trial's.
+TRIAL = "sha256-c0e53c3abf6b612c7f5fd78c6__x4yQUMR"
+#: That trial's files that record as rows (`trial_records.RECORDED_PATHS`).
+EVIDENCE = {
+    "result.json",
+    "job.log",
+    "harbor.log",
+    f"{TRIAL}/result.json",
+    f"{TRIAL}/trial.log",
+    f"{TRIAL}/image-build-tests.jsonl",
+    f"{TRIAL}/agent/trajectory.json",
+    f"{TRIAL}/verifier/result.json",
+    f"{TRIAL}/verifier/results.xml",
+    f"{TRIAL}/verifier/reward.txt",
+    f"{TRIAL}/verifier/test-stdout.txt",
+}
+#: Its files that stay in storage alone: configs, the native log, the workspace.
+UNRECORDED = {
+    "config.json",
+    "lock.json",
+    f"{TRIAL}/config.json",
+    f"{TRIAL}/lock.json",
+    f"{TRIAL}/agent/codex.txt",
+    f"{TRIAL}/agent/sessions/2026/11/02/rollout-2026-11-02T01-51-25-01a199f4.jsonl",
+    f"{TRIAL}/artifacts/manifest.json",
+    f"{TRIAL}/artifacts/workspace/funcy/calc.py",
+}
+
+
+def _row(path: str) -> dict[str, Any]:
+    """A listing row as `_whole_listing` serves it, once encoded."""
+    return {
+        "path": path,
+        "media_type": "text/plain",
+        "size_bytes": 1,
+        "previewable": True,
+        "downloadable": True,
+    }
 
 
 async def _staged(  # noqa: ANN202
     monkeypatch,  # noqa: ANN001
     agent,  # noqa: ANN001
     paths,  # noqa: ANN001
-    *,
-    omit_natives=True,  # noqa: ANN001
-    system_state="",  # noqa: ANN001
 ):
-    """What `_stage_trial` stages from a listing of *paths*, and what it records."""
+    """Stage one trial whose run folder holds *paths*, as *agent* ran it; the staged
+    paths and the listing the replay reads."""
+    from pathlib import PurePosixPath
     from types import SimpleNamespace
     from uuid import uuid4
 
@@ -1047,6 +1078,7 @@ async def _staged(  # noqa: ANN202
         """A trial's artifacts, naming the harness that ran it."""
 
         agent_name = agent
+        trial_dir = PurePosixPath(f"jobs/run/{TRIAL}")
         tree = None
 
         async def aclose(self) -> None:
@@ -1060,7 +1092,11 @@ async def _staged(  # noqa: ANN202
         """Every listed file stores."""
         return LayerEntry(path, "sha256:" + "0" * 64, 1)
 
-    listing = {"files": [{"path": path, "downloadable": True} for path in paths]}
+    listing = {
+        "files": [_row(path) for path in paths],
+        "truncated": False,
+        "directories": [],
+    }
     monkeypatch.setattr(plugin_inputs, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(plugin_inputs, "_whole_listing", lambda resolved: listing)
     monkeypatch.setattr(plugin_inputs, "_stage_file", stage_file)
@@ -1076,45 +1112,38 @@ async def _staged(  # noqa: ANN202
         responses={},
     )
     trial_id = uuid4()
-    entries = await plugin_inputs._stage_trial(
-        recorder,
-        trial_id,
-        (),
-        omit_natives=omit_natives,
-        system_state=system_state,
-    )
+    entries = await plugin_inputs._stage_trial(recorder, trial_id, ())
     staged = {entry.path.removeprefix(f"files/{trial_id}/") for entry in entries}
     return staged, recorder.responses[f"/trials/{trial_id}/files"]
 
 
-async def test_atif_replaces_a_cli_log_and_its_session_tree(monkeypatch) -> None:
-    """A session-directory harness: its log and rollout tree are the ATIF's source."""
-    agent = f"{TRIAL}/steps/review/agent"
+async def test_a_job_is_given_the_recorded_evidence_alone(monkeypatch) -> None:
+    """The workspace, the native log an ATIF replaced and the configs stay in storage;
+    the replay's listing names only what was staged, so it asks for nothing else."""
+    staged, recorded = await _staged(monkeypatch, "codex", [*EVIDENCE, *UNRECORDED])
+
+    assert staged == EVIDENCE
+    assert {row["path"] for row in recorded["files"]} == EVIDENCE
+    assert recorded["omitted_unrecorded"] == len(UNRECORDED)
+
+
+async def test_an_agent_folder_without_an_atif_keeps_every_file(monkeypatch) -> None:
+    """Nothing replaced the native log, so it is the run's only transcript."""
     natives = {
-        f"{agent}/codex.txt",
-        f"{agent}/sessions/2026/10/30/rollout.jsonl",
-        f"{agent}/sessions/skills/review/SKILL.md",
+        f"{TRIAL}/agent/codex.txt",
+        f"{TRIAL}/agent/sessions/2026/11/02/rollout.jsonl",
     }
-    kept = {f"{agent}/trajectory.json", f"{TRIAL}/result.json", "config.json"}
+    workspace = f"{TRIAL}/artifacts/workspace/funcy/calc.py"
 
-    staged, recorded = await _staged(monkeypatch, "codex", [*natives, *kept])
+    staged, _ = await _staged(
+        monkeypatch, "codex", [*natives, f"{TRIAL}/result.json", workspace]
+    )
 
-    assert staged == kept
-    assert set(recorded["omitted_natives"]) == natives
-
-
-async def test_a_trial_without_an_atif_keeps_its_native_log(monkeypatch) -> None:
-    """Nothing replaces the log, so it stays the record of the run."""
-    paths = {f"{TRIAL}/agent/codex.txt", f"{TRIAL}/agent/sessions/rollout.jsonl"}
-
-    staged, recorded = await _staged(monkeypatch, "codex", paths)
-
-    assert staged == paths
-    assert recorded["omitted_natives"] == []
+    assert staged == {*natives, f"{TRIAL}/result.json"}
 
 
 async def test_each_step_is_paired_with_its_own_atif(monkeypatch) -> None:
-    """A step whose conversion failed keeps its log while its neighbours drop theirs."""
+    """A step whose conversion failed keeps its log; its neighbour drops its own."""
     converted = f"{TRIAL}/steps/first/agent"
     failed = f"{TRIAL}/steps/second/agent"
     paths = {
@@ -1128,106 +1157,37 @@ async def test_each_step_is_paired_with_its_own_atif(monkeypatch) -> None:
     assert staged == paths - {f"{converted}/claude-code.txt"}
 
 
-async def test_files_that_are_not_a_record_of_the_run_stay(monkeypatch) -> None:
-    """Pairing removes named records only: stderr and a harness's config are not one."""
+@pytest.mark.parametrize("name", [*sorted(HARNESS_LIVE_PROFILES), "not-a-harness"])
+async def test_beside_an_atif_no_harness_file_stages(monkeypatch, name: str) -> None:
+    """Pairing needs no registry row: a native record, the CLI's stderr and a harness
+    nobody registered all record nothing beside the ATIF."""
     agent = f"{TRIAL}/agent"
-    natives = {
-        f"{agent}/antigravity-cli.trajectory.jsonl",
-        f"{agent}/antigravity-conversation.db",
-        f"{agent}/antigravity-stream.jsonl",
-    }
-    kept = {f"{agent}/trajectory.json", f"{agent}/antigravity-cli.err"}
-
-    staged, _ = await _staged(monkeypatch, "antigravity-cli", [*natives, *kept])
-
-    assert staged == kept
-
-
-async def test_a_plugin_that_did_not_opt_in_stages_every_file(monkeypatch) -> None:
-    """run-analysis reads native logs: its entries and listing stay as they were."""
-    paths = {f"{TRIAL}/agent/codex.txt", f"{TRIAL}/agent/trajectory.json"}
-
-    staged, recorded = await _staged(monkeypatch, "codex", paths, omit_natives=False)
-
-    assert staged == paths
-    assert "omitted_natives" not in recorded
-
-
-async def test_a_harness_with_no_registry_row_stages_every_file(monkeypatch) -> None:
-    """Pairing needs a row saying what is native; without one nothing is dropped."""
-    paths = {f"{TRIAL}/agent/new-cli.txt", f"{TRIAL}/agent/trajectory.json"}
-
-    staged, _ = await _staged(monkeypatch, "not-a-harness", paths)
-
-    assert staged == paths
-
-
-async def test_the_next_harness_is_a_registry_row(monkeypatch) -> None:
-    """A new CLI's records are omitted by its row, with no staging code naming it."""
-    row = HarnessLiveProfile(
-        "new-cli",
-        LiveTier.RAW,
-        LiveSource.NONE,
-        native_records=("new-cli.db", "new-tree/"),
-    )
-    monkeypatch.setitem(HARNESS_LIVE_PROFILES, "new-cli", row)
-    agent = f"{TRIAL}/agent"
-    natives = {
-        f"{agent}/new-cli.txt",
-        f"{agent}/new-cli.db",
-        f"{agent}/new-tree/a/b.json",
-    }
-
-    staged, _ = await _staged(
-        monkeypatch, "new-cli", [*natives, f"{agent}/trajectory.json"]
-    )
-
-    assert staged == {f"{agent}/trajectory.json"}
-
-
-@pytest.mark.parametrize("name", sorted(HARNESS_LIVE_PROFILES))
-async def test_every_registered_native_is_omitted_beside_an_atif(
-    monkeypatch, name: str
-) -> None:
-    """Each row's declared records leave the packet, trees and plain files alike."""
-    agent = f"{TRIAL}/agent"
+    profile = HARNESS_LIVE_PROFILES.get(name)
     natives = {
         f"{agent}/{native}inner.json" if native.endswith("/") else f"{agent}/{native}"
-        for native in HARNESS_LIVE_PROFILES[name].native_files
+        for native in (profile.native_files if profile else ("new-cli.txt",))
     }
+    beside = {*natives, f"{agent}/{name}.err"}
 
-    staged, _ = await _staged(monkeypatch, name, [*natives, f"{agent}/trajectory.json"])
+    staged, _ = await _staged(monkeypatch, name, [*beside, f"{agent}/trajectory.json"])
 
     assert staged == {f"{agent}/trajectory.json"}
 
 
-async def test_system_state_files_stay_on_the_platform_and_the_agents_stay_staged(
-    monkeypatch,
-) -> None:
-    """A state record's package trees are left out; the agent's own output in the
-    same record is evidence, and a regrade still reads every byte of it."""
+async def test_a_state_snapshot_stays_in_storage(monkeypatch) -> None:
+    """A step's container state, the agent's output beside its packages, records
+    nothing, so none of it stages."""
     state = f"{TRIAL}/steps/review/state"
-    noise = {
-        f"{state}/files/var/lib/apt/lists/x_Packages.lz4",
-        f"{state}/files/usr/local/lib/python3.13/copyreg.pyc",
-    }
-    kept = {
+    snapshot = {
         f"{state}/manifest.json",
         f"{state}/files/workspace/review/findings.json",
-        f"{state}/files/var/www/index.html",
-        f"{TRIAL}/state/files/workspace/out.json",
-        f"{TRIAL}/steps/review/agent/usr/notes.txt",
+        f"{state}/files/usr/local/lib/python3.13/copyreg.pyc",
     }
+    trajectory = f"{TRIAL}/steps/review/agent/trajectory.json"
 
-    staged, recorded = await _staged(
-        monkeypatch,
-        "codex",
-        [*noise, *kept],
-        system_state=RUN_ANALYSIS.system_state_paths,
-    )
+    staged, _ = await _staged(monkeypatch, "codex", [*snapshot, trajectory])
 
-    assert staged == kept
-    assert recorded["omitted_system_state"] == len(noise)
+    assert staged == {trajectory}
 
 
 async def test_a_stage_publishes_the_list_and_no_raw_run_file(

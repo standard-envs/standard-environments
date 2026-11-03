@@ -1,0 +1,42 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T01:32:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md or ge-analyze-implementation.md changed. Searched each for native, state/files, system_state, artifacts/, omitted_, run-files and staged run or trial files: no match. The bodies were not re-read."
+  details: "Plugin jobs now stage a trial's recorded evidence alone; none of these notes describes staging."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T01:32:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md or ge-analyze-implementation.md changed. Searched each for native, state/files, system_state, artifacts/, omitted_, run-files and staged run or trial files: no match. The bodies were not re-read."
+  details: "Plugin jobs now stage a trial's recorded evidence alone; none of these notes describes staging."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T01:32:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md or ge-analyze-implementation.md changed. Searched each for native, state/files, system_state, artifacts/, omitted_, run-files and staged run or trial files: no match. The bodies were not re-read."
+  details: "Plugin jobs now stage a trial's recorded evidence alone; none of these notes describes staging."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T01:32:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-folder staging paragraph of task-qa.md, the plugin-inputs sentences of run-submission.md's Where run files live, and the Trial records section of ge-analyze-implementation.md against plugin_inputs._stage_trial and _evidence, trial_records.RECORDED_PATHS and locate, and ra_fetch.RecordedApi.download. The 7036925a figures come from a read-only production measurement through _evidence on 2026-11-02. The rest of each note was not re-read."
+  details: "Every plugin job gets recorded evidence plus each agent folder with no trajectory.json; omit_native_logs and the staging-side system_state rule are gone; the replay moves files."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T01:32:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-folder staging paragraph of task-qa.md, the plugin-inputs sentences of run-submission.md's Where run files live, and the Trial records section of ge-analyze-implementation.md against plugin_inputs._stage_trial and _evidence, trial_records.RECORDED_PATHS and locate, and ra_fetch.RecordedApi.download. The 7036925a figures come from a read-only production measurement through _evidence on 2026-11-02. The rest of each note was not re-read."
+  details: "Every plugin job gets recorded evidence plus each agent folder with no trajectory.json; omit_native_logs and the staging-side system_state rule are gone; the replay moves files."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T01:32:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-folder staging paragraph of task-qa.md, the plugin-inputs sentences of run-submission.md's Where run files live, and the Trial records section of ge-analyze-implementation.md against plugin_inputs._stage_trial and _evidence, trial_records.RECORDED_PATHS and locate, and ra_fetch.RecordedApi.download. The 7036925a figures come from a read-only production measurement through _evidence on 2026-11-02. The rest of each note was not re-read."
+  details: "Every plugin job gets recorded evidence plus each agent folder with no trajectory.json; omit_native_logs and the staging-side system_state rule are gone; the replay moves files."

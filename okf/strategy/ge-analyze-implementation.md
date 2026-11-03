@@ -59,6 +59,12 @@ live" in [run submission](../architectures/run-submission.md) lists what records
 becomes current. New runs copy at finish; history comes from `ge-ingest trial-records-backfill`, one
 saved group at a time.
 
+Since 2026-11-02 the analysis, Task QA and trace-to-skill jobs get those recorded files alone, not
+the whole run folder. An agent folder with no trajectory stages every file, as its native log is
+the run's only transcript. What run group `7036925a`'s 254 trials stage fell from 3.35 GiB to
+169.7 MiB, against the job's 8 GiB. Run-analysis 0.16.0 and trace-to-skill
+0.5.0 carry the change.
+
 ## Findings and issues (2026-11-01)
 
 An analyst's conclusions are rows; reports stay in the content store. A plugin

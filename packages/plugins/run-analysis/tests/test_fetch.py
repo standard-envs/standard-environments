@@ -573,6 +573,20 @@ def test_recorded_inputs_replay_the_same_index_and_files(api, tmp_path, capsys):
     assert files(replay) == files(live)
 
 
+def test_a_replay_moves_each_staged_file_into_the_run_folder(api, tmp_path, capsys):
+    """A Cloud Run job's filesystem is held in memory, so each fetched file is held
+    once: in raw/, with its staged copy gone."""
+    recorded = _recording(WORLD, tmp_path / "inputs")
+    staged = [p for p in (recorded / "files").rglob("*") if p.is_file()]
+    replay = tmp_path / "replay"
+
+    code, _, _ = fetch(replay, capsys, EARLY, RERUN, extra=("--recorded", str(recorded)))
+
+    moved = [p for p in staged if not p.exists()]
+    assert code == 0 and moved
+    assert len(moved) == len([p for p in (replay / "raw").rglob("*") if p.is_file()])
+
+
 def test_run_json_names_each_tasks_report_file(api, out, capsys):
     """The app opens a task's report from this field, so the folder layout and slug rule
     stay the plugin's own."""

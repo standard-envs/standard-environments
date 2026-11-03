@@ -1019,18 +1019,17 @@ storage) stages its report alone and never refuses; the skill tells the refiner 
 trace proves nothing. Names are listed first so a `home/<x>` is left out when
 `home/<x>.trajectory.json` was retained; unpaired natives, `cli/*` and `.atif-status.json`
 receipts stay.
-A benchmark trial's run folder pairs the same way, for plugins that set
-`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs).
-`_paired_natives` finds each agent folder holding `trajectory.json`,
-under a trial folder or a step, and leaves out what that harness's registry row names:
-`HarnessLiveProfile.native_files`, its live log plus `native_records`. Those rows come from a
-sweep of one clean trial per harness (2026-10-30); a harness with no row keeps every file,
-as does a folder with no ATIF, and the recorded listing names what was left out under
-`omitted_natives`. The next harness is a registry row. Sized from one Codex trial, a 250-trial
-selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10.5 MiB. Container
-state snapshots (`steps/*/state/files/**`) are not paired. Since 2026-10-31 their system folders
-stay out of both run-reading plugins' inputs (`system_state_paths` in each `fetch-rules.toml`);
-the rest of a snapshot, the agent's own output included, still stages.
+Since 2026-11-02 every plugin gets a benchmark trial's recorded evidence alone
+(`plugin_inputs._evidence`): the files `trial_records.RECORDED_PATHS` names (trajectories, logs,
+grading output), plus every file of an agent folder, in a trial or a step, that holds no
+`trajectory.json`, because its native log is then the run's only transcript. On 2026-11-02, 391 of
+6,794 complete trial records had no trajectory. Everything else stays in storage: the
+workspace under `artifacts/`, container state snapshots, configs, and any native log or stderr
+beside an ATIF. The recorded listing names only what was staged and counts the rest under
+`omitted_unrecorded`. Cause: analysis `17b804ea` of run group `7036925a` (254 trials) staged
+46,747 files and 3.35 GiB, mostly a Rust build under `artifacts/`, and the 8 GiB job ran out of
+memory. The same trials now stage 2,660 files and 169.7 MiB. The run-analysis replay moves each
+staged file into `raw/` instead of copying it, since the job's filesystem is held in memory.
 A run's recorded `/trials/{id}` bodies leave out the launcher's grading retry choices, on every
 lane and for both run-reading plugins, so the `grading_*` fields stay at their defaults. Working
 them out read `task.toml` from every version of the task for every trial, and neither plugin

@@ -1,6 +1,6 @@
 name = "trace-to-skill"
 title = "Skill refinement"
-version = "0.4.0"
+version = "0.5.0"
 description = "Refine existing skills from Task QA evidence and human feedback; review and evaluate candidates before adoption."
 targets = ["refinement"]
 agent_timeout_sec = 1800
@@ -13,7 +13,6 @@ include = ["src/scripts"]
 [inputs]
 folder = "inputs"
 omit_suffixes_from = "src/config/fetch-rules.toml"
-omit_native_logs = true
 
 [report]
 folder = "refinement"
