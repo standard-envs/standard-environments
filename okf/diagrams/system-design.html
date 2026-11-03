@@ -145,7 +145,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <header class="prose">
     <p class="eyebrow">General Environments · system design</p>
     <h1>An open market for verifiable agent tasks</h1>
-    <p class="lede">People author tasks or import whole benchmarks, run any agent harness and model against them on isolated cloud machines, grade the results with deterministic criteria, and compare runs across harnesses, models and credentials.</p>
+    <p class="lede">People author tasks or import whole benchmarks, run any agent harness and model against them on isolated cloud machines, grade the results with each task's own verifier, and compare runs across harnesses, models and credentials.</p>
     <p class="muted">Execution and grading run on Harbor, the evaluation runtime we build on. General Environments owns everything around it: the marketplace and catalog, credentials and model routing, run coordination, the stored evidence, and the analysis on top.</p>
   </header>
 
@@ -298,7 +298,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <span><i class="swatch"></i>Coordination and model calls</span>
         <span><i class="swatch local"></i>Runs on the developer's own machine</span>
       </div>
-      <figcaption>A trial starts as a run submitted in the web app. The API starts a Temporal workflow per job, a worker launches the agent VM, and only the files the task declares go on to a separate grader VM. Each phase reports back through a Pub/Sub event, so no job polls for its status, and the worker stores one outcome per trial in Cloud SQL. Zero replicates those rows so open pages update live. Sign-in is invite-only through WorkOS.</figcaption>
+      <figcaption>A trial starts as a run submitted in the web app. The API starts a Temporal workflow per job, a worker launches the agent VM, and only the files the task declares go on to a separate grader VM. Each phase's state change arrives as a Pub/Sub event that wakes that job's workflow, one batched reconcile catches any missed event, and the worker stores one outcome per trial in Cloud SQL. Zero replicates those rows so open pages update live. Sign-in is invite-only through WorkOS.</figcaption>
     </figure>
   </section>
 
