@@ -186,9 +186,9 @@ including blocked sends; completion, disconnect and timeout release the document
 and bucket client. Closing waits for an in-flight chunk before releasing its slot.
 The shared client contract preserves cached-token subtotals and their coverage.
 Custom benchmark rounds accept legacy token totals only with complete task
-coverage; otherwise the retained subtotal shows its trajectory coverage. Aggregate
+coverage; otherwise the retained subtotal reads “<n> · partial”, with no coverage count. Aggregate
 job-cost scope requires every constituent cost to be authoritative. Transcript
-headers use the same input/output subtotal labels, including unreported inventory.
+headers use the same input/output subtotal labels, without coverage counts.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
 estimate while missing token coverage remains partial. Superseded run rows retain
 execution usage without restoring their grades. Currency from complete recorded

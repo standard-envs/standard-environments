@@ -305,11 +305,9 @@ function GroupRow({
   const taskNames = new Map(group.children.map((child) => [child.taskId, child.taskName]));
   /** The task's org/name as the group ran it, else its short id. */
   const taskLabel = (taskId: string) => taskNames.get(taskId) ?? `task ${taskId.slice(0, 8)}`;
-  const cohort = useRunGroupCohort(
-    devUserId,
-    group.groupId,
-    expanded && !hasNonterminalChild && group.comparisonFingerprint != null,
-  );
+  /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
+  const showCohort = !hasNonterminalChild && group.comparisonFingerprint != null;
+  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
@@ -528,13 +526,7 @@ function GroupRow({
                 <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}{group.retainedMetrics ? "" : " retained cost"}</span>
               )}
             </div>
-            {group.harborAggregates.length === 0 ? (
-              <span>
-                {hasNonterminalChild
-                  ? "Harbor metrics available when every task is terminal"
-                  : "Harbor metrics not available"}
-              </span>
-            ) : (
+            {group.harborAggregates.length === 0 ? null : (
               <FourRowScroll
                 label={`Harbor metrics of group ${group.groupId.slice(0, 8)}`}
                 rowSelector="div[data-aggregate-row]"
@@ -579,14 +571,10 @@ function GroupRow({
                 </div>
               </FourRowScroll>
             )}
-            {group.comparisonFingerprint == null ? null : (
+            {!showCohort ? null : (
               <section className="mt-2 rounded border border-border-soft p-2">
                 <span className="section-label">comparable cohort</span>
-                {hasNonterminalChild ? (
-                  <p className="mt-1">
-                    Available after every trial is graded.
-                  </p>
-                ) : cohort.error ? (
+                {cohort.error ? (
                   <p role="alert" className="mt-1 text-err">
                     {cohort.error.message}
                   </p>

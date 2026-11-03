@@ -32,22 +32,23 @@ export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics
     return `$${cost.toFixed(2)}`;
   }
   if (metrics?.estimated_cost_usd != null) {
+    // The completed-runs cell asks for the bare amount by design (#916); its tooltip
+    // carries this function's full label, "· partial" included.
     if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)} estimated`;
     const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
-    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""} (${metrics.estimated_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""}`;
   }
   if (metrics?.known_cost_usd != null) {
-    return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial (${metrics.cost_usd_covered_trajectories}/${metrics.total_trajectories} trajectories${metrics.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+    return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial`;
   }
   return metrics?.pricing_basis?.startsWith("No matching") ? `${missing} · pricing unavailable` : missing;
 }
 
-/** Show a known token subtotal with coverage when a complete total is absent. */
+/** Show a known token subtotal, marked partial, when a complete total is absent. */
 export function retainedTokenLabel(total: number | null, metrics: RetainedMetrics | null | undefined, kind: "prompt" | "completion" | "cached"): string {
   if (total !== null) return total.toLocaleString("en-US");
   const known = kind === "cached" ? metrics?.known_cached_tokens : kind === "prompt" ? metrics?.known_prompt_tokens : metrics?.known_completion_tokens;
-  const covered = kind === "cached" ? metrics?.cached_tokens_covered_trajectories : kind === "prompt" ? metrics?.prompt_tokens_covered_trajectories : metrics?.completion_tokens_covered_trajectories;
-  return known == null ? "—" : `${known.toLocaleString("en-US")} · partial (${covered}/${metrics?.total_trajectories} trajectories${metrics?.missing_trajectory_inventory ? " + unreported usage" : ""})`;
+  return known == null ? "—" : `${known.toLocaleString("en-US")} · partial`;
 }
 
 type RetainedRunCost = { costUsd: number | null; retainedMetrics?: RetainedMetrics | null };
@@ -77,7 +78,7 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   const partial = complete < runs.length;
   const sum = known.reduce((total, value) => total + value, 0);
   // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
-  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${complete}/${runs.length} runs complete)` : ""}`;
+  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? " · partial" : ""}`;
 }
 
 /** Sum each job's usage once, preserving missing inventory and category coverage. */
@@ -126,7 +127,7 @@ export function retainedRunTokenCounts(metrics: RetainedMetrics | null | undefin
     const value = retained !== null || known.length ? (retained ?? 0) + known.reduce((sum, count) => sum + count, 0) : null;
     const partial = metrics ? !completeTokens(covered, metrics) || legacy.length > 0 : known.length !== legacy.length;
     const text = metrics && known.length
-      ? `${value?.toLocaleString("en-US")} · partial (${covered}/${metrics.total_trajectories} retained trajectories; ${known.length}/${legacy.length} runs with aggregate counts)`
+      ? `${value?.toLocaleString("en-US")} · partial`
       : metrics ? retainedTokenLabel(partial ? null : value, metrics, kind)
       : `${value?.toLocaleString("en-US") ?? "—"}${value !== null && partial ? " · partial" : ""}`;
     return { label, value, partial, text };
