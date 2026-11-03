@@ -147,7 +147,7 @@ async def read_run_human_review(
     """Read the review of the task *job_id* ran, through the run group that launched it
     or a slot it replaced; any run of a task opens the same round, and a regrade opens
     its run's (the group still authorizes the reader)."""
-    graded = await graded_runs(session, Trial.job_id, [job_id])
+    graded = await graded_runs(session, principal, Trial.job_id, [job_id])
     run_job = graded.get(job_id, (None, job_id))[1] or job_id
     membership = group_job_membership(job_ids=[run_job])
     entry = (

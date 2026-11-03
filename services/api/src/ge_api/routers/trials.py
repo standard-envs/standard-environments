@@ -765,7 +765,7 @@ async def list_trials(
     )
     judge_by_job_id = await judge_selectors_for_jobs(session, source_job_ids)
     preferences = await trial_preferences(
-        session, [(row.trial_id, row.job_id) for row in rows]
+        session, principal, [(row.trial_id, row.job_id) for row in rows]
     )
     items: list[TrialRead] = []
     for row in rows:
@@ -1214,7 +1214,7 @@ async def get_trial_human_review(
     # product owner chose that weaker blindness for these reads (2026-11-02), so no
     # vote-closing gate or reveal hides reviewer rows from a reader of the trial.
     trial = await _get_visible_trial(session, principal, trial_id)
-    return await trial_review(session, trial.trial_id, trial.job_id)
+    return await trial_review(session, principal, trial.trial_id, trial.job_id)
 
 
 MAX_GRADING_REPORTS = 32

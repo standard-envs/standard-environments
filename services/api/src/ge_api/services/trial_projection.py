@@ -195,7 +195,7 @@ async def load_trial_detail(
         sa.select(TrialOutcome.solved).where(TrialOutcome.trial_id == trial.trial_id)
     )
     detail.human_preference = await trial_preference(
-        session, trial.trial_id, trial.job_id
+        session, principal, trial.trial_id, trial.job_id
     )
     detail.judge = (
         (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)

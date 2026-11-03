@@ -24,7 +24,9 @@ from ge_api.schemas import (
     TrialHumanReviewRead,
 )
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
 from ge_core.human_review import MachineResultRole
+from ge_core.ports.identity import Principal
 
 
 class Launch(NamedTuple):
@@ -36,21 +38,33 @@ class Launch(NamedTuple):
 
 
 async def graded_runs(
-    session: AsyncSession, key: Any, keys: Collection[UUID]
+    session: AsyncSession, principal: Principal | None, key: Any, keys: Collection[UUID]
 ) -> dict[UUID, tuple[UUID, UUID | None]]:
-    """The run each regrade among *keys* grades, as `(trial_id, job_id)`: a regrade
-    joins no run group but grades that run's output, so it reads the run's launch."""
+    """The run each regrade among *keys* grades, as `(trial_id, job_id)`, when the
+    reader can open that run; a regrade joins no group, so it reads its run's launch."""
     if not keys:
         return {}
     run = aliased(Trial)
-    rows = await session.execute(
-        sa.select(key, TrialGrade.run_trial_id, run.job_id)
-        .select_from(Trial)
-        .join(TrialGrade, TrialGrade.grade_trial_id == Trial.trial_id)
-        .join(run, run.trial_id == TrialGrade.run_trial_id)
-        .where(key.in_(list(keys)), TrialGrade.run_trial_id != Trial.trial_id)
+    rows = (
+        await session.execute(
+            sa.select(key, TrialGrade.run_trial_id, run.job_id)
+            .select_from(Trial)
+            .join(TrialGrade, TrialGrade.grade_trial_id == Trial.trial_id)
+            .join(run, run.trial_id == TrialGrade.run_trial_id)
+            .where(key.in_(list(keys)), TrialGrade.run_trial_id != Trial.trial_id)
+        )
+    ).all()
+    if not rows:
+        return {}
+    # A grader who lost the run's grant keeps their grading, not the run's decisions.
+    readable = trial_visible_to(principal) if principal else public_task_trial_clause()
+    runs = await session.scalars(
+        sa.select(Trial.trial_id).where(
+            Trial.trial_id.in_({row[1] for row in rows}), readable
+        )
     )
-    return {graded: (run_trial, run_job) for graded, run_trial, run_job in rows}
+    opened = set(runs)
+    return {graded: (trial, job) for graded, trial, job in rows if trial in opened}
 
 
 async def machine_result_roles(
@@ -162,11 +176,11 @@ def _preference(launch: Launch, counts: tuple[int, int]) -> HumanPreferenceRead:
 
 
 async def run_preferences(
-    session: AsyncSession, job_ids: Collection[UUID]
+    session: AsyncSession, principal: Principal | None, job_ids: Collection[UUID]
 ) -> dict[UUID, HumanPreferenceRead]:
     """One page of runs' declared role and saved preference counts, in three queries; a
     run no run group launched, and no regrade of one, has no entry."""
-    graded = await graded_runs(session, Trial.job_id, job_ids)
+    graded = await graded_runs(session, principal, Trial.job_id, job_ids)
     run_of = {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
     roles = await machine_result_roles(
         session, {run for run in run_of.values() if run is not None}
@@ -180,10 +194,14 @@ async def run_preferences(
 
 
 async def trial_preferences(
-    session: AsyncSession, trials: Collection[tuple[UUID, UUID | None]]
+    session: AsyncSession,
+    principal: Principal | None,
+    trials: Collection[tuple[UUID, UUID | None]],
 ) -> dict[UUID, HumanPreferenceRead]:
     """The same read for `(trial_id, job_id)` pairs, counted per trial."""
-    graded = await graded_runs(session, Trial.trial_id, {t for t, _ in trials})
+    graded = await graded_runs(
+        session, principal, Trial.trial_id, {t for t, _ in trials}
+    )
     run_of = {
         trial_id: graded.get(trial_id, (trial_id, job)) for trial_id, job in trials
     }
@@ -205,23 +223,28 @@ async def trial_preferences(
 
 
 async def trial_preference(
-    session: AsyncSession, trial_id: UUID, job_id: UUID | None
+    session: AsyncSession,
+    principal: Principal | None,
+    trial_id: UUID,
+    job_id: UUID | None,
 ) -> HumanPreferenceRead | None:
     """One trial's read, for its detail and its decisions route."""
-    return (await trial_preferences(session, [(trial_id, job_id)])).get(trial_id)
+    return (await trial_preferences(session, principal, [(trial_id, job_id)])).get(
+        trial_id
+    )
 
 
 async def trial_review(
-    session: AsyncSession, trial_id: UUID, job_id: UUID | None
+    session: AsyncSession, principal: Principal, trial_id: UUID, job_id: UUID | None
 ) -> TrialHumanReviewRead:
     """One trial's saved decisions and counts, and the run its review opens from; a
     regrade reads, and opens, the run it grades. The caller has authorized the trial."""
-    graded = await graded_runs(session, Trial.trial_id, [trial_id])
+    graded = await graded_runs(session, principal, Trial.trial_id, [trial_id])
     run_trial, run_job = graded.get(trial_id, (trial_id, job_id))
     return TrialHumanReviewRead(
         trial_id=trial_id,
         job_id=run_job,
-        human_preference=await trial_preference(session, run_trial, run_job),
+        human_preference=await trial_preference(session, principal, run_trial, run_job),
         decisions=await _decisions(session, run_trial),
     )
 

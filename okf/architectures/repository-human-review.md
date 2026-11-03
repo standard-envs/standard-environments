@@ -264,6 +264,9 @@ grading joins no group, so it reads the run it grades through `trial_grades`: th
 role, counts and decisions, on its own trial page and in every list. Its Review task
 outputs, on the trial page or a runs-list menu, opens that run's review
 (`/runs/{job_id}/human-review` resolves it the same way; the group still authorizes).
+A regrade reads its run only for a reader who can open that run (`trial_visible_to`, or
+public tasks when signed out): a grader who lost the run's grant keeps their grading, which
+then shows the grader's result alone, like a run no group launched.
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
   `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,

@@ -1063,7 +1063,7 @@ async def _hydrate_run_rows(
     rewards = await trial_reward_summaries(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
-    preferences = await run_preferences(session, job_ids)
+    preferences = await run_preferences(session, principal, job_ids)
     return [
         RunRow(
             job=row.job,

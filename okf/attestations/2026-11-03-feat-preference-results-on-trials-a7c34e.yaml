@@ -124,3 +124,10 @@
   status: pass
   method: "Re-read the role paragraph of Reading results against human_review_results.py (graded_runs, trial_review) and human_review_reads.py read_run_human_review. Other sections were not re-read."
   details: "Review round 3: a regrade's trial read returns its run's job_id, and /runs/{job_id}/human-review resolves a regrade to its run, so Review task outputs opens the review whose decisions it lists."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T05:39:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the regrade paragraph of Reading results against human_review_results.py graded_runs and its callers (runs.py, trials.py, trial_projection.py, human_review_reads.py). Other sections were not re-read."
+  details: "Review round 6: graded_runs keeps a regrade's run only when the reader can open it (trial_visible_to, or public tasks signed out)."

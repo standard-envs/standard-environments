@@ -8,6 +8,7 @@ from test_human_review_across_groups import _versions
 from test_human_reviews import EDITOR, OWNER, VIEWER, _cohort, _open
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask, Task, Trial
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewSample
 from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services.score_projection import project_family
@@ -312,3 +313,64 @@ async def test_a_regrade_reads_the_launch_and_decisions_of_the_run_it_grades(
     assert [item["human_preference"] for item in listed.json()["items"]] == [expected]
     [run] = [item for item in runs.json()["items"] if item["job_id"] == str(job.job_id)]
     assert run["human_preference"] == expected
+
+
+async def test_a_regrade_hides_its_run_from_a_reader_who_cannot_open_that_run(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Someone who graded a run they can no longer open keeps their grading, but it
+    shows none of that run's decisions, counts or job."""
+    outsider = VIEWER
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id)
+    favorite = opened["candidates"][0]["candidate_id"]
+    await _save(client, path, opened, "favorite", [favorite])
+    source = await session.get(Trial, await _trial_of(session, favorite))
+    task = await session.get(Task, task_id)
+    job, regrade = await _graded_trial(
+        session,
+        await session.get(RunGroup, group_id),
+        task,
+        member=False,
+        submitted_by=outsider,
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(
+            retry_of_trial_id=source.trial_id,
+            source_agent_job_id=source.job_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+    )
+    await project_family(session, task.org, task.name)
+    # The benchmark owner then revokes the View share the grader read the run under.
+    await session.execute(
+        sa.delete(CustomBenchmarkShare).where(CustomBenchmarkShare.user_id == outsider)
+    )
+    await session.commit()
+    hidden = await client.get(f"/trials/{source.trial_id}", headers=as_user(outsider))
+    assert hidden.status_code == 404, hidden.text
+
+    read = await client.get(
+        f"/trials/{regrade.trial_id}/human-review", headers=as_user(outsider)
+    )
+    detail = await client.get(f"/trials/{regrade.trial_id}", headers=as_user(outsider))
+    listed = await client.get(
+        "/trials", params={"job_id": str(job.job_id)}, headers=as_user(outsider)
+    )
+
+    assert read.status_code == 200, read.text
+    assert read.json()["human_preference"] is None
+    assert read.json()["decisions"] == []
+    assert read.json()["job_id"] == str(job.job_id)
+    assert detail.json()["human_preference"] is None
+    assert [item["human_preference"] for item in listed.json()["items"]] == [None]
