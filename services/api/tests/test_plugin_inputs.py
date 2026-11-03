@@ -1188,9 +1188,9 @@ async def test_a_job_is_given_the_recorded_evidence_alone(monkeypatch) -> None:
     assert recorded["omitted_unrecorded"] == len(UNRECORDED)
 
 
-async def test_a_failed_runs_agent_folder_stages_its_cli_log_alone(monkeypatch) -> None:
-    """A real opencode trial with no ATIF (production, 2026-11-02): its CLI log is
-    the record, not the 5,324-file data folder the CLI left beside it."""
+async def test_a_failed_runs_agent_folder_stages_its_logs_alone(monkeypatch) -> None:
+    """A real opencode trial with no ATIF (production, 2026-11-02): its CLI log and the
+    log the CLI kept stage, not the rest of the 5,324-file data folder beside them."""
     agent = f"{TRIAL}/agent"
     data = f"{agent}/opencode/xdg-data"
     left = {
@@ -1207,7 +1207,30 @@ async def test_a_failed_runs_agent_folder_stages_its_cli_log_alone(monkeypatch) 
         [*left, f"{agent}/opencode.txt", f"{TRIAL}/result.json"],
     )
 
-    assert staged == {f"{agent}/opencode.txt", f"{TRIAL}/result.json"}
+    assert staged == {
+        f"{agent}/opencode.txt",
+        f"{data}/opencode/log/opencode.log",
+        f"{TRIAL}/result.json",
+    }
+
+
+async def test_a_failed_runs_streams_and_stderr_stage(monkeypatch) -> None:
+    """Failed antigravity trials (production, 2026-11-03) leave an event stream, a
+    native trajectory stream and stderr, which say why; the database stays put."""
+    agent = f"{TRIAL}/agent"
+    logs = {
+        f"{agent}/antigravity-stream.jsonl",
+        f"{agent}/antigravity-cli.trajectory.jsonl",
+        f"{agent}/antigravity-cli.err",
+    }
+
+    staged, _ = await _staged(
+        monkeypatch,
+        "antigravity-cli",
+        [*logs, f"{agent}/antigravity-conversation.db"],
+    )
+
+    assert staged == logs
 
 
 async def test_each_step_is_paired_with_its_own_atif(monkeypatch) -> None:
@@ -1257,8 +1280,8 @@ async def test_a_file_the_current_record_holds_stages_beside_an_atif(
 
 
 async def test_a_trial_with_no_current_record_stages_each_cli_log(monkeypatch) -> None:
-    """Before a copy (a job just finished, or the version-2 re-copy not yet there) no
-    record says which ATIF parses, so grok trial 5a92b9d1's log stages regardless."""
+    """Before a copy (a job just finished, or a version's re-copy not yet there) no
+    record says which ATIF parses, so grok trial 5a92b9d1's CLI log stages anyway."""
     step = f"{TRIAL}/steps/validator/agent"
     log = f"{step}/grok-build.txt"
     paths = {f"{step}/trajectory.json", log, f"{step}/grok-build-cli.log"}
@@ -1266,6 +1289,20 @@ async def test_a_trial_with_no_current_record_stages_each_cli_log(monkeypatch) -
     staged, _ = await _staged(monkeypatch, "grok-build", paths, None)
 
     assert staged == {f"{step}/trajectory.json", log}
+
+
+async def test_with_no_record_a_folder_beside_its_atif_keeps_its_streams_back(
+    monkeypatch,
+) -> None:
+    """Every trial waits for a re-copy after a version bump, so the no-record fallback
+    keeps a CLI log alone: a codex run's native rollout stream stays in storage."""
+    agent = f"{TRIAL}/agent"
+    rollout = f"{agent}/sessions/2026/11/02/rollout-2026-11-02T21-14-03-019a4.jsonl"
+    paths = {f"{agent}/trajectory.json", f"{agent}/codex.txt", rollout}
+
+    staged, _ = await _staged(monkeypatch, "codex", paths, None)
+
+    assert staged == {f"{agent}/trajectory.json", f"{agent}/codex.txt"}
 
 
 async def test_a_state_snapshot_stays_in_storage(monkeypatch) -> None:

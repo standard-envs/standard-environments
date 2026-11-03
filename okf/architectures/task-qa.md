@@ -1022,9 +1022,11 @@ receipts stay.
 Since 2026-11-02 every plugin gets the files a benchmark trial's record writer names
 (`trial_records.recorded`): trajectories, logs and grading output in the trial and each
 step, plus, in an agent folder with no `trajectory.json` (a run that failed), the CLI's own log
-under the name the harness registry gives it, and any file the trial's current record holds
+under the name the harness registry gives it and, since 2026-11-03, every `.log`, `.err` and
+`.jsonl` file at any depth there. Plugins also get any file the trial's current record holds
 (`trial_records.record_paths`), such as a CLI log beside an ATIF no copy parses. With no current
-record yet, every CLI log stages, since nothing has said which ATIF parses. On 2026-11-02, 391 of 6,794 complete trial records
+record yet, every CLI log stages, since nothing has said which ATIF parses; that folder's other
+streams wait for the record. On 2026-11-02, 391 of 6,794 complete trial records
 had no trajectory; their agent folders also held CLI data folders (5,324 files for one opencode
 run), which stay in storage. So do the workspace under `artifacts/`, container state snapshots,
 configs, and any native log or stderr beside an ATIF. Text ones are the trial's rows; a binary

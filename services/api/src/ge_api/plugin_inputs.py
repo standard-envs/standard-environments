@@ -353,7 +353,7 @@ async def _stage_trial(
         # What the current record holds stages too: a CLI log beside an unparsed ATIF.
         # With no current record, nothing yet says which ATIF parses: keep each CLI log.
         unsure = [path for path in listed if path.endswith(f"/{ATIF}")]
-        kinds = recorded(listed, name, agent, () if held is not None else unsure)
+        kinds = recorded(listed, name, agent, unsure=() if held is not None else unsure)
         evidence = [
             r for r in whole["files"] if r["path"] in kinds or r["path"] in (held or ())
         ]
