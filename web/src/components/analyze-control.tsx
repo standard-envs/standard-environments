@@ -117,8 +117,8 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
   );
 }
 
-/** An Analyze button for one target that also links its newest analysis, polling
- *  while that one is running, with Cancel beside it. */
+/** An Analyze button for one target that also links its newest analysis, following
+ *  its `analysis:` changes while it is queued or running, with Cancel beside it. */
 export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView, onLaunched, picked, onPick }: {
   target: AnalysisTarget;
   label?: string;

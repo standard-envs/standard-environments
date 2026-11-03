@@ -1483,8 +1483,8 @@ export function AgentSelector({
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
-          // A stored CLI list (main VM): past the poll deadline, or failed, the
-          // card says so and offers to list the sign-in again.
+          // A stored CLI list (main VM): past the listing wait's deadline, or failed,
+          // the card says so and offers to list the sign-in again.
           const listedCatalog = agent.modelCatalog.userListed ? agent.modelCatalog : undefined;
           // The row's wait may be another sign-in's; only this card's own listing stalls it.
           const listingStalled =

@@ -186,12 +186,15 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const key = hashKey(queryKey);
   // A named revision's REST page is not the stored row, which is the current revision's.
   const at = revision === null && live.page === undefined ? live.updatedAt : undefined;
-  const [seen, setSeen] = useState({ key, at, changedAt: 0 });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && seen.at !== undefined && at !== undefined ? at : 0 });
-  const changedAt = seen.key === key ? seen.changedAt : 0;
+  const [seen, setSeen] = useState({ key, at, changedAt: 0, first: false });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined });
+  const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
-    if (changedAt) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
-  }, [changedAt, key, client]);
+    if (!changedAt) return;
+    // A first row matters only once REST has answered, since REST may predate its scores.
+    if (first && !client.getQueryState(JSON.parse(key) as QueryKey)?.dataUpdatedAt) return;
+    void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [changedAt, first, key, client]);
 }
 
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */

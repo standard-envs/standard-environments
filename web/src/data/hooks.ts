@@ -271,7 +271,7 @@ function reconcileActiveRun(
   return { active: incoming.active, trackedJobId: incoming.active.id, latestSeen };
 }
 
-/** Launch one run, then poll its durable job row until Harbor is terminal. */
+/** Launch one run, then follow its durable job row's changes until Harbor is terminal. */
 export function usePlatformRun(
   subject: PlatformRunSubject,
   devUserId: string,

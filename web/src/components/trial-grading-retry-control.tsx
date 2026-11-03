@@ -2,7 +2,7 @@
 
 /**
  * The grading-retry control shared by the trial page and the workbench:
- * one poll, one refresh rule, one judge picker (Codex, PR 396 late review).
+ * one live follow of the replacement job, one refresh rule, one judge picker.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

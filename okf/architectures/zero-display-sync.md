@@ -67,7 +67,8 @@ REST query (`pageReadResult`) exactly as the Standard group bar does. The
 shared 30-second fallback timer are gone; while Zero does not show the page, the REST page
 is not re-read on a timer (2026-11-03, `okf/architectures/live-events.md`). When Zero holds the
 row but cannot cut it (two sort keys, a column with no stored order), `useRestFollowsStoredRow`
-re-reads the REST page each time that row changes; a named revision's page is not re-read,
+re-reads the REST page each time that row changes, its first arrival included once REST has
+answered; a named revision's page is not re-read,
 since the row is the current revision's. Each later change of the shown page (a new Zero row, a REST
 answer, or a refused REST read, which is how a hidden saved task arrives once Zero drops
 the row) reads the saved setup again, as the Standard group bar re-reads its groups summary,
