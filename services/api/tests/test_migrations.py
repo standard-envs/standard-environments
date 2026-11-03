@@ -1051,6 +1051,111 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
         engine.dispose()
 
 
+def test_catalog_source_date_backfill_prefers_sibling_then_upstream_date(
+    migrated_database: str,
+) -> None:
+    """A missing date takes a sibling's earliest, else the listed upstream date."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    marker = uuid4().hex
+    user_id = f"source-date-{marker}"
+    sibling = f"source-date-{marker}/sibling"
+    rows = [
+        (uuid4(), sibling, "1", datetime(2026, 3, 1, tzinfo=UTC)),
+        (uuid4(), sibling, "2", datetime(2026, 2, 1, tzinfo=UTC)),
+        (uuid4(), sibling, "3", None),
+        (uuid4(), "ale/ale", "1", None),
+        (uuid4(), f"source-date-{marker}/unlisted", "1", None),
+    ]
+    dataset_ids = [row[0] for row in rows]
+
+    try:
+        command.downgrade(config, "453d5f70e2e0")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user_id, 'admin'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            for ordinal, (dataset_id, name, version, published) in enumerate(rows):
+                tag = f"source-date-{marker}-{ordinal}"
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO datasets "
+                        "(dataset_id, name, org, version, content_hash, task_count, "
+                        "harbor_payload) VALUES "
+                        "(:dataset_id, :name, :org, :version, :tag, 0, '{}'::jsonb)"
+                    ),
+                    {
+                        "dataset_id": dataset_id,
+                        "name": name,
+                        "org": name.split("/", maxsplit=1)[0],
+                        "version": version,
+                        "tag": tag,
+                    },
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO canonical_dataset_publications "
+                        "(dataset_id, name, version, source_revision_kind, "
+                        "source_revision_value, manifest_digest, manifest_format, "
+                        "converter_name, converter_version, converter_mapping_digest, "
+                        "harbor_version, source_upstream, source_published_at, "
+                        "license_expression, notices, created_by) VALUES "
+                        "(:dataset_id, :name, :version, 'opaque', :tag, "
+                        ":manifest_digest, 'ge.harbor-dataset-manifest/v1', "
+                        "'migration-test', '1', :mapping_digest, 'test', "
+                        "'urn:migration:' || :tag, :published, 'UNKNOWN', '{}', "
+                        ":created_by)"
+                    ),
+                    {
+                        "dataset_id": dataset_id,
+                        "name": name,
+                        "version": version,
+                        "tag": tag,
+                        "manifest_digest": f"sha256:{ordinal + 1:064x}",
+                        "mapping_digest": f"sha256:{ordinal + 3:064x}",
+                        "published": published,
+                        "created_by": user_id,
+                    },
+                )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            dates = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT dataset_id, source_published_at "
+                        "FROM canonical_dataset_publications "
+                        "WHERE dataset_id = ANY(:dataset_ids)"
+                    ),
+                    {"dataset_ids": dataset_ids},
+                ).all()
+            )
+        assert [dates[dataset_id] for dataset_id in dataset_ids] == [
+            datetime(2026, 3, 1, tzinfo=UTC),
+            datetime(2026, 2, 1, tzinfo=UTC),
+            datetime(2026, 2, 1, tzinfo=UTC),
+            datetime(2026, 5, 4, tzinfo=UTC),
+            None,
+        ]
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            for table in ("canonical_dataset_publications", "datasets"):
+                connection.execute(
+                    sa.text(f"DELETE FROM {table} WHERE dataset_id = ANY(:ids)"),
+                    {"ids": dataset_ids},
+                )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+        engine.dispose()
+
+
 def test_cost_source_migration_backfills_populated_trials_with_deferred_triggers(
     migrated_database: str,
 ) -> None:
