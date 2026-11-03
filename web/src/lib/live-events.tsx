@@ -115,16 +115,18 @@ export class LiveEvents {
     const query = subjects.map((s) => `s=${encodeURIComponent(s)}`).join("&");
     const stream = new EventSource(`${this.url}?${query}`);
     this.stream = stream;
-    stream.addEventListener("ready", () => {
+    stream.addEventListener("ready", (event: MessageEvent<string>) => {
       if (stream !== this.stream) return;
       this.retire();
       this.refusals = 0;
+      // The server lists only the subjects it kept, so one it refused before counts as new here.
+      const heard = JSON.parse(event.data) as string[];
       // A subject this stream newly hears was read before the server listened for it.
-      const fresh = new Set(subjects.filter((subject) => !this.readySet.has(subject)));
+      const fresh = new Set(heard.filter((subject) => !this.readySet.has(subject)));
       // Review note: a dropped subject leaves `readySet` here, at the narrower stream's ready;
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
-      this.readySet = new Set(subjects);
+      this.readySet = new Set(heard);
       if (this.dropped) this.rerun(() => true);
       else if (fresh.size > 0) this.rerun((s) => [...s.subjects].some((subject) => fresh.has(subject)));
       this.dropped = false;

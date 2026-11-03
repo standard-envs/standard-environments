@@ -147,6 +147,7 @@ export function useTaskRunBatch(
   return batch;
 }
 
+/** The viewer's queued and running runs, re-read on their own changes and on each listed run still moving. */
 export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
   const queryKey = runKeys.active(devUserId, query);
   // An empty active list is exactly the state a new run interrupts: it waits on the

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { MeasuredRows } from "@/components/measured-verdicts";
 import { Button } from "@/components/ui/button";
+import type { AnalysisStatus } from "@/data/analyses-client";
 import { dismissIssue, issuesQuery, type ImprovementIssue, type IssueState } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
@@ -101,7 +102,7 @@ function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: bo
 }
 
 /** One benchmark analysis whose newest report the issues list follows. */
-export type IssuesReport = { readonly analysisId?: string; readonly status?: string };
+export type IssuesReport = { readonly analysisId?: string; readonly status?: AnalysisStatus };
 
 /** What analyses found on this benchmark across runs, known to each new analysis.
  *  *reports* moves when an analysis is filed, so its issues appear without a reload. */

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -7,8 +7,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as analysesApi from "@/data/analyses-client";
 import * as identityStore from "@/lib/identity-store";
 
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AnalyzeButton, AnalyzeControl } from "./analyze-control";
 import { analysesQuery } from "@/data/analysis-queries";
@@ -57,7 +57,7 @@ function renderWith(ui: ReactNode, refusal: analysesApi.LaunchRefusal | null = n
     refusal,
   });
   installFakeEventSource();
-  return render(<QueryClientProvider client={queries}><LiveEventsProvider>{ui}</LiveEventsProvider></QueryClientProvider>);
+  return render(<LiveQueryProvider client={queries}>{ui}</LiveQueryProvider>);
 }
 
 /** Shared history avoids duplicate reads, and a queued analysis re-reads only on its own change. */

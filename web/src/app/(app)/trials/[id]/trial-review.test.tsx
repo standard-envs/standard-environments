@@ -7,8 +7,8 @@ import type { Credential, Transcript } from "@/contracts";
 import * as api from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
 import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
@@ -413,11 +413,11 @@ it("follows an active replacement to its terminal state on its job's changes, wi
   });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
-    <QueryClientProvider client={queryClient}>
-      <LiveEventsProvider>
+    <LiveQueryProvider client={queryClient}>
+      
         <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
-      </LiveEventsProvider>
-    </QueryClientProvider>,
+      
+    </LiveQueryProvider>,
   );
 
   expect(

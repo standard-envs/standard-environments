@@ -67,6 +67,18 @@ describe("LiveEvents", () => {
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "d"] }], [{ queryKey: ["job", "e"] }]]);
   });
 
+  it("re-reads a subject the server first refused once a later stream accepts it", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    FakeSource.instances[0].emit("ready", JSON.stringify([]));
+    invalidate.mockClear();
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    FakeSource.instances[1].emit("ready", JSON.stringify(["job:a", "job:b"]));
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "b"] }]]);
+  });
+
   it("keeps the old stream until the new subject set is ready, then closes every older one", async () => {
     const live = new LiveEvents(client, "/live");
     const removeA = live.add(["job:a"], ["job", "a"]);

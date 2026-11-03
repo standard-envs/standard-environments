@@ -14,6 +14,7 @@ import {
   type RunGroupLane,
 } from "./run-groups-client";
 
+/** One page of a source's run groups, re-read on the viewer's own changes and on each listed group still working. */
 export function useRunGroups(
   devUserId: string,
   source: BenchmarkSource,
@@ -43,6 +44,7 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
+/** One run group, re-read whenever it changes. */
 export function useRunGroup(devUserId: string, groupId?: string) {
   const queryKey = ["run-group", devUserId, groupId];
   useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
@@ -56,6 +58,7 @@ export function useRunGroup(devUserId: string, groupId?: string) {
   });
 }
 
+/** The groups comparable with this one, re-read when this group changes while `enabled`. */
 export function useRunGroupCohort(
   devUserId: string,
   groupId: string,
@@ -72,6 +75,7 @@ export function useRunGroupCohort(
   });
 }
 
+/** One page of this group's attempt lineage, re-read when the group changes while `enabled`. */
 export function useRunGroupLineage(
   devUserId: string,
   groupId: string,
@@ -88,6 +92,7 @@ export function useRunGroupLineage(
   });
 }
 
+/** This group's retry state, re-read when the group changes while `enabled`. */
 export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,

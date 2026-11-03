@@ -31,6 +31,7 @@ export function useDatasetPipelineDefinitions(
   });
 }
 
+/** One page of dataset pipeline runs, re-read when any run changes while `enabled`. */
 export function useDatasetPipelineRuns(
   userId: string,
   page: PipelinePageRequest,

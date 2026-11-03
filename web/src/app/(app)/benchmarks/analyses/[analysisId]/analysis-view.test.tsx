@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AnalysisView } from "./analysis-view";
 
@@ -74,7 +74,7 @@ function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
   installFakeEventSource();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
   vi.spyOn(analysesApi, "fetchAnalysis").mockResolvedValue(detail);
   vi.spyOn(analysesApi, "fetchAnalysisFiles").mockResolvedValue([...detail.files]);

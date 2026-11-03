@@ -1004,6 +1004,7 @@ export interface Workspace {
   actions: ActionEnvelope;
 }
 
+/** A fork draft's comparison workspace; after a gate start it follows that gate's job until the draft shows it running. */
 export function useForkComparison(
   draftId: string,
   devUserId: string,

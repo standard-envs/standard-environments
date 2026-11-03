@@ -10,8 +10,8 @@ import * as api from "@/data/client";
 import * as forkApi from "@/data/custom-benchmarks-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl, forkedCopy } from "@/data/test-support";
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { DraftWorkbench } from "./workbench";
 
@@ -29,7 +29,7 @@ function wrapper() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>;
+    return <LiveQueryProvider client={client}>{children}</LiveQueryProvider>;
   };
 }
 

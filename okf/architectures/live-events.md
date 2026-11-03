@@ -121,7 +121,8 @@ the delay starts over once a stream sends `ready`. While `document.visibilitySta
 
 A page reads a row and then subscribes, so a change can land in between. Two rules close
 that gap. When a stream sends `ready`, every subscription whose subject that stream newly
-hears re-reads once. When a subscription joins a stream that already hears its subject, it
+hears re-reads once; "hears" means the subjects the `ready` frame lists as kept, so one the
+server refused on an earlier stream and accepts now re-reads too. When a subscription joins a stream that already hears its subject, it
 re-reads only if a frame for that subject arrived after its query's read began.
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a

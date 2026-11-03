@@ -24,8 +24,8 @@ import {
   listingStalledMessage,
 } from "@/lib/harness-versions";
 import { MODULE_REGISTRY } from "@/modules/registry";
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import {
   queryKeys,
   summarizeArguments,
@@ -63,9 +63,9 @@ function wrapper({ gcTime = 0 }: { gcTime?: number } = {}) {
     },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <LiveEventsProvider>{children}</LiveEventsProvider>
-    </QueryClientProvider>
+    <LiveQueryProvider client={client}>
+      {children}
+    </LiveQueryProvider>
   );
   return { client, Wrapper };
 }
@@ -1914,9 +1914,9 @@ describe("useWorkspace grade and queued trials", () => {
       defaultOptions: { queries: { retry: 1, retryDelay: 600_000, gcTime: 0, staleTime: 0 } },
     });
     const Wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>
-        <LiveEventsProvider>{children}</LiveEventsProvider>
-      </QueryClientProvider>
+      <LiveQueryProvider client={client}>
+        {children}
+      </LiveQueryProvider>
     );
     return Wrapper;
   }

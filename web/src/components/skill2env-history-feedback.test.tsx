@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import * as api from "@/data/skill2env-client";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
-import { LiveEventsProvider } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+
 import { Skill2EnvTaskHistory } from "./skill2env-task-history";
 
 const HISTORY: api.SkillTaskHistory = {
@@ -25,7 +25,7 @@ const GENERATION: api.SkillGeneration = {
 
 /** Render real query state so retry and deletion assertions inspect the retained cache. */
 function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), onRunsDeleted = vi.fn()) {
-  const view = render(<QueryClientProvider client={client}><LiveEventsProvider><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></LiveEventsProvider></QueryClientProvider>);
+  const view = render(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></LiveQueryProvider>);
   return { client, onRunsDeleted, ...view };
 }
 
@@ -101,7 +101,7 @@ it.each(["task", "owner"])("does not carry exact-version validation progress int
   await user.click(await screen.findByText("Skill2Env portfolio and run history"));
   await user.click(screen.getByRole("button", { name: "Revalidate this version" }));
   expect(await screen.findByLabelText("Validation progress")).toBeInTheDocument();
-  rerender(<QueryClientProvider client={client}><LiveEventsProvider><Skill2EnvTaskHistory taskId={context === "task" ? "other-task" : "task"} userId={context === "owner" ? "other-owner" : "owner"} /></LiveEventsProvider></QueryClientProvider>);
+  rerender(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId={context === "task" ? "other-task" : "task"} userId={context === "owner" ? "other-owner" : "owner"} /></LiveQueryProvider>);
   await screen.findByText("Skill2Env portfolio and run history");
   expect(screen.queryByLabelText("Validation progress")).not.toBeInTheDocument();
 });

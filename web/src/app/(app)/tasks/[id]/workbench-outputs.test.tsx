@@ -7,7 +7,7 @@
  * inside `artifacts/tmp/apex_final.tar.gz`.
  */
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -24,8 +24,8 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialStream from "@/data/trial-stream";
 import type { TrialStreamEvent } from "@/data/trial-stream";
 
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { Workbench } from "./workbench";
 
@@ -236,7 +236,7 @@ async function renderActiveWorkbench(options: {
   });
   installFakeEventSource();
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
   render(<Workbench taskId={TASK_ID} initialJobId={JOB_ID} />, { wrapper: Wrapper });
   // Transcript is always present once the run slot renders, whether the

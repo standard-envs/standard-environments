@@ -13,19 +13,19 @@ export class FakeSource {
   closed = false;
   onmessage: ((event: MessageEvent<string>) => void) | null = null;
   onerror: (() => void) | null = null;
-  private readonly listeners = new Map<string, Array<() => void>>();
+  private readonly listeners = new Map<string, Array<(event: MessageEvent<string>) => void>>();
   /** Record the URL the page opened. */
   constructor(url: string) {
     this.url = url;
     FakeSource.instances.push(this);
   }
   /** Keep a named-event listener. */
-  addEventListener(name: string, listener: () => void) {
+  addEventListener(name: string, listener: (event: MessageEvent<string>) => void) {
     this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
   }
-  /** Fire a named server event. */
-  emit(name: string) {
-    for (const listener of this.listeners.get(name) ?? []) listener();
+  /** Fire a named server event; `ready` lists every asked subject unless `data` says otherwise. */
+  emit(name: string, data = name === "ready" ? JSON.stringify(new URL(this.url, "http://localhost").searchParams.getAll("s")) : "{}") {
+    for (const listener of this.listeners.get(name) ?? []) listener({ data } as MessageEvent<string>);
   }
   /** Deliver one batch of changed subjects. */
   changed(subjects: string[]) {
@@ -44,15 +44,15 @@ export function installFakeEventSource(): void {
   vi.stubGlobal("EventSource", FakeSource);
 }
 
-/** A query client and a wrapper that mounts the tab's live stream around a hook. */
-export function liveWrapper() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+/** The query client and the tab's live stream around `children`, as the app mounts them. */
+export function LiveQueryProvider({ client, children }: { client: QueryClient; children: ReactNode }) {
+  return <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>;
+}
+
+/** A query client (a fresh one unless given) and a wrapper that mounts the tab's live stream around a hook. */
+export function liveWrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })) {
   /** Mount the query client and the tab's live stream around `children`. */
-  const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <LiveEventsProvider>{children}</LiveEventsProvider>
-    </QueryClientProvider>
-  );
+  const Wrapper = ({ children }: { children: ReactNode }) => <LiveQueryProvider client={client}>{children}</LiveQueryProvider>;
   return { client, Wrapper };
 }
 

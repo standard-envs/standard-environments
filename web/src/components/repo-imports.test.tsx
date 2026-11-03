@@ -1,12 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as repoSources from "@/data/repo-sources-client";
 
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { RepoBenchmarkPanel } from "./repo-imports";
 
 const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
@@ -60,15 +60,15 @@ function finished(importId: string, commit: string, set = SET): repoSources.Repo
 function mount(onMembersMoved = vi.fn(), client = newClient()) {
   installFakeEventSource();
   render(
-    <QueryClientProvider client={client}>
-      <LiveEventsProvider>
+    <LiveQueryProvider client={client}>
+      
         <RepoBenchmarkPanel
           benchmarkId={BENCHMARK}
           canWrite
           onMembersMoved={onMembersMoved}
         />
-      </LiveEventsProvider>
-    </QueryClientProvider>,
+      
+    </LiveQueryProvider>,
   );
   return onMembersMoved;
 }

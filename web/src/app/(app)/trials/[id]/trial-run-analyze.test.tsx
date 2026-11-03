@@ -7,8 +7,8 @@ import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { trialDetail } from "@/data/trial.test-support";
 
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { TrialRunAnalyze } from "./trial-review";
 
@@ -35,11 +35,11 @@ function renderControl() {
   installFakeEventSource();
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
-    <QueryClientProvider client={queries}>
-      <LiveEventsProvider>
+    <LiveQueryProvider client={queries}>
+      
         <TrialRunAnalyze trialId={TRIAL} devUserId="dev-admin" />
-      </LiveEventsProvider>
-    </QueryClientProvider>,
+      
+    </LiveQueryProvider>,
   );
 }
 

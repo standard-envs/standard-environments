@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { customBenchmarkSource } from "@/data/run-groups-client";
 
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AnalyzeIssues } from "./analyze-issues";
 
@@ -59,7 +59,7 @@ function serve(...issues: unknown[]) {
 
 /** The panel inside a query client, fresh unless a rerender passes the same one. */
 function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })): ReactNode {
-  return <QueryClientProvider client={client}><LiveEventsProvider><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveEventsProvider></QueryClientProvider>;
+  return <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
 }
 
 beforeEach(() => { installFakeEventSource(); zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.replace.mockClear(); });
@@ -195,7 +195,7 @@ it("lets the replica move a listed issue, and keeps the list while it is revoked
 it("shows no row of the previous source while another source loads", async () => {
   serve(wire());
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const shown = (benchmark: string) => <QueryClientProvider client={client}><LiveEventsProvider><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveEventsProvider></QueryClientProvider>;
+  const shown = (benchmark: string) => <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
   const view = render(shown(BENCHMARK));
   await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" });
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));

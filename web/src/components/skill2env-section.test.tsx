@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -14,8 +14,8 @@ import type { Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import * as skillApi from "@/data/skill2env-client";
-import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource } from "@/lib/live-events.test-support";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { Skill2EnvSection } from "./skill2env-section";
 import { generationPage } from "./skill2env-feedback.test-support";
 
@@ -72,11 +72,11 @@ function renderSection() {
     },
   });
   return render(
-    <QueryClientProvider client={client}>
-      <LiveEventsProvider>
+    <LiveQueryProvider client={client}>
+      
         <Skill2EnvSection userId="owner" canWrite />
-      </LiveEventsProvider>
-    </QueryClientProvider>,
+      
+    </LiveQueryProvider>,
   );
 }
 

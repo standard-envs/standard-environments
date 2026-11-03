@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect } from "vitest";
@@ -9,8 +9,8 @@ import type { RunGroupPage } from "@/data/run-groups-client";
 import type { Run, RunPage } from "@/data/runs-client";
 
 import { BenchmarkDetail } from "./benchmark-detail";
-import { LiveEventsProvider } from "@/lib/live-events";
-import { installFakeEventSource } from "@/lib/live-events.test-support";
+
+import { installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 export const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 export const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
@@ -51,7 +51,7 @@ export function renderDetail(
   });
   /** Provides this render's query client and a fake live stream to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
   return {
     client,

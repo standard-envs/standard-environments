@@ -1,12 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import * as api from "@/data/skill2env-client";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
-import { LiveEventsProvider } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+
 import { Skill2EnvTaskHistory } from "./skill2env-task-history";
 
 const HISTORY: api.SkillTaskHistory = {
@@ -36,7 +36,7 @@ function panel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: Infinity } } });
   clients.push(client);
   const onRunsDeleted = vi.fn();
-  const view = render(<QueryClientProvider client={client}><LiveEventsProvider><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></LiveEventsProvider></QueryClientProvider>);
+  const view = render(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></LiveQueryProvider>);
   /** Switches cached history without a loading interval hiding stale controls. */
   function navigate(context: "task" | "owner") {
     const taskId = context === "task" ? "new-task" : "task";
@@ -45,7 +45,7 @@ function panel() {
       versions: [{ ...HISTORY.versions[0], task_id: taskId }],
       runs: [{ ...HISTORY.runs[0], job_id: "new-run", task_id: taskId, earlier_task_version: false }],
     });
-    view.rerender(<QueryClientProvider client={client}><LiveEventsProvider><Skill2EnvTaskHistory taskId={taskId} userId={userId} onRunsDeleted={onRunsDeleted} /></LiveEventsProvider></QueryClientProvider>);
+    view.rerender(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId={taskId} userId={userId} onRunsDeleted={onRunsDeleted} /></LiveQueryProvider>);
   }
   return { ...view, client, navigate, onRunsDeleted };
 }
