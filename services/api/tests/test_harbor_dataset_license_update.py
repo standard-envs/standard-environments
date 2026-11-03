@@ -150,6 +150,31 @@ async def test_dateless_publication_accepts_the_same_revision_with_a_date(
     assert row.source_published_at == held
 
 
+async def test_dateless_row_refuses_a_dated_rerun(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """A row still without a date would lose the new one, so the rerun is refused."""
+    publisher = publisher_factory(valid_storage())
+    dateless = _revise_manifest(
+        canonical_import, provenance_update={"source_published_at": None}
+    )
+    first = await publisher.publish(dateless)
+    assert first.status == "accepted"
+
+    dated = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 13, tzinfo=UTC)},
+    )
+    second = await publisher.publish(dated)
+
+    assert second.status == "refused"
+    assert [item.code for item in second.diagnostics] == ["identity_conflict"]
+    row = await _published_row(session, first.dataset_identity)
+    assert row.source_published_at is None
+
+
 async def test_known_to_known_license_resubmission_is_still_refused(
     publisher_factory: PublisherFactory,
     canonical_import: ValidatedDatasetImport,
