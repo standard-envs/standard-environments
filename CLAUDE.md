@@ -92,6 +92,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 9. GitHub Actions runs no tests: the recorded affected-surface verification is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
 11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/coverage_map.py` recorded running each changed source file, whatever changed in it), and its printed selection is the record; `--no-verify` is only for a held gate lock, a red test outside the change, or a change rule 10 exempts, named in the PR body.
+12. Review bots read the diff statically and are not always right about what runs, so check each finding against running behavior (its failing test, production data, or the page) before acting on it, and after any review round that changes what a page shows, walk that page again on worktree servers before calling the PR ready.
 
 ## After merge
 
