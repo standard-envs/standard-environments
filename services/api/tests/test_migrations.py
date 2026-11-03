@@ -1066,6 +1066,7 @@ def test_catalog_source_date_backfill_prefers_sibling_then_upstream_date(
         (uuid4(), sibling, "3", None),
         (uuid4(), "ale/ale", "1", None),
         (uuid4(), f"source-date-{marker}/unlisted", "1", None),
+        (uuid4(), "spreadsheetbench-verified/spreadsheetbench-verified", "1", None),
     ]
     dataset_ids = [row[0] for row in rows]
 
@@ -1139,6 +1140,7 @@ def test_catalog_source_date_backfill_prefers_sibling_then_upstream_date(
             datetime(2026, 2, 1, tzinfo=UTC),
             datetime(2026, 2, 1, tzinfo=UTC),
             datetime(2026, 5, 4, tzinfo=UTC),
+            None,
             None,
         ]
     finally:

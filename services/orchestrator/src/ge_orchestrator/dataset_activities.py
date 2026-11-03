@@ -232,7 +232,10 @@ def _write_admission_report(path: Path, report_bytes: bytes) -> None:
 def _approved_source_published_at(
     admission_report: AdmissionReport, fallback: datetime | None
 ) -> datetime | None:
-    """The receipt's dated source publication, else the upstream-resolved date."""
+    """The receipt's dated source publication, else the upstream-resolved date.
+
+    A run retained dateless before this fallback keeps its envelope's digest.
+    """
     metadata = admission_report.product_metadata
     if metadata is None or metadata.source_publication_date is None:
         return fallback
@@ -719,7 +722,9 @@ class DatasetActivities:
             status="running",
             stage="prepare",
             started_at=datetime.now(UTC),
-            source_published_at=source_metadata.published_at,
+            source_published_at=(
+                source_metadata.published_at or context.run.source_published_at
+            ),
         )
         return total
 

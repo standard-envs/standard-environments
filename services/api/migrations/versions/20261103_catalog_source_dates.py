@@ -86,7 +86,6 @@ _FIRST_DATES = (
     ("sldbench/sldbench", "2025-07-27"),
     ("smoldataenvs-harbor-eval/smoldataenvs-harbor-eval", "2026-09-24"),
     ("smoldataenvs-harbor-test/smoldataenvs-harbor-test", "2026-09-24"),
-    ("spreadsheetbench-verified/spreadsheetbench-verified", "2025-08-04"),
     ("sunblaze-ucb/cybergym", "2025-05-14"),
     ("swe-prometheus/swe-prometheus", "2026-09-08"),
     ("swe-residual/swe-residual", "2026-10-19"),
