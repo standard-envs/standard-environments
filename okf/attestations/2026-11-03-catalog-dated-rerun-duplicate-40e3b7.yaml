@@ -5,3 +5,15 @@
   status: pass
   method: "Read the license-backfill passage and the publish row against _classify_license_diff and the new dateless-manifest test; did not re-read the rest of the note."
   details: "Added the dateless-stored-manifest exception to the license backfill identity rule."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/catalog-dated-rerun-duplicate"
+  at: "2026-11-03T16:20:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because dataset-loading-pipeline.md and harbor_dataset_publish.py changed; searched each for source_published_at and identity_conflict, did not read the rest."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/catalog-dated-rerun-duplicate"
+  at: "2026-11-03T16:20:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because dataset-loading-pipeline.md and harbor_dataset_publish.py changed; searched each for source_published_at and identity_conflict, did not read the rest."
