@@ -8,6 +8,7 @@ import {
   runGroupLineagePollingInterval,
   runGroupRetryStatePollingInterval,
   runGroupsPollingInterval,
+  useRunGroup,
   useRunGroupCohort,
 } from "./run-groups-hooks";
 
@@ -44,6 +45,23 @@ describe("run group polling cadence", () => {
     ],
   ] as const)("polls a %s page at the bounded cadence", (_name, items, interval) => {
     expect(runGroupsPollingInterval(items)).toBe(interval);
+  });
+});
+
+describe("pinned run group polling cadence", () => {
+  it("keeps a paused group's queue off the active cadence", async () => {
+    vi.useFakeTimers();
+    const fetched = vi.spyOn(api, "fetchRunGroup").mockResolvedValue({
+      pausedAt: "2026-11-03T16:00:00Z",
+      progress: { queuedCount: 2, runningCount: 0 },
+    } as unknown as Awaited<ReturnType<typeof api.fetchRunGroup>>);
+    const { Wrapper } = wrapper();
+
+    renderHook(() => useRunGroup("dev-contributor", "group-id"), { wrapper: Wrapper });
+
+    await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+    await act(async () => vi.advanceTimersByTimeAsync(5_100));
+    expect(fetched).toHaveBeenCalledTimes(1);
   });
 });
 

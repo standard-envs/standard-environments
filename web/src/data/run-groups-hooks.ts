@@ -95,12 +95,9 @@ export function useRunGroup(devUserId: string, groupId?: string) {
       return fetchRunGroup(groupId, signal);
     },
     enabled: Boolean(groupId),
+    // The list's cadence rule, so a paused group's queue is held here too.
     refetchInterval: (query) =>
-      query.state.data &&
-      (query.state.data.progress.queuedCount > 0 ||
-        query.state.data.progress.runningCount > 0)
-        ? ACTIVE_POLL_INTERVAL_MS
-        : IDLE_POLL_INTERVAL_MS,
+      runGroupsPollingInterval(query.state.data ? [query.state.data] : undefined),
   });
 }
 

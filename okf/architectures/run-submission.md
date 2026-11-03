@@ -1138,9 +1138,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   unregistered reason; the automatic scheduler still never retries them
   (`test_automatic_retry_ignores_model_execution_failure`). The replacement is an
   ordinary lineage replacement, so the original attempt stays in the slot's history.
-  `unavailable_count` counts failed runs that are neither pending nor retryable: in a
-  group still running, those whose own cancel was requested; a cancelled group has
-  none, since retrying it takes every failed slot (2026-11-03).
+  `unavailable_count` counts failed and cancel-stopped runs that are neither pending nor
+  retryable: in a group still running, those whose own cancel was requested; in a
+  cancelled or reopened group, only stopped slots whose task its owner can no longer
+  run, since the retry takes every other one.
 - **A run-group cancel drains** (principal, 2026-09-30: cancel should stop what has
   not started and let grading be). `cancel_run_group` sets
   `run_groups.cancel_requested_at` (revision `30b1c2d3e4f5`) and flags current jobs
@@ -1154,7 +1155,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   put on it, cancelled ones under the operator-only reason `cancelled_trial` (revision
   `9d2f6b8e4a17`); `retry-state` prices them and lineage names their reason. The retry
   clears `run_groups.cancel_requested_at` and any earlier `paused_at` and stamps
-  `run_groups.reopened_at` (revision `e3b8c1f04a26`) before it creates replacements,
+  `run_groups.reopened_at` (revision `e3b8c1f04a26`, read under the group's row lock, so
+  it follows a racing cancel's stamps) before it creates replacements,
   and puts all three back if none was created. A failed or cancelled slot the cancel
   stamped before that reopen, or one cancelled before it with no stamp (a fail-fast
   sibling), stays retryable on the reopened group (`_cancel_stopped_clause`). So a retry
@@ -1176,8 +1178,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   is no timed resume. The runs table shows a "paused" chip and line and a Resume group
   button beside Cancel group; Pause and Cancel show while a child is live or a failure
   awaits automatic retry, and neither takes a click while the other's request runs; the
-  "paused" chip shows until resume, and a paused group's queued work does not keep the
-  runs list on its active refresh cadence.
+  "paused" chip shows until resume, and a paused group's queued work keeps neither the
+  runs list nor a pinned group on its active refresh cadence.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children

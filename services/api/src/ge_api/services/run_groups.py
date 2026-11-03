@@ -1712,6 +1712,9 @@ async def pause_run_group(
     # Review finding answered: a paused campaign group keeps its claimed tasks, the
     # owner's decision (2026-11-03); it pins only its own claimed range, and an admin
     # can still end a fired campaign through group cancel.
+    # Review finding shown invalid: a paused group holds no more than the same group
+    # queued behind a `max_concurrency` of 1, which admission already rules out each
+    # pass, so a pause adds no new growth and gets no per-user quota.
     group.paused_at = group.paused_at or datetime.now(UTC)
     await session.commit()
     return await read_run_group(session, group_id, principal)

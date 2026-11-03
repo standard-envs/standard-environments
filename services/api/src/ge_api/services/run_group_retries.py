@@ -927,6 +927,8 @@ async def read_run_group_operator_retry_state(
     )
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
     failed = JobSubmission.status == RunStatus.FAILED
+    # A cancel-stopped slot is explained as unavailable when it cannot be offered.
+    ended = sa.or_(failed, _cancel_stopped_clause(group))
     # A cancelled group retries nothing, including trials it let finish.
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
@@ -946,8 +948,8 @@ async def read_run_group_operator_retry_state(
                 sa.func.count().filter(active),
                 sa.func.count().filter(pending),
                 sa.func.count().filter(retryable),
-                sa.func.count().filter(failed),
-                sa.func.count().filter(sa.and_(failed_retryable, failed)),
+                sa.func.count().filter(ended),
+                sa.func.count().filter(sa.and_(failed_retryable, ended)),
                 sa.func.count().filter(_recoverable_result_clause()),
                 sa.func.count().filter(_operator_regrade_candidates(group)),
                 sa.func.count().filter(void_rerun),
@@ -2364,7 +2366,8 @@ async def _retry_run_group_failures(
         # locked the group; its owner could already Run again it (`_can_run_again`
         # ignores cancels), so this grants no relaunch the owner lacked.
         group.cancel_requested_at = group.paused_at = None
-        group.reopened_at = now
+        # Read under the row lock, so the reopen follows a racing cancel's stamps.
+        group.reopened_at = datetime.now(UTC)
         await session.flush()
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
