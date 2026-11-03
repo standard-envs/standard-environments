@@ -122,9 +122,10 @@ if [[ "$(cloudflared --version 2>/dev/null | awk '{ print $3 }')" != "${CLOUDFLA
   curl -fsSL --proto '=https' -o "${deb}" \
     "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64.deb"
   echo "${CLOUDFLARED_SHA256}  ${deb}" | sha256sum -c -
+  # Marked first: dpkg can unpack the new binary and still exit non-zero.
+  touch "${restart_tunnel}"
   apt-get install -y "${deb}"
   rm -f "${deb}"
-  touch "${restart_tunnel}"
 fi
 
 if ! blkid "${DATA_DEVICE}" >/dev/null; then

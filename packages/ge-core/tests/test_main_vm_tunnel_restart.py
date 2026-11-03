@@ -39,7 +39,7 @@ def _tunnel_script(tmp_path: Path) -> str:
         'cloudflared() { echo "cloudflared version $INSTALLED (built 2026)"; }\n'
         f"mktemp() {{ echo '{tmp_path}/cloudflared.deb'; }}\n"
         "curl() { :; }\nsha256sum() { cat >/dev/null; }\n"
-        f"apt-get() {{ echo \"apt-get $*\" >>'{log}'; }}\n"
+        f"apt-get() {{ echo \"apt-get $*\" >>'{log}'; [[ -z $APT_FAILS ]]; }}\n"
         f"systemctl() {{ echo \"systemctl $*\" >>'{log}'; "
         "[[ $1 != is-active || $ACTIVE == 1 ]]; }\n"
     )
@@ -49,7 +49,13 @@ def _tunnel_script(tmp_path: Path) -> str:
 
 
 def _boot(
-    tmp_path: Path, *, token: str, installed: str, active: bool, fail: bool = False
+    tmp_path: Path,
+    *,
+    token: str,
+    installed: str,
+    active: bool,
+    fail: bool = False,
+    apt_fails: bool = False,
 ) -> list[str]:
     """Run the tunnel blocks once and return the commands they called.
 
@@ -66,11 +72,12 @@ def _boot(
             "INSTALLED": installed,
             "ACTIVE": "1" if active else "0",
             "FAIL_BEFORE_START": "1" if fail else "",
+            "APT_FAILS": "1" if apt_fails else "",
         },
         capture_output=True,
         text=True,
     )
-    assert done.returncode == (1 if fail else 0), done.stderr
+    assert done.returncode == (1 if fail or apt_fails else 0), done.stderr
     return log.read_text().splitlines() if log.exists() else []
 
 
@@ -135,3 +142,17 @@ def test_a_boot_that_failed_after_the_change_restarts_on_its_rerun(
     assert "systemctl restart cloudflared" in calls
     again = _boot(tmp_path, token=token, installed=PINNED, active=True)
     assert "systemctl restart cloudflared" not in again
+
+
+def test_an_install_that_exits_non_zero_still_owes_the_restart(tmp_path: Path) -> None:
+    """dpkg can unpack the new binary and then fail; the rerun must restart onto it."""
+    _boot(tmp_path, token="eyJhIjoiMSJ9", installed="", active=False)
+    _boot(
+        tmp_path,
+        token="eyJhIjoiMSJ9",
+        installed="2025.9.0",
+        active=True,
+        apt_fails=True,
+    )
+    calls = _boot(tmp_path, token="eyJhIjoiMSJ9", installed=PINNED, active=True)
+    assert "systemctl restart cloudflared" in calls
