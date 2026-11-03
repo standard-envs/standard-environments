@@ -374,3 +374,24 @@ def test_the_shipped_rules_leave_lz4_with_the_archives() -> None:
     assert root is not None
     for name in ("run-analysis", "trace-to-skill"):
         assert ".lz4" in plugin(name, root).omit_suffixes
+
+
+def test_every_plugin_skill_has_one_layout(tmp_path: Path) -> None:
+    """`copy_skill` lays out what `skill_layout` names, for every real plugin."""
+    from ge_core.run_plugins import copy_skill, load_plugins, skill_layout
+
+    for found in load_plugins(REPO_PLUGINS):
+        laid = tmp_path / found.name
+        copy_skill(found, laid)
+        on_disk = {
+            p.relative_to(laid).as_posix() for p in laid.rglob("*") if p.is_file()
+        }
+        layout = skill_layout(
+            found.skill,
+            lambda include, found=found: [
+                p.relative_to(found.folder / include).as_posix()
+                for p in (found.folder / include).rglob("*")
+                if p.is_file()
+            ],
+        )
+        assert on_disk == set(layout), found.name

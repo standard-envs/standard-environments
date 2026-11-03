@@ -394,10 +394,30 @@ catalog triggers an inventory read before staging. If current group membership d
 from the exact draft, the picker labels it retained evidence and offers Update from group;
 Apply retains those displayed sources, including older contexts without an explicit job map.
 Empty drafts offer Use active group without staging evidence automatically.
+`evidence_choices` adds one "Model groups" group when the benchmark has saved model groups:
+its `parts` are the saved groups, each listing the executions the group's rule admits
+(`group_comparison`, the predicate the model page uses) of the exact provider, model and
+effort it names, and an execution can sit in two parts. The picker lists the parts as its
+Models choices, a ticked part's id goes into the frozen `model_keys` filter (stored filters
+holding model-key digests keep working on Standard groups), and the picker opens on it
+when the page's grouping is Model groups: the viewer's remembered choice, else the saved
+setup's opening view, as Analyze resolves it. Choosing a group in the picker sets that
+grouping. A benchmark with no saved model group skips the model-group read. A new chat
+with no Analyze handoff starts from the same grouping: under Model groups, the saved
+model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.
 
 Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
-rows, individual runs and baseline into new Task QA chats. The server reuses canonical
+rows (under Model groups, the selected saved model groups) and individual runs into new
+Task QA chats, with no baseline: each frozen row states its own score, and a chat stored
+before 2026-11-03 keeps its `baseline_id`, ignored (`QaAnalyzeSelection` drops it, and
+`retain_analyze_snapshot` compares selections without it). The selection names its
+`grouping` (`standard`, the default, or `models`) and `ROW_SOURCES` in
+`task_qa_analyze.py` resolves it: Standard reads the saved group's leaderboard page
+(`row:<configuration id>`), Models the setup's model page (`group:<model group id>`, since
+two groups of one model share a configuration id; no group or partition). A model row's
+snapshot carries `model_group`, the group's name. A saved group with no graded attempts yet
+is frozen as a row with none; a selection with no graded attempts at all is refused. The server reuses canonical
 leaderboard eligibility and checks the exact graded-attempt checksum before freezing
 row identity, harness configuration and membership; unbalanced graded attempts remain
 included. Each frozen row, or run narrowed from one, states `mean_score` and
@@ -407,7 +427,11 @@ keeps its snapshot without them until its evidence selection changes.
 Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.
 Both paths retain their shared row and byte budgets. Revision or attempt drift
-refuses the handoff instead of substituting scope.
+refuses the handoff instead of substituting scope. A grouping change refuses it too. Analyze stores
+with each handoff the grouping the viewer chose; it stays in the browser and is never sent. Once a
+private benchmark's chosen grouping moves and the handoff's rows no longer fit it, the handoff is
+refused ("Open Analyze to resolve…"). A Standard handoff Analyze saved as its fallback while Model
+groups had no usable group stands under Model groups.
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
 permission-only changes preserve server provenance and the original source revision,
 even if that group changes or disappears. Context updates resolve new canonical
@@ -415,8 +439,9 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
-A used handoff leaves its rows in the URL for Analyze, so the browser records them and
-New starts a plain conversation until Analyze publishes a selection again.
+A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
+with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
+Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that
@@ -437,7 +462,8 @@ selectable, but any hidden indexed trial disables inferred job-agent choices for
 job so its identity cannot return as a trial-less fallback.
 Choices read their eligible trials, execution inventory and legacy projection through
 one `ReadBudget`, with a 10,000-choice expansion limit, a 250,000-cell projection limit
-and an 8 MiB serialized response limit.
+and an 8 MiB serialized response limit. The Model groups choice has no cell limit of its own,
+since none was measured for it; the 8 MiB response limit still bounds it.
 Configured-agent matching shares its 250,000-cell allowance across all run/job
 batches in one inventory request; small individual jobs cannot reset that allowance.
 Saved-group matching runs the leaderboard's own SQL rule (`classify_executions`), where
@@ -449,19 +475,17 @@ inventory and final legacy projection share one ReadBudget;
 legacy settings and saved-group metadata are read without one since the leaderboard
 readers lost their caps (2026-10-21), and legacy settings are loaded only once.
 Oversized history returns 413 instead of a partial selection. Interactive selections
-are limited to 100 runs and 500 distinct job plus trial identities; larger saved
-groups remain browsable and must be narrowed, never silently truncated. Capacity is
-checked on creation, selection changes, new turns and new refinement preparation or
-artifact collection, not retained-history reads. The 500-identity budget bounds synchronous
-execution work, independently of inventory size and packet byte limits. Direct jobs,
-selected jobs and frozen jobs_by_group are deduplicated; implicit run membership and
-all-trial selections use bounded database probes before starting new work. Explicit
-trial selections count only their selected IDs. The same admission policy applies to
-private benchmarks and My Tasks; oversized scopes return 413 with narrowing guidance. Older
-oversized chats remain readable and can clear or narrow evidence; all current and
-historical source privacy checks still apply. Admission counts only visible implicit
-executions after checking selected run visibility; an implicit run containing a
-private job is refused before expansion.
+are limited to 100 runs; a selection over that remains browsable and must be narrowed,
+never silently truncated. The jobs and trials inside the selected runs are not counted.
+The 500 job-plus-trial budget had no measured reason and was removed on 2026-11-03,
+after one model group of 257 graded attempts (514 jobs and trials) exceeded it. Packet byte limits still bound
+what a turn reads. Capacity is checked on creation, selection changes, new turns and new
+refinement preparation or artifact collection, not retained-history reads. The same
+admission policy applies to private benchmarks and My Tasks; a selection over 100 runs
+returns 413 with narrowing guidance. Older oversized chats remain readable and can clear
+or narrow evidence; all current and historical source privacy checks still apply.
+Admission checks selected run visibility, and an implicit run containing a private job
+is refused before expansion.
 Session ownership is checked before context-update admission. Clear run evidence remains available
 while inventory is loading or has failed, and can be applied even after prior report
 discovery fails or is cancelled. Report discovery
@@ -865,7 +889,9 @@ start target invalidation without waiting for active refetches, so queued select
 saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
 returning from another browser tab also refreshes these defaults. Users can adjust
 editable files while the complete enabled skill bundle retains unchecked support
-files. Standalone prompt files, task instructions and unrelated plugin/uploaded
+files. A skill whose `SKILL.md` a `plugin.toml` names as its entry is that plugin's whole baked
+skill, so its scripts, config and brief templates are part of the bundle and its prose files are
+eligible. Standalone prompt files, task instructions and unrelated plugin/uploaded
 overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
@@ -948,8 +974,8 @@ copies it to `SkillRefinement.issue_id`, Apply to Prompts copies it to
 `prompt_workspaces.origin_issue_id`, and the overlays read hands it to the launch's arms. Applying a
 refinement with no issue clears it. So does the first skill edit saved onto a workspace with none,
 however the last one went (Discard, saving its committed bytes, or an Apply that restored them), since
-those arms no longer test that change; a template edit left behind holds nothing, because templates
-never enter the arms. The run then lands on the issue as [GE Analyze's measured
+those arms no longer test that change; a `[prompts].files` template edit left behind holds nothing, because those
+templates never enter the arms (a brief template a plugin skill bakes does, as a member of that skill). The run then lands on the issue as [GE Analyze's measured
 verdicts](../strategy/ge-analyze-implementation.md) describe.
 
 Draft application validates the full frozen bundle and selected file boundaries

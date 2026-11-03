@@ -2,7 +2,6 @@ import type { QaContext, QaEvidenceFilter } from "@/data/task-qa-client";
 
 // Compatibility default for retained sessions; fresh inventory publishes this server limit.
 export const MAX_SELECTED_RUNS = 100;
-export const MAX_SELECTED_EXECUTION_IDENTITIES = 500;
 
 export interface EvidenceExecution {
   run_id: string;
@@ -24,12 +23,13 @@ export interface EvidenceExecution {
 }
 export interface EvidenceChoices {
   max_selected_runs?: number;
-  max_selected_execution_identities?: number;
   groups: {
     id: string;
     name: string;
     unavailable: boolean;
     choices: number[];
+    /** Model groups lists each saved group here; its ticks are part ids in `model_keys`. */
+    parts?: { id: string; name: string; choices: number[] }[] | null;
   }[];
   executions: EvidenceExecution[];
 }
@@ -49,12 +49,17 @@ export function filterExecutions(
   filter: QaEvidenceFilter,
 ) {
   const group = data.groups.find((group) => group.id === filter.comparison_id);
+  const parts = group?.parts;
+  const ticked = parts && filter.model_keys != null
+    ? new Set(parts.filter((part) => filter.model_keys!.includes(part.id)).flatMap((part) => part.choices))
+    : null;
   return (group?.choices ?? [])
+    .filter((index) => !ticked || ticked.has(index))
     .map((index) => data.executions[index])
     .filter(
       (row) =>
         (!filter.model || row.model === filter.model) &&
-        (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
+        (parts || filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
         (filter.task_ids == null || filter.task_ids.includes(row.task_id)) &&
         (!filter.harness || row.harness === filter.harness) &&
         (!filter.version || row.version === filter.version) &&
@@ -84,22 +89,14 @@ export function taskScope(context: QaContext, taskIds: string[]) {
   return { task_ids: taskIds, editable_paths: unchanged ? context.editable_paths : [] };
 }
 
-/** Measure execution work independently of the number of containing runs. */
-export function rowIdentityCount(rows: EvidenceExecution[]) {
-  return new Set(rows.map((row) => row.job_id)).size +
-    new Set(rows.flatMap((row) => row.trial_id ? [row.trial_id] : [])).size;
-}
-
 /** Freeze exact job and trial identities when a user stages a group or drill-down. */
 export function executionContext(
   context: QaContext,
   rows: EvidenceExecution[],
   filter: QaEvidenceFilter,
   limit = MAX_SELECTED_RUNS,
-  executionLimit = MAX_SELECTED_EXECUTION_IDENTITIES,
 ): QaContext {
-  if (new Set(rows.map((row) => row.run_id)).size > limit ||
-      rowIdentityCount(rows) > executionLimit) rows = [];
+  if (new Set(rows.map((row) => row.run_id)).size > limit) rows = [];
   const jobs: Record<string, string[]> = {};
   for (const row of rows)
     jobs[row.run_id] = [...new Set([...(jobs[row.run_id] ?? []), row.job_id])];

@@ -13,8 +13,13 @@ import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { useEffect, useRef } from "react";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
+import { useGroupingChoice } from "@/components/leaderboard-model-groups";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 
-import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, clearRunEvidence, filterExecutions, rowIdentityCount, type EvidenceChoices } from "./evidence-selection";
+/** The evidence group that lists the saved model groups. */
+const MODELS = GROUPING_ROWS.models.choiceId;
+
+import { MAX_SELECTED_RUNS, emptyFilter, executionContext, clearRunEvidence, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 
 /** Show shared named groups first, with optional model, harness and run choices. */
 export function GroupPicker({
@@ -30,6 +35,8 @@ export function GroupPicker({
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
+  // The same grouping Analyze and the Leaderboard open on: the remembered choice, else the setup's opening view.
+  const { models: groupingModels, chooseGrouping } = useGroupingChoice({ benchmarkId, devUserId: identity.userId ?? "", ownerKind: "custom" });
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(identity.userId, benchmarkId), "groups-summary"],
     queryFn: /** Read the saved-group catalog shared with Leaderboard and Analyze. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
@@ -49,12 +56,14 @@ export function GroupPicker({
   });
   const loading = catalog.isPending || (!catalog.error && query.isPending);
   const selectionRunLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_runs;
-  const selectionIdentityLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_execution_identities;
   const error = catalog.error ?? query.error;
   const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
   const defaultGroup = catalog.data?.groups[0]?.group_id;
-  const sharedGroup = navigation.groupId ?? defaultGroup;
+  // A benchmark with saved model groups opens on them when the page's grouping is Model groups.
+  const hasModelGroups = Boolean(query.data?.groups.some((group) => group.id === MODELS && !group.unavailable));
+  const opensOnModels = hasModelGroups && groupingModels === true;
+  const sharedGroup = opensOnModels ? MODELS : navigation.groupId ?? defaultGroup;
   const initialGroup = useRef<{ id: string | null } | undefined>(undefined);
   const observedGroup = useRef<string | null | undefined>(undefined);
   const requestedGroup = useRef<string | undefined>(undefined);
@@ -63,7 +72,8 @@ export function GroupPicker({
     if (!navigation.hydrated) return;
     initialGroup.current ??= { id: navigation.groupId };
     if (observedGroup.current === undefined) {
-      const initial = initialGroup.current.id ?? defaultGroup;
+      if (!query.data || (hasModelGroups && groupingModels === undefined)) return;
+      const initial = opensOnModels ? MODELS : initialGroup.current.id ?? defaultGroup;
       if (!initial) return;
       observedGroup.current = initial;
     }
@@ -78,8 +88,8 @@ export function GroupPicker({
     requestedGroup.current = undefined;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
-    onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit, selectionIdentityLimit));
-  }, [query, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
+    onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit));
+  }, [query, opensOnModels, hasModelGroups, groupingModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -91,7 +101,6 @@ export function GroupPicker({
     };
     onChange(executionContext(
       draft, filterExecutions(query.data, next), next, selectionRunLimit,
-      selectionIdentityLimit,
     ));
   }
   // An unresolved default stays undefined; its first catalog response initializes observation
@@ -117,7 +126,7 @@ export function GroupPicker({
   );
   const data = query.data!;
   const matching = filterExecutions(data, filter);
-  const current = executionContext(draft, matching, filter, selectionRunLimit, selectionIdentityLimit);
+  const current = executionContext(draft, matching, filter, selectionRunLimit);
   /** Compare exact frozen execution identities without depending on JSON object order. */
   function evidenceKey(context: QaContext) {
     return JSON.stringify([context.group_ids.toSorted(), context.job_ids.toSorted(), Object.entries(context.selected_jobs ?? {}).map(([id, jobs]) => [id, jobs.toSorted()]).sort(), (context.trial_ids ?? []).toSorted()]);
@@ -125,12 +134,10 @@ export function GroupPicker({
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
   const retained = Boolean(filter.comparison_id && hasFrozenEvidence && evidenceKey(draft) !== evidenceKey(current));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
-  const oversized = !retained && (
-    new Set(matching.map((row) => row.run_id)).size >
-    (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
-    rowIdentityCount(matching) >
-    (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES));
+  const oversized = !retained &&
+    new Set(matching.map((row) => row.run_id)).size > (data.max_selected_runs ?? MAX_SELECTED_RUNS);
   const group = data.groups.find((group) => group.id === filter.comparison_id);
+  const parts = group?.parts ?? null;
   const base = filterExecutions(data, {
     ...filter,
     model: "",
@@ -140,16 +147,17 @@ export function GroupPicker({
     model_keys: null,
     task_ids: null,
   });
-  const modelRows = base.filter(
-    (row) => (!filter.model || row.model === filter.model) &&
-      (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
-      (filter.task_ids == null || filter.task_ids.includes(row.task_id)),
-  );
-  const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()];
+  const modelRows = filterExecutions(data, { ...filter, harness: "", version: "", run_id: "" });
+  const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()].map(([key, row]) => {
+    const name = `${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}`;
+    return { key, name, provider: row.model_provider, label: `Evidence model ${name}${row.model_provider ? ` · ${row.model_provider}` : ""}`, model: row.model };
+  });
+  // Model groups lists its saved groups where other groups list the models their executions ran.
+  const choices = parts ? parts.map((part) => ({ key: part.id, name: part.name, provider: null, label: `Evidence model group ${part.name}`, model: "" })) : models;
   const tasks = [...new Map(base.map((row) => [row.task_id,
     `${row.task_org ? `${row.task_org}/` : ""}${row.task_name}${row.task_version == null ? "" : ` · v${row.task_version}`}`,
   ])).entries()];
-  const selectedModels = filter.model_keys ?? models.filter(([, row]) => !filter.model || row.model === filter.model).map(([key]) => key);
+  const selectedModels = filter.model_keys ?? choices.filter((choice) => parts || !filter.model || choice.model === filter.model).map((choice) => choice.key);
   const selectedTasks = filter.task_ids ?? tasks.map(([id]) => id);
   const harnessRows = modelRows.filter(
     (row) => !filter.harness || row.harness === filter.harness,
@@ -172,9 +180,13 @@ export function GroupPicker({
           value={filter.comparison_id}
           className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
           onChange={(event) => {
-            observedGroup.current = event.target.value === "all" ? sharedGroup : event.target.value;
-            if (event.target.value !== "all" && event.target.value !== sharedGroup) navigation.chooseComparison(event.target.value);
-            change({ ...emptyFilter, comparison_id: event.target.value });
+            const value = event.target.value;
+            observedGroup.current = value === "all" ? sharedGroup : value;
+            // The group chosen here is the grouping the Leaderboard and Analyze then follow.
+            if (value === MODELS && groupingModels !== true) chooseGrouping("models");
+            else if (value !== "all" && value !== MODELS && hasModelGroups && groupingModels !== false) chooseGrouping("standard");
+            if (value !== "all" && value !== MODELS && value !== sharedGroup) navigation.chooseComparison(value);
+            change({ ...emptyFilter, comparison_id: value });
           }}
         >
           <option value="" disabled>
@@ -200,7 +212,7 @@ export function GroupPicker({
       </p>
       {oversized && (
         <p role="alert">
-          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs and {data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES} jobs and trials combined.
+          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
           Narrow by model, harness or individual run before applying.
         </p>
       )}
@@ -208,21 +220,20 @@ export function GroupPicker({
         <>
         <div className="grid gap-3 sm:grid-cols-2">
           <details className="min-w-0">
-            <summary className="cursor-pointer">Models ({selectedModels.length}/{models.length})</summary>
+            <summary className="cursor-pointer">Models ({selectedModels.length}/{choices.length})</summary>
             <div className="max-h-48 space-y-1 overflow-y-auto py-2">
               <div className="flex gap-3 text-xs">
                 <button onClick={() => change({ model: "", model_keys: null, run_id: "" })}>All models</button>
                 <button onClick={() => change({ model: "", model_keys: [], run_id: "" })}>Clear models</button>
               </div>
-              {models.map(([key, row]) => (
-                <label key={key} className="flex items-start gap-2 py-1 text-xs">
-                  <input type="checkbox" aria-label={`Evidence model ${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}${row.model_provider ? ` · ${row.model_provider}` : ""}`}
-                    checked={selectedModels.includes(key)} onChange={() => change({ model: "",
-                      model_keys: selectedModels.includes(key) ? selectedModels.filter((value) => value !== key) : [...selectedModels, key],
+              {choices.map((choice) => (
+                <label key={choice.key} className="flex items-start gap-2 py-1 text-xs">
+                  <input type="checkbox" aria-label={choice.label}
+                    checked={selectedModels.includes(choice.key)} onChange={() => change({ model: "",
+                      model_keys: selectedModels.includes(choice.key) ? selectedModels.filter((value) => value !== choice.key) : [...selectedModels, choice.key],
                       run_id: "" })} />
-                  <span className="min-w-0 break-words">{row.model_name ?? displayModelName(row.model) ?? row.model}
-                    {row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}
-                    {row.model_provider ? <span className="block text-muted">{row.model_provider}</span> : null}
+                  <span className="min-w-0 break-words">{choice.name}
+                    {choice.provider ? <span className="block text-muted">{choice.provider}</span> : null}
                   </span>
                 </label>
               ))}

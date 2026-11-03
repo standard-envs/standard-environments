@@ -18,9 +18,9 @@ Deployment sequence:
 
 First-boot Docker installation verifies the [official Debian repository key](https://docs.docker.com/engine/install/debian/) against SHA-256 `1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570` before trusting the package source. Its primary fingerprint is `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`; key rotation requires reviewing and updating the pin.
 
-Automatic pilot alerts email the existing GE alert channel when Cloud SQL disk utilization exceeds 80% or its `disk/bytes_used_by_data_type` `Wal` series exceeds 1 GiB for five minutes. The `Wal` label was verified from the live us-east1 database on 2026-10-19. These monitor capacity, not individual slot lag; operator checks below remain required during the pilot. Alert delivery and threshold behavior must be checked after provisioning.
+One automatic pilot alert emails the existing GE alert channel when Cloud SQL's `disk/bytes_used_by_data_type` `Wal` series exceeds 3 GiB for five minutes. Checkpoints alone keep up to `max_wal_size` (1504 MB), so WAL above twice that most likely means something is holding it, usually a stalled slot; `max_wal_size` is a soft limit, so a long heavy write burst can also cross it. The 1 GiB line it replaced fired on ordinary write bursts (nine times from 2026-10-27 to 2026-11-03, peak 1.4 GiB, slot retaining 500 kB). The 80% disk alert was removed the same day: storage autoresize is on with no limit, so it only announced a resize. The `Wal` label was verified from the live us-east1 database on 2026-10-19. The alert measures WAL on disk, not individual slot lag; operator checks below remain required during the pilot.
 
-Run this read-only query through the existing application Cloud SQL connector after bootstrap, during acceptance and whenever either capacity alert fires:
+Run this read-only query through the existing application Cloud SQL connector after bootstrap, during acceptance and whenever the WAL capacity alert fires:
 
 <!-- CLAUDE.md at 4d8daa516 has no code-block prohibition; this executable SQL keeps manual slot checks reproducible. -->
 ```sql

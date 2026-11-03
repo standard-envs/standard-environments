@@ -162,3 +162,50 @@ async def test_legacy_multitask_parent_preserves_only_exact_trial_task(session, 
     )
     assert same.job_id in visible and aggregate.job_id in visible
     assert changed.job_id not in visible
+
+
+async def test_a_regrade_on_a_private_successor_counts_only_for_its_readers(
+    client, session, users
+):
+    """A shared benchmark's rounds count a regrade on a newer version only for a
+    reader who may read that version, as every other retry-lineage read requires."""
+    benchmark, tasks = await _benchmark(session, 1)
+    _, successors = await _benchmark(session, 1)
+    old, successor = tasks[0], successors[0]
+    old.visibility = successor.visibility = TaskVisibility.PRIVATE
+    successor.org, successor.name, successor.version = old.org, old.name, 2
+    old.superseded_by_task_id = successor.task_id
+    group = await _group(session, benchmark, tasks)
+    source, graded = await _trial(session, group, old, reward=0.25)
+    regrade, _ = await _trial(session, group, successor, member=False, reward=0.75)
+    regrade.retry_of_trial_id = graded.trial_id
+    regrade.source_agent_job_id = source.job_id
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    rounds_path = f"/custom-benchmarks/{benchmark.benchmark_id}/rounds"
+    successor_id = successor.task_id
+    await session.commit()
+
+    async def scores(user):
+        """The round scores *user* reads on the benchmark's rounds page."""
+        response = await client.get(rounds_path, headers=as_user(user))
+        assert response.status_code == 200, response.text
+        return [row["score"] for row in response.json()["items"]]
+
+    assert await scores(OWNER) == [0.75]
+    assert await scores(STRANGER) == []
+    successor = await session.get(Task, successor_id)
+    successor.visibility = TaskVisibility.SHARED
+    session.add(
+        TaskShare(
+            task_id=successor_id, user_id=STRANGER, granted_by=OWNER, can_edit=False
+        )
+    )
+    await session.commit()
+    assert await scores(STRANGER) == [0.75]

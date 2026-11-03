@@ -51,8 +51,7 @@ async def prompt_snapshot(
     )
     assert current is not None
     repo = await workspace.open_repo(db, base, github, principal)
-    folders = workspace.skill_files(repo.tree, repo.prompts.skills)
-    paths = workspace.skill_source_paths(folders)
+    paths = workspace.skill_source_paths(repo.skills())
     edits = await db.scalars(
         sa.select(PromptWorkspaceFile)
         .where(PromptWorkspaceFile.workspace_id == current.workspace_id)

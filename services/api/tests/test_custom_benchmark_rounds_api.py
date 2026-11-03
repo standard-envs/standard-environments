@@ -1058,6 +1058,28 @@ async def test_a_regrade_of_a_run_nothing_replaced_still_counts(
     assert (member["run_count"], member["graded_trial_count"]) == (1, 1)
 
 
+async def test_a_regrade_on_a_newer_task_version_fills_its_runs_slot(
+    client, session, users
+) -> None:
+    """A counted regrade grades on the task's newest version; the last grade of the
+    lineage fills the slot its run launched in, so the task still counts."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    _, successors = await _benchmark(session, count=1)
+    old, successor = tasks[0], successors[0]
+    successor.org, successor.name = old.org, old.name
+    successor.version = old.version + 1
+    group = await _group(session, benchmark, tasks)
+    job, graded = await _trial(session, group, old, reward=0.25)
+    regrade, _ = await _trial(session, group, successor, member=False, reward=0.75)
+    regrade.retry_of_trial_id = graded.trial_id
+    regrade.source_agent_job_id = job.job_id
+    await session.flush()
+    response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    [row] = response.json()["items"]
+    assert (row["covered_tasks"], row["complete"], row["score"]) == (1, True, 0.75)
+
+
 async def test_a_grade_only_slot_replacement_counts_as_its_own_run(
     client, session, users
 ) -> None:

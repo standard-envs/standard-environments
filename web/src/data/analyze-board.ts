@@ -7,8 +7,8 @@ const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num 
 
 const configurationSchema = z.object({
   key: z.string(), id: z.string(), model: z.string(), provider: z.string().nullable(), harness: z.string(),
-  // A model group's saved name, on a model setup's board only.
-  name: z.string().optional(),
+  // A model group's saved name and id, on a model setup's board only; boards stored before the id hold the name alone.
+  name: z.string().optional(), group_id: z.string().optional(),
   harness_version: z.string().nullable(), effort: z.string().nullable(),
   complete: z.boolean(), compared: z.boolean().optional(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.

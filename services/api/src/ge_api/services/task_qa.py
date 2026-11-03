@@ -43,7 +43,6 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_api.task_qa_schemas import (
-    MAX_SELECTED_EXECUTION_IDENTITIES,
     MAX_SELECTED_RUNS,
     QaContext,
     QaCreate,
@@ -310,39 +309,12 @@ def validate_selection_capacity(context: dict[str, Any]) -> None:
             413, f"Select at most {MAX_SELECTED_RUNS} runs; narrow the evidence group"
         )
 
-    jobs = _explicit_jobs(context)
-    _check_execution_count(len(jobs) + len(set(context.get("trial_ids") or [])))
-
-
-def _explicit_jobs(context: dict[str, Any]) -> set[UUID]:
-    """Deduplicate direct, selected and frozen execution identities."""
-    return {UUID(value) for value in context.get("job_ids", [])} | {
-        UUID(value)
-        for field in ("selected_jobs", "jobs_by_group")
-        for values in (context.get(field) or {}).values()
-        for value in values
-    }
-
-
-def _check_execution_count(count: int) -> None:
-    """Reject oversized interactive work with a recoverable narrowing instruction."""
-    if count > MAX_SELECTED_EXECUTION_IDENTITIES:
-        raise HTTPException(
-            413,
-            f"Select at most {MAX_SELECTED_EXECUTION_IDENTITIES} "
-            "jobs and trials combined; "
-            "narrow the evidence by model, harness or run, or clear run evidence",
-        )
-
 
 async def validate_execution_capacity(
     db: AsyncSession, context: dict[str, Any], principal: Principal
 ) -> None:
-    """Bound implicit expansion before snapshots, execution or artifact preparation."""
-    from ge_api.db.tables import Trial
-
+    """Refuse too many runs, or runs and executions the principal cannot read."""
     validate_selection_capacity(context)
-    jobs = _explicit_jobs(context)
     implicit_groups = {
         UUID(value)
         for value in context.get("group_ids", [])
@@ -369,28 +341,6 @@ async def validate_execution_capacity(
         )
         if hidden_job is not None:
             raise HTTPException(404, "A selected execution is unavailable")
-        selected = (
-            sa.select(membership.c.job_id)
-            .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
-            .where(job_evidence_allowed(principal))
-            .limit(MAX_SELECTED_EXECUTION_IDENTITIES + 1)
-        )
-        jobs.update(await db.scalars(selected))
-    _check_execution_count(len(jobs))
-    trials = context.get("trial_ids")
-    if trials is None:
-        trials = (
-            list(
-                await db.scalars(
-                    sa.select(Trial.trial_id)
-                    .where(Trial.job_id.in_(jobs), trial_visible_to(principal))
-                    .limit(MAX_SELECTED_EXECUTION_IDENTITIES - len(jobs) + 1)
-                )
-            )
-            if jobs
-            else []
-        )
-    _check_execution_count(len(jobs) + len(set(trials)))
 
 
 async def _readable_issue(
