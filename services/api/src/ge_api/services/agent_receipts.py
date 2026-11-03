@@ -55,6 +55,9 @@ def split_receipts(
         identity = receipt.get("receipt_trial_id")
         if identity == root_trial_id:
             counted.append(receipt)
+        # Review (2026-11-03, an earlier job with no trial goes unlisted) stands: it has
+        # no trial to read spend from, and Analyze's RETRIED skips it too (a NULL id
+        # never differs from the root), so both pages leave it out alike.
         elif identity is not None:
             earlier.add(identity)
     return counted, earlier
