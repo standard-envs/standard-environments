@@ -13342,6 +13342,11 @@
             "default": 0,
             "title": "Preferred Count",
             "type": "integer"
+          },
+          "review_enabled": {
+            "default": false,
+            "title": "Review Enabled",
+            "type": "boolean"
           }
         },
         "required": [

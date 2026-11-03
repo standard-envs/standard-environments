@@ -420,6 +420,15 @@ describe("TaskRunsSection", () => {
     expect(screen.getByRole("link", { name: /Browse all runs/ })).toHaveAttribute("href", "/runs");
   });
 
+  it("reads a reviewed run's preference when its grader wrote no reward", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...runs().items[1], reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByRole("link", { name: "Preferred 1 of 1" })).toBeInTheDocument();
+  });
+
   it("draws a void run as a dash rather than a failing zero", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [{ ...runs().items[1], trialId: "void-1", agent: "claude-code", model: null, reward: null, durationMs: null, costUsd: null, exceptionType: "Timeout", href: "/trials/void-1" }],

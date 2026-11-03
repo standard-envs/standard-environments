@@ -6,7 +6,7 @@ from human_review_artifact_fixtures import prepare_as_worker
 from test_human_review_across_groups import _versions
 from test_human_reviews import EDITOR, OWNER, VIEWER, _cohort, _open
 
-from ge_api.db.tables import Trial
+from ge_api.db.tables import RunGroupTask, Trial
 from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewSample
 from ge_api.testing import as_user
 
@@ -113,10 +113,11 @@ async def test_each_outcome_reads_back_on_the_trial_its_list_and_its_run(
         )
 
 
-def _counts(preferred, decided):
+def _counts(preferred, decided, *, review_enabled=True):
     """An execution-integrity launch's expected read."""
     return dict(
         machine_result_role="execution_integrity",
+        review_enabled=review_enabled,
         preferred_count=preferred,
         decided_count=decided,
     )
@@ -129,11 +130,50 @@ async def test_a_task_score_launch_reports_its_role_and_counts_nothing_unsaved(
     await _cohort(client, session, users, monkeypatch, bundle_storage, api_app)
     trial_id = await session.scalar(sa.select(Trial.trial_id).limit(1))
     read = await client.get(f"/trials/{trial_id}/human-review", headers=as_user(OWNER))
-    unsaved = dict(machine_result_role="task_score", preferred_count=0, decided_count=0)
+    unsaved = dict(
+        machine_result_role="task_score",
+        review_enabled=True,
+        preferred_count=0,
+        decided_count=0,
+    )
     assert read.json()["human_preference"] == unsaved
     assert read.json()["decisions"] == []
     detail = await client.get(f"/trials/{trial_id}", headers=as_user(OWNER))
     assert detail.json()["human_preference"] == unsaved
+
+
+async def test_a_launch_that_opted_out_of_review_does_not_await_one(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Codex review (PR 1424): `human_review_enabled = false` keeps an explicit
+    `execution_integrity` role with no review, so the read says no review is coming."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    # What an opted-out launch writes (`test_human_review_bindings`).
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.group_id == group_id, RunGroupTask.task_id == task_id)
+        .values(review_snapshot=None)
+    )
+    await session.commit()
+    trial_id = await session.scalar(sa.select(Trial.trial_id).limit(1))
+
+    read = await client.get(f"/trials/{trial_id}/human-review", headers=as_user(OWNER))
+    runs = await client.get(
+        "/runs", params={"task_id": str(task_id)}, headers=as_user(OWNER)
+    )
+
+    assert read.json()["human_preference"] == _counts(0, 0, review_enabled=False)
+    assert [item["human_preference"] for item in runs.json()["items"]] == [
+        _counts(0, 0, review_enabled=False)
+    ]
 
 
 async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(

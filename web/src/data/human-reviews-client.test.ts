@@ -115,9 +115,10 @@ it("refreshes every read that counts saved decisions after a save, and nothing e
   const client = new QueryClient();
   const counted = [runKeys.list("reviewer", {}), ["runs", "task-scroll", "reviewer", TASK, false],
     queryKeys.taskRuns(TASK, "reviewer"), humanReviewKeys.trial("reviewer", FIRST)];
-  const untouched = [humanReviewKeys.document("reviewer", FIRST), ["trial", FIRST, "traces", "reviewer"]];
+  const untouched = [humanReviewKeys.document("reviewer", FIRST), ["trial", FIRST, "traces", "reviewer"],
+    runKeys.trialSummary("reviewer", FIRST), runKeys.trialSummaries("reviewer", [FIRST])];
   for (const key of [...counted, ...untouched]) client.setQueryData(key, 1);
   await invalidatePreferenceReads(client);
   expect(counted.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true]);
-  expect(untouched.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, false]);
+  expect(untouched.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, false, false, false]);
 });

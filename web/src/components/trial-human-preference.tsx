@@ -40,13 +40,14 @@ export function TrialHumanPreference({ trialId, role, taskId, taskName, devUserI
   const job = useQuery({
     queryKey: queryKeys.job(jobId ?? "", devUserId),
     queryFn: () => fetchJob(jobId as string),
-    enabled: integrity && jobId !== null,
+    enabled: integrity && jobId !== null && preference?.reviewEnabled === true,
   });
   if (!integrity) return null;
   if (read.isError) {
     return <p role="alert" className="border-t border-border-soft px-3.5 py-3 text-xs text-warn">Saved review decisions could not be loaded.</p>;
   }
-  if (!read.data) return null;
+  // A launch that opted out of review keeps its role, but no round will judge it.
+  if (!read.data || !preference?.reviewEnabled) return null;
   return (
     <section id="human-preference" aria-label="Human preference" className="border-t border-border-soft px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">

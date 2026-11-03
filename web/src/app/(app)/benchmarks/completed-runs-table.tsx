@@ -19,6 +19,7 @@ import {
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
+import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 import { useRunTrialSummaries } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
@@ -336,8 +337,7 @@ export function CompletedRunsTable({
               const loaded = !owner.trialSummariesDeferred || trialId in details.summaries;
               return { trialId, detailsState: evidence ? "available" : loaded ? "unavailable" : "loading", run: {
                 ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
-                // A run's counts are its trial's only when it holds one trial.
-                humanPreference: owner.trialIds.length === 1 ? owner.humanPreference : undefined,
+                humanPreference: soleTrialId(owner.trialIds) === trialId ? owner.humanPreference : undefined,
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
                 model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
                 reasoningEfforts: evidence?.reasoning_efforts ?? [],
@@ -395,7 +395,7 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : row.trialIds[0]}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : soleTrialId(row.trialIds)}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">

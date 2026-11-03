@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -22,16 +22,28 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_core.human_review import MachineResultRole
 
 
+class Launch(NamedTuple):
+    """What a job's launch declared: its machine result's role, and whether people
+    review its outputs (a task can opt out of review and keep the role)."""
+
+    role: MachineResultRole
+    reviewed: bool
+
+
 async def machine_result_roles(
     session: AsyncSession, job_ids: Collection[UUID]
-) -> dict[UUID, MachineResultRole]:
-    """The role each job's launch declared for its machine result; a job no run group
-    launched has none."""
+) -> dict[UUID, Launch]:
+    """What each job's launch declared for its machine result and its review; a job no
+    run group launched has no entry."""
     if not job_ids:
         return {}
     membership = group_job_membership(job_ids=list(job_ids))
     rows = await session.execute(
-        sa.select(membership.c.job_id, RunGroupTask.machine_result_role).join(
+        sa.select(
+            membership.c.job_id,
+            RunGroupTask.machine_result_role,
+            RunGroupTask.review_snapshot.is_not(None),
+        ).join(
             RunGroupTask,
             sa.and_(
                 RunGroupTask.group_id == membership.c.group_id,
@@ -39,7 +51,7 @@ async def machine_result_roles(
             ),
         )
     )
-    return {job_id: role for job_id, role in rows}
+    return {job_id: Launch(role, reviewed) for job_id, role, reviewed in rows}
 
 
 def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
@@ -113,12 +125,13 @@ async def _tallies(
     return {row[0]: (row[1], row[2]) for row in rows}
 
 
-def _preference(
-    role: MachineResultRole, counts: tuple[int, int]
-) -> HumanPreferenceRead:
+def _preference(launch: Launch, counts: tuple[int, int]) -> HumanPreferenceRead:
     """The read a list row carries."""
     return HumanPreferenceRead(
-        machine_result_role=role, preferred_count=counts[0], decided_count=counts[1]
+        machine_result_role=launch.role,
+        review_enabled=launch.reviewed,
+        preferred_count=counts[0],
+        decided_count=counts[1],
     )
 
 
@@ -130,8 +143,8 @@ async def run_preferences(
     roles = await machine_result_roles(session, job_ids)
     counts = await _tallies(session, HumanReviewSample.job_id, roles)
     return {
-        job_id: _preference(role, counts.get(job_id, (0, 0)))
-        for job_id, role in roles.items()
+        job_id: _preference(launch, counts.get(job_id, (0, 0)))
+        for job_id, launch in roles.items()
     }
 
 
@@ -147,8 +160,8 @@ async def trial_preferences(
     }
     counts = await _tallies(session, HumanReviewSample.trial_id, launched)
     return {
-        trial_id: _preference(role, counts.get(trial_id, (0, 0)))
-        for trial_id, role in launched.items()
+        trial_id: _preference(launch, counts.get(trial_id, (0, 0)))
+        for trial_id, launch in launched.items()
     }
 
 

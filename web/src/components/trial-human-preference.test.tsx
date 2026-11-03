@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { fetchJob } from "@/data/client";
-import { fetchRunHumanReview, fetchTrialHumanReview, type TrialHumanReview } from "@/data/human-reviews-client";
+import { fetchRunHumanReview, fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview } from "@/data/human-reviews-client";
 
 import { TrialHumanPreference } from "./trial-human-preference";
 
@@ -27,7 +27,7 @@ const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 function read(overrides: Partial<TrialHumanReview> = {}): TrialHumanReview {
   return {
     trial_id: TRIAL, job_id: JOB,
-    human_preference: { machine_result_role: "execution_integrity", preferred_count: 1, decided_count: 2 },
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 2 },
     decisions: [
       { reviewer_id: "dev-admin", round_number: 1, label: "C", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51.259917Z" },
       { reviewer_id: "dev-reviewer", round_number: 1, label: "A", outcome: "none", chosen: false, saved_at: "2026-11-02T23:10:00Z" },
@@ -44,9 +44,12 @@ beforeEach(() => {
 });
 
 /** Render the trial page's preference section, for a trial read declaring *role*. */
-function mount(role: "task_score" | "execution_integrity" = "execution_integrity") {
+function mount(
+  role: "task_score" | "execution_integrity" = "execution_integrity",
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <TrialHumanPreference trialId={TRIAL} role={role} taskId={TASK} taskName="editorial-skills" devUserId="reviewer" />
     </QueryClientProvider>,
   );
@@ -68,12 +71,25 @@ it("lists every reviewer's decision on an execution-integrity trial and opens it
 
 it("says no decision is saved yet while the review is still open", async () => {
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
-    human_preference: { machine_result_role: "execution_integrity", preferred_count: 0, decided_count: 0 }, decisions: [],
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 0 }, decisions: [],
   }));
   mount();
   const section = await screen.findByRole("region", { name: "Human preference" });
   expect(within(section).getByText("Awaiting review")).toBeInTheDocument();
   expect(within(section).getByText("No decisions saved yet.")).toBeInTheDocument();
+});
+
+it("adds nothing for a launch that opted out of review, which no round will ever judge", async () => {
+  // `human_review_enabled = false` keeps the integrity role and prepares no round (Codex, PR 1424).
+  vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 }, decisions: [],
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount("execution_integrity", client);
+  await vi.waitFor(() => expect(client.getQueryState(humanReviewKeys.trial("reviewer", TRIAL))?.status).toBe("success"));
+  await act(async () => {});
+  expect(screen.queryByRole("region", { name: "Human preference" })).toBeNull();
+  expect(screen.queryByText("Awaiting review")).toBeNull();
 });
 
 it("adds nothing to a task-score trial, and asks the API nothing for it", async () => {

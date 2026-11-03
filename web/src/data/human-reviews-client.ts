@@ -111,9 +111,11 @@ export async function fetchTrialHumanReview(trialId: string, signal?: AbortSigna
 /** Refetch every read that counts saved decisions: run lists, task trial lists, trial pages. */
 export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
   const runs = runKeys.list("", {})[0];
+  // Trial summaries cache a run's evidence, which counts no decision.
+  const summaries = new Set<unknown>([runKeys.trialSummary("", "")[1], runKeys.trialSummaries("", [])[1]]);
   const trial = humanReviewKeys.trial("", "")[0];
   const [taskRoot, , , taskRuns] = queryKeys.taskRuns("", "");
-  return client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === runs
+  return client.invalidateQueries({ predicate: ({ queryKey }) => (queryKey[0] === runs && !summaries.has(queryKey[1]))
     || queryKey[0] === trial || (queryKey[0] === taskRoot && queryKey[3] === taskRuns) });
 }
 

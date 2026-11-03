@@ -2612,6 +2612,9 @@ class HumanPreferenceRead(BaseModel):
     #: `execution_integrity`: the grader only checks the run worked, and people
     #: rank the outputs; `task_score`: the grader's reward is the score.
     machine_result_role: MachineResultRole
+    #: Whether people review the launch's outputs; a task can opt out of review and
+    #: keep its `execution_integrity` role, so its runs never await a decision.
+    review_enabled: bool = False
     #: Current decisions that chose this output, as the favorite or in a tie.
     preferred_count: int = 0
     #: Current decisions on rounds showing this output; a skip judges nothing.

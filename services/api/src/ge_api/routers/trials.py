@@ -1214,6 +1214,9 @@ async def get_trial_human_review(
 ) -> TrialHumanReviewRead:
     """Every reviewer's current decision on each round that showed this trial's output,
     readable by anyone who can open the trial (principal, 2026-11-02)."""
+    # Review (PR 1424), the principal's call: a reviewer may read peers' decisions here
+    # before voting. The plan's rules accept that weaker blindness ("anyonce can view it
+    # sounds right", 2026-11-02), so no vote-closing gate hides them.
     trial = await _get_visible_trial(session, principal, trial_id)
     return TrialHumanReviewRead(
         trial_id=trial.trial_id,

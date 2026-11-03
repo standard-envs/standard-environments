@@ -262,8 +262,10 @@ count. A favorite chooses its candidate, and a tie chooses every candidate it na
 `group_job_membership`, so a run in no group has none.
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
-  `RunRead.human_preference` (every runs list) carry the role, `preferred_count` and
-  `decided_count`. Each page costs two queries, not one per row. A run counts each
+  `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,
+  `preferred_count` and `decided_count`. `review_enabled` is whether the launch kept a
+  review snapshot: a task that sets `human_review_enabled = false` keeps its role, but no
+  round is ever prepared for it. Each page costs two queries, not one per row. A run counts each
   decision once, however many of its outputs the round showed.
 - `GET /trials/{id}/human-review` lists every reviewer's current decision on each round
   that showed the trial's output: reviewer, round, the blind label, outcome, whether it
@@ -278,14 +280,18 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
 - The trial page adds a Human preference section listing those decisions, with Review
   task outputs opening the task's newest round as the run menu does.
 - The reward cell on the Runs page, the benchmark's Runs list and the task page reads
-  "Preferred n of m", or "Awaiting review" before any decision, linked to that section.
-  The benchmark list keeps its number on a configuration row that sums several runs,
-  and on a trial row whose run holds more than one trial. The trial page's Gradings of
+  "Preferred n of m", or "Awaiting review" before any decision, linked to that section,
+  also when the grader wrote no reward (review preparation does not need one). A run
+  holding more than one trial counts across all of them, so its cell links to no single
+  trial. The benchmark list keeps its number on a configuration row that sums several
+  runs, and on a trial row whose run holds more than one trial.
+- A launch that opted out of review keeps the grader's result in those cells and adds no
+  Human preference section to the trial page, since no decision will come. The trial page's Gradings of
   this run table keeps each grading's number, since it compares judges of one run.
 
 A `task_score` launch, and a run no group launched, keep their reward everywhere.
-Saving a decision invalidates the runs, task trial and trial decision reads, so these
-counts refresh without polling.
+Saving a decision invalidates the run lists, task trial and trial decision reads, so
+these counts refresh without polling; cached trial summaries count no decision and stay.
 
 ## Reading documents
 

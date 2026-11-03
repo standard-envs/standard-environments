@@ -26,6 +26,7 @@ import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
+import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 
 /**
@@ -478,13 +479,11 @@ function RunRow({
         >
           {run.status === "failed"
             ? "error"
-            : run.reward === null
-              ? "not graded"
-              : (
-                <PreferenceOrReward preference={run.humanPreference} trialId={run.trialIds[0]}>
-                  {run.reward.toFixed(2)}
-                </PreferenceOrReward>
-              )}
+            : (
+              <PreferenceOrReward preference={run.humanPreference} trialId={soleTrialId(run.trialIds)}>
+                {run.reward === null ? "not graded" : run.reward.toFixed(2)}
+              </PreferenceOrReward>
+            )}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</span>

@@ -1460,7 +1460,7 @@ export async function fetchTrialVerifier(
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
     machineResultRole:
-      trialExceptionSchema.safeParse(detailPayload).data?.human_preference?.machine_result_role ?? null,
+      retry?.human_preference?.machine_result_role ?? null,
     // Named from the regrade trial itself: a later pending regrade is not its job.
     ...(followRegrade ? {} : { regrade: { jobId: retry?.job_id ?? null } }),
   };
