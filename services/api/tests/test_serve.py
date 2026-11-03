@@ -1,0 +1,48 @@
+"""ge_api.serve: the next release's API can listen on the port this one still holds."""
+
+from __future__ import annotations
+
+import socket
+
+import pytest
+
+from ge_api import serve
+
+
+def test_two_copies_listen_on_one_port_at_once() -> None:
+    """The next release's api can bind and listen on the port this one holds."""
+    first = serve.bind_shared("127.0.0.1", 0)
+    port = first.getsockname()[1]
+    second = serve.bind_shared("127.0.0.1", port)
+    try:
+        first.listen()
+        second.listen()
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+    finally:
+        first.close()
+        second.close()
+
+
+def test_the_app_loads_before_the_port_is_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The port takes this copy only after the (slow) app import has finished."""
+    order: list[object] = []
+
+    def bind(host: str, port: int) -> str:
+        """Record the bind in call order instead of opening a socket."""
+        order.append(("bind", host, port))
+        return "sock"
+
+    monkeypatch.setattr(serve.uvicorn.Config, "load", lambda self: order.append("load"))
+    monkeypatch.setattr(serve, "bind_shared", bind)
+    monkeypatch.setattr(
+        serve.uvicorn.Server,
+        "run",
+        lambda self, sockets=None: order.append(("run", sockets)),
+    )
+
+    serve.main(["--port", "18001"])
+
+    assert order == ["load", ("bind", "127.0.0.1", 18001), ("run", ["sock"])]

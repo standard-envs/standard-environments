@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-zero-downtime-release"
+  at: "2026-11-03T02:37:16Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against infra/main-vm/ge-release.sh (swap, SWAPS, listeners), compose.yaml (api command), services/api/src/ge_api/serve.py, images/web/Dockerfile and reuse-port.cjs; test_ge_release_watcher_script, test_main_vm_compose, test_serve and the web staging test failed before and pass after. The baseline figures are from the 2026-11-03 01:47 UTC release's ge-release journal and Cloud Logging. The rest of the runbook was not re-read."
+  details: "What runs where: api and web are swapped without a gap (SO_REUSEPORT via ge_api.serve and the web image's reuse-port.cjs; ge-release.sh starts the new container beside the old, waits for a second listener, removes the old), the fallback to the plain up, and the 2026-11-03 baseline."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-zero-downtime-release"
+  at: "2026-11-03T03:03:54Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against infra/main-vm/compose.yaml (sh launcher) and ge-release.sh (the one-running guard); test_the_api_serves_on_a_shared_port_or_falls_back_on_an_older_image and test_two_running_containers_skip_the_swap failed on 35e7871 and pass now; the launcher ran under docker compose in a pre-change control-plane image on beast and took the uvicorn path with both flags. The rest of the runbook was not re-read."
+  details: "Review round 1 (PR 1427): the api command falls back to plain uvicorn on an image without ge_api.serve (a rollback), and two running containers of one service skip the swap."

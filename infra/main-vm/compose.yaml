@@ -60,7 +60,17 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
+    # Shares the port with the next release's api (ge-release.sh); an image built before
+    # ge_api.serve (a rollback past 2026-11-02) starts plain uvicorn instead.
+    command:
+      - sh
+      - -c
+      - >-
+        python -c 'import ge_api.serve' 2>/dev/null && exec python -m ge_api.serve "$$@"
+        || exec uvicorn ge_api.main:app "$$@"
+      - sh
+      - --host=127.0.0.1
+      - --port=8001
 
   worker:
     <<: *control-plane

@@ -33,11 +33,23 @@ SERVICES = "api worker identity-sync web"
 # `docker compose` as the watcher calls it: lifecycle verbs are logged, `config`
 # and `ps` answer from FAKE_SERVICES / FAKE_RUNNING, FAKE_DOCKER_FAIL fails a verb.
 # `inspect` counts restarts: each call adds one for a service in FAKE_CRASHLOOP.
+# `ps -q <service>` names its running container `<service>-old`; `ps -aq` adds the
+# `<service>-new` a scale-up started.
 FAKE_DOCKER = """#!/usr/bin/env bash
 case " $* " in
   *" config --services "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
   *" ps --services --status running "*)
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
+  *" ps -q "?*)
+    [[ " ${FAKE_RUNNING-$FAKE_SERVICES} " == *" ${*: -1} "* ]] && echo "${*: -1}-old"
+    [[ " ${FAKE_TWO_RUNNING:-} " == *" ${*: -1} "* ]] && echo "${*: -1}-new"
+    exit 0 ;;
+  *" ps -aq "?*)
+    service="${*: -1}"
+    echo "$service-old"
+    grep -q -- "--scale $service=2 $service" "$FAKE_DOCKER_LOG" 2>/dev/null \\
+      && echo "$service-new"
+    exit 0 ;;
   *" ps -q "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
   " inspect "*)
     service="${*: -1}" count=0
@@ -51,6 +63,18 @@ echo "$*" >>"$FAKE_DOCKER_LOG"
 [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
 """
 
+# `ss -Hltn "sport = :<port>"` for a GE_SWAPS port: the old container's listener, plus
+# one per scale-up of its service not yet matched by a stop of the old container.
+FAKE_SS = """#!/usr/bin/env bash
+port="${!#}" port="${port##*:}" service=""
+for pair in $GE_SWAPS; do [[ "${pair#*=}" == "$port" ]] && service="${pair%%=*}"; done
+ups=$(grep -c -- "--scale $service=2 $service" "$FAKE_DOCKER_LOG" 2>/dev/null || true)
+stops=$(grep -cx "stop $service-old" "$FAKE_DOCKER_LOG" 2>/dev/null || true)
+[[ " ${FAKE_NEVER_LISTENS:-} " == *" $service "* ]] && ups=0
+for _ in $(seq 1 $((1 + ${ups:-0} - ${stops:-0}))); do
+  echo "LISTEN 0 2048 127.0.0.1:$port 0.0.0.0:*"
+done
+"""
 
 BUCKET = f"{PROJECT}-main-vm-release"
 TOKEN = "ya29.fake-runtime-token"
@@ -190,6 +214,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     bin_dir.mkdir()
     (bin_dir / "docker").write_text(FAKE_DOCKER)
     (bin_dir / "docker").chmod(0o755)
+    (bin_dir / "ss").write_text(FAKE_SS)
+    (bin_dir / "ss").chmod(0o755)
     root = tmp_path / "opt-ge"
     root.mkdir()
     # What startup.sh writes at boot from Terraform's metadata.
@@ -219,6 +245,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_RELEASE_SETTLE_SECONDS": "0",
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
         "FAKE_SERVICES": SERVICES,
+        "GE_SWAPS": "api=18001 web=13000",
     }
     yield Watcher(state, root, docker_log, env)
     server.shutdown()
@@ -235,6 +262,19 @@ def _compose(root: Path, *args: str) -> str:
             *args,
         ]
     )
+
+
+def _swapped(root: Path, *services: str) -> list[str]:
+    """The calls that start each service's new container before removing the old one."""
+    calls = []
+    for service in services:
+        scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", f"{service}=2")
+        calls += [
+            _compose(root, *scale, service),
+            f"stop {service}-old",
+            f"rm {service}-old",
+        ]
+    return calls
 
 
 def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
@@ -261,6 +301,7 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
+        *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
         "image prune -af",
     ]
@@ -622,6 +663,7 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
 
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
+        *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
         "image prune -af",
     ]
@@ -646,3 +688,62 @@ def test_the_loop_waits_its_poll_interval_while_no_release_is_set(
         loop.wait(timeout=10)
 
     assert watcher.state.release_polls == 1
+
+
+def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
+    watcher: Watcher,
+) -> None:
+    """An old api that does not share its port (one started before ge_api.serve) keeps
+    the new one from listening; the release drops it and the plain `up` recreates."""
+    watcher.env["FAKE_NEVER_LISTENS"] = "api"
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", "api=2", "api")
+    assert watcher.docker_calls() == [
+        _compose(watcher.root, "pull"),
+        _compose(watcher.root, *scale),
+        "rm -f api-new",
+        *_swapped(watcher.root, "web"),
+        _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        "image prune -af",
+    ]
+    assert "the new api did not listen on :18001" in done.stderr
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_a_service_with_nothing_running_is_left_to_the_plain_up(
+    watcher: Watcher,
+) -> None:
+    """With no api or web running, nothing is swapped; the plain `up` starts them."""
+    watcher.env["FAKE_RUNNING"] = "worker identity-sync"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert not any("--scale" in call for call in watcher.docker_calls())
+
+
+def test_a_failing_ss_leaves_the_release_to_the_plain_up(watcher: Watcher) -> None:
+    """Review (pre-push): under `set -e` a failing `ss` used to kill the watcher."""
+    (Path(watcher.env["PATH"].split(":")[0]) / "ss").write_text("#!/bin/sh\nexit 1\n")
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert not any("--scale" in call for call in watcher.docker_calls())
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_two_running_containers_skip_the_swap(watcher: Watcher) -> None:
+    """Review (PR 1427): a cut-short swap leaves two; stopping both drops the api."""
+    watcher.env["FAKE_TWO_RUNNING"] = "api"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    calls = watcher.docker_calls()
+    assert not any("--scale api=2" in call for call in calls)
+    assert not any(call.startswith(("stop api", "rm api")) for call in calls)
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]

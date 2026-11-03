@@ -12,6 +12,8 @@ readonly HEALTH_TIMEOUT="${GE_HEALTH_TIMEOUT_SECONDS:-120}"
 readonly SETTLE="${GE_RELEASE_SETTLE_SECONDS:-30}"
 # /health/ready reaches Postgres and object storage; it answers 200 with "degraded" too.
 readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health/ready web=http://127.0.0.1:3000/health}"
+# Services whose new container starts beside the old one on its port (SO_REUSEPORT), in order.
+readonly SWAPS="${GE_SWAPS:-api=8001 web=3000}"
 readonly APPLIED="${ROOT}/release.applied"
 # Written by startup.sh at boot: the deployer can write the release object and nothing
 # else, so the registry, instance, endpoint and bucket come from here.
@@ -73,6 +75,32 @@ healthy_within() {
   fi
 }
 
+# How many sockets listen on port $1 (two while an old and a new copy share it).
+listeners() { ss -Hltn "sport = :$1" | wc -l; }
+
+# Start the new container beside the running one and remove the old once the new listens.
+# One that never listens (an old container not sharing its port) is left to the plain `up`.
+swap() {
+  local service="$1" port="$2" old before new deadline=$((SECONDS + HEALTH_TIMEOUT))
+  old="$(compose ps -q "${service}")" || return 0
+  # Exactly one running: two mean an earlier swap was cut short, and the plain `up` settles it.
+  [[ -n "${old}" && "${old}" != *$'\n'* ]] || return 0
+  before="$(listeners "${port}")" || return 0
+  compose up -d --no-deps --no-recreate --scale "${service}=2" "${service}" || return 0
+  # Next binds before its handlers load; requests in that moment wait on them, not fail.
+  until (($(listeners "${port}") > before)); do
+    if ((SECONDS >= deadline)); then
+      new="$(compose ps -aq "${service}" | grep -vxF "${old}" || true)"
+      echo "ge-release: the new ${service} did not listen on :${port}; recreating it instead" >&2
+      [[ -z "${new}" ]] || docker rm -f ${new} >/dev/null || true
+      return 0
+    fi
+    sleep 1
+  done
+  docker stop ${old} >/dev/null && docker rm ${old} >/dev/null \
+    || echo "ge-release: could not remove the old ${service}" >&2
+}
+
 stop() {
   # Down even after a stop: a later release that failed at `up` can leave containers.
   if [[ -f "${ROOT}/deploy.env" ]]; then
@@ -128,6 +156,10 @@ apply() {
   mv "${ROOT}/deploy.env.new" "${ROOT}/deploy.env"
 
   compose pull || { report "${commit} failed:pull"; return 0; }
+  local pair
+  for pair in ${SWAPS}; do
+    swap "${pair%%=*}" "${pair#*=}"
+  done
   compose up -d --remove-orphans || { report "${commit} failed:up"; return 0; }
   printf '%s\n' "${release}" >"${APPLIED}"
   local failed_service="" baseline settled crashed

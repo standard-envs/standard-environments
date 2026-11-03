@@ -191,6 +191,7 @@ def _stage_web(context: Path) -> None:
         ".nvmrc",
         "images/web/fetch_node.py",
         "images/web/node-releases.json",
+        "images/web/reuse-port.cjs",
     )
 
 

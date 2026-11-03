@@ -131,7 +131,22 @@ write the release bucket and read the VM's guest attributes, nothing else, so it
 change `startup-script`. The VM's own account only reads the bucket.
 
 Every release recreates the containers built from the control-plane image, because its digest
-carries the commit. The compose file gives the three Temporal worker containers
+carries the commit. Since 2026-11-02, `api` and `web` are replaced without a gap. Both listen
+with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
+and the web through the image's `reuse-port.cjs` preload. `ge-release.sh` starts the new
+container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
+`ss` shows a second listener on the port, then stops and removes the old one. Each release raises
+the container number (`ge-api-2`, then `ge-api-3`). If the new container does not listen within
+`GE_HEALTH_TIMEOUT_SECONDS`, the release removes it and the plain `compose up` recreates the
+service as before. That fallback also runs once, the first time the old container predates port
+sharing. Compose does not travel with the image, so the `api` command checks for
+`ge_api.serve` and starts plain `uvicorn ge_api.main:app` on an image built before it (a
+rollback); that api does not share its port, so its next release takes the fallback once.
+Two running containers of one service (an earlier swap cut short) also skip the swap. Before this change, compose stopped the old `api` and `web` and started nothing until
+the worker drain ended, and the API then spent ~53 s importing: in the 2026-11-03 01:47 UTC
+release, web was down 34 s and the API 84 s. The worker containers are not swapped. They still
+stop and then start, and Temporal holds their work meanwhile.
+The compose file gives the three Temporal worker containers
 (`worker`, `score-worker`, `finish-worker`) `stop_grace_period: 150s`, the worker's 120 s activity
 drain plus its shutdown, so a step in flight can finish instead of being killed at Docker's 10 s
 default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no attempt cap
