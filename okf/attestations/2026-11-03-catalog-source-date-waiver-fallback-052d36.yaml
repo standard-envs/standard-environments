@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body (frontmatter excluded) for waiv, source_published_at, source_publication_date, publication date, ALEMBIC_HEAD, schema_revision, _approved_source and resolve_source_metadata; no hits. Not otherwise re-read."
+  details: "Attestation only (catalog source dates, 2026-11-03): a receipt that waives its source date now keeps the upstream-resolved first date instead of storing none; schema_revision moves to 5d1c0e7a9b42 for a data-only migration that backfills 81 missing dates."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/catalog-source-date-waiver-fallback"
+  at: "2026-11-03T14:10:04Z"
+  kind: reread
+  status: pass
+  method: "Read the admission-source and build-admission-receipt passages (source_publication_date and --source-date) against _approved_source_published_at in dataset_activities.py. The note says the receipt may carry a date; it does not say a waived date is stored empty, so nothing in it changes. The rest of the note was not re-read."
+  details: "Catalog source dates (2026-11-03): a receipt without --source-date now publishes with the date resolve_source_metadata found upstream (HF createdAt, initial release or GitHub created_at)."
