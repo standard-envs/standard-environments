@@ -1136,18 +1136,12 @@ async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
     assert receipts == sorted(receipts)
 
 
-async def test_the_round_migration_queues_each_family_with_an_earlier_attempt(
+async def test_a_family_whose_retained_usage_sums_an_earlier_attempt_is_queued_once(
     session, users
 ):
-    """Only a family whose stored usage lists a receipt besides its own run's is queued
-    whole, and its projection leaves nothing queued behind it."""
-    from pathlib import Path
-    from runpy import run_path
-
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-
-    from ge_api.services.score_projection import project_queued
+    """A run whose stored retained usage still sums an earlier attempt, as projected
+    before 2026-11-03, queues its family at start-up; re-projected, it queues none."""
+    from ge_api.services.score_projection import project_queued, queue_lineage_retained
 
     benchmark, tasks = await _benchmark(session, 2)
     group = await _group(session, benchmark, tasks)
@@ -1160,26 +1154,30 @@ async def test_the_round_migration_queues_each_family_with_an_earlier_attempt(
             "started_at": failed.started_at.isoformat(),
             "finished_at": failed.finished_at.isoformat(),
         },
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 100},
     }
-    await _trial(session, group, tasks[0], reward=0.5, retry_of=job, member=False)
+    _, counted = await _trial(
+        session, group, tasks[0], reward=0.5, retry_of=job, member=False
+    )
+    counted.harbor_payload = {
+        **counted.harbor_payload,
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 40},
+    }
     await _trial(session, group, tasks[1], reward=1.0)
     await _commit(session)
-    assert await _queued(session, tasks[0]) == []
-    revision = run_path(
-        str(
-            Path(__file__).parents[1]
-            / "migrations/versions/20261103_round_excludes_retries.py"
-        )
+    sessions = _sessions(session)
+    stored = await _outcome(session, counted)
+    assert stored.retained_known_prompt_tokens == 40
+    assert await queue_lineage_retained(sessions) == 0
+    # The older projector summed the earlier attempt's 100 prompt tokens in as well.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == counted.trial_id)
+        .values(retained_known_prompt_tokens=stored.retained_known_prompt_tokens + 100)
     )
-
-    def upgrade(connection):
-        """Apply the data migration on the test's connection."""
-        with Operations.context(MigrationContext.configure(connection)):
-            revision["upgrade"]()
-
-    await session.run_sync(lambda sync: upgrade(sync.connection()))
-    assert len(await _queued(session, tasks[0])) == 1
-    assert await _queued(session, tasks[1]) == []
-    assert await project_queued(_sessions(session)) >= 1
+    await _commit(session)
+    assert await queue_lineage_retained(sessions) == 1
+    await project_queued(sessions)
+    assert (await _outcome(session, counted)).retained_known_prompt_tokens == 40
     assert await _queued(session, tasks[0]) == []
-    assert await _queued(session, tasks[1]) == []
+    assert await queue_lineage_retained(sessions) == 0

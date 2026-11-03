@@ -849,13 +849,56 @@ async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -
     return len(families)
 
 
+#: Retained columns a run's counted receipt sets; the old projector summed its lineage.
+_RETAINED_COUNTED = (
+    "total_trajectories",
+    "known_prompt_tokens",
+    "known_completion_tokens",
+    "known_cached_tokens",
+)
+_STORED = ", ".join(f"o.retained_{name}" for name in _RETAINED_COUNTED)
+_RETAINED_STALE = sa.text(
+    f"""
+SELECT DISTINCT o.task_org, o.task_name
+  FROM trial_outcomes o JOIN trial_outcomes r ON r.trial_id = o.root_trial_id
+  LEFT JOIN LATERAL (SELECT e->'retained_metrics' AS m
+      FROM jsonb_array_elements(r.usage->'usage_receipts') e
+     WHERE e->>'receipt_trial_id' = CAST(r.trial_id AS text) LIMIT 1) c ON true
+ WHERE jsonb_typeof(r.usage->'usage_receipts') = 'array'
+   AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.usage->'usage_receipts') e
+                WHERE e->>'receipt_trial_id' <> CAST(r.trial_id AS text))
+   AND num_nonnulls({_STORED}) > 0
+   AND ({_STORED}) IS DISTINCT FROM ({
+        ", ".join(f"CAST(c.m->>'{name}' AS bigint)" for name in _RETAINED_COUNTED)
+    })"""
+)
+
+
+async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose stored retained usage still sums a run's earlier
+    attempts, as projected before 2026-11-03; returns how many."""
+    # Read-only on production (2026-11-03): 40 families, 50 outcomes, 0.12 s; the 2,992
+    # runs with no earlier attempt all match, and a re-projected family no longer does.
+    async with sessions() as session:
+        families = (await session.execute(_RETAINED_STALE)).all()
+    if families:
+        async with sessions() as session, session.begin():
+            session.add_all(
+                ScoreRefreshQueue(task_org=org, task_name=name)
+                for org, name in families
+            )
+    return len(families)
+
+
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue stale-sentinel and unstarted-receipt families, project every queue row
-    (failed too), backfill stored pages once; runs at worker start; families done."""
+    """Queue the start-up families (stale sentinels, unstarted receipts, lineage-summed
+    retained usage), project every queue row, backfill pages; returns families done."""
     sentinels = await queue_stale_sentinels(sessions)
     logger.info("queued stale sentinel families families=%d", sentinels)
     unstarted = await queue_unstarted_receipts(sessions)
     logger.info("queued unstarted receipt families families=%d", unstarted)
+    retained = await queue_lineage_retained(sessions)
+    logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.

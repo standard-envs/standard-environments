@@ -27,9 +27,8 @@ from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
 
 
 class UsageRow(TypedDict, total=False):
-    """One scored run's usage as `aggregate_usage` sums it: the root's own `source_*`
-    measurements, the counted attempt's receipts and the earlier attempts' ids. Stored
-    `usage_receipts` is not a key here; `counted_usage` is the only way in."""
+    """One run's usage as `aggregate_usage` sums it: the root's `source_*`, the counted
+    attempt's receipts and earlier attempts' ids, built only by `counted_usage`."""
 
     counted_receipts: list[dict[str, Any]]
     earlier_receipt_ids: list[str]

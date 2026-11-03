@@ -547,7 +547,7 @@ slot still runs that predecessor: a succeeded batch job whose void trials were r
 keeps its counted trials, and the reruns (one-slot jobs) take the next rounds of the
 same group. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
-and retained usage but not as error trials, on private rounds and the public dataset
+but neither as error trials nor as retained usage, on private rounds and the public dataset
 leaderboard alike. Completed-round members name a
 replacement's group the same way. Only the owner's (or an admin's view of the owner's) groups count.
 Owner-only groups, trials and marked execution jobs remain visible only to their
@@ -1307,10 +1307,11 @@ change are marked once at the score worker's start (`mark_roundless_pages`, 9 of
 pages and 0 of 1 model page on production) and rebuilt with the sum.
 Pages stored before earlier retried attempts were left out (2026-11-03) lack `usage.retried_attempts`
 (`analyze_stats.PAGE_ROW_FIELDS`), so `mark_pages_missing_row_fields` marks them once at the
-score worker's start (11 pages on production) and their owners rebuild them; the migration
-`20261103_round_excludes_retries` queues each family whose stored usage lists an earlier
-attempt (64 on production) for `project_queued`, which rewrites `trial_outcomes.retained_*`
-the same way, one family per commit. Public round rows and Run scores read those columns.
+score worker's start (11 pages on production) and their owners rebuild them. The same start
+runs `score_projection.queue_lineage_retained`, which queues each family whose stored
+`trial_outcomes.retained_*` still sums a run's earlier attempts (40 families on production);
+re-projected, a family no longer matches, so an older worker draining it mid-deploy cannot
+leave it stale. Public round rows and Run scores read those columns.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;
