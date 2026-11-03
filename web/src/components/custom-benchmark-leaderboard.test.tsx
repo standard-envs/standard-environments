@@ -68,7 +68,7 @@ it("shows fractional mean, separate pass@k, settings and contributing evidence",
   expect(screen.getAllByRole("link", { name: "Run" })[0]).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
 });
 
-it("offers Complete this round for a partly covered round on the current revision only", async () => {
+it("offers Complete this round for a partly covered round on the current revision only", /** A new run joins the current revision, so a historical one offers no round. */ async () => {
   mount();
   const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
   // The ranked row has one task into its third round.
@@ -78,8 +78,7 @@ it("offers Complete this round for a partly covered round on the current revisio
   await waitFor(() => expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument());
 });
 
-it("shows a reader who cannot run the benchmark its round without Complete this round", async () => {
-  // PR 1444 review: a view-only share or an archived benchmark cannot launch it.
+it("shows a reader who cannot run the benchmark its round without Complete this round", /** PR 1444 review: a view-only share or an archived benchmark cannot launch it. */ async () => {
   mount(undefined, false);
   const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
   expect(round).toHaveTextContent("1/10 tasks complete · 9 remaining");

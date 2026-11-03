@@ -53,8 +53,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("incompleteRowRounds", () => {
-  it("offers each row's partly covered next round, most covered first", () => {
+describe("incompleteRowRounds", /** Which rounds a page's rows offer. */ () => {
+  it("offers each row's partly covered next round, most covered first", /** Round 1 for a row with no complete round, else the one after its last. */ () => {
     const rounds = incompleteRowRounds(
       [
         row({ covered_tasks: 1 }),
@@ -74,8 +74,8 @@ describe("incompleteRowRounds", () => {
   });
 });
 
-describe("RowRoundProgress", () => {
-  it("plans the row's round, offers the group's CLI versions, and posts the picked plan", async () => {
+describe("RowRoundProgress", /** The panel a private or model-group page shows. */ () => {
+  it("plans the row's round, offers the group's CLI versions, and posts the picked plan", /** A pooled row's confirm re-plans on the picked version and launches that plan. */ async () => {
     const user = userEvent.setup();
     const request = { idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run: {} };
     const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) => ({
@@ -113,7 +113,7 @@ describe("RowRoundProgress", () => {
     );
   });
 
-  it("keeps an exact round's one CLI version without a choice", async () => {
+  it("keeps an exact round's one CLI version without a choice", /** An exact setup keeps its CLI, so the confirm shows no select. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
       kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [],
@@ -127,7 +127,7 @@ describe("RowRoundProgress", () => {
     expect(screen.queryByRole("combobox", { name: "CLI version" })).not.toBeInTheDocument();
   });
 
-  it("reads the missing tasks when the list opens, and names a round no longer offered", async () => {
+  it("reads the missing tasks when the list opens, and names a round no longer offered", /** A panel at rest reads nothing; opening the list reads `round-gap`. */ async () => {
     const user = userEvent.setup();
     const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({
       refused: "this round is complete or no longer offered; refresh the leaderboard",
@@ -140,7 +140,7 @@ describe("RowRoundProgress", () => {
     expect(gap).toHaveBeenCalledWith(standard(1), 0);
   });
 
-  it("pages between incomplete rounds and heads a model group's with its name", async () => {
+  it("pages between incomplete rounds and heads a model group's with its name", /** The pager walks the rounds; a group's round is headed with its name. */ async () => {
     const user = userEvent.setup();
     const rounds = incompleteRowRounds(
       [row({ covered_tasks: 3 }), row({ covered_tasks: 2 })],
@@ -157,7 +157,7 @@ describe("RowRoundProgress", () => {
     expect(screen.getByText("2 of 2 incomplete rounds")).toBeInTheDocument();
   });
 
-  it("renders its action and missing-task list without a duplicate React key", () => {
+  it("renders its action and missing-task list without a duplicate React key", /** Browser walk 2026-11-03: the action and the list shared one key. */ () => {
     // Browser walk 2026-11-03: both children of one round shared the round's key.
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
@@ -165,7 +165,7 @@ describe("RowRoundProgress", () => {
     expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
   });
 
-  it("drops a refused CLI-version pick, so the next plan asks for the round's default", async () => {
+  it("drops a refused CLI-version pick, so the next plan asks for the round's default", /** A pick the server refused would refuse every later plan. */ async () => {
     const user = userEvent.setup();
     const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) =>
       version === "0.156.1"
@@ -183,8 +183,7 @@ describe("RowRoundProgress", () => {
     expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
   });
 
-  it("keeps a picked CLI version when only the round's judge route refuses it", async () => {
-    // PR 1444 review: a judge-route refusal says nothing about the version, so the pick stays.
+  it("keeps a picked CLI version when only the round's judge route refuses it", /** PR 1444 review: a judge-route refusal says nothing about the version, so the pick stays. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
     vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
@@ -205,7 +204,7 @@ describe("RowRoundProgress", () => {
     await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
   });
 
-  it("reads an open missing-task list once while the page re-renders the same round", async () => {
+  it("reads an open missing-task list once while the page re-renders the same round", /** The page rebuilds the target each render; reading by its value keeps one read. */ async () => {
     const user = userEvent.setup();
     const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({ refused: "no longer offered" });
     const build = () => incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber));
@@ -220,7 +219,7 @@ describe("RowRoundProgress", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("no longer offered");
   });
 
-  it("shows nothing when no round is partly covered", () => {
+  it("shows nothing when no round is partly covered", /** A finished or untouched row offers no round. */ () => {
     mount(incompleteRowRounds([row({ covered_tasks: 4 })], (_row, roundNumber) => standard(roundNumber)));
 
     expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument();

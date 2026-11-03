@@ -602,8 +602,8 @@ describe("fetchRoundCompletion", () => {
   });
 });
 
-describe("round completion targets", () => {
-  it("names a private Standard row's round, its saved group and the picked CLI version", async () => {
+describe("round completion targets", /** Each round target's routes and how a refusal reads. */ () => {
+  it("names a private Standard row's round, its saved group and the picked CLI version", /** The private route carries the row, its comparison group and the version pick. */ async () => {
     const fetch = vi.fn().mockResolvedValue(json({
       progress: { missing_task_total: 1 },
       requests: [{ idempotency_key: "complete-round:private" }],
@@ -623,7 +623,7 @@ describe("round completion targets", () => {
     );
   });
 
-  it("names a dataset model group by its audience", async () => {
+  it("names a dataset model group by its audience", /** A dataset model group's route names its audience as `kind`. */ async () => {
     const fetch = vi.fn().mockResolvedValue(json({ progress: { missing_task_total: 3 }, requests: [{}] }));
     vi.stubGlobal("fetch", fetch);
 
@@ -637,7 +637,7 @@ describe("round completion targets", () => {
     );
   });
 
-  it("answers a round no longer offered with its reason", async () => {
+  it("answers a round no longer offered with its reason", /** A 409 comes back as the refusal the panel shows, not a thrown error. */ async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
       json({ detail: "this round is complete or no longer offered; refresh the leaderboard" }, 409),
     ));

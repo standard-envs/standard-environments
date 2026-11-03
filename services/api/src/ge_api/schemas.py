@@ -4220,7 +4220,9 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
         description="When the stored page was calculated; absent for a live read.",
     )
     #: Every row a live build scored and the task keys it scored over, for round
-    #: completion; empty on a stored page and never serialized.
+    #: completion; empty on a stored page and never serialized. PR 1444 review: both
+    #: `_row_gap` callers read a live build, and a stored page's empty lists would only
+    #: refuse the round as no longer offered, never plan a wrong one.
     _scored_rows: list[BenchmarkLeaderboardRow] = PrivateAttr(default_factory=list)
     _task_keys: list[str] = PrivateAttr(default_factory=list)
 

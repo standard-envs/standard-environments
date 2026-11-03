@@ -24,7 +24,7 @@ import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run
 import { retryTrialGrading } from "@/data/trial-stream";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
 import { useIdentity } from "@/lib/identity";
-import { frozenSuffix, judgesText } from "@/lib/leaderboard-format";
+import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 
@@ -149,21 +149,24 @@ export function CompleteRoundAction({
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
   const [replanning, setReplanning] = useState(false);
   const { identity } = useIdentity();
+  /** The plan under `chosen` and `version`, the picked CLI version unless one is given. */
   const fetchPlan = (chosen: CompletionJudge | null, version: string | null = harnessVersion) =>
     fetchRoundCompletion(target, chosen, version);
-  // A refusal only the round's judge route causes keeps the confirm open, so the
-  // caller can pick a judge they can run.
+  /** The step a plan opens; a refusal only the round's judge route causes keeps the
+   * confirm open, so the caller can pick a judge they can run. */
   const planned = (completion: RoundCompletion): CompleteRoundState => {
     if (completion.kind === "ready") return { step: "confirm", plan: completion };
     return completion.judgeReplaceable
       ? { step: "confirm", plan: null, refusal: completion.reason }
       : { step: "refused", message: completion.reason };
   };
+  /** Pre-set the cap and spend limit from a ready plan. */
   const prefill = (completion: RoundCompletion) => {
     if (completion.kind !== "ready") return;
     setCap(planCap(completion));
     setSpend(planSpendLimit(completion));
   };
+  /** Read the first plan and open the confirm, or say why it cannot open. */
   const prepare = async (chosen: CompletionJudge | null) => {
     setState({ step: "preparing" });
     try {
@@ -175,8 +178,8 @@ export function CompleteRoundAction({
       setState({ step: "failed", message: errorMessage(error) });
     }
   };
-  // A judge or version change re-plans inside the open confirm: leaving it would
-  // unmount the picker and drop the pick.
+  /** Re-plan inside the open confirm on a judge or version change; leaving the
+   * confirm would unmount the picker and drop the pick. */
   const replan = async (chosen: CompletionJudge | null, version: string | null = harnessVersion) => {
     setReplanning(true);
     try {
@@ -193,10 +196,10 @@ export function CompleteRoundAction({
       setReplanning(false);
     }
   };
-  // Re-plan first: a contributor may have filled tasks while the confirm sat open.
-  // PR 1444 review: launch re-plans on the version the confirm shows, because only the
-  // select sets `harnessVersion` and a reset closes the confirm or empties its plan. Any
-  // other change reopens the confirm as "The round changed" and launches nothing.
+  /** Re-plan, since a contributor may have filled tasks, then launch what the confirm showed.
+   * PR 1444 review: it re-plans on the shown version, as only the select sets
+   * `harnessVersion` and a reset closes the confirm or empties its plan; any other change
+   * reopens the confirm as "The round changed" and launches nothing. */
   const launch = async (
     confirmed: CompletionPlan,
     limit: number | null,
@@ -548,14 +551,6 @@ function routesText(configuration: DatasetLeaderboardProgress["configuration"]):
   ].filter(Boolean).join(" · ");
 }
 
-/** The round's options as `name=value` pairs, or "default". */
-function optionsLine(configuration: RoundConfiguration): string {
-  return Object.entries(configuration.agentOptions)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
-    .join(", ") || "default";
-}
-
 /** The round's model, harness, reasoning and number on one line. */
 function setupLine(configuration: RoundConfiguration, roundNumber: number): string {
   return `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}`
@@ -680,7 +675,7 @@ export function IncompleteRoundProgress({
       <p className="mt-1 text-faint">{setupLine(configuration, progress.roundNumber)}</p>
       {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
       <p className="mt-1 text-faint">
-        {`Judge: ${judgesText(configuration.judges)} · Options: ${optionsLine(configuration)}`}
+        {`Judge: ${judgesText(configuration.judges)} · Options: ${optionsText(configuration.agentOptions)}`}
       </p>
       <details className="mt-2" open={missingCount <= 10}>
         <summary className="cursor-pointer text-accent">
@@ -798,7 +793,7 @@ export function RowRoundProgress({
       ) : null}
       <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>
       <p className="mt-1 text-faint">
-        {`Judge: ${judgesText(round.configuration.judges)} · Options: ${optionsLine(round.configuration)}`}
+        {`Judge: ${judgesText(round.configuration.judges)} · Options: ${optionsText(round.configuration.agentOptions)}`}
       </p>
       <RoundGapDetails key={`gap:${round.key}`} target={round.target} missingCount={missingCount} />
       <RoundPager
