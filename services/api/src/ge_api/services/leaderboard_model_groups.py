@@ -237,6 +237,25 @@ def _families(
     return families
 
 
+def setup_families(context: ModelGroupContext) -> dict[tuple[str, str], str]:
+    """The saved setup's task families as its leaderboard rows score them."""
+    return _families(context, _definition(context))
+
+
+def group_comparison(
+    group: LeaderboardModelGroupDefinition, task_ids: Sequence[UUID]
+) -> LeaderboardComparisonGroup:
+    """The evidence rule one model group applies over the setup's shared tasks."""
+    return LeaderboardComparisonGroup(
+        group_id=group.group_id,
+        name=group.name,
+        task_ids=list(task_ids),
+        task_version_from=group.task_version_from,
+        task_version_to=group.task_version_to,
+        harness_versions=group.harness_versions,
+    )
+
+
 def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
     """Order provider, model and effort lexically, treating missing effort as empty."""
     return (
@@ -693,14 +712,7 @@ async def model_group_page(
     task_ids = [UUID(key) for key in task_keys]
     selects = []
     for index, group in enumerate(groups):
-        comparison = LeaderboardComparisonGroup(
-            group_id=group.group_id,
-            name=group.name,
-            task_ids=task_ids,
-            task_version_from=group.task_version_from,
-            task_version_to=group.task_version_to,
-            harness_versions=group.harness_versions,
-        )
+        comparison = group_comparison(group, task_ids)
         filtered = classify_executions(
             evidence, families, comparison, None, family_rows=family_rows
         ).cte(f"model_group_filtered_{index}")

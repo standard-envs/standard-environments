@@ -57,6 +57,12 @@ async def test_two_groups_of_one_model_are_two_board_rows(session, users):
     assert [c["name"] for c in configurations] == ["First model", "Second model"]
     assert len({c["id"] for c in configurations}) == 1
     assert len({c["key"] for c in configurations}) == 2
+    # Each row names its saved group by id too, which a rename leaves unchanged.
+    saved = {
+        g.name: str(g.group_id)
+        for g in (await groups.read_model_settings(session, context)).groups
+    }
+    assert {c["name"]: c["group_id"] for c in configurations} == saved
 
 
 async def test_an_errored_attempt_counts_for_the_groups_whose_versions_ran(

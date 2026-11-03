@@ -267,8 +267,12 @@ def _selection(
             {
                 "key": key,
                 "id": row.configuration_id,
+                # A model row's saved name and its id, which a rename leaves unchanged.
                 **(
-                    {"name": getattr(row, "model_group_name", None)}
+                    {
+                        "name": getattr(row, "model_group_name", None),
+                        "group_id": str(_row_group(row)),
+                    }
                     if _row_group(row)
                     else {}
                 ),

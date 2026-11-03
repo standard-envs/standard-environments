@@ -6,7 +6,14 @@ import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 
 const EVENT = "ge-leaderboard-grouping";
 
-type LeaderboardGroupingMode = "standard" | "models";
+export type LeaderboardGroupingMode = "standard" | "models";
+
+/** Per grouping, the URL field Analyze keeps its ticked rows in and the id one row carries there;
+ *  `choiceId` is the id of the Task QA picker's Model groups evidence group. */
+export const GROUPING_ROWS = {
+  standard: { field: "compare", rowId: (configurationId: string) => `row:${configurationId}` },
+  models: { field: "model_lineup", rowId: (modelGroupId: string) => `group:${modelGroupId}`, choiceId: "models" },
+} as const satisfies Record<LeaderboardGroupingMode, { field: string; rowId: (id: string) => string; choiceId?: string }>;
 
 /** One viewer's remembered grouping for one benchmark or dataset card, in this browser. */
 function leaderboardGroupingKey(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {

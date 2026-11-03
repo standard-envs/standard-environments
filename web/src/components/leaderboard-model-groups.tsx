@@ -8,6 +8,7 @@ import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupAudienceSchema, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
+import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
 import { LeaderboardTable } from "./leaderboard-table";
@@ -59,7 +60,8 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
 export function useGroupingChoice(props: Props) {
   const { grouping, chooseGrouping } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
-  const opening = useOpeningAudience(props, !grouping || (grouping === "models" && props.ownerKind === "dataset" && !urlAudience));
+  // With no owner there is no setup to ask about (Task QA outside a benchmark).
+  const opening = useOpeningAudience(props, Boolean(props.benchmarkId) && (!grouping || (grouping === "models" && props.ownerKind === "dataset" && !urlAudience)));
   const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
   const waiting = models === undefined || (models && props.ownerKind === "dataset" && !urlAudience && opening === undefined);
   return { models, waiting, opening: opening ?? "custom", audience: urlAudience ?? opening ?? "custom", chooseGrouping };
@@ -148,8 +150,11 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   }, [queryClient, ownerScope, scopeUnavailable]);
   const writable = canEdit && settings?.editable && !settings.archived && settings.tasks.length > 0 && (ownerKind !== "dataset" || audience !== "public" || isAdmin);
 
-  /** Save and preview invalidation stays inside the dedicated mode's owner prefix. */
-  async function refresh() { await queryClient.invalidateQueries({ queryKey: ownerKey }); }
+  /** After a save, read this setup again and, on a benchmark, the Task QA choices built from its groups. */
+  async function refresh() {
+    await queryClient.invalidateQueries({ queryKey: ownerKey });
+    if (ownerKind === "custom") await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
+  }
 
   /** Replace a draft only after reloading the current token and allowed-value choices. */
   async function reloadEditor() {

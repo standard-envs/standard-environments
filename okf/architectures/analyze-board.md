@@ -358,7 +358,8 @@ reads gates no other board's read. The document lists `pairs`: each names its gr
 Spearman and Kendall agreement over configurations (from three) and over cases (from
 five).
 
-The document holds the group and partition, the configurations, the metric registry
+The document holds the group and partition, the configurations (on a model setup's board each also
+names its saved group, `name` and `group_id`), the metric registry
 rows (`STORED_METRICS`, then the row `metric_row` gives each recorded reward or criteria
 dimension the board stores), per-configuration-and-task cells, `compared` (the run groups the
 field statistics compare and how many tasks they all share, from `compared_set`), per-task field
@@ -497,10 +498,10 @@ Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: t
 remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`) and no Standard group bar. A setup with no saved group, one whose saved
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board. The GE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
-a note saying why; Refresh under Model groups reads the settings and the setup's board
-again, so a group saved or a board built since replaces the note. On a dataset, the settings
+a note saying why; Refresh under Model groups, on Metrics or GE Analyze, reads the settings,
+the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the settings
 are read only after the saved opening view answers; until then Metrics shows "Loading stored
 statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
 empty ("No graded attempts in this group yet.") and error lines are not shown.

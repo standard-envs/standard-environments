@@ -29,7 +29,7 @@ vi.mock("@/data/task-qa-client", async (importOriginal) => ({
       : path.includes("/task-runs") ? { items: [], next_offset: null } : []),
 }));
 
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
+vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
 
 /** Repository sessions show the Prompts ticks read-only, with why any cannot be edited. */
 it("lists the Prompts ticks read-only with unavailable reasons and a Prompts link", async () => {
@@ -63,7 +63,7 @@ it("drops a collection's picks when Analyze changes its tasks", async () => {
   const row = { session_id: "analyze-prompts", context_revision: 1, context } as unknown as QaSession;
   const analyzeContext = {
     group_ids: ["new-run"], task_ids: ["new-task"], job_ids: [], analysis_ids: ["new-report"], editable_paths: [],
-    analyze_selection: { group_id: "group", partition_id: null, revision: "revision", candidate_ids: ["candidate"], baseline_id: "candidate", evidence_digest: "digest", analysis_ids: ["new-report"] },
+    analyze_selection: { group_id: "group", partition_id: null, revision: "revision", candidate_ids: ["candidate"], evidence_digest: "digest", analysis_ids: ["new-report"] },
   };
   const analyze = { data: analyzeContext, isFetching: false } as unknown as QaAnalyzeHandoff;
   const onSave = vi.fn();
@@ -190,13 +190,13 @@ it("blocks an empty group selection and lets the user recover to task-only evide
   );
 });
 
-/** Restored oversized scopes cannot start report discovery or be reapplied. */
-it.each(["runs", "executions"])("blocks oversized retained %s before fetching reports", async (kind) => {
+/** A restored scope over the run limit cannot start report discovery or be reapplied. */
+it("blocks oversized retained runs before fetching reports", async () => {
   vi.mocked(fetchAnalyses).mockClear();
   const onSave = vi.fn();
   const row = { session_id: "large", context_revision: 1, context: {
-    group_ids: kind === "runs" ? Array.from({ length: 101 }, (_, i) => `run-${i}`) : ["run"],
-    selected_jobs: kind === "executions" ? { run: Array.from({ length: 501 }, (_, i) => `job-${i}`) } : null,
+    group_ids: Array.from({ length: 101 }, (_, i) => `run-${i}`),
+    selected_jobs: null,
     task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: ["task/instruction.md"],
   } } as unknown as QaSession;
   render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
@@ -279,7 +279,7 @@ it.each(["pending", "capacity", "network", "direct"])("clears evidence while inv
 
 
 /** Rejected group previews must not erase the task-only scope used by recovery. */
-it.each(["empty", "runs", "executions"])("preserves tasks and permissions after rejecting %s staging", async (kind) => {
+it.each(["empty", "runs"])("preserves tasks and permissions after rejecting %s staging", async (kind) => {
   const previous = vi.mocked(qaRequest).getMockImplementation()!;
   const rows = kind === "empty" ? [] : [0, 1].map((index) => ({
     run_id: kind === "runs" ? `run-${index}` : "run", job_id: `job-${index}`,
@@ -289,7 +289,6 @@ it.each(["empty", "runs", "executions"])("preserves tasks and permissions after 
   vi.mocked(qaRequest).mockImplementation(async (path, ...args) =>
     path.endsWith("/evidence-choices") ? {
       max_selected_runs: kind === "runs" ? 1 : 100,
-      max_selected_execution_identities: kind === "executions" ? 1 : 500,
       groups: [{ id: "rejected", name: "Rejected group", unavailable: false, choices: rows.map((_, i) => i) }],
       executions: rows,
     } : previous(path, ...args));

@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
+import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
 
 /** Open the management panel when it is closed, then find a control inside it. */
@@ -329,6 +330,22 @@ it("starts each dataset audience's panel from its own default", /** Keep a panel
   fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "custom" } });
   await waitFor(/** Wait for the cached personal setup with no group. */ () => expect(toggle()).toHaveTextContent(/groups\s*0$/));
   expect(toggle()).toHaveAttribute("aria-expanded", "true");
+});
+
+it("refreshes mounted Task QA choices after a model group save", /** Task QA's Model groups choice is built from these groups, so a save reads it again. */ async () => {
+  modelUrl();
+  const { client } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
+  const inventory = vi.fn(async () => ({ groups: [], executions: [] }));
+  const observer = new QueryObserver(client, { queryKey: qaEvidenceChoicesKey("owner", ID), queryFn: inventory, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await waitFor(() => expect(inventory).toHaveBeenCalledTimes(1));
+    fireEvent.click(await findManaged("Create model group"));
+    const editor = screen.getByRole("region", { name: "Model group editor" });
+    fireEvent.change(within(editor).getByLabelText("Group name"), { target: { value: "First model" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save model groups" }));
+    await waitFor(() => expect(inventory).toHaveBeenCalledTimes(2));
+  } finally { unsubscribe(); }
 });
 
 it("captures all current task families and explicit versions on the first setup save", /** Freeze the first setup's current task and version choices. */ async () => {

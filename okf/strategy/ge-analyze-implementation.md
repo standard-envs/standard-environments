@@ -33,15 +33,17 @@ The comparison pins source analysis IDs and manifest digests. Access to each sou
 is checked again when staging and reading it.
 
 Private-benchmark Metrics and GE Analyze carry selected model/reasoning rows,
-individual run drilldowns and the baseline into new Task QA chats. The server
+individual run drilldowns into new Task QA chats, with no baseline (under Model groups,
+the selected saved model groups). The server
 checks canonical group membership and the exact eligible graded-attempt checksum;
 existing chats retain evidence until Update from Analyze. Unresolved off-page
 selections block handoff, and public dataset Analyze keeps its existing workflow.
 GE Analyze hands off the ready reports actually displayed for selected runs,
 including fallback reports when a URL pick belongs to another run. Metrics carries
-no saved reports. Task QA resolves the current default partition through the
-leaderboard reader and checks the first URL row as baseline when none is explicit;
-a mismatch blocks the preview until Analyze resolves the selection again.
+no saved reports. Under Standard, Task QA resolves the current default partition
+through the leaderboard reader; under Model groups it checks only the ticked groups
+in `model_lineup`. A group, partition or row mismatch blocks the preview until
+Analyze resolves the selection again.
 
 The dashboard reads immutable `metrics.json` files produced by run-analysis 0.4.
 It separates configurations, scored reward, execution failures, telemetry coverage

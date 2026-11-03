@@ -1,8 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { analyzePreview, context, mount, queryClient, setupTaskQaTest } from "./test-setup";
+import { analyzePreview, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
+import * as modelGroups from "@/data/leaderboard-model-groups";
+
+vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(),
+  fetchModelGroupDefault: vi.fn(async () => null) }));
 
 let row: qa.QaSession;
 
@@ -65,6 +69,29 @@ it("starts a refinement from an issue on its frozen evidence, in Refine skills, 
   expect(await screen.findByDisplayValue("Ask first Expected: Fewer misses")).toBeInTheDocument();
 });
 
+/** New waits for the grouping the chat starts from, so a saved Model groups setup is not read as Standard. */
+it("holds New until the opening grouping resolves, then starts from the model groups", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  let open!: (audience: "custom") => void;
+  vi.mocked(modelGroups.fetchModelGroupDefault).mockReturnValueOnce(new Promise((done) => { open = done; }));
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/evidence-choices") ? { groups: [
+    { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
+    { id: "models", name: "Model groups", unavailable: false, choices: [1] },
+  ], executions: ["standard", "model"].map((id) => ({ ...inventory.executions[0], run_id: `${id}-run`, job_id: `${id}-job`, trial_id: `${id}-trial` })) }
+    : served(path, ...args));
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByRole("option", { name: "Question" });
+  expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+  open("custom");
+  await waitFor(() => expect(screen.getByRole("button", { name: "New" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "New" }));
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]).toMatchObject({ group_ids: ["model-run"], evidence_filter: expect.objectContaining({ comparison_id: "models" }) });
+});
+
 it("opens a new conversation from New and selects it before history refreshes", async () => {
   serveBenchmark(async () => { throw new Error("no handoff"); });
   let release!: () => void;
@@ -94,9 +121,31 @@ it("opens a new conversation from New and selects it before history refreshes", 
 /** Analyze's rows stay in the URL after a chat used them, and they are no new request. */
 it("starts a plain conversation after a handoff whose rows stay in the URL", async () => {
   const preview = await analyzePreview();
-  const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[]; baseline_id: string };
+  const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[] };
   const rows = saved.candidate_ids.map((id) => `compare=${encodeURIComponent(id)}`).join("&");
-  window.history.pushState({}, "", `?view=qa&${rows}&baseline=${encodeURIComponent(saved.baseline_id)}`);
+  window.history.pushState({}, "", `?view=qa&${rows}`);
+  serveBenchmark(async () => preview);
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  mount("benchmark");
+  try {
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+    await waitFor(() => expect(created()).toHaveLength(1));
+    await waitFor(() => expect(localStorage.getItem(HANDOFF)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await waitFor(() => expect(created()).toHaveLength(2));
+    expect(created()[1]).not.toHaveProperty("analyze_selection");
+    expect(screen.queryByText(/Open Analyze to resolve/)).not.toBeInTheDocument();
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
+/** Analyze keeps each grouping's rows in its own URL field, so a used Model groups handoff leaves Standard rows behind too. */
+it("starts a plain conversation after a Model groups handoff while Standard rows stay in the URL", async () => {
+  const preview = await modelsPreview();
+  window.history.pushState({}, "", "?view=qa&compare=row%3Astale&model_lineup=group%3Aearly");
   serveBenchmark(async () => preview);
   localStorage.removeItem("ge.task-qa:admin:benchmark");
   const user = userEvent.setup();

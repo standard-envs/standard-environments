@@ -11,7 +11,7 @@ import {
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 import { GroupPicker } from "./group-picker";
-import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./evidence-selection";
+import { MAX_SELECTED_RUNS, taskScope, clearRunEvidence } from "./evidence-selection";
 import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 import { AnalyzeSelection } from "./analyze-selection";
@@ -86,10 +86,9 @@ export function EvidencePicker({
   /** Compare selector values after database JSON objects reorder their keys. */
   function selectionKey(context?: QaContext) {
     const selected = context?.analyze_selection;
-    return selected ? JSON.stringify([selected.group_id, selected.partition_id, selected.revision, [...selected.candidate_ids].sort(), selected.baseline_id, selected.evidence_digest, [...selected.analysis_ids].sort()]) : "";
+    return selected ? JSON.stringify([selected.grouping ?? "standard", selected.group_id, selected.partition_id, selected.revision, [...selected.candidate_ids].sort(), selected.evidence_digest, [...selected.analysis_ids].sort()]) : "";
   }
-  const oversized = draft.group_ids.length > MAX_SELECTED_RUNS ||
-    executionIdentityCount(draft) > MAX_SELECTED_EXECUTION_IDENTITIES;
+  const oversized = draft.group_ids.length > MAX_SELECTED_RUNS;
   const analyses = useQuery({
     queryKey: ["task-qa-reports", identity.userId, draft.group_ids],
     enabled: !oversized,
@@ -272,7 +271,7 @@ export function EvidencePicker({
         )}
         {oversized && (
           <p role="alert">
-            Select at most {MAX_SELECTED_RUNS} runs and {MAX_SELECTED_EXECUTION_IDENTITIES} jobs and trials combined; narrow or clear run evidence.
+            Select at most {MAX_SELECTED_RUNS} runs; narrow or clear run evidence.
           </p>
         )}
         {analyses.error ? <p role="alert">{analyses.error?.message}</p> : null}
