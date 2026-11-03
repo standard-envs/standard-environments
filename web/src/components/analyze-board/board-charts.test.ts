@@ -2,9 +2,9 @@ import { render, screen } from "@testing-library/react";
 import { createElement, Fragment } from "react";
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, fmt, graderName, labelFor, meta, pIs, say, whatWhy } from "./board-model";
+import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -162,7 +162,7 @@ it("names the saturated tasks no discrimination is defined for, opened from a co
   const rows = [{ task: a, field_mean: 0.5, spread: 0.1, discrimination: 0.4, saturated: false }, { task: b, field_mean: 1, spread: 0, discrimination: null, saturated: true }];
   const v = patched({ stats: { ...stored.stats, tasks: rows } });
   expect(taskQuality(v).note).toBeUndefined();
-  expect(taskQuality(v).listed).toEqual({ summary: "1 saturated task scored the same by every compared run group", items: [v.m.taskName(b)] });
+  expect(taskQuality(v).listed).toEqual({ summary: "1 task with no discrimination: saturated, or scored alike by every compared run group", items: [v.m.taskName(b)] });
   const { graphic } = taskQuality(patched({ stats: { ...stored.stats, tasks: [rows[1]] } })).opt as { graphic?: { style: { text: string } } };
   expect(graphic?.style.text).toContain("no task discriminates");
 });
@@ -885,8 +885,8 @@ it("names the compared set in the significance captions, and takes the complete 
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
   expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
-  // Discrimination reads the compared set; the Rasch difficulty it is drawn against is fit on every run group.
-  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its Rasch difficulty, fit on every run group\./);
+  // Discrimination reads the compared set, and is drawn against each task's field mean on it.
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its field mean reward/);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
 
@@ -1026,4 +1026,96 @@ it("cuts a task axis's names as it cuts run group names, so a long task name lea
   const all = [taskGrid(v, "reward").opt, taskQuality(v).opt, taskCorr(v).opt].flatMap((o) => labels({ ...o, xAxis: (o.xAxis as Option).position === "top" ? undefined : o.xAxis }));
   // The heatmap's task axis, discrimination's, and correlation's two.
   expect(all.map((label) => [label.width, label.overflow])).toEqual(Array(4).fill([180, "truncate"]));
+});
+
+/** Tasks of the stored board with the given discrimination rows; production writes `discrimination_significant` beside `discrimination` (analyze_statistics `_task_quality`). */
+const withTasks = (rows: { discrimination: number | null; field_mean?: number; discrimination_significant?: boolean; saturated?: boolean }[]) =>
+  patched({ stats: { ...stored.stats, tasks: rows.map((r, i) => ({ task: stored.tasks[i % stored.tasks.length].task + (i >= stored.tasks.length ? `-${i}` : ""), field_mean: 0.5, spread: 0.2, saturated: false, ...r })) } });
+
+it("draws a discrimination bar that is not significant for the group count grey, not hidden", () => {
+  const v = withTasks([{ discrimination: 0.9, discrimination_significant: true }, { discrimination: 0.3, discrimination_significant: false }, { discrimination: 0.1 }]);
+  const built = taskQuality(v);
+  const bars = (built.opt.series as { data: { value: number; itemStyle: { color: string } }[] }[])[0].data;
+  expect(bars).toHaveLength(3);
+  const grey = bars.filter((b) => b.itemStyle.color === "#b9c0c8");
+  expect(grey.map((b) => b.value)).toEqual([0.3]);
+  expect((built.opt.xAxis as { name: string }).name).toContain("not significant");
+});
+
+it("names an unsaturated task with no discrimination in the listing instead of dropping it", () => {
+  const v = withTasks([{ discrimination: 0.5 }, { discrimination: null, saturated: false }]);
+  expect(taskQuality(v).listed?.items).toHaveLength(1);
+});
+
+it("plots field mean against discrimination, names only the outliers and keeps one overlap option", () => {
+  const rows = [0.1, 0.12, 0.15, 0.11, 0.13, 0.14, 0.9].map((d, i) => ({ discrimination: d, field_mean: i / 10 }));
+  const built = taskDifficulty(withTasks(rows));
+  const [series] = built.opt.series as { data: { value: number[]; label: { show: boolean } }[]; labelLayout: Record<string, unknown> }[];
+  expect(series.data.map((d) => d.value[0])).toEqual(rows.map((r) => r.field_mean));
+  expect(series.data.filter((d) => d.label.show).map((d) => d.value[1])).toEqual([0.9]);
+  expect(series.labelLayout).toEqual({ hideOverlap: true });
+  expect(outliers([1, 2, 3, 4, 5]).size).toBe(0);
+});
+
+it("marks a task pair as a duplicate in dark only when it is significant, and states the chance count", () => {
+  const [a, b] = stored.tasks.map((t) => t.task);
+  const pairs = [{ a, b, r: 0.95 }, { a: b, b: a, r: 0.95 }, { a, b: a, r: 1 }, { a: b, b, r: 1 }];
+  const marks = (list: [string, string][]) => ({ threshold: 0.9, groups: 3, pairs: 1, chance: 0.4, marks: list });
+  const grey = taskCorr(patched({ stats: { ...stored.stats, task_corr: pairs, task_corr_marks: marks([]) } }));
+  const dark = taskCorr(patched({ stats: { ...stored.stats, task_corr: pairs, task_corr_marks: marks([[a, b]]) } }));
+  const dots = (b: typeof grey) => (b.opt.series as { name?: string; data: { itemStyle: { color: string } }[] }[]).find((x) => x.name === "may duplicate")!.data;
+  expect(dots(grey).map((d) => d.itemStyle.color)).toEqual(["#b9c0c8", "#b9c0c8"]);
+  expect(dots(dark).map((d) => d.itemStyle.color === "#b9c0c8")).toEqual([false, false]);
+  expect(grey.note).toContain("0 are significant for 3 run groups");
+  expect(grey.note).toContain("Chance alone would give about 0 among 1");
+});
+
+it("draws the length plot's reward axis from its own values, not a fixed 0 to 1, and names the within-task statistic", () => {
+  const v = patched({ stats: { ...stored.stats, length_bias: { n: 6, p: 0.04, rho: 0.3, tasks: 3, points: [[1000, -0.405], [2000, 0.5], [3000, 0.9]] } } });
+  const y = lengthBias(v).opt.yAxis as { min?: number; max?: number; scale?: boolean; name: string };
+  expect(y.min).toBeUndefined();
+  expect(y.max).toBeUndefined();
+  expect(y.name).toContain("within each task");
+  expect(whatWhy(v.m, "length_bias").why).not.toMatch(/grading length/);
+});
+
+it("shows a paired test's task count beside a gap on fewer than five tasks and no p for equal differences", () => {
+  expect(gapN({ delta: 1, n: 2 })).toBe("+1.00 (n = 2)");
+  expect(gapN({ delta: 1, n: 5 })).toBe("+1.00");
+  expect(rawP({ p_t: null, delta: 1 })).toBe("all differences equal");
+  expect(rawP({ p_t: 1, delta: 0 })).toBe("p = 1.000");
+  const pairs = stored.stats.pairs.map((p) => ({ ...p, n: 2, p_t: null, p_holm: undefined, delta: 1 }));
+  const row = headToHead({ ...patched({ stats: { ...stored.stats, pairs } }), lineup: ["c0", "c1"] });
+  const [heat] = row.opt.series as { data: unknown[]; label: { formatter: (p: unknown) => string } }[];
+  expect(heat.label.formatter({ data: heat.data[0] })).toBe("+1.00 (n = 2)\nall equal*");
+  expect((row.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: heat.data[0] })).toContain("all differences equal");
+});
+
+it("marks a Rasch ability whose placement is too uncertain, and a tail of one value, on their rows", () => {
+  const v = patched({ stats: { ...stored.stats, irt_ability: { c0: { ability: 0.5, se: 3, too_few_tasks: true }, c1: { ability: -0.2, se: 0.4, too_few_tasks: false } },
+    config: { ...stored.stats.config, c0: { ...stored.stats.config.c0, cvar20_flat: true, cvar20: 0 } } } });
+  const card = (id: string) => CARDS.find((c) => c.id === id)!;
+  const state = { scope: "all", metric: "cvar20", tau: "0.5" };
+  const labels = (id: string) => { const [bars] = card(id).build!(v, state, null).opt.series as { label?: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[]; return bars; };
+  const irt = labels("q-irt"), tail = labels("r-measures");
+  const text = (bars: ReturnType<typeof labels>, cfg: string) => bars.label?.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === cfg), value: 0 }) ?? JSON.stringify(bars);
+  expect(JSON.stringify(card("q-irt").build!(v, state, null).opt)).toContain("too few tasks to place");
+  expect(text(tail, "c0")).toContain("worst 20% all equal (0.00)");
+  expect(irt).toBeDefined();
+});
+
+it("splits a trial's wall time into setup and agent work and puts grading after it as its own span", () => {
+  const timed = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds", "wall_seconds"].flatMap((key) =>
+    ["c0", "c1"].map((config) => ({ ...stored.configs[0], key, config, value: key === "verifier_seconds" ? 40 : 10, mean: 10 })));
+  const v = patched({ configs: [...stored.configs.filter((c) => c.key !== "wall_seconds"), ...timed] });
+  const built = CARDS.find((c) => c.id === "t-split")!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
+  const series = built.opt.series as { name: string; label?: { formatter: (p: unknown) => string } }[];
+  expect(series.map((x) => x.name)).not.toContain("Grading");
+  expect(series.map((x) => x.label?.formatter({ dataIndex: 0 })).join("")).toMatch(/then .* grading/);
+});
+
+it("counts every attempt in Trial outcomes and gives Failure signals the attempt-level rate beside the task average", () => {
+  const v = patched({ outcomes: [...stored.outcomes, { config: "c0", outcome_class: "failed", fclass: "agent_error", no_answer: false, trials: 1, tasks: 1 }] });
+  expect(CARDS.find((c) => c.id === "r-outcomes")!.sub(v, "", "0.5")).toContain("including those a retry replaced");
+  expect(tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.build!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, null).opt)).toContain("Attempt-level rate");
 });

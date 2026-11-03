@@ -26,7 +26,7 @@ const passSchema = z.object({
 });
 const configStatsSchema = z.object({
   n: z.number(), mean: num, se: num, k_min: z.number(), k_max: z.number(), boot_low: num.optional(), boot_high: num.optional(),
-  pass: z.record(z.string(), passSchema), cover: z.record(z.string(), num), stable_share: num, cvar20: num,
+  pass: z.record(z.string(), passSchema), cover: z.record(z.string(), num), stable_share: num, cvar20: num, cvar20_flat: z.boolean().optional(),
   run_sd: num.optional(), best_minus_mean: num.optional(), resource_consistency: num.optional(),
   action_consistency: num.optional(), icc: num.optional(), effective_attempts: num.optional(),
 });
@@ -39,7 +39,10 @@ const omnibusSchema = z.object({
   configs: z.number(), tasks: z.number(), friedman_chi2: num, friedman_df: z.number(), friedman_p: num, kendall_w: num,
   anova_f: num, anova_df: z.tuple([z.number(), z.number()]), anova_p: num, holm_family: z.number(),
 });
-const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points: z.array(z.tuple([num, num])) });
+// A board stored before the within-task statistic has `spearman` (pooled) and no `tasks`.
+const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.tuple([num, num])) });
+/** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
+const duplicateMarksSchema = z.object({ threshold: z.number(), groups: z.number(), pairs: z.number(), chance: num, marks: z.array(z.tuple([z.string(), z.string()])) });
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
@@ -75,9 +78,10 @@ export const boardSchema = z.object({
     omnibus: omnibusSchema.nullable(),
     ranks: z.record(z.string(), z.object({ point: z.number(), low: z.number(), high: z.number(), p_first: z.number() })),
     tiers: z.record(z.string(), z.number()),
-    tasks: z.array(z.object({ task: z.string(), field_mean: num, spread: num, discrimination: num, snr: num.optional(), saturated: z.boolean() })),
+    tasks: z.array(z.object({ task: z.string(), field_mean: num, spread: num, discrimination: num, discrimination_significant: z.boolean().optional(), snr: num.optional(), saturated: z.boolean() })),
     task_corr: z.array(z.object({ a: z.string(), b: z.string(), r: num })),
-    irt_ability: z.record(z.string(), z.object({ ability: num, se: num })),
+    task_corr_marks: duplicateMarksSchema.nullable().optional(),
+    irt_ability: z.record(z.string(), z.object({ ability: num, se: num, too_few_tasks: z.boolean().optional() })),
     irt_difficulty: z.record(z.string(), z.object({ difficulty: num, se: num })),
     length_bias: lengthBiasSchema.nullable(),
     pass_taus: z.array(z.number()),

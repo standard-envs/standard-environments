@@ -4,7 +4,7 @@ import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logScale, metricRows, outcomes,
   pairName, rankChart, ranked, REBUILDING, rerun, retriedTotals, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
-import { bad, DIRECTION, fmt, fp, meta, pIs, say, setName, signed, whatWhy, type Model } from "./board-model";
+import { ALL_EQUAL, bad, DIRECTION, failedBy, fmt, fp, gapN, meta, pIs, say, setName, signed, whatWhy, type Model } from "./board-model";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -71,6 +71,13 @@ const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
 
 /** Whether a measure holds one value everywhere and is left out; the headline reward is always offered, so its card stays. */
 const dropped = (v: View, k: string) => k !== "reward" && v.m.flat(k);
+/** An agent-failure row with the attempt-level rate beside its task-averaged one: failed attempts over every counted attempt, retried ones included. */
+function withAttemptRate(v: View, row: ReturnType<typeof metricRows>[number]): ReturnType<typeof metricRows>[number] {
+  const mine = v.m.d.outcomes.filter((o) => o.config === row.config);
+  const all = mine.reduce((s, o) => s + o.trials, 0);
+  const failed = mine.filter((o) => failedBy(o) === "agent").reduce((s, o) => s + o.trials, 0);
+  return all ? { ...row, extra: [...(row.extra ?? []), ["Attempt-level rate", `${fmt("fraction", failed / all)} (${failed} of ${all} attempts)`]] } : row;
+}
 /** The measures of a list that some run group has a stored value for, less those holding one value everywhere. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !dropped(v, k));
 /** The measures of a list that hold one value in every cell, which a card names instead of offering. */
@@ -143,7 +150,7 @@ export const CARDS: Card[] = [
     why: ["Dot and interval, ranked.", "The same reading as the leaderboard, on a scale that adjusts for task difficulty."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).flatMap((id) => {
       const a = v.m.d.stats.irt_ability[id];
-      return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se }] : [];
+      return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se, note: a.too_few_tasks ? "too few tasks to place" : undefined }] : [];
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
 
   { sector: "reliability", id: "r-passk", scope: true, widens: true, taus: true, info: "pass_at_k", title: "pass@k and pass^k", show: (v) => reran(v, true),
@@ -167,20 +174,23 @@ export const CARDS: Card[] = [
     why: ["Sorted bar.", "One number per run group; switch the measure above."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => {
       const s = v.m.d.stats.config[id];
-      return { config: id, value: relValue(v, id, c.metric, c.tau), extra: [["Attempts per task", s ? `${s.k_min}–${s.k_max}` : "–"]] as [string, string][] };
+      const value = relValue(v, id, c.metric, c.tau);
+      // A tail of one value is named, not read as a measure of how bad the bad runs are.
+      const note = c.metric === "cvar20" && s?.cvar20_flat ? `worst 20% all equal (${fmt("fraction", value)})` : undefined;
+      return { config: id, value, note, extra: [["Attempts per task", s ? `${s.k_min}–${s.k_max}` : "–"]] as [string, string][] };
     }), c.metric, { unit: c.metric === "effective_attempts" ? "count" : "fraction", dir: DIRECTION[c.metric] }) },
   { sector: "reliability", id: "r-rerun", info: "run_sd", title: "Same task, rerun", show: (v) => reran(v),
     sub: (v) => (one(v) ? `The tasks ${v.m.label[v.lineup[0]]} ran more than once: band from its lowest to highest run, dot at the mean.` : "Mean spread (SD) of reward across reruns of the same task. Lower is steadier."),
     why: ["Range band or ranked bar.", "Shows how much of a score is luck."],
     build: (v) => rerun(v, "reward") },
   { sector: "reliability", id: "r-outcomes", scope: true, info: "trial_outcomes", title: "Trial outcomes",
-    sub: (v) => (v.m.d.outcomes.every((o) => o.outcome_class === "scored" && !o.no_answer) ? "Counted trials by outcome. Every counted trial in this group scored." : "Counted trials by outcome."),
+    sub: (v) => (v.m.d.outcomes.every((o) => o.outcome_class === "scored" && !o.no_answer) ? "Counted attempts, including those a retry replaced, by outcome. Every counted attempt in this group scored." : "Counted attempts, including those a retry replaced, by outcome."),
     why: ["Stacked count.", "Failures and voids show up as coloured segments next to the scored ones."],
     build: (v, c) => outcomes(v, c.scope) },
   { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), flat: (v) => flatOf(v, FAIL), title: "Failure signals",
     sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
     why: ["Sorted bar with coverage.", "Rare events; the count of run groups that record them is stated."],
-    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
+    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope).map((r) => (c.metric === "agent_failure" ? withAttemptRate(v, r) : r)); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
     sub: (v) => `${overSet(v)}Run before any pairwise claim (Reyes 2026, following Demšar 2006).`,
@@ -243,10 +253,11 @@ export const CARDS: Card[] = [
     sub: () => "Across tasks, on a log scale: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes",
-    sub: () => "Share of the mean time per trial in each phase: environment setup, agent setup, the agent working, and grading. The total ends each bar.",
+    sub: () => "Share of the trial's wall time (start to the agent's finish) in environment setup, agent setup and the agent working. Grading runs after the agent finishes, outside wall time: it follows each bar as its own span.",
     why: ["Stacked share.", "Separates the agent's own working time from overhead, however long a trial runs."],
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
-      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }, { key: "verifier_seconds", label: "Grading", color: "#8f7be0" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true }) },
+      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
+      after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
   { sector: "time", id: "t-task", wide: true, scope: true, widens: true, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
     sub: (v, k) => byTask(v, k, "from fastest to slowest", "from the fastest field median to the slowest"),
     why: ["Interaction plot.", "Finds the tasks where a run group stalls."], build: (v, c) => linesByTask(v, c.metric) },
@@ -274,7 +285,7 @@ export const CARDS: Card[] = [
     sub: () => "Each point is one run group on one case. Dashed: perfect agreement.",
     why: ["Scatter with the identity line.", "Points above the line are where the second grader is more generous than the first."], build: (v, c, j) => judgeCases(v, j!, c.metric) },
   { sector: "judge", id: "j-length", info: "length_bias", title: "Length bias", sub: () => "Reward against each trial's output tokens, in this group.",
-    why: ["Scatter with its rank correlation.", "A grader more correlated with volume than with quality is rewarding length."], build: (v) => lengthBias(v) },
+    why: ["Scatter with its within-task rank correlation.", "Compares runs of the same task, so a hard task's long, low-scoring runs do not read as length being punished."], build: (v) => lengthBias(v) },
   { sector: "judge", id: "j-missing", wide: true, info: "judge_stats", title: "Not measurable yet", sub: () => "What the remaining judge checks need.",
     why: ["List.", "Stated, not hidden."], table: (v) => <Missing v={v} /> },
 
@@ -287,7 +298,7 @@ export const CARDS: Card[] = [
     sub: (v) => `${overSet(v)}How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.`,
     why: ["Sorted bar.", "The weakest tasks sit at the top, where they are easy to act on."], build: (v) => taskQuality(v) },
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
-    sub: (v) => `${overSet(v)}Each task's discrimination across the compared run groups against its Rasch difficulty, fit on every run group.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
+    sub: (v) => `${overSet(v)}Each task's discrimination across the compared run groups against its field mean reward; only outliers are named, and grey dots are not significant.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
   { sector: "tasks", id: "k-corr", wide: true, info: "task_corr", title: "Task correlation",
     sub: (v) => `${overSet(v)}Correlation of each two tasks' scores across these ${setName(v.m, "run groups")}, one score per run group. Pairs at 0.9 or above may duplicate each other; with few run groups, unrelated pairs reach that by chance.`,
     why: ["Correlation heatmap.", "Duplicate tasks count the same signal twice."], build: (v) => taskCorr(v) },
@@ -357,8 +368,8 @@ function Tests({ v }: { v: View }) {
   return <div className="overflow-x-auto"><table className="w-full text-sm">
     <thead><tr className="border-b border-border-soft">{["Pair (first minus second)", "Tasks", "Gap", "95% paired t interval", "Paired t p", "Holm p", "Wilcoxon p", "Sign test p", "McNemar only-first/only-second, p", "Smallest detectable gap", "Normalized gain"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{pairs.map((r) => <tr key={`${r.a}|${r.b}`} className="border-b border-border-soft">
-      <td className="px-2 py-1.5">{v.m.label[r.a]} vs {v.m.label[r.b]}</td><td className={TD}>{r.n}</td><td className={TD}>{signed(r.delta)}</td>
-      <td className={TD}>{signed(r.ci_low)} to {signed(r.ci_high)}</td><td className={TD}>{fp(r.p_t)}</td><td className={TD}>{r.p_holm !== undefined ? fp(r.p_holm) : "–"}</td>
+      <td className="px-2 py-1.5">{v.m.label[r.a]} vs {v.m.label[r.b]}</td><td className={TD}>{r.n}</td><td className={TD}>{gapN(r)}</td>
+      <td className={TD}>{signed(r.ci_low)} to {signed(r.ci_high)}</td><td className={TD}>{r.p_t === null && r.delta !== 0 ? ALL_EQUAL : fp(r.p_t)}</td><td className={TD}>{r.p_holm !== undefined ? fp(r.p_holm) : "–"}</td>
       <td className={TD}>{fp(r.p_wilcoxon)}</td><td className={TD}>{fp(r.p_sign)}</td><td className={TD}>{r.mcnemar_a_only}/{r.mcnemar_b_only}, {pIs(r.p_mcnemar)}</td>
       <td className={TD}>{fmt("p", r.mde)}</td><td className={TD}>{fmt("fraction", r.normalized_gain)}</td>
     </tr>)}</tbody>
