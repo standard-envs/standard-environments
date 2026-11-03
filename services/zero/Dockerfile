@@ -6,7 +6,7 @@ ARG NODE_LIBC=musl
 COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
 RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
 
-FROM ghcr.io/rocicorp/zero:1.10.0@sha256:745c80f13eb53f5b74e5423d9051269aaa26cd32333fc8da4229b03800d58437
+FROM ghcr.io/rocicorp/zero:1.11.1@sha256:b27fe690d5873e97daf330bb883a2636688cbc65fe6d00a6c567c4cab28a26ba
 USER root
 COPY --from=node /opt/node/bin/node /usr/local/bin/node
 WORKDIR /app
