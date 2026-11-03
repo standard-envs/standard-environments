@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Cloud SQL Migrations on Merge"
-description: "Migrate the GE database after a merge whose migrations, schema revision or Zero publication changed since the last applied run (or while the newest migration run has not succeeded), or on an owner dispatch that makes the same decision; Deploy follows."
+description: "Migrate the GE database after a merge whose migrations, schema revision or Zero publication changed since the last applied run (or while no migration run has succeeded yet, or the newest one did not), or on an owner dispatch that makes the same decision; Deploy follows."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook

@@ -138,3 +138,10 @@
   status: pass
   method: "Review round 4: checked the opening against migrate-database.yml lines 56-72 (no applied deployment on record migrates) and the setup step against mise.toml's pinned terraform 1.16.4 and the cutover runbook's mise exec usage."
   details: "The opening names the never-succeeded case; the four terraform output commands run through mise exec."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:38:53Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: checked the frontmatter description against migrate-database.yml lines 56-72 (no applied deployment on record migrates before any path diff)."
+  details: "The description names the never-succeeded case as the body's opening does."
