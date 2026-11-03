@@ -316,9 +316,11 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
-a section `BOARD_SECTIONS` names, or holds a usage round without a field
-`USAGE_ROUND_FIELDS` names, and asks its owner's rebuild, in one commit
-(`backfill_board_sections`). It reads group and dataset boards (`analyze_group_stats`,
+a section `BOARD_SECTIONS` names, holds a usage round without a field
+`USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
+(`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
+change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). On
+production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
 cost cards say the board is being rebuilt. On production (read-only, 2026-11-02) the round
@@ -366,8 +368,25 @@ the covered tasks (`task`, the `org/name` key every cell and statistic uses, wit
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
 an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, or that one could not be computed, and
 names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
-fit and length bias (Spearman of reward against the trial's output tokens, from five
-trials).
+fit and length bias (2026-11-03: within each task, output tokens and reward both ranked, from five
+ranked trials (counted after same-length tasks drop out), the p-value clustered by task). Also from 2026-11-03: a task's discrimination is stored as none when
+it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
+(Benjamini-Hochberg across tasks over `_correlation_p`); `task_corr_marks` lists the pairs at r >= 0.9
+that the same test holds significant and the number of such pairs chance alone would give.
+`_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings; 24,531
+pairs took 0.79 s); with more it takes the t test on r, raised to the share of orderings that leave a tied
+row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.
+Above seven groups the chance count comes from 999 seeded orderings, which an expected count tolerates
+(0.2 s for 254 tasks of 8 groups, 2 s for 600 tasks of 14; the smooth t tail put two one-hot rows of
+eight at 0.001 against the orderings' 1/8). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
+the 120 orderings give that pattern (RandomBench, 2026-11-03: 0 of 9,453 pairs marked, against 199 under
+the t test); a sample of 999 orderings, tried first, could never mark a real duplicate across hundreds of
+pairs, since its smallest p is 0.001. A pair whose differences are all equal and non-zero (spread under
+1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
+verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
+decides from six tasks up, and the Gap card's explanation names that test; `cvar20_flat` flags a one-valued tail; `irt_ability` carries each group's
+`tasks`, the scored tasks that place it; and length bias takes rho, its p and its trial count `n` over the tasks
+whose trials differ in length, so the card's "n trials in k tasks" describes one sample.
 On a model setup's board (2026-11-02), `compared_set` receives every model group with
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
@@ -704,7 +723,9 @@ By task counts the field's bands among its drawn values, so a lineup under ten t
 wider field still gets the log axis (48 stored run group lines of turns did not).
 Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
 is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
-its share of the run group's total, with that total printed at the bar's end, so a
+its share of the run group's total, with that total printed at the bar's end (Where the time goes
+shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
+runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
 run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest. A token part is
 its median across tasks, and medians do not add up to a median total, so the hover names its bar's end
 "Sum of medians"; on RandomBench that sum is within 6% of the median per-task total. The time
@@ -769,7 +790,7 @@ rule as the board's labels. The Grader agreement cards read the benchmark's stor
 `pairs`: each lists every two graders of a case as `a vs b`, and the side-by-side chart
 draws only this board's run groups, matched by row id, since the pairing spans the
 benchmark's groups; each takes its run group's colour. Length bias plots
-reward against each trial's output tokens. Export writes the lineup's run groups from the
+reward against each trial's output tokens on an axis drawn from its values, and states its within-task statistic. Export writes the lineup's run groups from the
 trials the board lists for each (`trial_ids`), read again after a recalculation
 (`computed_at`). On a model board each row is read under its group (`group:<key>`) and
 its configuration carries the group's name (`model_group`), so two groups of one model
@@ -865,7 +886,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
   the eight boards with three or more complete run groups keep exactly that set. The cards these
   statistics feed open with "Over N run groups on M shared tasks"; the difficulty card adds that its
-  Rasch difficulty is fit on every run group, as only its discrimination reads the set. The frontier cards still draw each
+  difficulty card plots each task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch difficulty). The frontier cards still draw each
   run group at its mean over every task it ran, with its interval, and say the step is judged on the
   shared tasks. The set is the leading run groups by coverage, so two wide run groups on disjoint
   tasks would hide a narrower set that shares more. This applies to every lane alike.
@@ -894,8 +915,18 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
 - **Task correlation says when none is defined.** Where every compared configuration
   scored each task the same, the stored correlations are blank and the card says so.
-- **A saturated task with no discrimination is named under the discrimination card**,
-  not dropped; where every task is one, the card says no task discriminates.
+- **A task with no discrimination is named under the discrimination card**,
+  not dropped (saturated, scored alike by every compared group, or ranked against other tasks that
+  do not vary); where every task is one,
+  the card says no task discriminates. A discrimination bar that is not significant for the
+  group count is drawn grey, never hidden, as are the difficulty dots and the "may duplicate" dots
+  (the card states how many pairs are significant and how many chance alone gives).
+- **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
+  differences shows "all differences equal" instead of a p, a gap on fewer than five tasks shows its
+  n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, a one-valued CVaR tail
+  reads "worst 20% all equal", Trial outcomes counts attempts including those a retry replaced, and
+  Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
+  measure counts (void and system failures left out, `analyze_queries.py`).
 - **A fraction ranking starts at zero** unless a value drawn falls below it, as an
   intraclass correlation can. On the Ranked card, a fraction or reward measure (registry unit
   `reward`) whose stored and drawn values all lie in 0 to 1 has its interval drawn, printed and

@@ -91,12 +91,23 @@ def test_under_two_shared_tasks_says_too_few(baseline, edited) -> None:
     assert row["delta"] is None and row["ci_low"] is None and row["mde"] is None
 
 
-def test_a_flat_difference_has_a_zero_width_interval_and_a_verdict() -> None:
-    """Every task moving by the same amount has zero spread and still decides."""
+def test_a_flat_difference_has_a_zero_width_interval_and_a_sign_test() -> None:
+    """Every task moving by the same 0.2 has zero spread (float noise included), so its
+    p is the sign test's: 2 / 2**3 on three tasks, too few to decide."""
     (row,) = _rows({BASE: _arm(0.2, 0.3, 0.4), EDIT: _arm(0.4, 0.5, 0.6)})
 
-    assert row["verdict"] is MeasuredVerdict.IMPROVED
+    assert row["verdict"] is MeasuredVerdict.NO_CHANGE
+    assert row["p_holm"] == pytest.approx(2 / 2**3)
     assert row["ci_low"] == pytest.approx(row["ci_high"])
+
+
+def test_a_sibling_ahead_by_the_same_amount_everywhere_gets_a_verdict_row() -> None:
+    """Five tasks all up by exactly 1.0 have no t p; the Holm family raised TypeError on
+    it and failed the whole comparison, and now uses the sign test, 2 / 2**5."""
+    (row,) = _rows({BASE: _arm(0, 0, 0, 0, 0), EDIT: _arm(1, 1, 1, 1, 1)})
+
+    assert row["p_holm"] == pytest.approx(2 / 2**5)
+    assert row["verdict"] is MeasuredVerdict.NO_CHANGE
 
 
 def test_siblings_are_held_to_a_holm_adjustment_across_the_comparison() -> None:

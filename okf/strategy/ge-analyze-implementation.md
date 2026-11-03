@@ -157,6 +157,12 @@ lists the measures: mean reward, `pass@0.5` read from the same rewards, and ever
 | `no_change` | Two or more shared tasks and either test not met |
 | `too_few` | Under two shared tasks; the row holds the count and no numbers |
 
+When every shared task moves by the same amount (a spread under 1e-9, float noise included), the
+paired t test is undefined, so the pair's p is the exact sign test's, 2 / 2**n (`family_p` in
+`analyze_statistics.py`, as the Analyze board's tiers use): three tasks give 0.25 and `no_change`,
+six give 0.031. Before 2026-11-03 such a pair stored p = 0 and was decided from two tasks; for a
+few days on the card-fixes branch it raised `TypeError` and failed the comparison's whole build.
+
 `follow_comparisons` runs in `drain` after `follow_queued_jobs`, each comparison in its own savepoint.
 `reconcile_comparisons` in the five-minute `campaign-reconcile` sweep measures any comparison with no
 rows, so verdicts add no timer. Rows are upserted, so a regrade or retry recomputes in place. Production

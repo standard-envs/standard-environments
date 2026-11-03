@@ -7,11 +7,11 @@ import math
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
-from itertools import combinations
+from itertools import combinations, permutations
 from typing import Any, NamedTuple
 
 import numpy as np
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 from scipy.spatial.distance import jensenshannon
 
 #: Fixed seed, so a recomputation of unchanged rows stores identical intervals.
@@ -26,6 +26,18 @@ COVER_TAUS = tuple(round(x, 2) for x in np.arange(0.0, 1.0001, 0.05))
 STABLE_SOLVE = 0.85
 #: A task is saturated when the field's mean sits at either end or barely differs.
 SATURATED_HIGH, SATURATED_LOW, SATURATED_SPREAD = 0.9, 0.1, 0.05
+#: Spread under which scores count as equal; a correlation over them is undefined.
+FLAT = 1e-9
+#: Correlation at which two tasks are called possible duplicates, if significant.
+DUPLICATE_R = 0.9
+#: Significance level of each per-task and per-pair correlation test, once corrected.
+ALPHA = 0.05
+#: Most orderings a correlation test counts exactly: all 5,040 of seven groups (24,531
+#: pairs in 0.79 s, 2026-11-03). More groups take the t test, held to the tie floor.
+EXACT_ORDERINGS = 5040
+#: Seeded orderings that estimate the chance count above EXACT_ORDERINGS: an expected
+#: count tolerates their sampling error, where a test's p floor of 1/1000 would not.
+SAMPLED_ORDERINGS = 999
 #: Power the smallest detectable gap is stated at, for a two-sided 5% paired t test.
 POWER = 0.80
 #: Tool-class shares compared across attempts for action consistency.
@@ -87,6 +99,101 @@ def holm(pvals: Sequence[float]) -> list[float]:
     return adjusted.tolist()
 
 
+def benjamini_hochberg(pvals: Sequence[float]) -> list[float]:
+    """Benjamini-Hochberg false-discovery-rate adjusted p-values, in the input order."""
+    p = np.asarray(pvals, dtype=float)
+    m = len(p)
+    order = np.argsort(p)
+    scaled = p[order] * m / np.arange(1, m + 1)
+    adjusted = np.empty(m)
+    adjusted[order] = np.minimum(1.0, np.minimum.accumulate(scaled[::-1])[::-1])
+    return adjusted.tolist()
+
+
+def _r_pvalue(r: Any, n: int) -> Any:
+    """Two-sided p of Pearson r over `n` points under no correlation (t at n - 2)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = np.clip(np.asarray(r, dtype=float), -1.0, 1.0)
+        t = r * np.sqrt((n - 2) / (1 - np.square(r)))
+    return 2 * stats.t.sf(np.abs(t), n - 2)
+
+
+def _standard(rows: np.ndarray) -> np.ndarray:
+    """Each row centred and scaled to unit length, so a dot product is Pearson r."""
+    centred = rows - rows.mean(axis=1, keepdims=True)
+    return centred / np.linalg.norm(centred, axis=1, keepdims=True)
+
+
+def _tie_floor(rows: np.ndarray) -> np.ndarray:
+    """Per row, the smallest two-sided p an ordering test gives it: the orderings that
+    keep it, twice over when it is symmetric and an ordering reflects it (r = -1)."""
+    k = rows.shape[1]
+    ordered = np.sort(rows, axis=1)
+    starts = np.ones(rows.shape, dtype=bool)
+    starts[:, 1:] = np.diff(ordered, axis=1) > FLAT
+    runs = np.cumsum(starts, axis=1) - 1
+    counts = np.zeros(rows.shape, dtype=int)
+    np.add.at(counts, (np.repeat(np.arange(len(rows)), k), runs.ravel()), 1)
+    kept = np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
+    centre = ordered.mean(axis=1, keepdims=True)
+    mirrored = np.all(np.abs(ordered + ordered[:, ::-1] - 2 * centre) <= FLAT, axis=1)
+    return np.minimum(1.0, kept * np.where(mirrored, 2, 1))
+
+
+def _ordering_shares(
+    zx: np.ndarray,
+    zy: np.ndarray,
+    observed: np.ndarray,
+    order: np.ndarray,
+    threshold: float | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per row, the share of *order*'s orderings of `zy` whose |r| reaches the observed
+    |r|, and the share whose r reaches `threshold`."""
+    k = zx.shape[1]
+    hits, reach = np.zeros(len(zx)), np.zeros(len(zx))
+    step = max(1, 2_000_000 // (len(order) * k))
+    for lo in range(0, len(zx), step):
+        r = np.einsum("pk,pok->po", zx[lo : lo + step], zy[lo : lo + step][:, order])
+        hits[lo : lo + step] = (
+            np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
+        ).sum(1)
+        if threshold is not None:
+            reach[lo : lo + step] = (r >= threshold - 1e-12).sum(1)
+    return hits / len(order), reach / len(order)
+
+
+def _correlation_p(
+    x: np.ndarray, y: np.ndarray, threshold: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Two-sided p of Pearson r between matched rows of `x` and `y` (rows by groups),
+    and each row's chance of reaching `threshold` when group order means nothing."""
+    k = x.shape[1]
+    zx, zy = _standard(x), _standard(y)
+    observed = np.einsum("pk,pk->p", zx, zy)
+    if math.factorial(k) <= EXACT_ORDERINGS:
+        # Every ordering, counted exactly: a t test reads two five-group rows scored
+        # 1, 1, 0, 0, 0 alike as p = 0, where 12 of the 120 orderings give them.
+        order = np.array(list(permutations(range(k))))
+        return _ordering_shares(zx, zy, observed, order, threshold)
+    # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
+    # the orderings give 1/14, so t is held to that tie floor. Review finding (PR 1437):
+    # on the 8-to-17-group stored boards, t sits within 26% of a 100,000-ordering tail,
+    # moving three tasks across Benjamini-Hochberg's line both ways (2026-11-03).
+    p = np.maximum(_r_pvalue(observed, k), np.maximum(_tie_floor(x), _tie_floor(y)))
+    if threshold is None:
+        return p, np.zeros(len(x))
+    # The chance count is an expectation, so seeded orderings estimate it with ties.
+    draws = np.random.default_rng(0).random((SAMPLED_ORDERINGS, k))
+    _, reach = _ordering_shares(zx, zy, observed, np.argsort(draws, axis=1), threshold)
+    return p, reach
+
+
+def family_p(row: Mapping[str, Any]) -> float:
+    """A pair's p in its Holm family: the paired t p, or the exact sign test p when
+    every difference is equal and not zero, which leaves t undefined."""
+    return float(row["p_t"] if row["p_t"] is not None else row["p_sign"])
+
+
 def rasch(
     cells: Mapping[tuple[str, str], float],
     ids: Sequence[str],
@@ -128,7 +235,14 @@ def rasch(
         hessian[nc + j, i] -= w
     se = np.sqrt(np.diag(np.linalg.inv(hessian)))
     return (
-        {c: {"ability": num(ability[i]), "se": num(se[i])} for i, c in enumerate(ids)},
+        {
+            c: {
+                "ability": num(ability[i]),
+                "se": num(se[i]),
+                "tasks": sum(1 for cell, _ in cells if cell == c),
+            }
+            for i, c in enumerate(ids)
+        },
         {
             t: {"difficulty": num(difficulty[j]), "se": num(se[nc + j])}
             for j, t in enumerate(tasks)
@@ -269,7 +383,10 @@ def _config_record(
     rec["stable_share"] = num(np.mean(x >= STABLE_SOLVE)) if rec["k_min"] > 1 else None
     rec.update(_repeat_measures(by_key, config, rewards))
     every = np.sort(np.concatenate([np.array(v) for v in rewards.values()]))
-    rec["cvar20"] = num(every[: max(1, math.ceil(0.2 * len(every)))].mean())
+    tail = every[: max(1, math.ceil(0.2 * len(every)))]
+    rec["cvar20"] = num(tail.mean())
+    # A tail of one value says nothing about how bad the bad runs are.
+    rec["cvar20_flat"] = bool(tail.max() - tail.min() < FLAT)
     rec["cover"] = {str(t): num(np.mean(x >= t)) for t in COVER_TAUS}
     return rec
 
@@ -285,10 +402,11 @@ def pair(
     d = np.array([means[a][t] - means[b][t] for t in shared])
     sd = d.std(ddof=1)
     row: dict[str, Any] = {"a": a, "b": b, "n": n, "delta": num(d.mean())}
-    if sd > 0:
+    if sd > FLAT:
         row["p_t"] = num(2 * stats.t.sf(abs(d.mean() / (sd / math.sqrt(n))), n - 1))
     else:
-        row["p_t"] = 1.0 if d.mean() == 0 else 0.0
+        # Equal differences (0.6 - 0.4 and 0.4 - 0.2 among them) leave t undefined.
+        row["p_t"] = 1.0 if abs(d.mean()) <= FLAT else None
     row["p_wilcoxon"] = (
         num(stats.wilcoxon(d).pvalue) if n >= 5 and np.any(d != 0) else None
     )
@@ -407,26 +525,30 @@ def _task_quality(
     shared: Sequence[str],
     means: Mapping[str, Mapping[str, float]],
     rewards: Mapping[str, Any],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Per-task discrimination, spread, noise and saturation, and task-by-task
-    correlation, over the compared configurations."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """Per-task discrimination, spread, noise and saturation, task-by-task correlation
+    and its duplicate marks, over the compared configurations."""
     if len(compared) < 3 or len(shared) < 2:
-        return [], []
+        return [], [], None
     x = np.array([[means[c][t] for c in compared] for t in shared])
+    k = len(compared)
     tasks = []
     for j, t in enumerate(shared):
         rest = np.delete(x, j, axis=0).mean(0)
-        disc = (
-            np.corrcoef(x[j], rest)[0, 1] if x[j].std() > 0 and rest.std() > 0 else None
+        spread = float(x[j].std(ddof=1))
+        mean = float(x[j].mean())
+        saturated = bool(
+            mean >= SATURATED_HIGH or mean <= SATURATED_LOW or spread < SATURATED_SPREAD
         )
+        # A correlation over equal scores is undefined, and a saturated row's is noise.
+        varies = x[j].std() > FLAT and rest.std() > FLAT and not saturated
+        disc = np.corrcoef(x[j], rest)[0, 1] if varies else None
         within = [
             np.std([v for _, v in rewards[c][t]], ddof=1)
             for c in compared
             if len(rewards[c].get(t, [])) > 1
         ]
         noise = float(np.mean(within)) if within else None
-        spread = float(x[j].std(ddof=1))
-        mean = float(x[j].mean())
         tasks.append(
             {
                 "task": t,
@@ -435,13 +557,15 @@ def _task_quality(
                 "discrimination": num(disc),
                 "repeat_sd": num(noise),
                 "snr": num(spread / noise) if noise else None,
-                "saturated": bool(
-                    mean >= SATURATED_HIGH
-                    or mean <= SATURATED_LOW
-                    or spread < SATURATED_SPREAD
-                ),
+                "saturated": saturated,
             }
         )
+    scored = [i for i, row in enumerate(tasks) if row["discrimination"] is not None]
+    rests = np.array([np.delete(x, i, axis=0).mean(0) for i in scored]).reshape(-1, k)
+    p_disc, _ = _correlation_p(x[scored].reshape(-1, k), rests)
+    adjusted = benjamini_hochberg(p_disc.tolist())
+    for i, q in zip(scored, adjusted, strict=True):
+        tasks[i]["discrimination_significant"] = bool(q < ALPHA)
     # A task every configuration scored alike has no correlation; `num` stores None.
     with np.errstate(invalid="ignore", divide="ignore"):
         corr = np.corrcoef(x)
@@ -450,7 +574,35 @@ def _task_quality(
         for i, a in enumerate(shared)
         for j, b in enumerate(shared)
     ]
-    return tasks, pairs
+    return tasks, pairs, _duplicate_marks(shared, x, corr)
+
+
+def _duplicate_marks(
+    shared: Sequence[str], x: np.ndarray, corr: np.ndarray
+) -> dict[str, Any]:
+    """Task pairs at DUPLICATE_R or more that hold for this many run groups after
+    Benjamini-Hochberg over every defined pair, and how many such pairs chance gives."""
+    k = x.shape[1]
+    vary = x.std(axis=1) > FLAT
+    i, j = np.triu_indices(len(shared), 1)
+    keep = vary[i] & vary[j] & np.isfinite(corr[i, j])
+    i, j, r = i[keep], j[keep], corr[i, j][keep]
+    # Review finding shown invalid (PR 1437, unbounded work): 254 tasks of seven groups,
+    # the most the exact path takes, cost 1.07 s on a worker thread; the largest stored
+    # board (254 tasks, five groups) costs 0.03 s, so no cap is set (2026-11-03).
+    p, reach = _correlation_p(x[i], x[j], DUPLICATE_R)
+    q = np.asarray(benjamini_hochberg(p.tolist()))
+    high = r >= DUPLICATE_R
+    return {
+        "threshold": DUPLICATE_R,
+        "groups": k,
+        "pairs": int(len(r)),
+        "chance": num(float(reach.sum())),
+        "marks": [
+            [shared[a], shared[b]]
+            for a, b in zip(i[high & (q < ALPHA)], j[high & (q < ALPHA)], strict=True)
+        ],
+    }
 
 
 #: The trial's length, which every run records; length bias is reward's rank
@@ -488,24 +640,59 @@ def _agreement(xs: Sequence[float], ys: Sequence[float]) -> dict[str, Any]:
 
 
 def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
-    """Spearman of reward against the trial's output tokens, from five trials up."""
-    by_trial: dict[str, dict[str, float]] = defaultdict(dict)
+    """Within-task rank correlation of output tokens with reward, p clustered by task;
+    none below five ranked trials or two tasks whose trials differ in length."""
+    by_trial: dict[str, dict[str, Any]] = defaultdict(dict)
     for row in values:
         if row.value is not None and row.key in ("reward", LENGTH_KEY):
             by_trial[row.trial][row.key] = float(row.value)
+            by_trial[row.trial]["task"] = row.task
     points = [
-        (d[LENGTH_KEY], d["reward"])
+        (d["task"], d[LENGTH_KEY], d["reward"])
         for d in by_trial.values()
         if "reward" in d and LENGTH_KEY in d
     ]
     if len(points) < 5:
         return None
-    rho = stats.spearmanr([p[0] for p in points], [p[1] for p in points])
+    by_task: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for task, tokens, reward in points:
+        by_task[task].append((tokens, reward))
+    # Tokens and rewards ranked inside each task, so a hard task's long runs and low
+    # scores do not read as length being rewarded or punished.
+    groups = []
+    for rows in by_task.values():
+        centre = (len(rows) + 1) / 2
+        tokens, reward = np.array(rows).T
+        groups.append(
+            (stats.rankdata(tokens) - centre, stats.rankdata(reward) - centre)
+        )
+    x = np.concatenate([g[0] for g in groups])
+    y = np.concatenate([g[1] for g in groups])
+    clusters = [g for g in groups if (g[0] ** 2).sum() > 0]
+    sxx = float((x**2).sum())
+    ranked = sum(len(gx) for gx, _ in clusters)
+    if len(clusters) < 2 or ranked < 5 or sxx == 0 or y.std() == 0:
+        return None
+    beta = float((x * y).sum()) / sxx
+    scores = [float((gx * (gy - beta * gx)).sum()) for gx, gy in clusters]
+    g = len(clusters)
+    se = math.sqrt(g / (g - 1) * sum(sc**2 for sc in scores)) / sxx
+    # Review finding (PR 1437, no p when every task agrees) left as is: se is 0 only
+    # when every ranked task orders its rewards exactly by length, a fit the
+    # clustered test cannot score, so the card shows p unavailable, not a wrong p.
+    p = float(2 * stats.t.sf(abs(beta / se), g - 1)) if se > 0 else None
+    # Tasks whose trials share one length carry no ranks, so rho is taken over the rest.
+    cx = np.concatenate([gx for gx, _ in clusters])
+    cy = np.concatenate([gy for _, gy in clusters])
     return {
-        "spearman": num(rho[0]),
-        "p": num(rho[1]),
-        "n": len(points),
-        "points": [[num(a), num(b)] for a, b in points],
+        "rho": num(np.corrcoef(cx, cy)[0, 1]) if cy.std() > 0 else None,
+        "p": num(p),
+        "n": ranked,
+        "tasks": g,
+        # Review finding (PR 1437, plot only ranked tasks) left as is: the scatter is
+        # raw tokens against raw reward, never the within-task ranks rho uses, so it
+        # shows every trial and the label states the sample.
+        "points": [[num(t), num(r)] for _, t, r in points],
     }
 
 
@@ -582,12 +769,12 @@ def group_statistics(
     ]
     lookup = {(r["a"], r["b"]): r for r in pairs}
     family = [p for p in combinations(members, 2) if p in lookup]
-    adjusted_p = holm([lookup[p]["p_t"] for p in family])
+    adjusted_p = holm([family_p(lookup[p]) for p in family])
     for (a, b), adjusted in zip(family, adjusted_p, strict=True):
         lookup[(a, b)]["p_holm"] = adjusted
         lookup[(b, a)]["p_holm"] = adjusted
     field = _field(members, shared, means, lookup, len(family), rng)
-    tasks, task_corr = _task_quality(members, shared, means, by_key["reward"])
+    tasks, task_corr, marks = _task_quality(members, shared, means, by_key["reward"])
     rated = [c for c in ids if means[c]]
     ability, difficulty = (
         rasch(
@@ -607,6 +794,7 @@ def group_statistics(
             "tiers": field["tiers"],
             "tasks": tasks,
             "task_corr": task_corr,
+            "task_corr_marks": marks,
             "irt_ability": ability,
             "irt_difficulty": difficulty,
             "length_bias": length_bias(values),
