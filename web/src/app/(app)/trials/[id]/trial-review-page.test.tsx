@@ -76,10 +76,12 @@ it("uses the page's authorized detail for the retained verifier", async () => {
 });
 
 it("lists saved preference decisions when the trial has no readable verdict", async () => {
-  const preference = { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1 };
+  const preference = { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1, leading: true };
+  const picked = { trial_id: TRIAL, agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
   vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
     trial_id: TRIAL, job_id: RUN_JOB, human_preference: preference as reviewsApi.TrialHumanReview["human_preference"],
-    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51Z" }],
+    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51Z", chosen_runs: [picked] }],
+    leaders: [{ ...picked, preferred_count: 1, decided_count: 1 }],
   });
   renderPage(TRIAL, undefined, { human_preference: preference });
 

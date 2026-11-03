@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { humanPreferenceFromWire } from "@/lib/human-preference";
 
@@ -7,10 +7,14 @@ import { PreferenceOrReward } from "./preference-or-reward";
 
 const TRIAL = "9b9bf1e3-0a41-4024-8a9a-c4f31aa1fa89";
 
-/** A reward cell as the runs, benchmark and task tables render it. */
-function cell(wire: Parameters<typeof humanPreferenceFromWire>[0], trialId: string | null = TRIAL, reward: number | null = 1) {
+type Wire = Omit<NonNullable<Parameters<typeof humanPreferenceFromWire>[0]>, "leading"> & { leading?: boolean };
+
+/** A reward cell as the runs, benchmark and task tables render it; a lone reviewer's pick
+ *  leads, as `run_preferences` writes it, unless *wire* says otherwise. */
+function cell(wire: Wire | null, trialId: string | null = TRIAL, reward: number | null = 1, votes?: { shown: boolean; onToggle: () => void }) {
+  const read = wire ? { leading: wire.preferred_count > 0, ...wire } : null;
   return render(
-    <PreferenceOrReward preference={humanPreferenceFromWire(wire)} trialId={trialId} reward={reward}>
+    <PreferenceOrReward preference={humanPreferenceFromWire(read)} trialId={trialId} reward={reward} votes={votes}>
       {reward === null ? "—" : reward.toFixed(2)}
     </PreferenceOrReward>,
   );
@@ -20,7 +24,7 @@ describe("a run's reward cell", () => {
   it("reads an execution-integrity run's saved preference, linked to its decisions", () => {
     // `RunRead.human_preference` as `run_preferences` writes it for a favorite run.
     cell({ machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1 });
-    const link = screen.getByRole("link", { name: "Preferred 1 of 1" });
+    const link = screen.getByRole("link", { name: "Preferred 1 of 1 · Leading" });
     expect(link).toHaveAttribute("href", `/trials/${TRIAL}#human-preference`);
     // Neutral, so a cell coloured by the integrity check does not tint the preference.
     expect(link).toHaveClass("text-text");
@@ -67,5 +71,24 @@ describe("a run's reward cell", () => {
     cell({ machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 2 }, null);
     expect(screen.getByText("Preferred 0 of 2")).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("opens a voted run's votes from a table that passes them, without opening its row", () => {
+    // The production codex row: dev-admin's one vote went to another output.
+    const onToggle = vi.fn();
+    const onRow = vi.fn();
+    const preference = humanPreferenceFromWire({ machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 1, leading: false });
+    render(<div onClick={onRow}><PreferenceOrReward preference={preference} trialId={TRIAL} reward={1} votes={{ shown: false, onToggle }}>1.00</PreferenceOrReward></div>);
+    const toggle = screen.getByRole("button", { name: "Preferred 0 of 1: show votes" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledOnce();
+    expect(onRow).not.toHaveBeenCalled();
+  });
+
+  it("keeps the trial link while no decision is saved, as there are no votes to open", () => {
+    cell({ machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 0 }, TRIAL, 1, { shown: false, onToggle: vi.fn() });
+    expect(screen.getByRole("link", { name: "Awaiting review" })).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

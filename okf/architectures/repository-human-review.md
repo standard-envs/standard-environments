@@ -270,7 +270,11 @@ then shows the grader's result alone, like a run no group launched.
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
   `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,
-  `preferred_count` and `decided_count`. `review_enabled` is whether people will review
+  `preferred_count`, `decided_count` and `leading`. `leading` marks the winner so far: the
+  output holding the most chosen votes across every round of its task's review (one task
+  name in one benchmark or owner scope, all its versions), counted as `preferred_count`
+  is, so a tie decision is a vote for each tied output. Tied leaders all lead, and no
+  output leads before a decision chooses one. `review_enabled` is whether people will review
   the run's output: the launch kept a review snapshot (a task that sets
   `human_review_enabled = false` keeps its role, but no round is ever prepared for it) and
   a round can still take it. None can once the run failed, was cancelled or was purged
@@ -281,9 +285,10 @@ then shows the grader's result alone, like a run no group launched.
   and only from coverage written after the run took its slot (production, 2026-11-03: two
   runs recorded `invalid_completion`). A run with any saved decision, a skip included,
   keeps `review_enabled` and its counts once it closes. A local Docker job holding several slots closes only
-  when all of them are unavailable; production jobs hold one. Each page costs four
+  when all of them are unavailable; production jobs hold one. Each page costs five
   queries, not one per row (the coverage read took about 1 ms for every review job; about
-  2 ms for the regrade lookup on a 50-run page, production 2026-11-03); the QA trials tool
+  2 ms for the regrade lookup on a 50-run page; 0.25 ms to find the outputs each review
+  competes, production 2026-11-03); the QA trials tool
   and plugin inputs, which load trial details in a loop, read their page's in one batch too.
   A run counts each
   decision once, however many of its outputs the round showed.
@@ -291,6 +296,10 @@ then shows the grader's result alone, like a run no group launched.
   that showed the trial's output: reviewer, round, the blind label, outcome, whether it
   chose this output, and when it was saved. Anyone who can open the trial reads them
   (principal, 2026-11-02), so a reviewer who has not voted may see others' choices.
+  Each decision also names the runs it chose (`chosen_runs`: trial, harness, version,
+  model), and the read names the review's winner so far (`leaders`, with their counts),
+  both among runs the reader can open (`trial_visible_to`); naming the model each
+  reviewer preferred was approved on 2026-11-03.
 
 For an `execution_integrity` launch the web relabels what a user expects to be a score:
 
@@ -300,14 +309,21 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
 - The trial page adds a Human preference section listing those decisions, with Review
   task outputs opening the task's newest round as the run menu does. It takes the role
   from the page's trial detail read, so a missing or unreadable verdict hides none of it.
-- The reward cell on the Runs page, the benchmark's Runs list and the task page reads
-  "Preferred n of m", or "Awaiting review" before any decision, linked to that section,
-  also when the grader wrote no reward (review preparation does not need one). A run
-  holding more than one trial counts across all of them, so its cell links to no single
-  trial. The benchmark list keeps its number on a configuration row that sums several
-  runs, and on a trial row whose run holds more than one trial. The task page names no
-  grader dimension beside a preference. The Runs page's Reward sort still orders by the
-  grader's reward, and its header says so.
+- The reward cell on the Runs page, the benchmark's Runs list and the task page's Runs
+  and Graded runs tables reads "Preferred n of m", with "· Leading" on the winner so far,
+  or "Awaiting review" before any decision, linked to that section. Once a decision is
+  saved, the cell instead opens the run's votes in a row under it, read from the trial's
+  decisions on open: each reviewer's round, decision and the run it chose, then the
+  winner so far. The cell reads this way even when the grader wrote no reward (review
+  preparation does not need one). A run holding more than one trial counts across all of them, so its
+  cell neither opens votes nor links to one trial; a reviewed launch has one attempt per model, so
+  a run with votes holds one trial. When no leader is a run the reader can open, the winner line
+  reads "No winner you can open". The row reads the trial's votes again on every open. A Graded
+  runs configuration row that sums several runs adds up their votes and leads when one of them
+  does, once every run of the configuration is loaded (a partly loaded one shows no sum); each
+  run's votes open on its own row. A trial row whose run holds more than one trial keeps its number. The
+  task page names no grader dimension beside a preference. The Runs page's Reward sort
+  still orders by the grader's reward, and its header says so.
 - A launch that opted out of review, and a run no round can take that has no decision (it
   failed, was cancelled, was purged, or preparation ruled its output out; purged runs are
   listed only on request, and their trials open to admins only), read the grader's

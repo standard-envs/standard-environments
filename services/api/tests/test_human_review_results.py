@@ -137,13 +137,15 @@ async def test_each_outcome_reads_back_on_the_trial_its_list_and_its_run(
         )
 
 
-def _counts(preferred, decided, *, review_enabled=True):
-    """An execution-integrity launch's expected read."""
+def _counts(preferred, decided, *, review_enabled=True, leading=None):
+    """An execution-integrity launch's expected read; with one reviewer, every output
+    that reviewer chose leads, so *leading* defaults to having a vote."""
     return dict(
         machine_result_role="execution_integrity",
         review_enabled=review_enabled,
         preferred_count=preferred,
         decided_count=decided,
+        leading=preferred > 0 if leading is None else leading,
     )
 
 
@@ -159,9 +161,11 @@ async def test_a_task_score_launch_reports_its_role_and_counts_nothing_unsaved(
         review_enabled=True,
         preferred_count=0,
         decided_count=0,
+        leading=False,
     )
     assert read.json()["human_preference"] == unsaved
     assert read.json()["decisions"] == []
+    assert read.json()["leaders"] == []
     detail = await client.get(f"/trials/{trial_id}", headers=as_user(OWNER))
     assert detail.json()["human_preference"] == unsaved
 
@@ -409,6 +413,103 @@ async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(
     assert read.status_code == 200, read.text
     [decision] = read.json()["decisions"]
     assert decision["reviewer_id"] == EDITOR and decision["chosen"] is True
+
+
+def _named(trial, **counts):
+    """A run as a decision or the winner so far names it."""
+    return dict(
+        trial_id=str(trial.trial_id),
+        agent=trial.agent_name,
+        agent_version=trial.agent_version,
+        model=trial.model_name,
+        **counts,
+    )
+
+
+async def test_the_winner_so_far_holds_the_most_votes_and_each_vote_names_its_pick(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """One reviewer favors A and another ties A with B: both outputs have a vote, only
+    A leads, and every decision names the runs it chose."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, mine = await _open(client, group_id, task_id)
+    favorite = mine["candidates"][0]["candidate_id"]
+    await _save(client, path, mine, "favorite", [favorite])
+    _, theirs = await _open(client, group_id, task_id, user=EDITOR)
+    tied = [candidate["candidate_id"] for candidate in theirs["candidates"]]
+    await _save(client, path, theirs, "tie", tied, user=EDITOR)
+    a = await session.get(Trial, await _trial_of(session, favorite))
+    [b] = [
+        await session.get(Trial, trial_id)
+        for trial_id in {await _trial_of(session, i) for i in tied}
+        if trial_id != a.trial_id
+    ]
+
+    leader = _named(a, preferred_count=2, decided_count=2)
+    for trial, counts in ((a, _counts(2, 2)), (b, _counts(1, 2, leading=False))):
+        read = await client.get(
+            f"/trials/{trial.trial_id}/human-review", headers=as_user(VIEWER)
+        )
+        body = read.json()
+        assert body["human_preference"] == counts
+        assert body["leaders"] == [leader]
+        by_reviewer = {d["reviewer_id"]: d["chosen_runs"] for d in body["decisions"]}
+        assert by_reviewer[OWNER] == [_named(a)]
+        assert sorted(by_reviewer[EDITOR], key=lambda run: run["trial_id"]) == sorted(
+            [_named(a), _named(b)], key=lambda run: run["trial_id"]
+        )
+        # The fixture's launch puts both outputs in one job, so the trial list tells
+        # the leader apart where the run list cannot.
+        listed = await client.get(
+            "/trials", params={"job_id": str(trial.job_id)}, headers=as_user(VIEWER)
+        )
+        by_trial = {
+            i["trial_id"]: i["human_preference"] for i in listed.json()["items"]
+        }
+        assert by_trial[str(trial.trial_id)] == counts
+
+
+async def test_a_run_the_reader_cannot_open_is_not_named_by_a_vote_or_as_a_leader(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A tie between A and an owner-only run names only A to a View recipient, in the
+    vote and as the winner so far, though the hidden run still holds its vote."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id)
+    tied = [candidate["candidate_id"] for candidate in opened["candidates"]]
+    await _save(client, path, opened, "tie", tied)
+    a, b = [await session.get(Trial, await _trial_of(session, i)) for i in tied]
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == b.trial_id).values(owner_only=True)
+    )
+    await session.commit()
+    hidden = await client.get(f"/trials/{b.trial_id}", headers=as_user(VIEWER))
+    assert hidden.status_code == 404, hidden.text
+
+    read = await client.get(
+        f"/trials/{a.trial_id}/human-review", headers=as_user(VIEWER)
+    )
+    body = read.json()
+    assert body["human_preference"] == _counts(1, 1)
+    [decision] = body["decisions"]
+    assert decision["chosen_runs"] == [_named(a)]
+    assert body["leaders"] == [_named(a, preferred_count=1, decided_count=1)]
 
 
 async def test_a_version_the_reviewer_hid_is_not_counted_as_judged(
