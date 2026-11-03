@@ -528,8 +528,8 @@ def test_eight_groups_mark_a_real_duplicate_among_forty_tasks():
 
 
 def test_a_pair_of_equal_differences_stores_no_t_p_and_joins_holm_by_its_sign_test():
-    """c0 beats c1 by exactly 0.5 on six tasks: no t p (main stored 0.0), and the pair
-    joins the Holm family with its sign test p, 2 / 2**6."""
+    """c0 beats c1 by exactly 0.5 on six tasks: no t p, and the pair joins the Holm
+    family with its sign test p, 2 / 2**6."""
     values = [
         TrialValue(
             g, f"dev-admin/t{i}", "reward", v + (0.04 * i if j == 2 else 0), f"{g}-{i}"

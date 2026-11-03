@@ -1124,6 +1124,14 @@ it("splits a trial's wall time into setup and agent work and puts grading after 
   expect((built.opt.grid as { right: number }).right).toBeGreaterThanOrEqual(end.length * 6.5);
 });
 
+it("divides the attempt-level agent failure rate by counted attempts only, as the stored measure does", () => {
+  const scored = stored.outcomes.find((o) => o.outcome_class === "scored")!;
+  const row = (outcome_class: string, fclass: string | null) => ({ ...scored, config: "c0", outcome_class, fclass, trials: 1, tasks: 1 });
+  const v = patched({ outcomes: [row("scored", null), row("failed", "agent_error"), row("failed", "system"), row("void", null)] });
+  const html = tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.build!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, null).opt);
+  expect(html).toContain("(1 of 2 attempts)");
+});
+
 it("counts every attempt in Trial outcomes and gives Failure signals the attempt-level rate beside the task average", () => {
   const v = patched({ outcomes: [...stored.outcomes, { config: "c0", outcome_class: "failed", fclass: "agent_error", no_answer: false, trials: 1, tasks: 1 }] });
   expect(CARDS.find((c) => c.id === "r-outcomes")!.sub(v, "", "0.5")).toContain("including those a retry replaced");

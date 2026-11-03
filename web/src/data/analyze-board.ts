@@ -39,7 +39,9 @@ const omnibusSchema = z.object({
   configs: z.number(), tasks: z.number(), friedman_chi2: num, friedman_df: z.number(), friedman_p: num, kendall_w: num,
   anova_f: num, anova_df: z.tuple([z.number(), z.number()]), anova_p: num, holm_family: z.number(),
 });
-// A board stored before the within-task statistic has `spearman` (pooled) and no `tasks`.
+// A board stored before the within-task statistic has `spearman` (pooled) and no `tasks`. Review finding
+// (PR 1437, model the two shapes as a union) left as is: one build of `length_bias` writes each board, so
+// the shapes never mix, and a union would refuse a whole board over a coefficient the card shows as a dash.
 const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.tuple([num, num])) });
 /** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
 const duplicateMarksSchema = z.object({ threshold: z.number(), groups: z.number(), pairs: z.number(), chance: num, marks: z.array(z.tuple([z.string(), z.string()])) });

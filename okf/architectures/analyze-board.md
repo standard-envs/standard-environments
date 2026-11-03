@@ -924,7 +924,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   differences shows "all differences equal" instead of a p, a gap on fewer than five tasks shows its
   n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, a one-valued CVaR tail
   reads "worst 20% all equal", Trial outcomes counts attempts including those a retry replaced, and
-  Failure signals add the attempt-level agent-failure rate beside the task average.
+  Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
+  measure counts (void and system failures left out, `analyze_queries.py`).
 - **A fraction ranking starts at zero** unless a value drawn falls below it, as an
   intraclass correlation can. On the Ranked card, a fraction or reward measure (registry unit
   `reward`) whose stored and drawn values all lie in 0 to 1 has its interval drawn, printed and

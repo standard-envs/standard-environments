@@ -39,3 +39,10 @@
   status: pass
   method: "Re-read the statistics paragraph against _tie_floor, _correlation_p (SAMPLED_ORDERINGS), length_bias's ranking and the gap entry in board-model.ts on this branch; the rest of the note was stamped earlier on this branch."
   details: "Codex round on PR 1437: two-sided tie floor, sampled chance count above seven groups, rewards ranked within each task for length bias, and the Gap explanation naming the sign test."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:11:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Failure signals sentence against withAttemptRate in board-cards.tsx and the counted CTE in analyze_queries.py on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Round 3 on PR 1437: the attempt-level agent-failure rate leaves out void and system failures, as the stored measure does."

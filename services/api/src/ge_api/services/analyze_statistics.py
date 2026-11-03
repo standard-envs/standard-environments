@@ -585,6 +585,9 @@ def _duplicate_marks(
     i, j = np.triu_indices(len(shared), 1)
     keep = vary[i] & vary[j] & np.isfinite(corr[i, j])
     i, j, r = i[keep], j[keep], corr[i, j][keep]
+    # Review finding shown invalid (PR 1437, unbounded work): 254 tasks of seven groups,
+    # the most the exact path takes, cost 1.07 s on a worker thread; the largest stored
+    # board (254 tasks, five groups) costs 0.03 s, so no cap is set (2026-11-03).
     p, reach = _correlation_p(x[i], x[j], DUPLICATE_R)
     q = np.asarray(benjamini_hochberg(p.tolist()))
     high = r >= DUPLICATE_R
@@ -671,6 +674,9 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     scores = [float((gx * (gy - beta * gx)).sum()) for gx, gy in clusters]
     g = len(clusters)
     se = math.sqrt(g / (g - 1) * sum(sc**2 for sc in scores)) / sxx
+    # Review finding (PR 1437, no p when every task agrees) left as is: se is 0 only
+    # when every ranked task orders its rewards exactly by length, a fit the
+    # clustered test cannot score, so the card shows p unavailable, not a wrong p.
     p = float(2 * stats.t.sf(abs(beta / se), g - 1)) if se > 0 else None
     # Tasks whose trials share one length carry no ranks, so rho is taken over the rest.
     cx = np.concatenate([gx for gx, _ in clusters])
@@ -680,6 +686,9 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
         "p": num(p),
         "n": sum(len(gx) for gx, _ in clusters),
         "tasks": g,
+        # Review finding (PR 1437, plot only ranked tasks) left as is: the scatter is
+        # raw tokens against raw reward, never the within-task ranks rho uses, so it
+        # shows every trial and the label states the sample.
         "points": [[num(t), num(r)] for _, t, r in points],
     }
 
