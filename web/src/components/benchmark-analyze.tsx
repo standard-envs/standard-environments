@@ -527,6 +527,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     enabled: custom && modelRows, refetchOnWindowFocus: false,
   });
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key and its saved name.
+  // Review (PR 1446, duplicate names): a name maps to one id because validate_model_settings refuses
+  // case-folded repeats in a setup at every save route; production held 5 groups, 0 repeats, on 2026-11-03.
   const groupIds = useMemo(() => new Map((modelPage.data?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [modelPage.data]);
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.name ? groupIds.get(c.name) : undefined; return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;

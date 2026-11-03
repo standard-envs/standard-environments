@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 MAX_SELECTED_RUNS = 100
+# Review (PR 1446, byte bound): a selection has no job, trial or byte cap; none
+# had a measured reason, and stored contexts peaked at 152 KB on 2026-11-03.
+# Packet byte limits still bound what a turn reads.
 #: The conversation title column's limit.
 QA_TITLE_CHARS = 160
 
