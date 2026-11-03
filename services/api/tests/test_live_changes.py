@@ -64,6 +64,86 @@ def test_a_model_setting_edit_wakes_the_endpoint_list() -> None:
     assert settings <= set(watched)
 
 
+def test_a_publication_wakes_the_imports_page() -> None:
+    """The imports page shows Open benchmark once a run stores its publication id."""
+    (watched,) = [
+        c for table, _, c in _live_tables() if table == "dataset_pipeline_runs"
+    ]
+    assert "publication_dataset_id" in watched
+
+
+async def _subjects(session: AsyncSession, table: str, written: str) -> set[str]:
+    """The subjects the registry's query names for one written row of *table*."""
+    query = {name: subjects for name, subjects, _ in _live_tables()}[table]
+    return set(
+        await session.scalars(
+            sa.text(
+                f"SELECT t.subject FROM ({written}) AS r "
+                f"CROSS JOIN LATERAL ({query}) AS t(subject)"
+            )
+        )
+    )
+
+
+async def _shadow(session: AsyncSession, table: str, columns: str, *rows) -> None:
+    """A temporary *table* holding only the columns a subject join reads."""
+    await session.execute(sa.text(f"CREATE TEMP TABLE {table} ({columns})"))
+    for row in rows:
+        values = ", ".join(f"CAST('{v}' AS {t})" for v, t in row)
+        await session.execute(sa.text(f"INSERT INTO {table} VALUES ({values})"))
+
+
+async def test_a_retried_slots_job_names_the_group_it_runs_for(session) -> None:
+    """A retry's job joins its group only through attempt executions, never
+    `run_group_jobs`, so its writes, trials and grades still wake the group."""
+    group, job, trial = uuid4(), uuid4(), uuid4()
+    await _shadow(session, "run_group_jobs", "group_id uuid, job_id uuid")
+    await _shadow(
+        session,
+        "run_group_attempt_executions",
+        "group_id uuid, job_id uuid",
+        ((group, "uuid"), (job, "uuid")),
+    )
+    await _shadow(
+        session,
+        "trials",
+        "trial_id uuid, job_id uuid",
+        ((trial, "uuid"), (job, "uuid")),
+    )
+    job_id, trial_id = f"CAST('{job}' AS uuid)", f"CAST('{trial}' AS uuid)"
+    rows = {
+        "job_submissions": f"SELECT {job_id} AS job_id, 'o' AS submitted_by",
+        "trials": f"SELECT {trial_id} AS trial_id, {job_id} AS job_id",
+        "trial_grades": f"SELECT {trial_id} AS run_trial_id",
+    }
+    for table, written in rows.items():
+        assert f"run_group:{group}" in await _subjects(session, table, written), table
+
+
+async def test_placement_and_stockout_writes_wake_the_groups_they_change(
+    session,
+) -> None:
+    """A group's pacing decision wakes it; a zone stockout wakes each group whose
+    decision is in that zone's region for that machine shape, and no other."""
+    hit, other_shape, other_region = uuid4(), uuid4(), uuid4()
+    await _shadow(
+        session,
+        "run_group_placement_decisions",
+        "group_id uuid, region text, machine_type text",
+        ((hit, "uuid"), ("us-east1", "text"), ("n2-standard-4", "text")),
+        ((other_shape, "uuid"), ("us-east1", "text"), ("c2d-standard-4", "text")),
+        ((other_region, "uuid"), ("us-east4", "text"), ("n2-standard-4", "text")),
+    )
+    decided = f"SELECT CAST('{hit}' AS uuid) AS group_id"
+    assert await _subjects(session, "run_group_placement_decisions", decided) == {
+        f"run_group:{hit}"
+    }
+    stockout = "SELECT 'us-east1-b' AS zone, 'n2-standard-4' AS machine_type"
+    assert await _subjects(session, "gcp_zone_stockouts", stockout) == {
+        f"run_group:{hit}"
+    }
+
+
 @pytest.mark.parametrize("row", _live_tables(), ids=lambda row: row[0])
 async def test_every_table_row_names_real_columns_and_has_both_triggers(
     session: AsyncSession, row

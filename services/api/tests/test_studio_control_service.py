@@ -324,3 +324,42 @@ async def test_a_failed_progress_read_keeps_the_stored_progress(monkeypatch) -> 
         studio_control._follow_loads({uuid4(): job}, None), timeout=2
     )  # type: ignore[arg-type]
     assert stored == [after]
+
+
+async def test_an_adopted_follow_ends_at_a_normal_loads_lease(monkeypatch) -> None:
+    """An adopted load has no task to bound it, so Studio stuck loading would be read
+    forever; it ends at the lease a load started here gets."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+    stuck = StudioLoadProgress("loading_weights", 50, 100, 0.5)
+
+    async def fetch(*_: object) -> StudioLoadProgress:
+        """Studio keeps reporting the same load in flight."""
+        return stuck
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
+    lease = timedelta(seconds=studio_control._SETTINGS_LEASE_SECONDS + 1)
+    job = studio_control.StudioLoadJob(
+        load_request_id="adopted",
+        gateway_alias="a",
+        started_at=datetime.now(UTC) - lease,
+        follow=(object(), object()),  # type: ignore[arg-type]
+        stored=stuck,
+    )
+    stored: list[StudioLoadProgress | None] = []
+
+    async def store(_: object, __: object, held: object, progress: object) -> None:
+        """Record each write as the lease-guarded store would make it."""
+        stored.append(progress)  # type: ignore[arg-type]
+        held.stored = progress  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(studio_control, "_store_progress", store)
+    jobs = {uuid4(): job}
+    await asyncio.wait_for(studio_control._follow_loads(jobs, None), timeout=2)  # type: ignore[arg-type]
+    assert stored == [None] and jobs == {}

@@ -88,6 +88,8 @@ _MAX_JOBS = 256
 _SETTINGS_WAIT_SECONDS = 900
 _SETTINGS_POLL_SECONDS = 2
 _SETTINGS_LEASE_SECONDS = _SETTINGS_WAIT_SECONDS + STUDIO_LOAD_TIMEOUT_SECONDS + 120
+#: How long an adopted load is followed: the lease a load started here gets.
+_ADOPTED_LEASE = timedelta(seconds=_SETTINGS_LEASE_SECONDS)
 #: Studio has no progress push, so one follower per process reads every running load
 #: at the cadence the load form read it before (studio-load-form.tsx, 2 s).
 _FOLLOW_SECONDS = 2
@@ -202,8 +204,16 @@ async def _follow_loads(
                         # A failed read is not an empty snapshot; keep what is stored.
                         logger.debug("load progress unavailable for %s", endpoint_id)
                         continue
-                # An adopted load has no task to end it; Studio going idle ends it.
-                ended = job.task is None and live is not None and live.phase is None
+                # An adopted load has no task to end it: Studio going idle ends it, or
+                # a started load's lease does, so a stuck load is not read forever.
+                ended = (
+                    job.task is None
+                    and live is not None
+                    and (
+                        live.phase is None
+                        or datetime.now(UTC) - job.started_at > _ADOPTED_LEASE
+                    )
+                )
                 stored = None if ended else _stored_progress(job, live)
                 if stored == job.stored or job.state != "loading":
                     continue

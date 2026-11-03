@@ -70,7 +70,13 @@ every writer (worker, API, Temporal activities) is covered without being edited.
 table is one more registry row. A purge or owned-run delete stamps `job_submissions.purged_at`,
 which is watched, so open run lists drop the row at its commit. An owner's sampling or quantization
 edit (`sampling_*`, `quantization`, `declared_quantization` on `endpoint_models`) is watched
-too, so another tab's endpoint list re-reads it.
+too, so another tab's endpoint list re-reads it. A job's group is found through `run_group_jobs`
+or, for a retried slot, through `run_group_attempt_executions` (the replacement job has no
+`run_group_jobs` row), so a retry's job, trial and grade writes wake its group too. A
+placement decision wakes its group, and a zone stockout wakes each group whose decision is in
+that zone's region for that machine shape. A stockout ages out with no write; the group's
+next placement or job write shows that. `dataset_pipeline_runs.publication_dataset_id` is
+watched, so the imports page shows Open benchmark as soon as a publish stores it.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -136,7 +142,8 @@ the next tick, and a failed Studio read keeps the stored progress rather than st
 A load whose job died with its process (a deploy or crash mid-load) is adopted by the next
 progress read that finds Studio loading with no job for that endpoint: the read stores the
 progress, registers a job for the follower, and the follower ends that job when Studio goes
-idle, clearing the columns so the page hears the end. The load form retries a failed
+idle or once it has followed it for the lease a load started here gets, clearing the columns
+so the page hears the end. The load form retries a failed
 progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
 re-reads an unchanged load.
 

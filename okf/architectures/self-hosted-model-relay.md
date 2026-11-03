@@ -312,7 +312,7 @@ rows are never rewritten.
    `model_endpoints` trigger sends the `endpoints:` event the load form re-reads on
    (2026-11-03). The load clears the columns with its lease. A load whose job died with its
    process is adopted by the next progress read and ended by the follower when Studio goes
-   idle. `POST …/unload` sends `POST /v1/unload` then
+   idle or after the lease a load started here gets. `POST …/unload` sends `POST /v1/unload` then
    refreshes the same way, and cancels a load of that endpoint still waiting
    for running trials, which would otherwise send `/v1/load` once they drain. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,

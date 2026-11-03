@@ -7,14 +7,19 @@ down_revision = "7c1d3e9a5b20"
 branch_labels = None
 depends_on = None
 
+#: The groups a job runs for: its first attempt's membership, or a retried slot's.
+_GROUPS_OF_JOB = """SELECT 'run_group:' || m.group_id FROM (
+    SELECT g.group_id FROM run_group_jobs g WHERE g.job_id = {job}
+    UNION SELECT a.group_id FROM run_group_attempt_executions a
+    WHERE a.job_id = {job}) m"""
+
 #: One row per table: the subjects a change names and the columns a page waits on.
 #: `r` is the written row (OLD on delete); the next table is one more row here.
 LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "job_submissions",
-        """SELECT 'job:' || r.job_id UNION ALL SELECT 'user:' || r.submitted_by
-           UNION ALL SELECT 'run_group:' || g.group_id
-           FROM run_group_jobs g WHERE g.job_id = r.job_id""",
+        "SELECT 'job:' || r.job_id UNION ALL SELECT 'user:' || r.submitted_by "
+        f"UNION ALL {_GROUPS_OF_JOB.format(job='r.job_id')}",
         (
             "status",
             "wait_reason",
@@ -36,17 +41,16 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     (
         "trials",
-        """SELECT 'trial:' || r.trial_id UNION ALL SELECT 'job:' || r.job_id
-           UNION ALL SELECT 'run_group:' || g.group_id
-           FROM run_group_jobs g WHERE g.job_id = r.job_id""",
+        "SELECT 'trial:' || r.trial_id UNION ALL SELECT 'job:' || r.job_id "
+        f"UNION ALL {_GROUPS_OF_JOB.format(job='r.job_id')}",
         ("job_id", "started_at", "finished_at", "exception_type", "ingested_at"),
     ),
     (
         "trial_grades",
-        """SELECT 'trial:' || r.run_trial_id
-           UNION ALL SELECT 'run_group:' || g.group_id
-           FROM trials t JOIN run_group_jobs g ON g.job_id = t.job_id
-           WHERE t.trial_id = r.run_trial_id""",
+        "SELECT 'trial:' || r.run_trial_id UNION ALL "
+        + _GROUPS_OF_JOB.format(
+            job="(SELECT t.job_id FROM trials t WHERE t.trial_id = r.run_trial_id)"
+        ),
         ("status", "reward", "counted"),
     ),
     (
@@ -81,6 +85,27 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "automatic_retry_error",
         ),
     ),
+    (
+        "run_group_placement_decisions",
+        "SELECT 'run_group:' || r.group_id",
+        (
+            "candidate_index",
+            "region",
+            "zone",
+            "machine_type",
+            "quota_paced_metric",
+            "quota_paced_headroom",
+            "quota_paced_limit",
+            "quota_paced_wave_size",
+            "quota_paced_group_size",
+        ),
+    ),
+    (
+        "gcp_zone_stockouts",
+        """SELECT 'run_group:' || d.group_id FROM run_group_placement_decisions d
+           WHERE d.machine_type = r.machine_type AND r.zone LIKE d.region || '-%'""",
+        ("observed_at", "reason_code"),
+    ),
     ("score_refresh_queue", "SELECT 'scores'", ("failed_at",)),
     (
         "dataset_pipeline_runs",
@@ -93,6 +118,7 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "finished_at",
             "task_total",
             "failure_total",
+            "publication_dataset_id",
         ),
     ),
     ("user_cli_models", "SELECT 'listings:' || r.user_id", ("versions", "requested")),
