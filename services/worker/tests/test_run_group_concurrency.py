@@ -387,6 +387,45 @@ async def test_a_pause_after_admission_returns_the_claim_unlaunched(
     assert runner.submissions == []
 
 
+@pytest.mark.parametrize("pause_on_call", [1, 2])
+async def test_a_pause_during_launch_preparation_stops_the_submit(
+    session, users, bundle_storage, tmp_path, monkeypatch, pause_on_call
+) -> None:
+    """A pause landing during preparation (call 1) or just before submit (call 2)
+    hands the claim back unlaunched, as a cancel in those windows stops it."""
+    group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+    capture = service._capture_log_redaction_context  # noqa: SLF001
+    calls = 0
+
+    async def pause_while_preparing(session_arg, launched_job, spec, *ids):
+        nonlocal calls
+        await capture(session_arg, launched_job, spec, *ids)
+        calls += 1
+        if calls == pause_on_call:
+            (await session_arg.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
+
+    monkeypatch.setattr(
+        service, "_capture_log_redaction_context", pause_while_preparing
+    )
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert calls == pause_on_call
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert runner.submissions == []
+
+
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
     """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(
