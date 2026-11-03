@@ -96,3 +96,24 @@
   status: pass
   method: "Review round 2, completing the previous record: read infra/zero/bootstrap.sql (10 lines): the Zero login gets REPLICATION, CONNECT, CREATE and schema USAGE, and the publication with its column grants comes from publication.json via bootstrap.py, as the note says."
   details: "Every infra/zero source the note relies on has now been read. No body change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:20:14Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: read the Migration boundary section against .github/workflows/migrate-database.yml (pending decision, production-migrate concurrency without cancel-in-progress, require-migration-head.sh at three points, the head and 0-pending check), infra/control-plane/scripts/migrate_ge_database.sh (session refusal, read-only and CONNECTION LIMIT 0 fence, target-runtime fence, rollback snapshot, atomic restore, Alembic upgrade, verify_database_copy.sh, grant_runtime.sql only after verification) and database_target.sh (restore_public_archive_atomically: BEGIN, DROP and CREATE SCHEMA public, pg_restore, COMMIT), plus the cutover runbook read earlier in this PR."
+  details: "Completes the re-read; the Migration boundary claims match. No body change this round."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:20:15Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: read services/api/src/ge_api/db/zero_publication.py (converge returns 'skipped' when the publication is absent, applies column grants and revokes stale ones, and issues ALTER PUBLICATION ... SET TABLE only when the listed tables differ) against the Zero publication sentence."
+  details: "The trigger list is stated once, in the Release sequence opening; the recap and the 'publication.json alone' sentence are removed."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:20:16Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: read infra/control-plane/scripts/database_target.sh (proxy PID, command, socket and instance check; assert_distinct_databases on data_directory and OID; database_locale_identity; migrator ownership through pg_has_role on datdba and nspowner; the atomic restore) and grant_runtime.sql (DML, sequence and function grants plus default privileges for the runtime user only) against section 4's claims."
+  details: "Completes the re-read; section 4's checks and the post-verification grant match. No body change this round."

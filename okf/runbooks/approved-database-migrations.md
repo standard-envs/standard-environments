@@ -62,11 +62,8 @@ list (`services/zero/publication.json`) still match `main`'s (GitHub queued runs
 requires a successful push-triggered CI run for the exact SHA, before loading the private
 dependency credential or installing dependencies, again immediately before authenticating
 to GCP, and once more before upgrading. A newer migration on `main` refuses the run and
-is applied by its own commit's run. The migrate job
-therefore runs when the migrations, `schema_revision.py` or `services/zero/publication.json`
-changed since the last applied run, and as a recovery run after any merge while the newest
-migration run has not succeeded (the head is unknown until one does); that merge's release
-waits on it. The `database-migration-dev` environment has a `main` branch policy and no
+is applied by its own commit's run. A merge's release waits on
+its migrate run. The `database-migration-dev` environment has a `main` branch policy and no
 required reviewers (GitHub API, 2026-11-02), so nothing waits on a person: the owner actor
 and workflow restrictions are the authorization boundary.
 
@@ -74,7 +71,7 @@ The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
 locked API environment, runs `scripts/migrate.py`, and requires
 `migrations_report.py` to report the repository head with zero pending
-migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. A change to `publication.json` alone also starts this job. The `migrate` job queues alone (`production-migrate`) and an in-progress
+migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
 longer shares Deploy's queue, where a Deploy joining could cancel the newer merge's waiting
 Migrate (#532). Deploy refuses a release whose Alembic head is not the database's, and
