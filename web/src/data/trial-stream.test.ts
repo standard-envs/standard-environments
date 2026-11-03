@@ -1259,6 +1259,21 @@ describe("trial traces", () => {
 
     expect(verifier?.trialId).toBe(regrade);
     expect(verifier?.machineResultRole).toBe("execution_integrity");
+    expect(verifier?.reviewEnabled).toBe(true);
+  });
+
+  it("says whether a review round can still show the trial's output", async () => {
+    // Production trial 508ca2f3: preparation ruled its run out, so its read is closed.
+    const closed = { machine_result_role: "execution_integrity", review_enabled: false, preferred_count: 0, decided_count: 0 };
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 0, status: "scored" }],
+      [`/trials/${TRIAL}`]: { exception_type: null, grading_retry_trial_id: null, human_preference: closed },
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+
+    expect(verifier?.machineResultRole).toBe("execution_integrity");
+    expect(verifier?.reviewEnabled).toBe(false);
   });
 
   it("keeps the original's grading when its regrade cannot be read", async () => {

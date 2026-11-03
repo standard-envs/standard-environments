@@ -2085,8 +2085,8 @@ validate numeric bounds before casting and retain other known metrics on overflo
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, the task page's Runs section and group views preserve estimate and partial labels.
-Completed graded-run tables show estimated costs as amount plus “estimated”;
-trajectory coverage and pricing basis remain in the cost tooltip.
+Completed graded-run tables show estimated costs as amount plus “estimated”; the cell's tooltip
+carries the full label (“· partial” for a partial cost, with no trajectory or run counts) and the pricing basis.
 Rendering never turns missing cost into zero. Groups without a completed Job summary
 aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
 and deduplicate source-agent receipts. Individual and summed token counts must fit
@@ -3171,6 +3171,8 @@ New pages start at the top when their data arrives, preserving pinned-group cont
 switching viewers or benchmark sources also resets the viewport, including cached pages.
 The last linked row stays mounted while its detail is pending, scoped to the same viewer,
 benchmark and group; a settled detail refusal or source mismatch clears that fallback.
+A group with an unfinished task shows no Harbor-metrics or comparable-cohort box, and a
+finished group with no Harbor aggregates shows none; on every lane, each appears once it has content.
 Expanded Harbor metrics, child jobs and
 execution lineage each show four entries and scroll the rest through `FourRowScroll`,
 including wrapped text and row gaps. Every loaded entry and its links remain available.

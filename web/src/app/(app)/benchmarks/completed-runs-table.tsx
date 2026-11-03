@@ -395,7 +395,7 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : soleTrialId(row.trialIds)}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : soleTrialId(row.trialIds)} reward={row.reward}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">

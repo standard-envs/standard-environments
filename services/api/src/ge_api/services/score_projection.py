@@ -785,16 +785,14 @@ QUEUE_COLUMNS = (
 async def _queue_families(
     sessions: async_sessionmaker[AsyncSession], stale: Any
 ) -> int:
-    """Queue each (org, name) family *stale* selects, whole, in one commit; returns how
-    many."""
+    """Queue each (org, name) family *stale* selects, one per commit, which projects it;
+    returns how many."""
     async with sessions() as session:
         families = (await session.execute(stale)).all()
-    if families:
+    for org, name in families:
+        # A whole-family row projects inside its commit (`_removes`): one family each.
         async with sessions() as session, session.begin():
-            session.add_all(
-                ScoreRefreshQueue(task_org=org, task_name=name)
-                for org, name in families
-            )
+            session.add(ScoreRefreshQueue(task_org=org, task_name=name))
     return len(families)
 
 

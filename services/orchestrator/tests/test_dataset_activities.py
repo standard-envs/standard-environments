@@ -988,6 +988,47 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     assert updates[-1][1]["source_published_at"] == published_at
 
 
+async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry whose lookup finds no date keeps the run's stored one."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    resolved = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=resolved),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        """Serve the prepared context."""
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Record the run update."""
+        updates.append(values)
+
+    async def resolve_nothing(source_id: str, revision: str):
+        """Resolve no date, as a failed lookup does."""
+        return SimpleNamespace(published_at=None)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_nothing,
+    )
+
+    await activities.prepare(_workflow_input(run_id="run", definition_id="definition"))
+
+    assert updates[-1]["source_published_at"] == resolved
+
+
 async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1073,6 +1114,7 @@ async def test_curate_reuses_prepares_persisted_report_without_revalidating(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         definition=persisted_definition,
+        run=SimpleNamespace(source_published_at=None),
     )
     prepare_updates: list[dict[str, object]] = []
 
@@ -1244,6 +1286,7 @@ async def test_prepare_reuses_a_persisted_report_on_a_retried_attempt(
             admission_report=authoritative.report_bytes.decode("utf-8"),
             admission_report_digest=authoritative.receipt_digest,
             admission_report_body_digest=_digest(authoritative.report_bytes),
+            source_published_at=None,
         ),
     )
     activities = DatasetActivities(
@@ -1824,6 +1867,22 @@ def test_approved_source_published_at_rejects_datetime_spelling(tmp_path: Path) 
         _approved_source_published_at(report, None)
 
     assert caught.value.code == "metadata:source_date_missing"
+
+
+def test_waived_source_date_keeps_the_resolved_upstream_date(tmp_path: Path) -> None:
+    """A receipt that waives the date does not discard the upstream-resolved one."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    assert report.product_metadata is not None
+    report = replace(
+        report,
+        product_metadata=replace(report.product_metadata, source_publication_date=None),
+    )
+    resolved = datetime(2024, 12, 21, tzinfo=UTC)
+
+    assert _approved_source_published_at(report, resolved) == resolved
+    assert _approved_source_published_at(report, None) is None
 
 
 def test_atomic_curation_rejects_changed_source_manifest_with_same_task_bytes(

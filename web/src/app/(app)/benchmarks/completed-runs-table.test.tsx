@@ -482,10 +482,10 @@ it.each([false, true])("renders token totals with partial coverage %s", (partial
   renderTable(<CompletedRunsTable ariaLabel="Token totals" runs={[run({ retainedMetrics: metrics })]} />);
   expect(screen.getByRole("columnheader", { name: "Tokens" })).toBeInTheDocument();
   expect(screen.getByText(`1,050 total${partial ? " · partial" : ""}`)).toBeInTheDocument();
-  const coverage = partial ? " · partial (6/8 trajectories)" : "";
+  const coverage = partial ? " · partial" : "";
   expect(screen.getByText(`Input: 1,000${coverage}`)).toBeInTheDocument();
-  expect(screen.getByText(`Output: 50${partial ? " · partial (5/8 trajectories)" : ""}`)).toBeInTheDocument();
-  expect(screen.getByText("Cached input: 100 · partial (3/8 trajectories)")).toBeInTheDocument();
+  expect(screen.getByText(`Output: 50${partial ? " · partial" : ""}`)).toBeInTheDocument();
+  expect(screen.getByText("Cached input: 100 · partial")).toBeInTheDocument();
 });
 
 /** The Tokens cell opens from the same arrow as the Model cell, not the browser's marker. */
@@ -510,7 +510,7 @@ it("keeps unknown sibling inventory and missing token categories visible", () =>
   });
   renderTable(<CompletedRunsTable ariaLabel="Incomplete tokens" runs={[run({ retainedMetrics: metrics })]} />);
   expect(screen.getByText("Total not recorded")).toBeInTheDocument();
-  expect(screen.getByText("Input: 0 · partial (1/1 trajectories + unreported usage)")).toBeInTheDocument();
+  expect(screen.getByText("Input: 0 · partial")).toBeInTheDocument();
   expect(screen.getByText("Output: —")).toBeInTheDocument();
   expect(screen.getByText("Cached input: —")).toBeInTheDocument();
 });

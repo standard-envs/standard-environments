@@ -483,7 +483,7 @@ function RunRow({
           {run.status === "failed"
             ? "error"
             : (
-              <PreferenceOrReward preference={run.humanPreference} trialId={soleTrialId(run.trialIds)}>
+              <PreferenceOrReward preference={run.humanPreference} trialId={soleTrialId(run.trialIds)} reward={run.reward}>
                 {run.reward === null ? "not graded" : run.reward.toFixed(2)}
               </PreferenceOrReward>
             )}
