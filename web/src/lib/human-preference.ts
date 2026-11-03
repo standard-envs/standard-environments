@@ -40,9 +40,18 @@ export function humanPreferenceFromWire(
     : null;
 }
 
-/** What a reward cell reads for a run whose grader checks integrity only; null keeps the score. */
-export function preferenceLabel(preference: HumanPreference | null | undefined): string | null {
-  if (!preference || !ranksByPreference(preference.role) || !preference.reviewEnabled) return null;
+/** An integrity check passes at 1; a mean short of it keeps its number. */
+export function integrityLabel(reward: number): string {
+  return reward >= 1 ? "passed" : reward <= 0 ? "failed" : reward.toFixed(2);
+}
+
+/** What a reward cell reads for a run whose grader checks integrity only; null keeps the
+ *  score. With no round to show the run, it names the integrity result from *reward*. */
+export function preferenceLabel(
+  preference: HumanPreference | null | undefined, reward: number | null = null,
+): string | null {
+  if (!preference || !ranksByPreference(preference.role)) return null;
+  if (!preference.reviewEnabled) return reward === null ? null : `Integrity ${integrityLabel(reward)}`;
   return preference.decided === 0
     ? "Awaiting review"
     : `Preferred ${preference.preferred} of ${preference.decided}`;

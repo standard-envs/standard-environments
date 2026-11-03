@@ -310,10 +310,12 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
   grader's reward, and its header says so.
 - A launch that opted out of review, and a run no round can take that has no decision (it
   failed, was cancelled, was purged, or preparation ruled its output out; purged runs are
-  listed only on request, and their trials open to admins only), keep the
-  grader's result in those cells and add no Human preference section to the trial page,
-  since no decision will come; the trial page skips the decisions read for them, reading
-  `review_enabled` from its trial detail. The trial page's Gradings of
+  listed only on request, and their trials open to admins only), read the grader's
+  integrity result in those cells, unlinked: "Integrity passed", "Integrity failed", or
+  "Integrity" and a mean between 0 and 1. No decision will come for them, so the trial page
+  adds no Human preference section and skips the decisions read, reading `review_enabled`
+  from its trial detail. Its verifier panel says no review round shows the output instead
+  of pointing at Human preference. The trial page's Gradings of
   this run table keeps each grading's number, since it compares judges of one run.
 
 A `task_score` launch, and a run no group launched, keep their reward everywhere.

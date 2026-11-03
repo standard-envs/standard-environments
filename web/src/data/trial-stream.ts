@@ -1415,7 +1415,11 @@ export async function fetchTrialVerifier(
     const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
     // A regrade job joins no run group, so its role is the regraded trial's launch's.
     if (regraded !== null) {
-      return { ...regraded, machineResultRole: retry?.human_preference?.machine_result_role ?? regraded.machineResultRole };
+      return {
+        ...regraded,
+        machineResultRole: retry?.human_preference?.machine_result_role ?? regraded.machineResultRole,
+        reviewEnabled: retry?.human_preference?.review_enabled ?? regraded.reviewEnabled,
+      };
     }
   }
   if (rewardPayload === null) return null;
@@ -1461,6 +1465,7 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
     machineResultRole:
       retry?.human_preference?.machine_result_role ?? null,
+    reviewEnabled: retry?.human_preference?.review_enabled ?? false,
     // Named from the regrade trial itself: a later pending regrade is not its job.
     ...(followRegrade ? {} : { regrade: { jobId: retry?.job_id ?? null } }),
   };

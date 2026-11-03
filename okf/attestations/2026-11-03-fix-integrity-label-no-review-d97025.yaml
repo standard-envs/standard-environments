@@ -1,0 +1,27 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-integrity-label-no-review"
+  at: "2026-11-03T13:42:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cells-and-panel paragraphs of both notes against web/src/lib/human-preference.ts, web/src/components/preference-or-reward.tsx, web/src/modules/verifier-panel/module.tsx and web/src/data/trial-stream.ts on this branch; other sections were not re-read."
+  details: "A launch that opted out of review, and a run no round can take, now read the grader's integrity result (Integrity passed / Integrity failed) in reward cells instead of its number, and the verifier panel says no review round shows the output."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-integrity-label-no-review"
+  at: "2026-11-03T13:42:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cells-and-panel paragraphs of both notes against web/src/lib/human-preference.ts, web/src/components/preference-or-reward.tsx, web/src/modules/verifier-panel/module.tsx and web/src/data/trial-stream.ts on this branch; other sections were not re-read."
+  details: "A launch that opted out of review, and a run no round can take, now read the grader's integrity result (Integrity passed / Integrity failed) in reward cells instead of its number, and the verifier panel says no review round shows the output."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-integrity-label-no-review"
+  at: "2026-11-03T13:43:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the verifier-panel relabel paragraph (line 193) against web/src/modules/verifier-panel/module.tsx and web/src/lib/human-preference.ts on this branch; other sections were not re-read."
+  details: "Runs lists name an integrity run's result (Integrity passed / failed) when no review round can show it, instead of its number."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-integrity-label-no-review"
+  at: "2026-11-03T13:43:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it lists web/src/modules/verifier-panel/module.tsx and its test as sources; searched the note for verifier-panel, integrity and Human preference text and found none about the changed copy; the rest of the note was not read."

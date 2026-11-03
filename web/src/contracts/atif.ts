@@ -272,6 +272,9 @@ export interface VerifierArtifacts {
   readonly regrade?: { readonly jobId: string | null } | null;
   /** The launch's declared result role; the regraded trial's, when this is its regrade. */
   readonly machineResultRole?: MachineResultRole | null;
+  /** Whether a review round can show this output: the launch kept a review and
+   *  preparation has not ruled the run out. */
+  readonly reviewEnabled?: boolean;
 }
 
 /**

@@ -59,13 +59,27 @@ const INTEGRITY_REWARD = {
 it("heads an execution-integrity trial as a check, not an overall score", () => {
   renderPanel({
     trialId: "integrity", reward: INTEGRITY_REWARD, rewardDetails: null,
-    exceptionType: null, machineResultRole: "execution_integrity",
+    exceptionType: null, machineResultRole: "execution_integrity", reviewEnabled: true,
   }, null);
   expect(screen.getByLabelText("trial reward")).toHaveTextContent("passed");
   expect(screen.getByText("Execution integrity")).toBeInTheDocument();
   expect(screen.getByText(/People rank this output under Human preference/)).toBeInTheDocument();
   expect(screen.queryByText("Overall score")).toBeNull();
   expect(screen.getByText("output_integrity")).toBeInTheDocument();
+});
+
+it("does not point an integrity trial no round can show at a Human preference section", () => {
+  // Production trial 508ca2f3: its run read `review_enabled: false` after preparation
+  // recorded `invalid_completion`; its stored rewards, trimmed.
+  renderPanel({
+    trialId: "integrity-closed", rewardDetails: null, exceptionType: null,
+    reward: { reward: 0, continue: 0, output_integrity: 0, "context/reward": 0, "context/continue": 1 },
+    machineResultRole: "execution_integrity", reviewEnabled: false,
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("failed");
+  expect(screen.getByText("Execution integrity")).toBeInTheDocument();
+  expect(screen.getByText(/No review round shows this output/)).toBeInTheDocument();
+  expect(screen.queryByText(/People rank this output under Human preference/)).toBeNull();
 });
 
 it("keeps a task-score trial's number, whatever its dimensions are named", () => {
