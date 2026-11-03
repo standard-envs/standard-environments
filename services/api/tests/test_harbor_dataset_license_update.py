@@ -150,6 +150,32 @@ async def test_dateless_publication_accepts_the_same_revision_with_a_date(
     assert row.source_published_at == held
 
 
+async def test_dated_publication_refuses_a_different_date(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """A stored date is never overridden: a rerun carrying another one is refused."""
+    publisher = publisher_factory(valid_storage())
+    stored = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 12, tzinfo=UTC)},
+    )
+    first = await publisher.publish(stored)
+    assert first.status == "accepted"
+
+    other = _revise_manifest(
+        canonical_import,
+        provenance_update={"source_published_at": datetime(2026, 2, 13, tzinfo=UTC)},
+    )
+    second = await publisher.publish(other)
+
+    assert second.status == "refused"
+    assert [item.code for item in second.diagnostics] == ["identity_conflict"]
+    row = await _published_row(session, first.dataset_identity)
+    assert row.manifest_digest == stored.manifest_digest
+
+
 async def test_dateless_row_refuses_a_dated_rerun(
     publisher_factory: PublisherFactory,
     canonical_import: ValidatedDatasetImport,
