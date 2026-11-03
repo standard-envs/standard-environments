@@ -23903,6 +23903,18 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
           "planned_trial_count": {
             "title": "Planned Trial Count",
             "type": "integer"
@@ -46126,6 +46138,50 @@
         ]
       }
     },
+    "/run-groups/{group_id}/pause": {
+      "post": {
+        "description": "Hold the group's queued trials and retries until it is resumed.",
+        "operationId": "pauseRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause a run group: queued trials wait, launched trials finish and grade",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
     "/run-groups/{group_id}/recover-results": {
       "post": {
         "operationId": "recoverRunGroupResultsRoute",
@@ -46218,6 +46274,50 @@
           }
         },
         "summary": "Run a group's launch again over its source's current tasks",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/resume": {
+      "post": {
+        "description": "Release the group's queued trials to admission.",
+        "operationId": "resumeRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume a paused run group: its queued trials launch again",
         "tags": [
           "run-groups"
         ]
