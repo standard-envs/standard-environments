@@ -327,8 +327,9 @@ export function CompletedRunsTable({
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
               inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
             };
+            // Votes sum only once every run of the configuration is loaded, never a page of them.
             const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined,
-              humanPreference: combinedPreference(members.map((member) => member.humanPreference)), trialIds,
+              humanPreference: count === trialIds.length ? combinedPreference(members.map((member) => member.humanPreference)) : undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
             // A configuration row sums its runs' votes; each run's own votes open on its row.

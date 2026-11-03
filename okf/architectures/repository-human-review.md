@@ -316,9 +316,12 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
   decisions on open: each reviewer's round, decision and the run it chose, then the
   winner so far. The cell reads this way even when the grader wrote no reward (review
   preparation does not need one). A run holding more than one trial counts across all of them, so its
-  cell opens and links to no single trial. A Graded runs configuration row that sums
-  several runs adds up their votes and leads when one of them does; each run's votes open
-  on its own row. A trial row whose run holds more than one trial keeps its number. The
+  cell neither opens votes nor links to one trial; a reviewed launch has one attempt per model, so
+  a run with votes holds one trial. When no leader is a run the reader can open, the winner line
+  reads "No winner you can open". The row reads the trial's votes again on every open. A Graded
+  runs configuration row that sums several runs adds up their votes and leads when one of them
+  does, once every run of the configuration is loaded (a partly loaded one shows no sum); each
+  run's votes open on its own row. A trial row whose run holds more than one trial keeps its number. The
   task page names no grader dimension beside a preference. The Runs page's Reward sort
   still orders by the grader's reward, and its header says so.
 - A launch that opted out of review, and a run no round can take that has no decision (it

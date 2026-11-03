@@ -1011,3 +1011,59 @@ it("sums a configuration's votes on its summary row, leading when one of its run
   expect(screen.queryByRole("button", { name: /show votes/ })).toBeNull();
   expect(screen.queryByText("1.00")).toBeNull();
 });
+
+it("sums no votes while some of a configuration's runs are still unloaded", () => {
+  const config = { digest: "same-config", modelProvider: "xai", modelName: "grok-4.7", modelQuantization: null, harness: "grok-build", harnessVersion: "1.0.70", reasoningEffort: "xhigh", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const loaded = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["t1"], trialRewards: { t1: 1 }, evaluationConfigurations: [config],
+    humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 2, leading: true } });
+  renderTable(<CompletedRunsTable ariaLabel="Paged runs" groupRounds totals={totals("task", "same-config", { trialCount: 3 })} runs={[loaded]} />);
+  expect(screen.queryByText(/Preferred/)).toBeNull();
+});
+
+/** A votes read with one reviewer's decision on these rounds and the review's leaders. */
+function votesRead(outcome: "favorite" | "none", leaders: readonly (typeof PICK)[]) {
+  return {
+    trial_id: "9102d13f-0000-4000-8000-000000000001", job_id: null,
+    human_preference: { machine_result_role: "execution_integrity" as const, review_enabled: true, preferred_count: 0, decided_count: 1, leading: false },
+    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "C", outcome, chosen: false, saved_at: "2026-11-02T22:58:51Z", chosen_runs: outcome === "favorite" ? [PICK] : [] }],
+    leaders: leaders.map((leader) => ({ ...leader, preferred_count: 1, decided_count: 1 })),
+  };
+}
+
+const VOTED = { role: "execution_integrity" as const, reviewEnabled: true, preferred: 0, decided: 1, leading: false };
+
+it("names no winner it cannot see as no choice at all", async () => {
+  const user = userEvent.setup();
+  // The leader was picked in another round of this review, and the reader cannot open it.
+  vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue(votesRead("none", []));
+  renderTable(<CompletedRunsTable ariaLabel="Graded runs" runs={[run({ trialIds: ["9102d13f-0000-4000-8000-000000000001"], humanPreference: VOTED })]} />);
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
+  const votes = await screen.findByRole("table", { name: "Votes" });
+  expect(within(votes).getByText("No winner you can open")).toBeInTheDocument();
+  expect(within(votes).queryByText("No output chosen yet")).toBeNull();
+});
+
+it("reads the votes again each time the row opens, so a peer's newer vote shows", async () => {
+  const user = userEvent.setup();
+  const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue(votesRead("favorite", [PICK]));
+  renderTable(<CompletedRunsTable ariaLabel="Graded runs" runs={[run({ trialIds: ["9102d13f-0000-4000-8000-000000000001"], humanPreference: VOTED })]} />);
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
+  await screen.findByRole("table", { name: "Votes" });
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: hide votes" }));
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
+  await screen.findByRole("table", { name: "Votes" });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+});
+
+it("keeps the close control on an open votes row after a revision leaves no judged vote", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue(votesRead("favorite", [PICK]));
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Graded runs" runs={[run({ trialIds: ["9102d13f-0000-4000-8000-000000000001"], humanPreference: VOTED })]} />);
+  await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
+  await screen.findByRole("table", { name: "Votes" });
+  // A peer revised the only judged vote to a skip, which judges nothing.
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Graded runs" runs={[run({
+    trialIds: ["9102d13f-0000-4000-8000-000000000001"], humanPreference: { ...VOTED, decided: 0 } })]} /></QueryClientProvider>);
+  await user.click(screen.getByRole("button", { name: "Awaiting review: hide votes" }));
+  expect(screen.queryByRole("table", { name: "Votes" })).toBeNull();
+});

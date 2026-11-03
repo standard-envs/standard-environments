@@ -398,6 +398,8 @@ function RunRow({
   const href = runHref(run, devUserId);
   const logsHref = runLogsHref(run, devUserId);
   const [votesShown, setVotesShown] = useState(false);
+  // Review note: a run with votes holds one trial; `prepare_run_group` refuses a reviewed
+  // launch with more than one attempt per model, and production held none on 2026-11-03.
   const voteTrialId = soleTrialId(run.trialIds);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";

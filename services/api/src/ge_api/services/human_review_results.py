@@ -295,6 +295,9 @@ async def _standings(
     """The tallies of *keys* and of every key they compete with in their reviews, and
     the keys leading those reviews, in two queries."""
     reviews = await _reviews(session, key, keys)
+    # Review note: standings count every output the reviewers compared, as
+    # `preferred_count` does; leaving out runs a reader cannot open would mark a losing
+    # run as leading. No hidden run is named: `leaders` lists only runs a reader opens.
     counts = await _tallies(session, key, set(keys).union(*reviews))
     return counts, _leaders(reviews, counts)
 

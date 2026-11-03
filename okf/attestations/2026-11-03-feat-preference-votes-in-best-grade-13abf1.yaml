@@ -66,3 +66,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because schemas.py or a run list changed; searched each note for human_preference, preference, leading, votes and reward cell, and none describes the added fields or the votes row; the rest was not read."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-votes-in-best-grade"
+  at: "2026-11-03T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-list paragraph against runs-table.tsx, completed-runs-table.tsx and preference-votes.tsx after the round-1 review fixes."
+  details: "States that a multi-trial run opens no votes, the 'No winner you can open' line, the reread on every open, and no sum on a partly loaded configuration."

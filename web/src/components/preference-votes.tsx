@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview, type VotedRun } from "@/data/human-reviews-client";
+import { fetchTrialHumanReview, humanReviewKeys, type VotedRun } from "@/data/human-reviews-client";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { formatViewerTimestamp } from "@/lib/utils";
@@ -14,25 +14,19 @@ import { decisionLabel } from "./trial-human-preference";
  *  Human preference section reads the same entry. */
 export function usePreferenceVotes(trialId: string | null, open: boolean) {
   const { identity } = useIdentity();
-  // Review note: like the trial section, this reads on open and after the reader's own
-  // save; a peer's later vote shows on the next open, since derived reads may lag.
+  // Review note: read again on every open, even from a fresh cache, and after the reader's
+  // own save; a peer's later vote shows on the next open, with no timer.
   return useQuery({
     queryKey: humanReviewKeys.trial(identity.userId, trialId ?? ""),
     queryFn: ({ signal }) => fetchTrialHumanReview(trialId as string, signal),
     enabled: open && trialId !== null,
+    refetchOnMount: "always",
   });
 }
 
 /** A run a vote names, as its harness with version. */
 export function reviewedHarness(run: VotedRun): string {
   return run.agent_version ? `${run.agent} ${run.agent_version}` : run.agent;
-}
-
-/** What the winner-so-far line says when no leader can be named: none chosen yet, or
- *  a leader the reader cannot open. */
-export function noWinnerLabel(review: TrialHumanReview): string {
-  const chosen = review.decisions.some((d) => d.outcome === "favorite" || d.outcome === "tie");
-  return chosen ? "Not a run you can open" : "No output chosen yet";
 }
 
 /** The runs a vote or the winner names, as harness and model, the model linked to its trial. */
@@ -74,7 +68,9 @@ export function PreferenceVotesRow({ trialId, colSpan }: { trialId: string; colS
                 </tr>
               )) : <tr className="border-t border-border-soft">
                 <td className="py-1 text-faint">Winner so far</td><td />
-                <td colSpan={2}>{noWinnerLabel(votes.data)}</td><td />
+                {/* Review note: standings span every round, so these rounds' decisions cannot
+                    tell "none chosen" from "a leader you cannot open"; this is true of both. */}
+                <td colSpan={2}>No winner you can open</td><td />
               </tr>}
             </tbody>
           </table>}

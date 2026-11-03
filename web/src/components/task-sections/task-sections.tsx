@@ -381,6 +381,7 @@ function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
   // Every row's Harbor analysis portals into one panel, so only the last one opened shows.
   const [harborTrial, setHarborTrial] = useState<string | null>(null);
   const [votesShown, setVotesShown] = useState<ReadonlySet<string>>(() => new Set());
+  /** Open or close one trial's votes row under its run. */
   const toggleVotes = (trialId: string) => setVotesShown((current) => {
     const next = new Set(current);
     if (next.has(trialId)) next.delete(trialId); else next.add(trialId);

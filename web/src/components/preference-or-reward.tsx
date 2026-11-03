@@ -14,7 +14,8 @@ export function PreferenceOrReward({ preference, trialId, reward, votes, childre
 }) {
   const label = preferenceLabel(preference, reward ?? null);
   if (label === null) return <>{children}</>;
-  if (votes && trialId && hasVotes(preference)) {
+  // An open row keeps its close control even after a revision leaves no judged vote.
+  if (votes && trialId && (hasVotes(preference) || votes.shown)) {
     return (
       <button type="button" className="inline-flex items-start gap-1 text-left text-text underline decoration-dotted"
         aria-expanded={votes.shown} aria-label={`${label}: ${votes.shown ? "hide" : "show"} votes`}
