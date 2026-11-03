@@ -43,7 +43,7 @@ Every merge runs `Migrate database` once its `Build images` run succeeds (a merg
 run is skipped while `DEPLOY_PAUSED` is `true`). Its `pending` job starts the migrate
 job when `services/api/migrations/versions/`, the schema revision or
 `services/zero/publication.json` changed since the last successful deployment to the migration environment, or when the newest such
-deployment did not succeed, since the head is then unknown and only a successful run
+deployment did not succeed (or none ever has), since the head is then unknown and only a successful run
 clears it. It reads those deployment records, which only real migrate runs create, and
 diffs that range with `git` (no file cap) up to the commit it migrates: the commit CI
 tested, read from `Build images`' run name, never `main`'s tip, which another actor may
@@ -123,10 +123,10 @@ migration authority.
 1. Review and apply the control-plane Terraform. Record these outputs:
 
    ```sh
-   terraform -chdir=infra/control-plane/dev output -raw migration_workload_identity_provider
-   terraform -chdir=infra/control-plane/dev output -raw migrator_service_account
-   terraform -chdir=infra/control-plane/dev output -raw instance_connection_name
-   terraform -chdir=infra/control-plane/dev output -raw database_name
+   mise exec -- terraform -chdir=infra/control-plane/dev output -raw migration_workload_identity_provider
+   mise exec -- terraform -chdir=infra/control-plane/dev output -raw migrator_service_account
+   mise exec -- terraform -chdir=infra/control-plane/dev output -raw instance_connection_name
+   mise exec -- terraform -chdir=infra/control-plane/dev output -raw database_name
    ```
 
 2. Confirm the repository OIDC settings report the immutable subject prefix

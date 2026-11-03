@@ -173,8 +173,9 @@ LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
 run against LiteLLM.
 
 After the initial cutover, the migration workflow runs after every `main` merge's
-`Build images` run, migrating when a migration landed since the last applied run,
-or on an owner-only dispatch that makes the same decision. The protected
+`Build images` run, migrating when its `pending` job finds something to apply (the
+[migrations runbook](../runbooks/approved-database-migrations.md#release-sequence) lists
+the triggers), or on an owner-only dispatch that makes the same decision. The protected
 environment has a branch policy and no required reviewers; the owner actor and
 workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 immutable owner actor, repository, migration workflow on `main`, the dispatch or

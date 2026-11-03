@@ -117,3 +117,24 @@
   status: pass
   method: "Review round 3: read infra/control-plane/scripts/database_target.sh (proxy PID, command, socket and instance check; assert_distinct_databases on data_directory and OID; database_locale_identity; migrator ownership through pg_has_role on datdba and nspowner; the atomic restore) and grant_runtime.sql (DML, sequence and function grants plus default privileges for the runtime user only) against section 4's claims."
   details: "Completes the re-read; section 4's checks and the post-verification grant match. No body change this round."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:31:57Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the release paragraph against infra/zero/ge-zero-release.sh (swap, restore of the running image, failed-image record keyed by image, commit and attempt, attempt-scoped running report), .github/workflows/deploy.yml (Zero build warns and leaves an empty ref; forward releases run set-zero-release.sh before the web and error on no ge-zero-instance or no zero digest; Zero off releases the web alone; a rollback writes zero.json after the web and only warns) and build-images.yml (the Zero build only warns)."
+  details: "The release-ordering, restore and warn-only claims match. No body change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:31:57Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: re-read the Migration boundary trigger sentence against migrate-database.yml's pending job (lines 46-90: no applied run, newest run not successful, and the diff over versions/, schema_revision.py and publication.json)."
+  details: "The trigger sentence points to the migrations runbook's Release sequence instead of restating a narrower trigger."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:31:58Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: checked the opening against migrate-database.yml lines 56-72 (no applied deployment on record migrates) and the setup step against mise.toml's pinned terraform 1.16.4 and the cutover runbook's mise exec usage."
+  details: "The opening names the never-succeeded case; the four terraform output commands run through mise exec."
