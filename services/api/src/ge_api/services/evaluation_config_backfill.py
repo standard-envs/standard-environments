@@ -64,6 +64,9 @@ async def backfill_evaluation_configs(
     """Populate missing trial configuration identities, and re-prove a regrade proven
     under a credential source other than its source agent job's, in stable pages."""
     regrade, source = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
+    # Asked to clear a selected regrade that fails re-proof (PR 1441): none can.
+    # Ingest now writes a regrade under this same source, so only rows from before
+    # the fix match, and a production dry run (2026-11-03) re-proved all 9 of them.
     misstamped = (
         sa.exists()
         .where(

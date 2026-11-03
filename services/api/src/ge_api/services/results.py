@@ -2199,6 +2199,9 @@ async def ingest_trial_result(
     # A regrade's job carries its judge's source (`JobSpec.credential_source`), but its
     # agent ran on the source job, so the configuration is proven under that one's.
     source_agent_source = (
+        # Asked to read this once per job (PR 1441): a regrade job holds at most 5
+        # trials on production (2026-11-03), this is a primary-key read, and the
+        # lineage read above runs per trial too.
         await session.scalar(
             sa.select(JobSubmission.credential_source).where(
                 JobSubmission.job_id == source_agent_job_id
