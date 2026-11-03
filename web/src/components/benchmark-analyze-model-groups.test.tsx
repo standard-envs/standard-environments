@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -231,6 +231,22 @@ it("hands Task QA the first model group, shown in its panel, when the lineup is 
   mount("custom");
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
   expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[0]]));
+});
+
+it("shows the first model group in the board's lineup when that group is the one handed to Task QA", async () => {
+  // The board names its rows by the saved groups' names, which the page maps to their ids.
+  const [first, other] = BOARD_READ.board.configurations;
+  const second = { ...first, key: other.key, name: "Late window", trial_ids: other.trial_ids, trial_runs: other.trial_runs };
+  const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Early window" }, second] } };
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Early window/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
 });
 
 it("lists the model groups on the GE Analyze tab under Model groups, with the grouping switch", async () => {

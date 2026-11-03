@@ -800,7 +800,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     {modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
-      rowIdOf={modelRowId} selected={params.getAll("model_lineup").filter(Boolean)} select={(ids) => selectLineup(ids, "model_lineup")} limit={BOARD_LINEUP}
+      rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, "model_lineup")} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
