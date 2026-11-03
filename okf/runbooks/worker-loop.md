@@ -1242,6 +1242,9 @@ Every queue row, failed ones too, is projected once each time the process servin
 `scores` starts (`project_queued`, one family per commit; it logs how many families it projected and
 how many still fail, and how many stored leaderboard pages it backfilled: the pass then
 marks each benchmark holding a board stored before pages, `backfill_stored_pages`).
+Its three repairs (`queue_stale_sentinels`, `queue_unstarted_receipts`,
+`queue_lineage_retained`) queue each family in its own transaction, as `--requeue` does,
+whose commit projects it; on 2026-11-03 one transaction holding 70 families ran 7 minutes.
 The pass marks Analyze boards and rebuilds none, and a family's queue rows leave in that
 family's commit, so a pass a shutdown stops projects the rest at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The
