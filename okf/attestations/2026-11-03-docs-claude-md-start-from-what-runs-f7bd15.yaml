@@ -1,0 +1,13 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-claude-md-start-from-what-runs"
+  at: "2026-11-03T02:27:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Implementation Protocol list against CLAUDE.md after adding Plans rule 2; item 18 quotes it. The rest of the body was not re-read."
+  details: "Implementation Protocol item 18 added for the new CLAUDE.md Plans rule 2; no other text changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-claude-md-start-from-what-runs"
+  at: "2026-11-03T02:27:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because CLAUDE.md changed. Searched the note for CLAUDE, Plans and plan: it cites Git rule 6, the Codex workflow and the Evidence rules, none of which changed. The body was not re-read."

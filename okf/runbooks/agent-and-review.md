@@ -103,6 +103,9 @@ The rules are in `CLAUDE.md`:
 17. No per-item polling: a job, run or row waits for an event (a Temporal signal, a Pub/Sub
     message, a storage notification), and the only timer is one batched reconcile across all
     of them (`CLAUDE.md` Code rule 10).
+18. Start from what already runs: the first design offered is the smallest change to existing
+    code and infrastructure, and a new component (proxy, service, platform, sidecar) is
+    proposed only with the reason the existing pieces cannot do the job (`CLAUDE.md` Plans rule 2).
 
 ## Verifier Invocation Protocol
 

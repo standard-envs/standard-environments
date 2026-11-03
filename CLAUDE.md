@@ -66,6 +66,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Plans
 
 1. A plan is written to `.notes/plans/` by absolute path, and a Claude Code session also publishes it as a private Claude doc the principal can comment on, gives the full URL, and applies each comment to the doc and the file together.
+2. Start from what already runs: the first design offered is the smallest change to existing code and infrastructure, and a new component (proxy, service, platform, sidecar) is proposed only with the reason the existing pieces cannot do the job.
 
 ## Git and pull requests
 
