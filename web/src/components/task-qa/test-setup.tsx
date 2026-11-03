@@ -65,6 +65,8 @@ export async function analyzePreview() {
 
 /** Persist a Model groups handoff as the Analyze tab writes it: no leaderboard group, one saved model group. */
 export async function modelsPreview() {
+  // Analyze writes this handoff only while Model groups is the grouping.
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
   const selection = { grouping: "models" as const, group_id: null, partition_id: null, revision: "models-revision", candidate_ids: ["group:early"], analysis_ids: [] };
   await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-early"]);
   const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);

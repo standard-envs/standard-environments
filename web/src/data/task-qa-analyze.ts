@@ -76,7 +76,7 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
 }
 
 /** Resolve the saved Analyze selectors through the server's canonical leaderboard reader. */
-export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enabled = true) {
+export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enabled = true, activeModels?: boolean) {
   const navigation = useLeaderboardGroupSelection(userId, benchmarkId ?? "", enabled && Boolean(benchmarkId));
   const read = useCallback(() => {
     try { return benchmarkId ? localStorage.getItem(key(userId, benchmarkId)) ?? "" : ""; } catch { return ""; }
@@ -120,7 +120,9 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   const requested = !saved && consumed.rows === rowsKey(listed) ? [] : listed;
   const changed = params.has(field) && JSON.stringify([...requested].sort()) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
   const mismatch = !models && selection && !resolvingDefault && (selection.group_id !== effectiveGroupId || selection.partition_id !== effectivePartitionId);
-  const unavailable = changed || mismatch;
+  // A handoff saved under the other grouping is stale once the shared grouping moves.
+  const regrouped = Boolean(selection) && activeModels !== undefined && models !== activeModels;
+  const unavailable = changed || mismatch || regrouped;
   const query = useQuery({
     queryKey: ["task-qa-analyze-context", userId, benchmarkId, saved],
     enabled: enabled && Boolean(benchmarkId && saved) && !unavailable && !resolvingDefault && !resolutionError,
@@ -132,7 +134,7 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
     data: unavailable || resolvingDefault || resolutionError ? undefined : query.data,
     isPending: !resolutionError && (resolvingDefault || (!unavailable && query.isPending)),
     refetch: !models && !navigation.groupId && catalog.error ? catalog.refetch : !models && !navigation.partitionId && defaultPartition.error ? defaultPartition.refetch : query.refetch,
-    error: resolutionError || (unavailable ? new Error(models ? "Open Analyze to resolve the selected model groups." : "Open Analyze to resolve the selected rows for the active leaderboard group.") : query.error) };
+    error: resolutionError || (unavailable ? new Error((regrouped ? activeModels : models) ? "Open Analyze to resolve the selected model groups." : "Open Analyze to resolve the selected rows for the active leaderboard group.") : query.error) };
 }
 
 export type QaAnalyzeHandoff = ReturnType<typeof useQaAnalyzeSelection>;

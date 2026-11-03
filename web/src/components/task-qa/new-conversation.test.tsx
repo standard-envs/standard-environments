@@ -3,6 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { analyzePreview, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
+import * as modelGroups from "@/data/leaderboard-model-groups";
+
+vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(),
+  fetchModelGroupDefault: vi.fn(async () => null) }));
 
 let row: qa.QaSession;
 
@@ -63,6 +67,29 @@ it("starts a refinement from an issue on its frozen evidence, in Refine skills, 
   await waitFor(() => expect(left).toHaveBeenCalled());
   expect(await screen.findByRole("combobox", { name: "Message action" })).toHaveValue("refine");
   expect(await screen.findByDisplayValue("Ask first Expected: Fewer misses")).toBeInTheDocument();
+});
+
+/** New waits for the grouping the chat starts from, so a saved Model groups setup is not read as Standard. */
+it("holds New until the opening grouping resolves, then starts from the model groups", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  let open!: (audience: "custom") => void;
+  vi.mocked(modelGroups.fetchModelGroupDefault).mockReturnValueOnce(new Promise((done) => { open = done; }));
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/evidence-choices") ? { groups: [
+    { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
+    { id: "models", name: "Model groups", unavailable: false, choices: [1] },
+  ], executions: ["standard", "model"].map((id) => ({ ...inventory.executions[0], run_id: `${id}-run`, job_id: `${id}-job`, trial_id: `${id}-trial` })) }
+    : served(path, ...args));
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByRole("option", { name: "Question" });
+  expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+  open("custom");
+  await waitFor(() => expect(screen.getByRole("button", { name: "New" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "New" }));
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]).toMatchObject({ group_ids: ["model-run"], evidence_filter: expect.objectContaining({ comparison_id: "models" }) });
 });
 
 it("opens a new conversation from New and selects it before history refreshes", async () => {

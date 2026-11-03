@@ -150,6 +150,21 @@ it("reads the model setup again on Refresh after showing Standard for want of a 
   await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
 });
 
+/** GE Analyze follows the grouping too, so its Refresh reads the setup and the model rows again. */
+it("reads the model setup again on GE Analyze's Refresh after showing Standard for want of a group", async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup({ audience: null, settings: settings({ groups: [] }) });
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
+  withSetup({ audience: null });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText("Early window")).toBeInTheDocument();
+  expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument();
+});
+
 it("exports two groups of one model as two configurations", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

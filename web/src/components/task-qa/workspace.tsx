@@ -108,10 +108,10 @@ export function TaskQaWorkspace({
   // Composer mode and rail state survive switching conversations, which remounts each one.
   const layout = useConversationLayout();
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
-  const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
-  const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
   // New chats start from the grouping the Leaderboard, Analyze and the evidence picker open on.
   const grouping = useGroupingChoice({ benchmarkId: benchmarkId ?? "", devUserId: identity.userId ?? "", ownerKind: "custom" });
+  const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open, grouping.models);
+  const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
   const groupingPending = Boolean(benchmarkId) && grouping.models === undefined;
   const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
   const benchmarkEvidence = useQuery({
@@ -329,7 +329,7 @@ export function TaskQaWorkspace({
               className="button-secondary"
               // An unresolved handoff opens the start panel, which says why and offers to start without it.
               onClick={() => analyzeUnavailable ? select(null) : void create()}
-              disabled={creating || tasksUnavailable || Boolean(precreate)}
+              disabled={creating || tasksUnavailable || Boolean(precreate) || groupingPending}
             >
               New
             </button>

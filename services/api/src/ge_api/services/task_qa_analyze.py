@@ -168,7 +168,9 @@ async def analyze_context(
                 ),
                 "run_ids": sorted({str(item.group_id) for item in evidence}),
                 "trial_ids": sorted({str(item.trial_id) for item in evidence}),
-                **resolved.extras.get(candidate_id, {}),
+                # Extras are keyed by the base row, so a candidate narrowed to one
+                # of its runs keeps them.
+                **resolved.extras.get(row_id, {}),
             }
         )
     if not trials:

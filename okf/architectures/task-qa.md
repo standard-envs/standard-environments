@@ -404,7 +404,7 @@ when the page's grouping is Model groups: the viewer's remembered choice, else t
 setup's opening view, as Analyze resolves it. Choosing a group in the picker sets that
 grouping. A benchmark with no saved model group skips the model-group read. A new chat
 with no Analyze handoff starts from the same grouping: under Model groups, the saved
-model groups' executions. Saving a model group reads the choices again, as a Standard save does.
+model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.
 
 Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
@@ -427,7 +427,9 @@ keeps its snapshot without them until its evidence selection changes.
 Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.
 Both paths retain their shared row and byte budgets. Revision or attempt drift
-refuses the handoff instead of substituting scope.
+refuses the handoff instead of substituting scope. A grouping change refuses it too: once a
+private benchmark's shared grouping moves to the other of Standard and Model groups, a handoff
+saved under the first is refused ("Open Analyze to resolve…").
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
 permission-only changes preserve server provenance and the original source revision,
 even if that group changes or disappears. Context updates resolve new canonical

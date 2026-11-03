@@ -924,6 +924,20 @@ it("keeps a Model groups handoff available whatever compare and baseline say, an
   expect(fetchBenchmarkLeaderboard).not.toHaveBeenCalled();
 });
 
+/** A handoff saved under one grouping is not used once the shared grouping is the other one. */
+it.each([["models", "standard", "Open Analyze to resolve the selected rows for the active leaderboard group."],
+  ["standard", "models", "Open Analyze to resolve the selected model groups."]])("blocks a %s handoff once the grouping is %s", async (saved, active, message) => {
+  if (saved === "models") await modelsPreview(); else await analyzePreview();
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", active);
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
+  mount("benchmark");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText(message);
+  expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
+});
+
 it("blocks a Model groups handoff once the Analyze lineup names other groups", async () => {
   await modelsPreview();
   window.history.replaceState(null, "", "/?model_lineup=group:late");

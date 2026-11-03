@@ -500,8 +500,8 @@ remembered choice for that benchmark or dataset, else the saved setup's opening 
 query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board. The GE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
-a note saying why; Refresh under Model groups reads the settings and the setup's board
-again, so a group saved or a board built since replaces the note. On a dataset, the settings
+a note saying why; Refresh under Model groups, on Metrics or GE Analyze, reads the settings,
+the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the settings
 are read only after the saved opening view answers; until then Metrics shows "Loading stored
 statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
 empty ("No graded attempts in this group yet.") and error lines are not shown.

@@ -500,6 +500,26 @@ async def _model_selection(session, saved):
     return benchmark, principal, page, selection, trials
 
 
+async def test_a_run_narrowed_model_row_keeps_its_group_name(session, model_selected):
+    """A candidate narrowed to one run of a model group still names that group, so two
+    groups of one model stay apart in the frozen snapshot."""
+    benchmark, principal, page, selection, _ = model_selected
+    row = page.items[0]
+    run = str(row.evidence[0].group_id)
+    trials = sorted({str(i.trial_id) for i in row.evidence if str(i.group_id) == run})
+    selection.candidate_ids = [f"group:{row.model_group_id}/run:{run}"]
+    selection.evidence_digest = hashlib.sha256(
+        json.dumps(trials, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+
+    [frozen] = context["analyze_snapshot"]["rows"]
+    assert frozen["model_group"] == row.model_group_name
+
+
 async def test_an_empty_model_group_adds_no_attempts_to_a_handoff(session, users):
     """A saved group with no graded attempts yet is handed off as a row with none beside
     the groups that have them; a selection with no attempts at all is refused."""
