@@ -1,0 +1,7 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/no-polling-rule"
+  at: "2026-11-03T13:59:50Z"
+  kind: reread
+  status: pass
+  method: "Read only the Implementation Protocol list against CLAUDE.md after rewording Code rule 10; item 17 quotes it. The rest of the body was not re-read."
+  details: "Polling is forbidden in every layer (2026-11-03): item 17 reworded to match CLAUDE.md Code rule 10, which now names browser refetchInterval and setInterval re-reads of server state and NOTIFY pushed over SSE; no other text changed."
