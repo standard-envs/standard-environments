@@ -1,8 +1,9 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
+import { markRedline, type MarkedRedline } from "@/lib/document-redline";
 import {
   fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview,
   saveHumanReview,
@@ -16,6 +17,11 @@ import { buttonClass, RevealedReviewEvidence } from "./human-review-panels";
 function savedVersions(review: HumanReview): string[] {
   const saved = review.decision?.shownTaskIds ?? [];
   return saved.length ? saved : [...new Set(review.candidates.map((item) => item.taskId))];
+}
+
+/** Say *count* words, singular for one. */
+function wordCount(count: number): string {
+  return `${count} word${count === 1 ? "" : "s"}`;
 }
 
 /** Display complete passive documents alongside host-owned categorical review controls. */
@@ -101,12 +107,27 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       setNotice(opened ? `Opened round ${next.roundNumber ?? 1}.` : "Loaded the saved decision. Local edits were replaced.");
     },
   });
-  const document = useQuery({
-    queryKey: humanReviewKeys.document(devUserId, review.collectionId, review.presentationId, activeId, view),
-    queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, activeId, view, signal),
-    enabled: candidate !== undefined && review.presentationId !== null,
+  /** Read one frozen document of the candidate shown, when *enabled*. */
+  const documentQuery = (kind: HumanReviewDocument, enabled: boolean) => queryOptions({
+    queryKey: humanReviewKeys.document(devUserId, review.collectionId, review.presentationId, activeId, kind),
+    queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, activeId, kind, signal),
+    enabled: enabled && candidate !== undefined && review.presentationId !== null,
     retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
+  // Redline marks the revised page against the original; the frozen text redline is its fallback.
+  const redline = view === "redline";
+  const page = useQuery(documentQuery(redline ? "revised" : view, true));
+  const before = useQuery(documentQuery("original", redline));
+  const marking = useMemo((): { marked?: MarkedRedline | null; failed?: boolean } => {
+    if (!redline || page.data === undefined || before.data === undefined) return {};
+    // A page too large to mark in this browser falls back like one with no text.
+    try { return { marked: markRedline(before.data, page.data) }; } catch { return { marked: null, failed: true }; }
+  }, [redline, page.data, before.data]);
+  const marked = marking.marked;
+  const textRedline = useQuery(documentQuery("redline", marked === null));
+  const displayed = redline ? marked?.html ?? textRedline.data : page.data;
+  const documentError = page.error ?? (redline ? before.error ?? textRedline.error : null);
+  const documentPending = page.isPending || (redline && (before.isPending || (marked === null && textRedline.isPending)));
   const reveal = useMutation({
     mutationFn: (id: string) => fetchHumanReviewCandidateEvidence(review.groupId, review.taskId, id),
     onSuccess: (payload, id) => { if (id === activeId) setEvidence(payload); },
@@ -122,7 +143,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   });
-  const accessDenied = [current.error, document.error, reload.error, reveal.error, exporting.error]
+  const accessDenied = [current.error, documentError, reload.error, reveal.error, exporting.error]
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
     || (save.error instanceof ApiRequestError && save.error.status === 404);
   const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
@@ -180,17 +201,24 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
         </select>
       </label>
       <div role="tablist" aria-label="Document view" className="flex gap-1">
-        {([ ["original", "Original"], ["revised", "Full revised output"], ["redline", "Text redline"] ] as const).map(([key, label]) =>
+        {([ ["original", "Original"], ["revised", "Full revised output"], ["redline", "Redline"] ] as const).map(([key, label]) =>
           <button key={key} type="button" role="tab" aria-selected={view === key} className={buttonClass} onClick={() => setView(key)}>{label}</button>)}
       </div>
     </div>
     {candidate?.notices.map((text, index) => <p key={index} className="text-xs text-warn">{text}</p>)}
     <p className="text-xs text-muted">Passive document display: scripts, external resources and navigation are blocked. Artifact text may itself disclose identity.</p>
-    {document.isPending ? <p role="status">Loading complete document…</p> : null}
+    {marked ? <p className="text-xs text-muted">
+      Changes from the original, on the revised page: <ins className="rounded bg-[#aceebb] px-0.5 text-[#1f2328] no-underline">added</ins> and <del className="rounded bg-[#ffcecb] px-0.5 text-[#1f2328]">removed</del> text
+      ({wordCount(marked.added)} added, {wordCount(marked.removed)} removed). Text only: a changed image, chart or diagram label, link target, style or spacing is not marked.
+    </p> : null}
+    {redline && marked === null ? <p className="text-xs text-muted">{marking.failed
+      ? "This page could not be marked, so this is the text redline."
+      : "A document has no page text to mark, so this is the text redline."}</p> : null}
+    {documentPending ? <p role="status">Loading complete document…</p> : null}
     {current.error ? <p role="alert" className="text-err">{current.error.message}</p> : null}
-    {document.error ? <p role="alert" className="text-err">{document.error.message}</p> : null}
-    {document.data !== undefined && !document.error ? <iframe key={`${review.presentationId}/${activeId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
-      srcDoc={document.data} sandbox="" referrerPolicy="no-referrer" className="h-[65vh] min-h-80 w-full rounded border border-border bg-white" /> : null}
+    {documentError ? <p role="alert" className="text-err">{documentError.message}</p> : null}
+    {displayed !== undefined && !documentError ? <iframe key={`${review.presentationId}/${activeId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
+      srcDoc={displayed} sandbox="" referrerPolicy="no-referrer" className="h-[65vh] min-h-80 w-full rounded border border-border bg-white" /> : null}
     {!canReview ? <p role="status" className="text-muted">View access: documents are read-only. Edit access is required to save your own decision.</p> : null}
     <fieldset disabled={!canReview || save.isPending || reload.isPending || current.isFetching} className="grid gap-2 border-t border-border pt-3">
       <legend className="px-1 font-medium">Your preference</legend>

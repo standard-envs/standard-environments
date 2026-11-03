@@ -87,7 +87,8 @@ resources must already be captured into the retained output. See the
 3. Once two runs have usable outputs, pick **Review task outputs** in the ⋯ menu of any
    graded run of the task, on the benchmark's Runs list or the Runs page. Runs still
    going do not hold the review.
-4. Inspect Original, Full revised output and Text redline for each candidate;
+4. Inspect Original, Full revised output and Redline for each candidate (Redline is the
+   revised page with added text in green and removed text struck through in red);
    save a choice and notes, then open its explanations and provenance.
 5. Edit the prompt, skill, brief, source content or run settings.
 6. If inputs changed, refresh their snapshots, regenerate and check the tasks,

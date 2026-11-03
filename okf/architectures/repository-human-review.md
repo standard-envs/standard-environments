@@ -25,6 +25,8 @@ covers:
   - "web/src/components/run-delete.tsx"
   - "web/src/data/human-reviews*"
   - "web/src/lib/use-human-review-events*"
+  - "web/src/lib/document-redline*"
+  - "web/src/lib/text-diff*"
 related:
   - "okf/architectures/human-review-artifacts.md"
   - "okf/architectures/repo-imports.md"
@@ -253,6 +255,32 @@ which the content-store sweep reads as references through their `digest_check`s.
 route authorizes, closes its session and streams the object, so no read touches the
 vault, decodes a whole JSON payload or holds a transaction across storage I/O. See
 [Retained human review documents](human-review-artifacts.md) for headers and sandboxing.
+
+The reader's three views are Original, Full revised output and Redline. Redline is the
+revised page with its text changes marked, computed in the browser
+(`web/src/lib/document-redline.ts`) from the two frozen documents, so every prepared round
+gets it without re-preparing. `DOMParser` reads both documents without running anything.
+Their visible text is grouped by block element (paragraph, heading, list item, cell,
+button) and diffed by words (Myers, `web/src/lib/text-diff.ts`), block by block and then
+inside each changed pair, so inline markup added around or inside unchanged words marks
+nothing (a word runs on through inline markup, even an empty or hidden span; only
+whitespace or an element that draws a boundary, such as a `<br>` or an image outside any `hidden` element, ends it).
+Added words are wrapped in `<ins>` and removed ones placed as `<del>` where they stood; a
+removed block sits on its own line before the next unchanged block, or at the page's end
+when no kept text follows it; a removed list item before a kept one gets a struck item of
+its own. A paired block keeping under half its words shows the old block struck through,
+then the new one highlighted; a shared-word count bounds that first, so a rewritten block
+is never diffed word by word. If marking throws, Redline shows the frozen text redline and
+says the page could not be marked. The result keeps the document's CSP meta (its
+`style-src 'unsafe-inline'` allows the marks' style attributes) and shows in the same
+`sandbox=""` iframe. Each mark carries its colours, `display`, `visibility` and `opacity`
+as `!important` declarations on its own `style` attribute, which no page rule can
+override; a mark inside a part the page hides with `visibility` stays hidden with it. One
+added `<style>` spaces a struck word from its replacement. Marks cover text only: a
+changed image, chart or diagram label (SVG text), link target, style or spacing
+(indentation and line breaks, `pre` included) is not marked, which the view says, and text
+in `style`, `title`, `svg` or under a `hidden` element is ignored. When either document
+has no page text, Redline shows the frozen text redline instead and says so.
 
 ## Readiness
 
