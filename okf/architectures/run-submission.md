@@ -2505,7 +2505,7 @@ trial `5a92b9d1`'s validator step, whose ATIF the whole-file scrub breaks). Sinc
 below it (`FAILED_RUN_LOGS`): antigravity's event streams and stderr, pi's `sessions/`, opencode's
 log folder. The copy walks a failed agent folder whole to find them; a survey on 2026-11-03 put
 them at about 17 MiB across every failed trial.
-Other raw agent output, `sessions/`, `state/`, `artifacts/` and binary files stay in storage alone;
+Other raw agent output, `sessions/` beside a readable ATIF, `state/`, `artifacts/` and binary files stay in storage alone;
 a stored tree names `.patch`, `.diff` and `.sql` text since 2026-11-02, so a verifier's `model.patch` records. Rows hold what a reader of the file is served, scrubbed, so a digest cited from rows
 is the file's; Postgres cannot hold NUL or an unpaired surrogate, so those read as U+FFFD and `?`.
 The worker copies at the end of a run's workflow in batches of about 1 MiB, each in its own
