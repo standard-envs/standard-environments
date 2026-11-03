@@ -324,6 +324,8 @@ async def _stage_trial(
     """Record a trial's evidence listing and name each file the plugin downloads under
     files/<trial_id>/: its stored object, or a local lane file's scrubbed copy."""
     reads = recorder.reads
+    # Before the reader below, whose `session.close` keeps the transaction off the I/O.
+    held = await record_paths(recorder.session, recorder.principal, trial_id)
     resolved = await resolve_trial_artifacts(
         recorder.session,
         recorder.principal,
@@ -344,7 +346,6 @@ async def _stage_trial(
         listed = [row["path"] for row in whole["files"]]
         # What the current record holds stages too: a CLI log beside an unparsed ATIF.
         # With no current record, nothing yet says which ATIF parses: keep each CLI log.
-        held = await record_paths(recorder.session, recorder.principal, trial_id)
         unsure = [path for path in listed if path.endswith(f"/{ATIF}")]
         kinds = recorded(listed, name, agent, () if held is not None else unsure)
         evidence = [

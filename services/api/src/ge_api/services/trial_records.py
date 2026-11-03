@@ -1,5 +1,5 @@
-"""A finished trial's trajectories, logs and grading output as rows, as a reader of each
-file is served it; raw agent output beside an ATIF and retained outputs stay files."""
+"""A finished trial's trajectories, logs and grading output as rows, each file as
+served to a reader; raw agent output beside an ATIF and retained outputs stay files."""
 
 from __future__ import annotations
 

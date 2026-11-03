@@ -249,6 +249,43 @@ async def test_a_tree_is_read_with_the_recording_session_out_of_its_transaction(
     assert open_during_read and not any(open_during_read)
 
 
+async def test_the_responses_upload_with_the_recording_session_out_of_its_transaction(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """Codex review (PR 1426): the current-record lookup ran after the trial reader
+    closed the session, so a transaction stayed open through the responses upload."""
+    from test_trial_artifacts_api import RUNNER
+    from test_trial_records import _stored_trial
+
+    from ge_api.services.trial_records import save_trial_records
+
+    trial, job, lane_outputs = await _stored_trial(session, tmp_path)
+    storage = api_app.state.services.storage
+    saved = await save_trial_records(
+        session, trial.trial_id, storage=storage, lane_output_storage=lane_outputs
+    )
+    assert saved is not None and saved["state"] == "available"
+    put_bytes = storage.put_bytes
+    open_during_upload: list[bool] = []
+
+    async def watched(body, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Store the responses, noting whether the session is in a transaction."""
+        open_during_upload.append(session.in_transaction())
+        return await put_bytes(body, *args, **kwargs)
+
+    monkeypatch.setattr(storage, "put_bytes", watched)
+
+    await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert open_during_upload and not any(open_during_upload)
+
+
 async def test_the_plugin_replays_the_recording_into_its_run_index(
     session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
