@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Board, BoardJudge } from "@/data/analyze-board";
 import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logScale, metricRows, outcomes,
-  pairName, rankChart, ranked, REBUILDING, rerun, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
+  pairName, rankChart, ranked, REBUILDING, rerun, retriedTotals, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
 import { bad, DIRECTION, fmt, fp, meta, pIs, say, setName, signed, whatWhy, type Model } from "./board-model";
 
@@ -198,11 +198,16 @@ export const CARDS: Card[] = [
     why: ["Range bars on a rank axis.", "Shows which leaderboard places are earned and which are a coin toss."], build: (v) => rankChart(v) },
 
   { sector: "cost", id: "c-round", scope: true, list: usageKeys, info: "round_total", title: "Per round",
-    sub: (v, k) => `${whatWhy(v.m, k).label} for one round: each task's mean plus what its retried attempts spent, summed over the tasks the run group covered. Log scale; hover for how many tasks it summed.`,
+    sub: (v, k) => `${whatWhy(v.m, k).label} for one round: each task's mean over its counted attempts, summed over the tasks the run group covered; retried attempts are in Retries per round. Log scale; hover for how many tasks it summed.`,
     why: ["Ranked dots on a log scale.", "What one pass over the benchmark costs each run group, in money and in tokens."],
     build: (v, c) => roundTotals(v, c.metric, c.scope) },
+  { sector: "cost", id: "c-retried", scope: true, list: usageKeys, info: "retried_total", title: "Retries per round",
+    show: (v) => !!v.m.d.usage?.rounds.some((r) => (r.retried ?? 0) > 0),
+    sub: (v, k) => `${whatWhy(v.m, k).label} of retried attempts for one round: what the attempts a retry replaced spent, per counted run, summed over the tasks the run group covered. Hover for how many tasks had one.`,
+    why: ["Sorted bar.", "Shows what each run group loses to attempts a retry replaced, apart from what its counted work cost."],
+    build: (v, c) => retriedTotals(v, c.metric, c.scope) },
   { sector: "cost", id: "c-shared", scope: true, widens: true, list: usageKeys, info: "shared_totals", title: "Shared-task totals",
-    sub: (v, k) => `${whatWhy(v.m, k).label}, retried attempts' spend included, summed over only the tasks both run groups have a value on, so a run group that covered more tasks is not charged for them.`,
+    sub: (v, k) => `${whatWhy(v.m, k).label} of the counted attempts, summed over only the tasks both run groups have a value on, so a run group that covered more tasks is not charged for them.`,
     why: ["Table.", "The net difference in cost and tokens between two run groups, on the same work."],
     table: (v, c) => <SharedTotals v={v} metric={c.metric} /> },
   { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_frontier", title: "Reward against cost",

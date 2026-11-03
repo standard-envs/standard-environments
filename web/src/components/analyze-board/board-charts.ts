@@ -223,8 +223,8 @@ export const metricRows = (v: View, key: string, scope: string): Row[] => scopeI
     extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 
-/** What a usage card shows on a board stored before usage totals, until its rebuild adds them. */
-export const REBUILDING = "This board was stored before usage totals; it is being rebuilt with them.";
+/** What a usage card shows on a board stored before its current usage totals, until its rebuild adds them. */
+export const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
 
 /** Each run group's usage for one round, its task means summed, ranked on a log axis with the tasks it summed. */
 export function roundTotals(v: View, key: string, scope: string): Built {
@@ -237,6 +237,22 @@ export function roundTotals(v: View, key: string, scope: string): Built {
       extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
   });
   return ranked(v, rows, key, { log: true, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
+}
+
+/** Each run group's retried attempts' usage for one round, which Per round leaves out, ranked on a linear axis. */
+export function retriedTotals(v: View, key: string, scope: string): Built {
+  const usage = v.m.d.usage;
+  if (!usage) return empty(v, REBUILDING);
+  const unit = key === "cost_usd" ? "usd" : "tokens";
+  const rows = scopeIds(v, scope).flatMap((id) => {
+    const r = usage.rounds.find((x) => x.config === id && x.key === key);
+    if (!r) return [];
+    const lost = r.retried ?? 0, n = r.retried_tasks ?? 0;
+    return [{ config: id, value: lost, note: n ? `${n} task${n === 1 ? "" : "s"}` : undefined,
+      extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
+        ["Added to it", r.total > 0 ? `${((100 * lost) / r.total).toFixed(1)}%` : "-"]] as [string, string][] }];
+  });
+  return ranked(v, rows, key, { unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
 }
 
 /** Every metric by task: one line per lineup run group over the field's band, tasks by field median or else the

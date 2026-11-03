@@ -54,6 +54,9 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
   // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
   const scope = pressed ?? (board.lineup.length && board.lineup.length < board.m.ids.length ? "lineup" : "all");
   // A card that draws only the lineup draws every run group as its lineup under All.
+  // Review finding (headless review, All on a pairwise card draws every pair past the lineup's limit)
+  // does not hold: production's largest board compares 14 run groups (91 pairs, 2026-11-01), and this
+  // repo caps nothing without a measured problem.
   const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];

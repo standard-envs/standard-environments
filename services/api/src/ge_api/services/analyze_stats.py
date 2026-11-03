@@ -16,7 +16,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import array, insert
+from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
@@ -399,36 +399,46 @@ def usage_totals(
     ids: Sequence[str],
     retried: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Each run group's one-round usage (task means plus the `RETRIED` spend, summed)
-    and each pair's sums over the tasks both have a value on; none is extrapolated."""
+    """Each run group's one-round usage (its counted runs' task means, summed, with the
+    `RETRIED` spend per run beside it) and each pair's sums over the tasks both have."""
     spent = {(r["config"], r["task"], r["key"]): r["spent"] for r in retried}
     means: dict[tuple[str, str], dict[str, float]] = {}
+    extra: dict[tuple[str, str], dict[str, float]] = {}
     for cell in cells:
         if cell["key"] in USAGE_KEYS:
             # Review finding (PR 1371, a run with no value lends its retries to another
             # run's mean) does not hold: on production's three largest boards, none of
             # 267 earlier attempts belongs to a run without its own value (2026-11-01).
-            extra = spent.get((cell["config"], cell["task"], cell["key"]), 0.0)
-            means.setdefault((cell["config"], cell["key"]), {})[cell["task"]] = (
-                cell["mean"] + extra / cell["n"]
-            )
+            at, task = (cell["config"], cell["key"]), cell["task"]
+            means.setdefault(at, {})[task] = cell["mean"]
+            lost = spent.get((cell["config"], task, cell["key"]), 0.0)
+            extra.setdefault(at, {})[task] = lost / cell["n"]
     for config in ids:
         given = means.get((config, "input_tokens"), {})
         made = means.get((config, "output_tokens"), {})
         if both := given.keys() & made.keys():
             means[(config, TOTAL_TOKENS)] = {t: given[t] + made[t] for t in both}
+            ins, outs = (
+                extra[(config, "input_tokens")],
+                extra[(config, "output_tokens")],
+            )
+            extra[(config, TOTAL_TOKENS)] = {t: ins[t] + outs[t] for t in both}
     keys = (*USAGE_KEYS, TOTAL_TOKENS)
-    rounds = [
-        {
-            "config": config,
-            "key": key,
-            "total": fsum(tasks.values()),
-            "tasks": len(tasks),
-        }
-        for config in ids
-        for key in keys
-        if (tasks := means.get((config, key)))
-    ]
+    rounds = []
+    for config in ids:
+        for key in keys:
+            if tasks := means.get((config, key)):
+                added = extra[(config, key)]
+                rounds.append(
+                    {
+                        "config": config,
+                        "key": key,
+                        "total": fsum(tasks.values()),
+                        "tasks": len(tasks),
+                        "retried": fsum(added.values()),
+                        "retried_tasks": sum(1 for x in added.values() if x),
+                    }
+                )
     shared = []
     # Review findings (PR 1371: blocks the event loop; bound the pairs) do not hold: on
     # the largest production boards (up to 22,880 cells, 14 run groups) this takes 1.5
@@ -1432,32 +1442,62 @@ async def mark_pages_missing_row_fields(
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
 BOARD_SECTIONS = ("usage", "compared")
+#: The fields the current build writes into every usage round, held to the same rule: a
+#: round without `retried` summed its retried attempts into its total.
+USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark every built board missing a section `BOARD_SECTIONS` names and ask for its
-    owner's rebuild, in one commit; returns how many boards."""
-    # Only group and dataset documents get these sections; a judge board's never does.
+    """Mark each built board, a model setup's too, lacking a section `BOARD_SECTIONS`
+    or a round field `USAGE_ROUND_FIELDS` names, for its owner's rebuild; a count."""
+    # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
     # caps nothing without a measured problem.
+    # The round check (read-only, 2026-11-02) finds 13 boards: 10 group, 2 dataset and
+    # 1 model, in 34 to 61 ms; a rebuilt round has the fields, so each is marked once.
     built = sa.union_all(
         sa.select(AnalyzeGroupStats.board_id), sa.select(AnalyzeDatasetStats.board_id)
+    )
+    absent = " || ".join(f"!(exists(@.{field}))" for field in USAGE_ROUND_FIELDS)
+    unfielded = sa.cast(f"$.usage.rounds[*] ? ({absent})", JSONPATH)
+    old = (
+        AnalyzeBoardPart.part == BOARD_PART,
+        sa.or_(
+            sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
+            sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
+        ),
     )
     async with sessions() as session, session.begin():
         boards = list(
             await session.scalars(
                 sa.select(AnalyzeBoardPart.board_id).where(
-                    AnalyzeBoardPart.part == BOARD_PART,
-                    AnalyzeBoardPart.board_id.in_(built),
-                    sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
+                    AnalyzeBoardPart.board_id.in_(built), *old
                 )
             )
         )
         if boards:
             await mark_boards(session, boards, DATA)
             request_rebuilds(session, await marked_owners(session, boards))
-    return len(boards)
+        marked = len(boards)
+        # A model setup's board is built as a Standard board's is: checked alike.
+        for kind, setup in SETUP_KINDS.items():
+            owner = getattr(setup.table, setup.owner_column)
+            held = (
+                await session.execute(
+                    sa.select(setup.table.settings_id, owner)
+                    .join(
+                        AnalyzeBoardPart,
+                        AnalyzeBoardPart.board_id == setup.table.board_id,
+                    )
+                    .where(*old)
+                )
+            ).all()
+            if held:
+                await mark_setups(session, kind, [settings for settings, _ in held])
+                request_rebuilds(session, [(kind, o) for o in {o for _, o in held}])
+                marked += len(held)
+    return marked
 
 
 async def _listed_families(

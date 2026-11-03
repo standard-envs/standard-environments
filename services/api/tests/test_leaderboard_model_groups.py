@@ -925,3 +925,61 @@ async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
         headers=as_user(OWNER),
     )
     assert missing.status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["standard", "model"])
+async def test_a_board_whose_rounds_summed_retries_is_rebuilt(
+    client, session, users, kind
+):
+    """The score worker's start marks a board, a model setup's too, whose usage rounds
+    predate `retried` (their totals summed retries in), and the rebuild stores it."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import BOARD_PART
+    from ge_api.services.analyze_stats import backfill_board_sections
+
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, tasks[0], cost=0.1, tokens=(100, 20, 50), seconds=30)
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, kind)
+    setup = None if kind == "standard" else await _setup_row(session, benchmark)
+    built = (AnalyzeBoardPart.board_id == stored.board_id) & (
+        AnalyzeBoardPart.part == BOARD_PART
+    )
+
+    async def board():
+        """The board's stored document part, read fresh."""
+        return await session.scalar(
+            sa.select(AnalyzeBoardPart)
+            .where(built)
+            .execution_options(populate_existing=True)
+        )
+
+    async def marked():
+        """Whether the pass marked the board, and dirtied a model setup."""
+        marks = await marks_of(session, [stored.board_id])
+        if setup is None:
+            return stored.board_id in marks
+        await session.refresh(setup)
+        return stored.board_id in marks and setup.dirty
+
+    rounds = (await board()).content["usage"]["rounds"]
+    assert rounds and all(r["retried"] == 0 for r in rounds)
+    await backfill_board_sections(sessions)
+    assert not await marked()
+    part = await board()
+    old = deepcopy(part.content)
+    for row in old["usage"]["rounds"]:
+        del row["retried"], row["retried_tasks"]
+    # Its digest is the old content's, so the rebuild's part differs and is rewritten.
+    part.content, part.digest = old, "before-retried"
+    await session.flush()
+    await backfill_board_sections(sessions)
+    assert await marked()
+    if setup is None:
+        await rebuild_all_marked(sessions)
+    else:
+        await build_setup(session, setup)
+    assert all("retried" in r for r in (await board()).content["usage"]["rounds"])
+    await backfill_board_sections(sessions)
+    assert not await marked()

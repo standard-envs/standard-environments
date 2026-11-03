@@ -560,9 +560,10 @@ it("names a lineup run group with no values by task, and says so instead of an e
   expect(linesByTask({ ...v, lineup: [drawn] }, "cost_usd").missing ?? []).toEqual([]);
 });
 
-/** A stored usage section: c0 and c1's one-round totals, and their sums over the tasks both ran. */
+/** A stored usage section: c0 and c1's one-round totals with c0's retries beside its, and their sums over the tasks both ran. */
 const usage = (b: number) => ({
-  rounds: [{ config: "c0", key: "cost_usd", total: 3, tasks: 3 }, { config: "c1", key: "cost_usd", total: 1.5, tasks: 2 }],
+  rounds: [{ config: "c0", key: "cost_usd", total: 3, tasks: 3, retried: 0.6, retried_tasks: 2 },
+    { config: "c1", key: "cost_usd", total: 1.5, tasks: 2, retried: 0, retried_tasks: 0 }],
   shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 2, a_total: 2, b_total: b }],
 });
 /** A card's table rendered to the page, for the view *v*. */
@@ -598,11 +599,32 @@ it("pairs a lone lineup run group with every other, and names a pair with no tas
   expect(screen.getByText("1 pair has no task both ran with a value")).toBeTruthy();
 });
 
-it("says a board stored before usage totals is being rebuilt with them", () => {
-  const v = patched({});
-  expect(CARDS.find((c) => c.id === "c-round")!.build!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null).empty).toMatch(/rebuilt/);
-  table("c-shared", v);
-  expect(screen.getByText(/rebuilt/)).toBeTruthy();
+it("ranks each run group's retried attempts for one round apart from its Per round total", () => {
+  const v = patched({ usage: usage(1) });
+  const card = CARDS.find((c) => c.id === "c-retried")!;
+  expect(card.show!(v, null)).toBe(true);
+  const built = card.build!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null);
+  const bars = (built.opt.series as { data: { value: number; cfg: string }[] }[]).at(-1)!.data;
+  expect(bars.map((p) => [p.cfg, p.value])).toEqual([["c1", 0], ["c0", 0.6]]);
+  // c0's $0.60 of retries on 2 of its 3 tasks adds 20% to its $3.00 round.
+  expect(tooltipHtml(built.opt)).toContain("2 of 3");
+  expect(tooltipHtml(built.opt)).toContain("20.0%");
+  const none = usage(1);
+  none.rounds[0] = { ...none.rounds[0], retried: 0, retried_tasks: 0 };
+  expect(card.show!(patched({ usage: none }), null)).toBe(false);
+});
+
+it("says a board stored before usage totals, or with retries inside them, is being rebuilt", () => {
+  const ask = { scope: "all", metric: "cost_usd", tau: "0.5" };
+  const old = usage(1);
+  // Stored before `retried`: its totals summed retries in, so they are not drawn as counted ones.
+  const summed = { ...old, rounds: old.rounds.map(({ config, key, total, tasks }) => ({ config, key, total, tasks })) };
+  for (const v of [patched({}), patched({ usage: summed })]) {
+    expect(CARDS.find((c) => c.id === "c-round")!.build!(v, ask, null).empty).toMatch(/rebuilt/);
+    expect(CARDS.find((c) => c.id === "c-retried")!.build!(v, ask, null).empty).toMatch(/rebuilt/);
+    table("c-shared", v);
+    expect(screen.getAllByText(/rebuilt/).length).toBeGreaterThan(0);
+  }
 });
 
 /** A stored run-group row of *key* for run group *config*, every statistic at *value*. */
@@ -962,13 +984,14 @@ it("says a high task correlation may be chance when few run groups stand behind 
   expect(whatWhy(patched({}).m, "task_corr").what).not.toMatch(/behave like duplicates/);
 });
 
-it("says what one round sums, retried attempts' spend included, where the ranked cost has none", () => {
-  for (const id of ["c-round", "c-shared"]) expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "cost_usd", "0.5")).toMatch(/retried attempts/);
-  expect(whatWhy(patched({}).m, "round_total").what).toMatch(/plus what its retried attempts spent/);
+it("says one round sums the counted attempts and leaves retried ones to their own card", () => {
+  for (const id of ["c-round", "c-shared"]) expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "cost_usd", "0.5")).toMatch(/counted attempts/);
+  expect(whatWhy(patched({}).m, "round_total").what).toMatch(/Retried attempts are left out/);
+  expect(whatWhy(patched({}).m, "retried_total").what).toMatch(/on top of Per round/);
 });
 
 it("explains each chart in its own (i), not one of the measures it draws", () => {
-  for (const id of ["c-round", "c-shared", "c-frontier", "t-frontier", "c-tokens", "t-split", "r-outcomes", "b-mix"]) {
+  for (const id of ["c-round", "c-retried", "c-shared", "c-frontier", "t-frontier", "c-tokens", "t-split", "r-outcomes", "b-mix"]) {
     const card = CARDS.find((c) => c.id === id)!;
     expect([id, whatWhy(patched({}).m, card.info!).label]).toEqual([id, card.title]);
   }

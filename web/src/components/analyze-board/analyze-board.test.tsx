@@ -429,7 +429,8 @@ it("names a model board's rows by their model, and calls them model groups", asy
 
 it("draws every run group on a card that draws only the lineup when no lineup is chosen", async () => {
   // Shaped as `usage_totals` stores it: each run group's round, and each pair's sums over the tasks both ran.
-  const usage = { rounds: [{ config: "c0", key: "cost_usd", total: 0.75, tasks: 3 }, { config: "c1", key: "cost_usd", total: 0.5, tasks: 3 }],
+  const usage = { rounds: [{ config: "c0", key: "cost_usd", total: 0.75, tasks: 3, retried: 0, retried_tasks: 0 },
+    { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }],
     shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 3, a_total: 0.75, b_total: 0.5 }] };
   serve({ board: { ...stored, usage } });
   mount([]);
@@ -441,6 +442,19 @@ it("draws every run group on a card that draws only the lineup when no lineup is
   expect(within(totals).getByText(`${labelFor(A)} vs ${labelFor(B)}`)).toBeTruthy();
   fireEvent.click(within(totals).getByRole("button", { name: "Lineup" }));
   expect(within(totals).getByText("Add two run groups to compare their totals.")).toBeTruthy();
+  // Neither run group retried an attempt, so the retries card is left out.
+  expect(screen.queryByRole("heading", { name: /Retries per round/ })).toBeNull();
+});
+
+it("shows what retried attempts spent beside Per round once a run group retried one", async () => {
+  const usage = { rounds: [{ config: "c0", key: "cost_usd", total: 0.75, tasks: 3, retried: 0.25, retried_tasks: 1 },
+    { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }], shared: [] };
+  serve({ board: { ...stored, usage } });
+  mount([]);
+  const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
+  expect(card.textContent).toMatch(/what the attempts a retry replaced spent/);
+  const round = screen.getByRole("heading", { name: /^Per round/ }).closest("article")!;
+  expect(round.textContent).toMatch(/counted attempts/);
 });
 
 it("leaves out the rerun cards on a board where no run group reran a task", async () => {
@@ -457,5 +471,7 @@ it("explains what one round sums in Per round's (i), not what cost is", async ()
   serve();
   mount([]);
   const about = await screen.findByRole("button", { name: "About Per round" });
-  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/retried attempts spent/);
+  const text = document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent;
+  expect(text).toMatch(/over its counted attempts/);
+  expect(text).toMatch(/Retried attempts are left out/);
 });

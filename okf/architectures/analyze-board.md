@@ -301,19 +301,28 @@ The document's `usage` section is built from its own cells (`usage_totals`). `ro
 each run group's one-round total of cost and of input, cached, output, reasoning and total
 tokens: each task's mean summed over the tasks it covered, with that task count. `shared`
 holds, for every two run groups and measure, both totals over only the tasks both ran.
-Total tokens is input plus output, on the tasks that record both. A task's mean here also
-carries what its runs' earlier, retried attempts spent (`RETRIED`): each receipt the
-projector stores on a run's outcome (`trial_outcomes.usage`), counted once per run group
-and task, at its own `trial_metric_values` row, as the leaderboard's usage charges a run
-its retries. The per-trial cells stay each trial's own. On RandomBench (read-only,
-2026-11-01) that adds 81 earlier attempts and $64.02, the leaderboard's $589.22 against
-the cells' $525.19; the query takes 85 to 334 ms on its 773 trials. A board stored before
-`usage` or `compared` has none until it is rebuilt. The worker's start-up pass (`project_queued`) marks
-every stored board whose `board` part lacks a section `BOARD_SECTIONS` names and asks its
-owner's rebuild, in one commit (`backfill_board_sections`). It reads only group and dataset
-boards (`analyze_group_stats`, `analyze_dataset_stats`), whose build writes the sections; a
-judge board's document never carries `usage`. Until then the cost cards say the board is
-being rebuilt. On production (read-only, 2026-11-01) the scan finds 15 boards (14 group, 1
+Total tokens is input plus output, on the tasks that record both. A round's total sums
+the counted runs' own means only. What their earlier, retried attempts spent (`RETRIED`)
+is stored beside it: `retried` is each task's retried spend divided over its counted runs,
+summed, and `retried_tasks` counts the tasks that had any. Each receipt the projector
+stores on a run's outcome (`trial_outcomes.usage`) counts once per run group and task, at
+its own `trial_metric_values` row. The leaderboard's usage still charges a run its
+retries; the principal asked for the board's rounds to count the counted attempts only,
+with retries as their own measure (2026-11-02). On RandomBench (read-only, 2026-11-01)
+retries add 81 earlier attempts and $64.02, the leaderboard's $589.22 against the cells'
+$525.19; the query takes 85 to 334 ms on its 773 trials. A board stored before `usage` or
+`compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
+`retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
+worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
+a section `BOARD_SECTIONS` names, or holds a usage round without a field
+`USAGE_ROUND_FIELDS` names, and asks its owner's rebuild, in one commit
+(`backfill_board_sections`). It reads group and dataset boards (`analyze_group_stats`,
+`analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
+as `mark_setups` does; a judge board's document never carries `usage`. Until then the
+cost cards say the board is being rebuilt. On production (read-only, 2026-11-02) the round
+check matches 13 boards (10 group, 2 dataset, 1 model) in 34 to 61 ms warm, and this
+branch's split adds back to every stored round's retries-in total (92 rounds on RandomBench's
+three boards). On production (read-only, 2026-11-01) the scan finds 15 boards (14 group, 1
 dataset; the one judge board is left alone) among 1,854 parts, in about 11 ms warm.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
 advisory lock so two groups' commits take turns. Under that lock the refresh reads the
@@ -523,7 +532,7 @@ is another partition's board.
 
 The Worth analyzing card (`worth-analyzing.tsx`) shows over the lineup while a trial is new,
 and stores nothing. A run group's tasks furthest under the field median come from `cells`
-and `task_field`, its failures from `outcomes`, and its open issues from the reader's own
+and `task_field`, each printed by its full task name as "scored X, field median Y"; its failures from `outcomes`, and its open issues from the reader's own
 issue read, because a stored board reaches people a private report does not. Analyze what is
 new posts a `jobs` analysis of those trials through `AnalyzeButton`, then shows a link to that
 analysis until the count is next read, because `_active_launch` stops returning a run once its
@@ -671,13 +680,15 @@ rounds in `compare`, so the two tabs keep separate selections. An old public Met
 that names runs in `compare` opens the board with no lineup.
 The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistency and
 reruns, Head to head and significance, Behaviour, Grader agreement, then Tasks. Cost and
-tokens opens with two cards read from `usage`. Per round ranks each run group's one-round
+tokens opens with cards read from `usage`. Per round ranks each run group's one-round
 total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
-its count beside it ("$50.50 · 2 of 255 tasks"). A round's total is each task's mean plus what
-that task's retried attempts spent (`RETRIED`), so it can exceed tasks times the Ranked mean
-cost, which counts the kept attempts only: RandomBench's Model group 1 sums $171.60 over 254
-tasks against $0.608 a trial (2026-11-02). Both cards' captions and (i) say retries are
-included. Shared-task totals is a table of the drawn run groups' pairs, or a lone lineup run
+its count beside it ("$50.50 · 2 of 255 tasks"). A round's total sums each task's mean over
+its counted attempts; until 2026-11-02 it added retried spend too, which made RandomBench's
+Model group 1 read $171.60 over 254 tasks against $0.608 a trial. Retries per round ranks,
+on a linear axis, what the attempts a retry replaced spent for one round (`retried`), its
+tooltip naming the tasks that had one and the share it adds to the round; it shows only on
+a board where some run group retried. Shared-task totals sums the counted attempts too.
+Shared-task totals is a table of the drawn run groups' pairs, or a lone lineup run
 group against every other. Each row gives the tasks both
 measured, both totals, their difference and their ratio; a ratio over a zero is "not computable".
 A pair with no task both ran that has a value is counted under the table ("18 pairs have no
