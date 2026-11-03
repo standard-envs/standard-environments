@@ -61,3 +61,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:43:31Z"
+  kind: reread
+  status: pass
+  method: "Review fixes (2026-11-03): re-read the Complete this round paragraphs against round_completion._tasks_in_flight/_launches_round_model, _launch_configuration (admitted_models filter) and round-completion.tsx's replan/Cancel; checked the new sources entries name files this note's paragraph describes. The rest of each note was not re-read."
+  details: "Review fixes: a running completion holds a task only for its own model; a comparison version whose model list leaves out the round's model is not offered; a refused pick or Cancel returns to the default version; the public note lists round-completion.tsx, round_completion.py and round_completion_http.py as sources."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:43:31Z"
+  kind: reread
+  status: pass
+  method: "Review fixes (2026-11-03): re-read the Complete this round paragraphs against round_completion._tasks_in_flight/_launches_round_model, _launch_configuration (admitted_models filter) and round-completion.tsx's replan/Cancel; checked the new sources entries name files this note's paragraph describes. The rest of each note was not re-read."
+  details: "Review fixes: a running completion holds a task only for its own model; a comparison version whose model list leaves out the round's model is not offered; a refused pick or Cancel returns to the default version; the public note lists round-completion.tsx, round_completion.py and round_completion_http.py as sources."

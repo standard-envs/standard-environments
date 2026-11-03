@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
@@ -182,8 +182,11 @@ export function CompleteRoundAction({
     try {
       const completion = await fetchPlan(chosen, version);
       if (state.step === "confirm" && state.plan === null) prefill(completion);
+      // A pick the server refused would refuse every later plan; the next asks anew.
+      if (completion.kind !== "ready") setHarnessVersion(null);
       setState(planned(completion));
     } catch (error) {
+      setHarnessVersion(null);
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
       setReplanning(false);
@@ -381,7 +384,15 @@ export function CompleteRoundAction({
           >
             {`Launch ${tasks}`}
           </Button>
-          <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setHarnessVersion(null);
+              setState({ step: "idle" });
+            }}
+          >
+            Cancel
+          </Button>
         </div>
         {choosingJudge && judgeRefusal ? <p role="alert" className="text-err">{judgeRefusal}</p> : null}
         {capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
@@ -770,7 +781,7 @@ export function RowRoundProgress({
       </p>
       {round.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {round.scoreSoFar.toFixed(4)}</p> : null}
       <CompleteRoundAction
-        key={round.key}
+        key={`action:${round.key}`}
         target={round.target}
         configuration={round.configuration}
         missingTaskTotal={missingCount}
@@ -780,7 +791,7 @@ export function RowRoundProgress({
       <p className="mt-1 text-faint">
         {`Judge: ${judgesText(round.configuration.judges)} · Options: ${optionsLine(round.configuration)}`}
       </p>
-      <RoundGapDetails key={round.key} target={round.target} missingCount={missingCount} />
+      <RoundGapDetails key={`gap:${round.key}`} target={round.target} missingCount={missingCount} />
       <RoundPager
         offset={offset}
         total={rounds.length}
@@ -805,10 +816,13 @@ function RoundGapDetails({
     | { readonly offset: number; readonly message: string }
     | null
   >(null);
+  // The page rebuilds `target` on every render; reading by its value keeps one read.
+  const targetKey = JSON.stringify(target);
+  const stable = useMemo(() => JSON.parse(targetKey) as RowRound["target"], [targetKey]);
   useEffect(() => {
     if (!opened) return;
     let current = true;
-    fetchRoundGap(target, missingOffset).then(
+    fetchRoundGap(stable, missingOffset).then(
       (answer) => {
         if (!current) return;
         setRead("refused" in answer
@@ -822,7 +836,7 @@ function RoundGapDetails({
     return () => {
       current = false;
     };
-  }, [opened, missingOffset, target]);
+  }, [opened, missingOffset, stable]);
   const settled = read !== null && read.offset === missingOffset ? read : null;
   const routes = settled && "progress" in settled ? routesText(settled.progress.configuration) : "";
   return (

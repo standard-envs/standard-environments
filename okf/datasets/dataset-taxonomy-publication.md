@@ -22,6 +22,9 @@ sources:
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/components/round-completion.tsx"
+  - "services/api/src/ge_api/services/round_completion.py"
+  - "services/api/src/ge_api/routers/round_completion_http.py"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/subscription_taxonomy.py"
@@ -619,7 +622,9 @@ the response adds `harness_versions` (the round's one version here) and `harness
 The panel moved to `web/src/components/round-completion.tsx` unchanged, except that its
 spend-limit setting is read when a gateway confirm opens rather than when the panel shows.
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
-way (`okf/datasets/custom-benchmarks.md`, "Complete this round").
+way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
+is still running is left out only of a round of that completion's model; before 2026-11-03 it
+was left out of every round on the dataset.
 
 The dataset Tasks view alone enables its task page, taxonomy facets and membership
 count queries. Runs and Analyze keep the dataset header read without those task reads.

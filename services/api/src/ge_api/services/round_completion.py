@@ -45,6 +45,7 @@ from ge_api.schemas import (
     DatasetLeaderboardMissingTaskRead,
     DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
+    HarnessModels,
     JobEnvSelectors,
     ModelTargetRequest,
     RunGroupLaunchRequest,
@@ -181,6 +182,9 @@ class RoundGap:
     row_key: str = ""
     judges: list[dict[str, Any]] = field(default_factory=list)
     credential_sources: list[str] = field(default_factory=list)
+    #: A comparison group's model lists per admitted version; a version with none
+    #: admits every model, as the group's own membership rule reads it.
+    admitted_models: HarnessModels = field(default_factory=dict)
 
 
 async def round_completion(
@@ -237,7 +241,9 @@ async def complete_gap(
         raise RoundCompletionRefused(
             "this deployment cannot pin a CLI version, so it cannot match the round"
         )
-    in_flight = await _tasks_in_flight(session, principal, gap.source)
+    in_flight = await _tasks_in_flight(
+        session, principal, gap.source, progress.configuration
+    )
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
         raise RoundCompletionRefused(
@@ -336,7 +342,17 @@ async def _launch_configuration(
             )
         return configuration, [configuration.harness_version]
     harness = document["harness"]
-    choices = await _newest_first(session, harness, gap.admitted.get(harness, []))
+    listed = gap.admitted_models.get(harness, {})
+    model = (document["model_provider"], document["model_name"])
+    choices = await _newest_first(
+        session,
+        harness,
+        [
+            version
+            for version in gap.admitted.get(harness, [])
+            if version not in listed or model in map(tuple, listed[version])
+        ],
+    )
     chosen = harness_version or document["harness_version"]
     if chosen not in choices:
         raise RoundCompletionRefused(
@@ -570,6 +586,7 @@ async def private_round_gap(
         round_number,
         TaskSource(custom_benchmark_id=benchmark.benchmark_id),
         admitted=group.harness_versions if group is not None else None,
+        admitted_models=group.harness_models if group is not None else None,
         task_range=(
             (group.task_version_from, group.task_version_to)
             if group is not None
@@ -650,6 +667,7 @@ async def _row_gap(
     row_key: str,
     missing_limit: int,
     missing_offset: int,
+    admitted_models: HarnessModels | None = None,
 ) -> RoundGap:
     """The matching row's next round on a live `page`, offered only while that round
     is partly covered and every missing task has a current task that can count."""
@@ -719,6 +737,7 @@ async def _row_gap(
         row_key,
         stats.judges,
         stats.credential_sources,
+        admitted_models or {},
     )
 
 
@@ -1143,12 +1162,19 @@ async def _own_credential(
 
 
 async def _tasks_in_flight(
-    session: AsyncSession, principal: Principal, source: TaskSource
+    session: AsyncSession,
+    principal: Principal,
+    source: TaskSource,
+    configuration: DatasetLeaderboardProgressConfigurationRead,
 ) -> dict[UUID, UUID]:
-    """Each task one of this caller's completions is still running, retries included
-    (the slot's current execution), mapped to its group: never planned twice."""
+    """Each task one of this caller's completions of this round's model is still
+    running, retries included, mapped to its group: never planned twice."""
     rows = await session.execute(
-        sa.select(RunGroupAttemptSlot.task_id, RunGroupAttemptSlot.group_id)
+        sa.select(
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptSlot.group_id,
+            RunGroup.launch_request,
+        )
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
         .join(
             RunGroupAttemptCurrentExecution,
@@ -1169,7 +1195,39 @@ async def _tasks_in_flight(
             ),
         )
     )
-    return {task: group for task, group in rows}
+    return {
+        task: group
+        for task, group, launch in rows
+        if _launches_round_model((launch or {}).get("run"), configuration)
+    }
+
+
+def _launches_round_model(
+    run: dict[str, Any] | None,
+    configuration: DatasetLeaderboardProgressConfigurationRead,
+) -> bool:
+    """Whether a stored completion launch runs the round's CLI and model, no option set
+    otherwise; a group stored before `launch_request` existed holds its tasks."""
+    if run is None:
+        return True
+    harness = configuration.harness
+    targets = run.get("targets") or []
+    models = (
+        [t.get("provider_model_id") for t in targets if t.get("harness") == harness]
+        if targets
+        else (run.get("models") or [None])
+        if harness in (run.get("agents") or [])
+        else []
+    )
+    options = run.get("agent_options") or {}
+    return any(
+        model is None or _is_round_model(model, configuration.model_name)
+        for model in models
+    ) and all(
+        options[name] == value
+        for name, value in configuration.agent_options.items()
+        if name in options
+    )
 
 
 async def _tasks_in_campaigns(

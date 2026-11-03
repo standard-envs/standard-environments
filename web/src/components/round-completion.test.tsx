@@ -35,14 +35,16 @@ function standard(roundNumber: number): RowRound["target"] {
   };
 }
 
-/** Render the panel for `rounds` inside a query client. */
+/** Render the panel for `rounds` inside a query client; `rerender` re-renders it. */
 function mount(rounds: readonly RowRound[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const panel = (next: readonly RowRound[]) => (
     <QueryClientProvider client={client}>
-      <RowRoundProgress rounds={rounds} runsHref={(groupId) => `/benchmarks/custom/bm-1?view=runs&group=${groupId}`} />
-    </QueryClientProvider>,
+      <RowRoundProgress rounds={next} runsHref={(groupId) => `/benchmarks/custom/bm-1?view=runs&group=${groupId}`} />
+    </QueryClientProvider>
   );
+  const { rerender } = render(panel(rounds));
+  return { rerender: (next: readonly RowRound[]) => rerender(panel(next)) };
 }
 
 afterEach(() => {
@@ -152,6 +154,47 @@ describe("RowRoundProgress", () => {
     expect(screen.getByRole("heading", { name: "Incomplete round · Mini high" })).toBeInTheDocument();
     expect(screen.getByText("2/4 tasks complete · 2 remaining")).toBeInTheDocument();
     expect(screen.getByText("2 of 2 incomplete rounds")).toBeInTheDocument();
+  });
+
+  it("renders its action and missing-task list without a duplicate React key", () => {
+    // Browser walk 2026-11-03: both children of one round shared the round's key.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+  });
+
+  it("drops a refused CLI-version pick, so the next plan asks for the round's default", async () => {
+    const user = userEvent.setup();
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) =>
+      version === "0.156.1"
+        ? { kind: "refused", reason: "codex 0.156.1 is not a version this group admits (0.155.0)", judgeReplaceable: false }
+        : { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [], harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: "0.155.0" },
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "CLI version" }), "0.156.1");
+    expect(await screen.findByRole("alert")).toHaveTextContent("not a version this group admits");
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+  });
+
+  it("reads an open missing-task list once while the page re-renders the same round", async () => {
+    const user = userEvent.setup();
+    const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({ refused: "no longer offered" });
+    const build = () => incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber));
+    const { rerender } = mount(build());
+
+    await user.click(screen.getByText("1 missing task"));
+    await screen.findByRole("alert");
+    rerender(build());
+    rerender(build());
+
+    await waitFor(() => expect(gap).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("alert")).toHaveTextContent("no longer offered");
   });
 
   it("shows nothing when no round is partly covered", () => {

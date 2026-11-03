@@ -977,14 +977,20 @@ spend limit only when it launches through the gateway, so a panel at rest makes 
 (`services/round_completion.py`, `private_round_gap` and `model_group_round_gap`) and finds
 the row and its round. It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
-handles the judge and regrades alike, leaves out tasks a running completion holds, and answers
-within 30 seconds under the caller's leaderboard slot (`routers/round_completion_http.py`). The plan launches over this
+handles the judge and regrades alike, and answers within 30 seconds under the caller's
+leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
+completion of the same model is still running: one whose stored launch names the round's CLI
+and model with no option set otherwise (`_launches_round_model`), so another model's row on
+the same tasks still plans them; this holds for public dataset rounds too. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member.
 The model, reasoning, harness and options stay locked; the judge may change. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),
-and the confirm's `CLI version` select re-plans on another one. These are refused with
+and the confirm's `CLI version` select re-plans on another one. A comparison group's version
+whose model list (`harness_models`) leaves out the round's model is not offered, since its
+run would be "Model not allowed"; a version with no list admits every model. A refused pick,
+and Cancel, return the next plan to the default version. These are refused with
 409 and the reason, never planned:
 - a comparison that counts only chosen runs (`run_group_ids`), or that keeps task versions
   separate, where a new run forms its own partition;

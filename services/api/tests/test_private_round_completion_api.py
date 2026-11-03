@@ -80,6 +80,98 @@ async def _standard_page(client, benchmark) -> dict:
     return response.json()
 
 
+async def test_a_running_completion_holds_its_tasks_only_for_the_model_it_runs(
+    client, session, users, fake_catalogs
+) -> None:
+    """Another model's row on the same benchmark may still plan a task this caller's
+    completion is running; the round's own model may not plan it twice."""
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import TaskSource, _tasks_in_flight
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(USER)
+    )
+    assert launched.status_code == 202, launched.text
+    round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    other_effort = round_model.model_copy(
+        update={
+            "reasoning_effort": "xhigh",
+            "agent_options": {"reasoning_effort": "xhigh"},
+        }
+    )
+    other_model = round_model.model_copy(update={"model_name": "gpt-5.5"})
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    held = await _tasks_in_flight(session, caller, source, round_model)
+
+    assert set(held) == {tasks[1].task_id}
+    assert await _tasks_in_flight(session, caller, source, other_effort) == {}
+    assert await _tasks_in_flight(session, caller, source, other_model) == {}
+
+
+async def test_a_pooled_comparison_row_offers_only_versions_that_admit_its_model(
+    client, session, users, fake_catalogs
+) -> None:
+    """A version whose model list leaves out the round's model could never count, so
+    the plan does not offer it and refuses a pick of it; the others still launch."""
+    benchmark, tasks, *_ = await _private_source(client, session, fake_catalogs)
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Pooled codex",
+                "legacy": False,
+                "task_ids": [str(task.task_id) for task in tasks],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["0.155.0", "0.156.1"]},
+                "harness_models": {"codex": {"0.156.1": [["openai", "gpt-5.5"]]}},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in tasks
+                },
+            }
+        ],
+    )
+    await session.commit()
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(USER),
+    )
+    assert page.status_code == 200, page.text
+    [row] = [*page.json()["items"], *page.json()["incomplete"]]
+    url, params = _standard_url(
+        benchmark, configuration_id=row["configuration_id"], group_id=group_id
+    )
+
+    plan = await client.get(url, params=params, headers=as_user(USER))
+    picked = await client.get(
+        url, params={**params, "harness_version": "0.156.1"}, headers=as_user(USER)
+    )
+
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["harness_versions"] == ["0.155.0"]
+    assert [r["selection"]["task_ids"] for r in plan.json()["requests"]] == [
+        [str(tasks[1].task_id)]
+    ]
+    assert picked.status_code == 409
+    assert "not a version this group admits" in picked.json()["detail"]
+
+
 async def test_a_private_round_completion_launches_over_the_benchmark_and_fills_it(
     client, session, users, fake_catalogs
 ) -> None:
