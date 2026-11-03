@@ -1,0 +1,38 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:51:20Z"
+  kind: reread
+  status: pass
+  method: "Read the changed alert sentence in each note against infra/control-plane/dev/zero.tf (zero_storage_alerts now holds only database_wal at 3221225472) and live pg_settings max_wal_size=1504 MB; tests/zero.tftest.hcl red on main, green here. The rest of each note was not re-read."
+  details: "The Zero pilot's storage alerts are now one WAL alert at 3 GiB; the 80% disk alert is gone."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:51:20Z"
+  kind: reread
+  status: pass
+  method: "Read the changed alert sentence in each note against infra/control-plane/dev/zero.tf (zero_storage_alerts now holds only database_wal at 3221225472) and live pg_settings max_wal_size=1504 MB; tests/zero.tftest.hcl red on main, green here. The rest of each note was not re-read."
+  details: "The Zero pilot's storage alerts are now one WAL alert at 3 GiB; the 80% disk alert is gone."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:51:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both for alert, WAL, disk and threshold text: none refers to the Zero storage alerts. Not re-read otherwise."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:51:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both for alert, WAL, disk and threshold text: none refers to the Zero storage alerts. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:51:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for alert, WAL threshold and disk-percent text: none mentions the Zero storage alerts. Not re-read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix-ge-dev-pg-alerts"
+  at: "2026-11-03T17:51:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for alert, WAL threshold and disk-percent text: none mentions the Zero storage alerts. Not re-read otherwise."
