@@ -850,6 +850,9 @@ async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -
 
 
 #: Retained columns a run's counted receipt sets; the old projector summed its lineage.
+# Review (PR 1429, compare cost too) does not hold: all 50 runs with an earlier attempt
+# on production differ here already (2026-11-03), and projection normalizes cost (1,897
+# single-attempt runs differ from their receipt), so cost would re-queue at every start.
 _RETAINED_COUNTED = (
     "total_trajectories",
     "known_prompt_tokens",
