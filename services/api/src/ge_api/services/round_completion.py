@@ -272,6 +272,8 @@ async def complete_gap(
         admitted=gap.admitted,
         admitted_models=gap.admitted_models,
     )
+    if gap.admitted is not None:
+        in_flight = await _held_by_family(session, missing, in_flight)
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
         raise RoundCompletionRefused(
@@ -1246,6 +1248,26 @@ async def _tasks_in_flight(
     }
 
 
+async def _held_by_family(
+    session: AsyncSession, missing: list[UUID], in_flight: dict[UUID, UUID]
+) -> dict[UUID, UUID]:
+    """`in_flight` plus each missing task whose family a running completion holds on
+    another member: a pooled row counts any member its version range admits."""
+    if not in_flight:
+        return in_flight
+    rows = await session.execute(
+        sa.select(Task.task_id, Task.org, Task.name).where(
+            Task.task_id.in_([*missing, *in_flight])
+        )
+    )
+    family = {task_id: (org, name) for task_id, org, name in rows}
+    held = {family[task]: group for task, group in in_flight.items() if task in family}
+    return {
+        **in_flight,
+        **{task: held[family[task]] for task in missing if family.get(task) in held},
+    }
+
+
 def _launches_round_model(
     run: dict[str, Any] | None,
     configuration: DatasetLeaderboardProgressConfigurationRead,
@@ -1289,6 +1311,9 @@ def _launches_round_model(
                 and (effort is None or str(effort) == configuration.reasoning_effort)
                 and (not listed or (provider, name) in map(tuple, listed))
             )
+        # Review 1444: compaction is not compared; production (2026-11-03) has no model
+        # and CLI version scored both with and without `compact_at`, and a false match
+        # only waits for the running completion to end, never pays twice.
         names = {option.name for option in user_facing_launch_options(harness)}
         names.add(TASK_CONTINUATION_KEY)
         return (

@@ -984,7 +984,9 @@ For an exact row its stored launch names the round's CLI, `provider/model`, CLI 
 options (continuation included), and its job's skill overlay digest is the row's. A pooled
 row merges every option but reasoning effort, so there the launch needs the round's
 `provider/model` and effort on a CLI and version the group admits, and a comparison group's
-model list for that version must include the model (a launch naming no effort holds). Another model's row, or an exact row at another CLI version or with
+model list for that version must include the model (a launch naming no effort holds); a
+pooled row also holds a family whose older member a running completion is on, since the row
+counts any member its task-version range admits. Another model's row, or an exact row at another CLI version or with
 continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member.
 The model, reasoning, harness and options stay locked; the judge may change. An exact

@@ -117,3 +117,9 @@
   kind: reread
   status: pass
   method: "Review round 5 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now compares provider/model, the job's skill overlay manifest digest for exact rows, and a comparison group's per-version model list for pooled rows) and web/src/components/round-completion.tsx (a plan-read counter keeps only the newest re-plan)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:35:45Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 on PR 1444: re-read the Complete this round paragraph's in-flight sentence against services/round_completion.py (_held_by_family adds a pooled row's family holds) and the cap/Cancel sentence against web/src/components/round-completion.tsx (Cancel drops a pending re-plan)."

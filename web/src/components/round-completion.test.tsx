@@ -250,6 +250,26 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(screen.getByRole("button", { name: "Launch 1 task" })).toBeEnabled();
   });
 
+  it("stays closed when a re-plan answers after Cancel", /** Review 1444: a pending re-plan must not reopen a confirm the caller closed. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const answers: Array<(completion: RoundCompletion) => void> = [];
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const ready: RoundCompletion = { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] };
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await act(async () => answers[0]!(ready));
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => answers[1]!(ready));
+
+    expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+  });
+
   it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** Review 1444: a judge's subscription cap must not post as `null`. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);

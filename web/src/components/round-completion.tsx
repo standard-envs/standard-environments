@@ -150,7 +150,7 @@ export function CompleteRoundAction({
   // Set once the caller types a cap or spend limit; until then each plan's defaults show.
   const [edited, setEdited] = useState(false);
   const [replanning, setReplanning] = useState(false);
-  // Counts plan reads; only the newest re-plan may write, and a launch drops older ones.
+  // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
   const { identity } = useIdentity();
   /** The plan under `chosen` and `version`, the picked CLI version unless one is given. */
@@ -417,6 +417,8 @@ export function CompleteRoundAction({
           <Button
             size="sm"
             onClick={() => {
+              planRead.current += 1;
+              setReplanning(false);
               setHarnessVersion(null);
               setState({ step: "idle" });
             }}

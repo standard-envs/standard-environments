@@ -603,6 +603,52 @@ async def test_a_dataset_model_group_completion_launches_over_the_dataset(
     assert planned["selection"]["task_ids"] == [str(children[1].task_id)]
 
 
+async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a group over v1-v2 counts the running v1 completion, so the family's
+    new v2 member is not planned again while it runs."""
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    base = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
+    group = _model_group(task_version_to=2)
+    await _save_model_group(client, base, group)
+    params = {"model_group_id": group["group_id"], "round_number": 1}
+    plan = await client.get(f"{base}/completion", params=params, headers=as_user(USER))
+    assert plan.status_code == 200, plan.text
+    launched = await client.post(
+        "/run-groups", json=plan.json()["requests"][0], headers=as_user(USER)
+    )
+    assert launched.status_code == 202, launched.text
+    newer = Task(
+        org=tasks[1].org,
+        name=tasks[1].name,
+        version=2,
+        digest="sha256:" + "7" * 64,
+        archive_digest="sha256:" + "8" * 64,
+        contributor_id=tasks[1].contributor_id,
+        title=tasks[1].title,
+        state=tasks[1].state,
+        provenance=tasks[1].provenance,
+        visibility=tasks[1].visibility,
+    )
+    session.add(newer)
+    await session.flush()
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    await session.commit()
+
+    again = await client.get(f"{base}/completion", params=params, headers=as_user(USER))
+
+    assert again.status_code == 409, again.text
+    assert "still running" in again.json()["detail"]
+
+
 async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(
     client, session, users, fake_catalogs
 ) -> None:
