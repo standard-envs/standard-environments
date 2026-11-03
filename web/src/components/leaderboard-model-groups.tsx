@@ -187,6 +187,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
       <RowRoundProgress
         rounds={incompleteRowRounds(query.data.items, /** Name the group's next round for completion. */ (row, roundNumber) => ({ kind: "modelGroup", ownerKind, ownerId: benchmarkId, audience, modelGroupId: row.model_group_id, roundNumber }), /** Head the panel with the group's name. */ (row) => row.model_group_name)}
         runsHref={/** Link a launched completion to its run group. */ (groupId) => ownerKind === "dataset" ? `/benchmarks/${benchmarkId}?view=runs&group=${groupId}` : `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
+        canLaunch={ownerKind === "dataset" || canEdit}
       />
       {(query.data.total > query.data.limit || offset > 0) && <nav aria-label="Model group leaderboard pages"><button disabled={!offset} onClick={/** Load the preceding dedicated page. */ () => setPosition({ key: selection, offset: Math.max(0, offset - query.data!.limit) })}>Previous</button>{" "}{offset + 1}–{Math.min(offset + query.data.limit, query.data.total)} of {query.data.total}{" "}<button disabled={offset + query.data.limit >= query.data.total} onClick={/** Load the following dedicated page. */ () => setPosition({ key: selection, offset: offset + query.data!.limit })}>Next</button></nav>}
     </>}

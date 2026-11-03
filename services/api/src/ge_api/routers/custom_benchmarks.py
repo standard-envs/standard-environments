@@ -107,6 +107,7 @@ from ge_api.services.round_completion import (
     RoundCompletion,
     complete_gap,
     private_round_gap,
+    require_launchable,
 )
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import stored_groups_summary
@@ -672,6 +673,7 @@ async def read_private_round_completion(
     async def plan() -> RoundCompletion:
         """Find the row's round, then plan the work that fills it."""
         row = await owned_detail(session, principal, benchmark_id)
+        require_launchable(row.benchmark, can_edit=row.edit_granted)
         found = await private_round_gap(
             session,
             principal,

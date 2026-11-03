@@ -75,3 +75,15 @@
   status: pass
   method: "Review fixes (2026-11-03): re-read the Complete this round paragraphs against round_completion._tasks_in_flight/_launches_round_model, _launch_configuration (admitted_models filter) and round-completion.tsx's replan/Cancel; checked the new sources entries name files this note's paragraph describes. The rest of each note was not re-read."
   details: "Review fixes: a running completion holds a task only for its own model; a comparison version whose model list leaves out the round's model is not offered; a refused pick or Cancel returns to the default version; the public note lists round-completion.tsx, round_completion.py and round_completion_http.py as sources."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:19:27Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now matches CLI version against the row's own or admitted versions and options both ways with continuation; require_launchable), routers/custom_benchmarks.py and routers/leaderboard_model_groups.py (plan routes call require_launchable), and web/src/components/round-completion.tsx (canLaunch hides the action; a judge-route refusal keeps the version pick)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:19:27Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now matches CLI version against the row's own or admitted versions and options both ways with continuation; require_launchable), routers/custom_benchmarks.py and routers/leaderboard_model_groups.py (plan routes call require_launchable), and web/src/components/round-completion.tsx (canLaunch hides the action; a judge-route refusal keeps the version pick)."

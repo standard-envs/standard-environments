@@ -239,6 +239,21 @@ it("offers the closest partly covered group round under the group's name and com
   );
 });
 
+it("offers a group round's Complete only to a reader who may run the benchmark, and on any dataset", /** PR 1444 review: a view-only share cannot launch it. */ async () => {
+  modelUrl();
+  const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, mean_score: 0.5, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, unfinished: true });
+  const handler = /** Return one unfinished group beside its settings. */ (url: string) => url.includes("/settings") ? settings() : page({ items: [unfinished], total: 1, incomplete: [unfinished] });
+  const { client } = mount(handler, "custom", false, false);
+  const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+  expect(round).toHaveTextContent("1/2 tasks complete · 1 remaining");
+  expect(within(round).queryByRole("button", { name: /^Complete this round/ })).not.toBeInTheDocument();
+  cleanup();
+  client.clear();
+  mount(handler, "dataset", false, false);
+  const dataset = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+  expect(within(dataset).getByRole("button", { name: "Complete this round (1 task)" })).toBeEnabled();
+});
+
 it("keeps a ranked mean at four digits when an unranked group's mean so far matches it", /** Only ranks share a displayed mean; an unfinished row holds none. */ async () => {
   modelUrl();
   const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, completed_rounds: 0, covered_tasks: 1, pass_at_k: {}, unfinished: true });

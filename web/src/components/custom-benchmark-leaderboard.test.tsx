@@ -33,11 +33,11 @@ function page(overrides: Record<string, unknown> = {}) {
 }
 
 /** Mount a live query against the supplied response handler. */
-function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = () => page()) {
+function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = () => page(), canEdit = true) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(await handler(String(url), init))));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit={canEdit} /></QueryClientProvider>);
   return Object.assign(fetch, { client });
 }
 
@@ -76,6 +76,14 @@ it("offers Complete this round for a partly covered round on the current revisio
   expect(within(round).getByRole("button", { name: "Complete this round (9 tasks)" })).toBeEnabled();
   fireEvent.change(screen.getByLabelText("Benchmark revision"), { target: { value: OLD } });
   await waitFor(() => expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument());
+});
+
+it("shows a reader who cannot run the benchmark its round without Complete this round", async () => {
+  // PR 1444 review: a view-only share or an archived benchmark cannot launch it.
+  mount(undefined, false);
+  const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+  expect(round).toHaveTextContent("1/10 tasks complete · 9 remaining");
+  expect(within(round).queryByRole("button", { name: /^Complete this round/ })).not.toBeInTheDocument();
 });
 
 it("keeps a configuration's task grades in a four-row scroll region", async () => {

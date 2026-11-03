@@ -55,6 +55,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
+from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
     contributor_label,
     dataset_leaderboard,
@@ -93,6 +94,7 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
     CredentialKind,
@@ -115,6 +117,20 @@ _KIND_LABELS = {
 
 class RoundCompletionRefused(Exception):
     """A round this caller cannot complete exactly; the message says why."""
+
+
+def require_launchable(benchmark: CustomBenchmark, *, can_edit: bool) -> None:
+    """Refuse a plan `POST /run-groups` would refuse for this caller: a view-only
+    share, or an archived or deleting benchmark."""
+    if not can_edit:
+        raise RoundCompletionRefused(
+            "you can view this benchmark but not run it; its owner can give you"
+            " edit access"
+        )
+    try:
+        require_live(benchmark)
+    except CustomBenchmarkConflict as exc:
+        raise RoundCompletionRefused(str(exc)) from exc
 
 
 class JudgeRouteRefused(RoundCompletionRefused):
@@ -242,7 +258,7 @@ async def complete_gap(
             "this deployment cannot pin a CLI version, so it cannot match the round"
         )
     in_flight = await _tasks_in_flight(
-        session, principal, gap.source, progress.configuration
+        session, principal, gap.source, progress.configuration, admitted=gap.admitted
     )
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
@@ -1166,9 +1182,11 @@ async def _tasks_in_flight(
     principal: Principal,
     source: TaskSource,
     configuration: DatasetLeaderboardProgressConfigurationRead,
+    *,
+    admitted: dict[str, list[str]] | None = None,
 ) -> dict[UUID, UUID]:
-    """Each task one of this caller's completions of this round's model is still
-    running, retries included, mapped to its group: never planned twice."""
+    """Each task one of this caller's completions that would fill this round's row is
+    still running, retries included, mapped to its group: never planned twice."""
     rows = await session.execute(
         sa.select(
             RunGroupAttemptSlot.task_id,
@@ -1198,16 +1216,17 @@ async def _tasks_in_flight(
     return {
         task: group
         for task, group, launch in rows
-        if _launches_round_model((launch or {}).get("run"), configuration)
+        if _launches_round_model((launch or {}).get("run"), configuration, admitted)
     }
 
 
 def _launches_round_model(
     run: dict[str, Any] | None,
     configuration: DatasetLeaderboardProgressConfigurationRead,
+    admitted: dict[str, list[str]] | None = None,
 ) -> bool:
-    """Whether a stored completion launch runs the round's CLI and model, no option set
-    otherwise; a group stored before `launch_request` existed holds its tasks."""
+    """Whether a stored completion fills the row: the round's CLI, model and options
+    at a version the row counts; one stored before `launch_request` holds its tasks."""
     if run is None:
         return True
     harness = configuration.harness
@@ -1219,14 +1238,29 @@ def _launches_round_model(
         if harness in (run.get("agents") or [])
         else []
     )
-    options = run.get("agent_options") or {}
-    return any(
-        model is None or _is_round_model(model, configuration.model_name)
-        for model in models
-    ) and all(
-        options[name] == value
-        for name, value in configuration.agent_options.items()
-        if name in options
+    versions = (
+        admitted.get(harness, [])
+        if admitted is not None
+        else [configuration.harness_version]
+    )
+    pinned = (run.get("harness_versions") or {}).get(harness)
+    options = dict(run.get("agent_options") or {})
+    if run.get("continue_until_budget") is True:
+        options[TASK_CONTINUATION_KEY] = True
+    names = {option.name for option in user_facing_launch_options(harness)}
+    names.add(TASK_CONTINUATION_KEY)
+    return (
+        any(
+            model is None or _is_round_model(model, configuration.model_name)
+            for model in models
+        )
+        and (pinned is None or pinned in versions)
+        and {name: value for name, value in options.items() if name in names}
+        == {
+            name: value
+            for name, value in configuration.agent_options.items()
+            if name in names
+        }
     )
 
 

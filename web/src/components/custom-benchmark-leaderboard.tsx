@@ -118,6 +118,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
             partitionId: data.partition_id ?? null,
           }))}
           runsHref={(groupId) => `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
+          canLaunch={canEdit}
         />
       ) : null}
     </section>

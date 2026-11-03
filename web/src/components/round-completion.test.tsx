@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as clientApi from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "@/data/dataset-client";
@@ -180,6 +181,28 @@ describe("RowRoundProgress", () => {
 
     await screen.findByRole("group", { name: "Confirm round completion" });
     expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+  });
+
+  it("keeps a picked CLI version when only the round's judge route refuses it", async () => {
+    // PR 1444 review: a judge-route refusal says nothing about the version, so the pick stays.
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, judge, version) =>
+      version === "0.156.1" && judge === null
+        ? { kind: "refused", reason: "this round's judge needs your own openai credential", judgeReplaceable: true }
+        : { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [], harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: version ?? "0.155.0" },
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "CLI version" }), "0.156.1");
+    await screen.findByText(/or choose another judge\.$/);
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
   });
 
   it("reads an open missing-task list once while the page re-renders the same round", async () => {

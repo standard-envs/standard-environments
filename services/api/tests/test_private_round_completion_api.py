@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER, _children, _versioned_codex_launch
 from test_round_completion_api import ROUND_DIGEST, _score
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user
 
@@ -114,6 +116,46 @@ async def test_a_running_completion_holds_its_tasks_only_for_the_model_it_runs(
     assert set(held) == {tasks[1].task_id}
     assert await _tasks_in_flight(session, caller, source, other_effort) == {}
     assert await _tasks_in_flight(session, caller, source, other_model) == {}
+
+
+async def test_a_running_completion_holds_only_rows_its_version_and_options_fill(
+    client, session, users, fake_catalogs
+) -> None:
+    """PR 1444 review: a running completion fills no exact row at another CLI version
+    or continuation setting, but does fill a pooled row that admits its version."""
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import TaskSource, _tasks_in_flight
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    launched = await client.post(
+        "/run-groups", json=plan["requests"][0], headers=as_user(USER)
+    )
+    assert launched.status_code == 202, launched.text
+    round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    other_version = round_model.model_copy(update={"harness_version": "0.156.1"})
+    continued = round_model.model_copy(
+        update={
+            "agent_options": {
+                **round_model.agent_options,
+                "continue_until_budget": True,
+            }
+        }
+    )
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    assert await _tasks_in_flight(session, caller, source, other_version) == {}
+    assert await _tasks_in_flight(session, caller, source, continued) == {}
+    pooled = {"codex": ["0.156.1", round_model.harness_version]}
+    held = await _tasks_in_flight(
+        session, caller, source, other_version, admitted=pooled
+    )
+    assert set(held) == {tasks[1].task_id}
 
 
 async def test_a_pooled_comparison_row_offers_only_versions_that_admit_its_model(
@@ -332,6 +374,46 @@ async def _model_row(client, base: str, **params) -> dict:
     assert page.status_code == 200, page.text
     [row] = page.json()["items"]
     return row
+
+
+@pytest.mark.parametrize("route", ["standard", "model_group"])
+async def test_a_plan_is_offered_only_to_a_caller_who_may_launch_it(
+    route, client, session, users, fake_catalogs
+) -> None:
+    """PR 1444 review: `POST /run-groups` refuses a view-only share and an archived
+    benchmark, so the plan refuses them first and says why."""
+    benchmark, *_ = await _private_source(client, session, fake_catalogs)
+    if route == "standard":
+        url, params = _standard_url(benchmark)
+    else:
+        base = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
+        group = _model_group()
+        await _save_model_group(client, base, group)
+        url = f"{base}/completion"
+        params = {"model_group_id": group["group_id"], "round_number": 1}
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id="dev-reviewer",
+            can_edit=False,
+            granted_by=USER,
+        )
+    )
+    await session.commit()
+
+    viewer = await client.get(url, params=params, headers=as_user("dev-reviewer"))
+
+    assert viewer.status_code == 409, viewer.text
+    assert "edit access" in viewer.json()["detail"]
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
+        .values(archived_at=sa.func.now())
+    )
+    await session.commit()
+    archived = await client.get(url, params=params, headers=as_user(USER))
+    assert archived.status_code == 409, archived.text
+    assert "archived" in archived.json()["detail"]
 
 
 async def test_a_benchmark_model_group_offers_its_admitted_versions_and_fills(

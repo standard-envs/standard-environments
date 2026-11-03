@@ -49,6 +49,7 @@ from ge_api.services.round_completion import (
     RoundCompletion,
     complete_gap,
     model_group_round_gap,
+    require_launchable,
 )
 from ge_core.ports.identity import Principal
 
@@ -390,6 +391,8 @@ async def _completion_read(
     async def plan() -> RoundCompletion:
         """Find the group's round, then plan the work that fills it."""
         owner = await _owner(session, principal, owner_id, dataset=dataset, kind=kind)
+        if owner.benchmark is not None:
+            require_launchable(owner.benchmark, can_edit=owner.can_edit)
         found = await model_group_round_gap(
             session,
             owner,

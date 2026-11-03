@@ -183,7 +183,8 @@ export function CompleteRoundAction({
       const completion = await fetchPlan(chosen, version);
       if (state.step === "confirm" && state.plan === null) prefill(completion);
       // A pick the server refused would refuse every later plan; the next asks anew.
-      if (completion.kind !== "ready") setHarnessVersion(null);
+      // A refusal that only asks for another judge keeps the pick.
+      if (completion.kind === "refused" && !completion.judgeReplaceable) setHarnessVersion(null);
       setState(planned(completion));
     } catch (error) {
       setHarnessVersion(null);
@@ -193,6 +194,9 @@ export function CompleteRoundAction({
     }
   };
   // Re-plan first: a contributor may have filled tasks while the confirm sat open.
+  // PR 1444 review: launch re-plans on the version the confirm shows, because only the
+  // select sets `harnessVersion` and a reset closes the confirm or empties its plan. Any
+  // other change reopens the confirm as "The round changed" and launches nothing.
   const launch = async (
     confirmed: CompletionPlan,
     limit: number | null,
@@ -760,9 +764,12 @@ export function incompleteRowRounds<Row extends RoundRow>(
 export function RowRoundProgress({
   rounds,
   runsHref,
+  canLaunch = true,
 }: {
   rounds: readonly RowRound[];
   runsHref: (groupId: string) => string;
+  /** False for a reader `POST /run-groups` refuses: a view-only share or archived benchmark. */
+  canLaunch?: boolean;
 }) {
   const [position, setPosition] = useState({ key: "", offset: 0 });
   const roundsKey = rounds.map((round) => round.key).join("|");
@@ -780,13 +787,15 @@ export function RowRoundProgress({
         {round.coveredTaskCount}/{round.taskCount} tasks complete · {missingCount} remaining
       </p>
       {round.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {round.scoreSoFar.toFixed(4)}</p> : null}
-      <CompleteRoundAction
-        key={`action:${round.key}`}
-        target={round.target}
-        configuration={round.configuration}
-        missingTaskTotal={missingCount}
-        runsHref={runsHref}
-      />
+      {canLaunch ? (
+        <CompleteRoundAction
+          key={`action:${round.key}`}
+          target={round.target}
+          configuration={round.configuration}
+          missingTaskTotal={missingCount}
+          runsHref={runsHref}
+        />
+      ) : null}
       <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>
       <p className="mt-1 text-faint">
         {`Judge: ${judgesText(round.configuration.judges)} · Options: ${optionsLine(round.configuration)}`}
