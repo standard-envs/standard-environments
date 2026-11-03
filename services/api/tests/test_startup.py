@@ -543,12 +543,16 @@ async def test_lifespan_counts_only_while_listening(monkeypatch, tmp_path):
         """Dispose of nothing."""
         return None
 
+    def count(_self) -> None:
+        """Record the publisher's boot recount."""
+        order.append("count")
+
     async def stop(_self) -> None:
         """Record the publisher's shutdown."""
         order.append("stop")
 
     publisher = main_module.SiteCountsPublisher
-    monkeypatch.setattr(publisher, "start", lambda _self: order.append("count"))
+    monkeypatch.setattr(publisher, "start", count)
     monkeypatch.setattr(publisher, "close", stop)
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)

@@ -178,10 +178,12 @@ async def test_a_catalog_commit_notifies_the_api(isolated_engine) -> None:
     async with isolated_engine.connect() as listening:
         raw = (await listening.get_raw_connection()).driver_connection
         heard: asyncio.Queue[str] = asyncio.Queue()
-        await raw.add_listener(
-            site_counts_service.SITE_COUNTS_CHANNEL,
-            lambda *args: heard.put_nowait(args[2]),
-        )
+
+        def hear(_connection, _pid, channel: str, _payload: str) -> None:
+            """Keep the channel each notification arrived on."""
+            heard.put_nowait(channel)
+
+        await raw.add_listener(site_counts_service.SITE_COUNTS_CHANNEL, hear)
         for table in ("canonical_dataset_publications", "canonical_dataset_tasks"):
             async with isolated_engine.begin() as writer:
                 # A statement trigger fires even when no row matches.
@@ -227,9 +229,12 @@ async def test_api_start_records_the_roster_and_pushes_once(
     session: AsyncSession, monkeypatch
 ) -> None:
     """An API start stores the roster's size and pushes the counts once."""
-    monkeypatch.setattr(
-        site_counts_service, "native_agent_definitions", lambda: ("a", "b", "c")
-    )
+
+    def three() -> tuple[str, ...]:
+        """A roster of three harnesses."""
+        return ("a", "b", "c")
+
+    monkeypatch.setattr(site_counts_service, "native_agent_definitions", three)
     kv = _Kv()
     publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
     publisher.start()
@@ -281,9 +286,12 @@ async def test_a_roster_failure_keeps_the_last_count(
     session: AsyncSession, monkeypatch
 ) -> None:
     """A roster that fails to load leaves the last stored count and still recounts."""
-    monkeypatch.setattr(
-        site_counts_service, "native_agent_definitions", lambda: ("a", "b")
-    )
+
+    def two() -> tuple[str, ...]:
+        """A roster of two harnesses."""
+        return ("a", "b")
+
+    monkeypatch.setattr(site_counts_service, "native_agent_definitions", two)
     publisher = site_counts_service.SiteCountsPublisher(_lending(session), _Kv())
     publisher.start()
     await _settle(publisher)
@@ -369,11 +377,13 @@ async def test_the_kv_write_is_the_one_cloudflare_accepts() -> None:
 async def test_a_refused_kv_write_raises() -> None:
     """A 200 that says `success: false` is a failed push, not a silent one."""
     refused = {**_PUT_OK, "success": False, "errors": [{"code": 10000}]}
+
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        """Cloudflare answering 200 with `success: false`."""
+        return httpx.Response(200, json=refused)
+
     kv = site_counts_service.LandingKv(
-        "acct",
-        "ns",
-        "kv-test-token",
-        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=refused)),
+        "acct", "ns", "kv-test-token", transport=httpx.MockTransport(refuse)
     )
     counts = site_counts_service.SiteCountsOut(
         benchmarks=1, tasks=1, harnesses=None, updated_at="2026-11-02T19:29:17Z"
