@@ -233,7 +233,7 @@ it("hands Task QA the first model group, shown in its panel, when the lineup is 
   expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[0]]));
 });
 
-it("hands Task QA the first model group with graded attempts when the first saved group has none yet", /** A saved group not run yet is a placeholder row with no evidence, which Task QA cannot use. */ async () => {
+it("hands Task QA the top model group with graded attempts when the page's first group has none yet", /** A saved group not run yet is a placeholder row with no evidence, which Task QA cannot use. */ async () => {
   const page = modelPage();
   const unrun = { ...page.items[0], mean_score: null, completed_rounds: 0, covered_tasks: 0, pass_at_k: {}, evidence: [] };
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }

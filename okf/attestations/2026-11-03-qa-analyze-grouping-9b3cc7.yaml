@@ -160,3 +160,10 @@
   status: pass
   method: "read against code"
   details: "Round 5 of PR 1446: read task_qa_choices._model_group_choice after the model-group cell guard was removed; the budget passage now says the Model groups choice has no cell limit of its own and keeps the response limit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T21:02:04Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "PR 1446 round 6: read leaderboard_model_groups.model_group_page (ranks every group, then orders the page) and benchmark-analyze.tsx asked; the empty-lineup default is the page's top row with attempts, as Standard's is its top leaderboard row."
