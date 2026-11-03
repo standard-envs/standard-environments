@@ -388,6 +388,8 @@ function GroupRow({
   } else if (voidRerunCount > 0) {
     retryLabel = "Retry failed and rerun trials";
   }
+  // Retrying a cancelled group reruns what its cancel stopped and reopens it.
+  if (group.cancelRequestedAt) retryLabel = "Retry cancelled group";
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
   const retry = useMutation({
     mutationFn: () => {
@@ -813,6 +815,7 @@ function GroupRow({
                 <span className="text-muted">
                   estimated ${retryEstimate} for {retryableCount} runs
                   {voidRerunCount > 0 ? ` (${trialCount(voidRerunCount)} to rerun)` : ""}
+                  {group.cancelRequestedAt ? "; reopens the group" : ""}
                 </span>
               </div>
             ) : null}

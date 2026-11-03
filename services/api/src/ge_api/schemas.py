@@ -1686,16 +1686,19 @@ class OperatorRetryReason(StrEnum):
     CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
     PLATFORM_FAILURE = SystemErrorKind.PLATFORM_FAILURE
     VOID_TRIAL = SystemErrorKind.VOID_TRIAL
+    CANCELLED_TRIAL = SystemErrorKind.CANCELLED_TRIAL
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
-    """Select typed failed slots, plus succeeded jobs' void or failed trials under
-    `void_trial`, for one operator; omitted `reason_codes` selects every one present."""
+    """Select typed failed slots, succeeded jobs' void trials (`void_trial`) and a
+    cancelled group's stopped ones (`cancelled_trial`); no codes means all present."""
 
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=7)
+    reason_codes: list[OperatorRetryReason] | None = Field(
+        default=None, max_length=len(OperatorRetryReason)
+    )
     max_replacements: int = Field(ge=1, le=256)
     #: `rerun` runs the agent again; `regrade` grades the retained agent output again.
     action: Literal["rerun", "regrade"] = "rerun"

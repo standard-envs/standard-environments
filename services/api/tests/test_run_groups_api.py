@@ -2560,6 +2560,7 @@ async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) 
         "capacity_unavailable",
         "platform_failure",
         "void_trial",
+        "cancelled_trial",
     ]
 
 
@@ -2929,3 +2930,60 @@ async def test_a_cancelled_group_cannot_be_paused(client, session, users) -> Non
     assert refused.status_code == 409, refused.text
     stored = await session.get(RunGroup, UUID(group_id))
     assert stored is not None and stored.paused_at is None
+
+
+async def test_retrying_a_cancelled_group_reruns_what_it_stopped_and_reopens_it(
+    client, session, users
+) -> None:
+    """A cancelled group's failed and cancelled slots (four per job) are priced and
+    rerun on retry, which clears the cancel; a stranger cannot retry it."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    failed, queued = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert failed is not None and queued is not None
+    failed.status = failed.terminal_status = RunStatus.FAILED
+    failed.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(queued)
+    assert queued.cancel_requested_at is not None
+    # The worker seals a cancelled claim that never started as CANCELLED.
+    queued.status = queued.terminal_status = RunStatus.CANCELLED
+    queued.finished_at = datetime(2026, 11, 3, 12, 5, tzinfo=UTC)
+    await session.commit()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    body = {"idempotency_key": "retry-cancelled-1", "max_replacements": 16}
+    stranger = await client.post(
+        f"/run-groups/{group_id}/retry", json=body, headers=as_user("dev-reviewer")
+    )
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry", json=body, headers=as_user(USER)
+    )
+
+    assert state.status_code == 200, state.text
+    assert (state.json()["retryable_count"], state.json()["unavailable_count"]) == (
+        8,
+        0,
+    )
+    assert stranger.status_code == 404, stranger.text
+    assert retried.status_code == 202, retried.text
+    assert (retried.json()["affected_count"], retried.json()["created_count"]) == (8, 8)
+    stored = await session.get(RunGroup, group_id)
+    assert stored is not None
+    await session.refresh(stored)
+    assert stored.cancel_requested_at is None

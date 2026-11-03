@@ -356,10 +356,12 @@ async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fai
     )
 
     assert before.status_code == 200, before.text
+    # The scheduler retries nothing in a cancelled group; retrying the group itself
+    # (principal, 2026-11-03) reruns the failure under its own reason.
     assert {
         (item["automatic_retry_state"], item["operator_retry_reason"])
         for item in before.json()["items"]
-    } == {("not_applicable", None)}
+    } == {("not_applicable", "sandbox_startup_loss")}
     assert result.created == 0
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
@@ -368,19 +370,20 @@ async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fai
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert state.status_code == 200, state.text
-    assert state.json()["retryable_count"] == 0
+    assert state.json()["retryable_count"] == len(before.json()["items"])
     lineage = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
     assert lineage.status_code == 200, lineage.text
     assert {
         (item["automatic_retry_state"], item["operator_retry_reason"])
         for item in lineage.json()["items"]
-    } == {("evaluated", None)}
+    } == {("evaluated", "sandbox_startup_loss")}
 
 
-async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
+async def test_an_operator_retry_of_a_cancelled_group_reruns_a_later_failure(
     client, session, users
 ) -> None:
-    """A cancelled group offers no run to retry and a retry of it selects none."""
+    """A trial the cancel let finish that then failed is offered and rerun when the
+    cancelled group is retried (principal, 2026-11-03), and the group reopens."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -411,7 +414,8 @@ async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
     state = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert state.json()["retryable_count"] == 0
+    slots = state.json()["retryable_count"]
+    assert slots > 0
     retried = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
@@ -422,13 +426,14 @@ async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
     )
 
     assert retried.status_code == 202, retried.text
-    # Retry-state offers none of a cancelled group's runs, so the retry selects none.
-    assert retried.json()["affected_count"] == 0
-    assert retried.json()["created_count"] == 0
+    # The retry takes exactly the slots retry-state offered, and reopens the group.
+    assert retried.json()["affected_count"] == slots
+    assert retried.json()["created_count"] == slots
     assert retried.json()["skipped_reasons"] == {}
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
-    )
+    group = await session.get(RunGroup, UUID(group_id))
+    assert group is not None
+    await session.refresh(group)
+    assert group.cancel_requested_at is None
 
 
 @pytest.mark.parametrize(

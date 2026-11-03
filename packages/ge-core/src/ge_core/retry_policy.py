@@ -49,6 +49,8 @@ class SystemErrorKind(StrEnum):
     PLATFORM_FAILURE = "platform_failure"
     # A trial of a succeeded job that raised or failed to grade; operator-only.
     VOID_TRIAL = "void_trial"
+    # A trial its group's cancel stopped; rerun only by retrying that group.
+    CANCELLED_TRIAL = "cancelled_trial"
     AUTHENTICATION_FAILURE = "authentication_failure"
     CONFIGURATION_FAILURE = "configuration_failure"
     SCHEMA_FAILURE = "schema_failure"
@@ -64,6 +66,7 @@ _RETRY_ELIGIBLE_SYSTEM_ERRORS = frozenset(
         SystemErrorKind.CAPACITY_UNAVAILABLE,
         SystemErrorKind.PLATFORM_FAILURE,
         SystemErrorKind.VOID_TRIAL,
+        SystemErrorKind.CANCELLED_TRIAL,
     }
 )
 #: The one declaration of what an operator may rerun, in enum order. The API enum,

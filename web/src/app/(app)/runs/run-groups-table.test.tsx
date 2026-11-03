@@ -1270,6 +1270,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "capacity_unavailable",
       "platform_failure",
       "void_trial",
+      "cancelled_trial",
     ],
     max_replacements: 256,
   });
@@ -1791,6 +1792,62 @@ it("says a paused group's queued trials wait, and offers Resume beside Cancel", 
       method: "POST",
     }),
   );
+});
+
+it("retries a cancelled group's stopped trials under its own label and reason", async () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        json({
+          active_count: 0,
+          pending_count: 0,
+          retryable_count: 2,
+          unavailable_count: 0,
+          retryable_estimated_usd: "1.50",
+        }),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(json({ items: [], total: 0, limit: 50, next_cursor: null }));
+    }
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      return Promise.resolve(
+        json(
+          {
+            group_id: GROUP_ID,
+            affected_count: 2,
+            created_count: 2,
+            skipped_count: 0,
+            replacement_job_ids: [],
+            replayed: false,
+          },
+          202,
+        ),
+      );
+    }
+    return Promise.resolve(
+      pageResponse(groupWire({ cancel_requested_at: "2026-11-03T16:00:00Z" })),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry cancelled group" }));
+
+  expect(screen.getByText(/estimated \$1\.50 for 2 runs; reopens the group/)).toBeVisible();
+  await waitFor(() => {
+    const retry = fetchMock.mock.calls.find(
+      ([input, init]) => init?.method === "POST" && String(input).endsWith("/retry"),
+    );
+    expect(JSON.parse(String(retry?.[1]?.body)).reason_codes).toContain("cancelled_trial");
+  });
 });
 
 it("says a cancelled group's launched trials are finishing, and offers no second cancel", async () => {

@@ -36,6 +36,8 @@ export const RUN_GROUP_RETRY_REASONS = [
   "platform_failure",
   // A void or failed trial of a succeeded job; operator-only.
   "void_trial",
+  // A trial its group's cancel stopped; rerun only by retrying that group.
+  "cancelled_trial",
   "authentication_failure",
   "configuration_failure",
   "schema_failure",
@@ -52,6 +54,7 @@ export const OPERATOR_RUN_GROUP_RETRY_REASONS = [
   "capacity_unavailable",
   "platform_failure",
   "void_trial",
+  "cancelled_trial",
 ] as const satisfies readonly RunGroupRetryReason[];
 
 export type OperatorRunGroupRetryReason =

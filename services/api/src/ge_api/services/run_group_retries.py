@@ -192,11 +192,17 @@ def _operator_selectable_clause() -> sa.ColumnElement[bool]:
     )
 
 
+#: What retrying a cancelled group reruns: each current slot left failed or cancelled.
+_CANCEL_RETRYABLE = (RunStatus.FAILED, RunStatus.CANCELLED)
+
+
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The failed current slots an operator retry replaces. Retry-state counts and
     prices this same set, so the panel never offers a run the retry would skip."""
     if group.cancel_requested_at is not None:
-        return sa.false()  # a cancelled group retries nothing, finished trials included
+        # Retrying a cancelled group reopens it: every slot the cancel left failed or
+        # cancelled reruns, whatever stamp the cancel or the scheduler left on it.
+        return JobSubmission.status.in_(_CANCEL_RETRYABLE)
     return sa.and_(
         JobSubmission.status == RunStatus.FAILED,
         JobSubmission.cancel_requested_at.is_(None),
@@ -770,6 +776,12 @@ def _operator_retry_reason(
     group_cancelled: bool,
     is_current: bool,
 ) -> SystemErrorKind | None:
+    if group_cancelled and is_current and source.status in _CANCEL_RETRYABLE:
+        # The same slots `_operator_retry_candidates` reruns for a cancelled group.
+        cancelled_reason = _operator_retry_classification(source).reason
+        return (
+            cancelled_reason if isinstance(cancelled_reason, SystemErrorKind) else None
+        )
     if (
         not is_current
         or group_cancelled
@@ -884,6 +896,7 @@ async def read_run_group_operator_retry_state(
                 sa.func.count().filter(pending),
                 sa.func.count().filter(retryable),
                 sa.func.count().filter(failed),
+                sa.func.count().filter(sa.and_(failed_retryable, failed)),
                 sa.func.count().filter(_recoverable_result_clause()),
                 sa.func.count().filter(_operator_regrade_candidates(group)),
                 sa.func.count().filter(void_rerun),
@@ -902,6 +915,7 @@ async def read_run_group_operator_retry_state(
         pending_count,
         retryable_count,
         failed_count,
+        failed_retryable_count,
         recoverable_count,
         regradable_count,
         void_rerun_count,
@@ -941,9 +955,8 @@ async def read_run_group_operator_retry_state(
         active_count=active_count,
         pending_count=pending_count,
         retryable_count=retryable_count,
-        unavailable_count=failed_count
-        - pending_count
-        - (retryable_count - void_rerun_count),
+        # A cancelled group's retryable slots include cancelled ones, never failed.
+        unavailable_count=failed_count - pending_count - failed_retryable_count,
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
@@ -1098,6 +1111,8 @@ def _operator_retry_classification(source: JobSubmission) -> RetryClassification
     succeeded source is only ever reran for its void trials."""
     if source.status is RunStatus.SUCCEEDED:
         return classify_retry_outcome(SystemError(SystemErrorKind.VOID_TRIAL))
+    if source.status is RunStatus.CANCELLED:
+        return classify_retry_outcome(SystemError(SystemErrorKind.CANCELLED_TRIAL))
     kind = _RETAINED_SYSTEM_FAILURES.get(
         (source.failure_reason or "", source.failure_stage or "")
     )
@@ -1740,6 +1755,13 @@ async def _create_run_group_attempt_replacement(
         and replaces_trial_id is not None
         and regrade is None
     )
+    # Only the group retry that reopens a cancelled group reaches a cancelled source.
+    cancelled_rerun = (
+        source is not None
+        and source.status is RunStatus.CANCELLED
+        and operator_request_id is not None
+        and regrade is None
+    )
     if (
         source is None
         or source.purged_at is not None
@@ -1747,6 +1769,7 @@ async def _create_run_group_attempt_replacement(
             source.status is RunStatus.FAILED
             or source.terminal_status is RunStatus.FAILED
             or void_rerun
+            or cancelled_rerun
         )
     ):
         raise RunGroupRefused(
@@ -1962,10 +1985,10 @@ async def _create_run_group_attempt_replacement(
 
 
 async def _retryable_reason_codes_present(
-    session: AsyncSession, group_id: UUID, *, void_reruns: bool
+    session: AsyncSession, group: RunGroup, *, void_reruns: bool
 ) -> tuple[SystemErrorKind, ...]:
-    """182: every registry-retryable reason among the group's current
-    failures -- the "retry retryable failures" one-click default."""
+    """182: every operator reason among the slots `_operator_retry_candidates` picks
+    -- the "retry retryable failures" one-click default."""
     current_join = sa.and_(
         RunGroupAttemptExecution.slot_id == RunGroupAttemptCurrentExecution.slot_id,
         RunGroupAttemptExecution.attempt_number
@@ -1983,11 +2006,10 @@ async def _retryable_reason_codes_present(
                     JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
                 )
                 .where(
-                    RunGroupAttemptExecution.group_id == group_id,
-                    JobSubmission.status == RunStatus.FAILED,
-                    JobSubmission.cancel_requested_at.is_(None),
+                    RunGroupAttemptExecution.group_id == group.group_id,
+                    _operator_retry_candidates(group),
                 )
-                .add_columns(JobSubmission.failure_retryable)
+                .add_columns(JobSubmission.failure_retryable, JobSubmission.status)
                 .distinct()
             )
         )
@@ -1995,9 +2017,11 @@ async def _retryable_reason_codes_present(
         .all()
     )
     kinds = set()
-    for reason, stage, retryable in pairs:
+    for reason, stage, retryable, status in pairs:
         kind = _RETAINED_SYSTEM_FAILURES.get((reason or "", stage or ""))
-        if retryable is True and kind is not None:
+        if status is RunStatus.CANCELLED:
+            kinds.add(SystemErrorKind.CANCELLED_TRIAL)
+        elif retryable is True and kind is not None:
             kinds.add(kind)
         else:
             kinds.add(SystemErrorKind.PLATFORM_FAILURE)
@@ -2171,7 +2195,7 @@ async def _retry_run_group_failures(
     )
     if reason_codes is None:
         reason_codes = await _retryable_reason_codes_present(
-            session, group_id, void_reruns=bool(void_pairs)
+            session, group, void_reruns=bool(void_pairs)
         )
     if not reason_codes:
         raise RunGroupRefused("retry reason codes must be nonempty and unique")
@@ -2280,6 +2304,11 @@ async def _retry_run_group_failures(
     skipped_reasons: Counter[str] = Counter()
     skipped_details: Counter[str] = Counter()
     remaining = max_replacements
+    reopened_from = group.cancel_requested_at if rows_by_source else None
+    if reopened_from is not None:
+        # Retrying a cancelled group reopens it, so its reruns are admitted and retried.
+        group.cancel_requested_at = None
+        await session.flush()
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
             skipped_reasons["replacement_limit"] += len(source_rows)
@@ -2332,6 +2361,9 @@ async def _retry_run_group_failures(
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
+    if reopened_from is not None and not replacement_job_ids:
+        # Nothing reran, so the group stays cancelled.
+        group.cancel_requested_at = reopened_from
     if credential_refusal is not None and not replacement_job_ids:
         raise credential_refusal
     request.created_count = len(replacement_job_ids)

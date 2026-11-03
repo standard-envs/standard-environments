@@ -16846,7 +16846,8 @@
           "worker_lease_loss",
           "capacity_unavailable",
           "platform_failure",
-          "void_trial"
+          "void_trial",
+          "cancelled_trial"
         ],
         "title": "OperatorRetryReason",
         "type": "string"
@@ -23491,7 +23492,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots, plus succeeded jobs' void or failed trials under\n`void_trial`, for one operator; omitted `reason_codes` selects every one present.",
+        "description": "Select typed failed slots, succeeded jobs' void trials (`void_trial`) and a\ncancelled group's stopped ones (`cancelled_trial`); no codes means all present.",
         "properties": {
           "action": {
             "default": "rerun",
@@ -23520,7 +23521,7 @@
                 "items": {
                   "$ref": "#/components/schemas/OperatorRetryReason"
                 },
-                "maxItems": 7,
+                "maxItems": 8,
                 "type": "array"
               },
               {
@@ -27150,6 +27151,7 @@
           "capacity_unavailable",
           "platform_failure",
           "void_trial",
+          "cancelled_trial",
           "authentication_failure",
           "configuration_failure",
           "schema_failure",
