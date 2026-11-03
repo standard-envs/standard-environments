@@ -823,6 +823,10 @@ it("prints a partial run group's measured task count beside its ranked value", (
   expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· 3 tasks");
 });
 
+it("names the sign test a pair of equal differences joins Holm with", () => {
+  expect(whatWhy(patched({}).m, "gap").what).toMatch(/exact sign test when every difference is equal/);
+});
+
 it("explains cost per 0.1 reward in its own (i), not as the cost of a trial", () => {
   expect(CARDS.find((c) => c.id === "c-tenth")!.info).toBe("cost_per_tenth");
   expect(whatWhy(patched({}).m, "cost_per_tenth").what).toMatch(/divided by its mean reward/);

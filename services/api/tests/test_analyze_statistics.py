@@ -496,6 +496,22 @@ def test_eight_groups_do_not_call_two_tasks_one_group_alone_solved_duplicates():
     by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
     marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
     assert marks["marks"] == []
+    # Chance gives that pair r = 1 one time in eight; a smooth t tail put it at 0.001.
+    assert marks["chance"] == pytest.approx(1 / 8, abs=0.03)
+
+
+def test_eight_groups_hold_two_balanced_rows_to_a_two_sided_floor():
+    """Two tasks eight groups score 1, 1, 1, 1, 0, 0, 0, 0 alike: 1 in 70 orderings
+    match them and 1 in 70 mirror them (r = -1), so p is 2/70 and survives no BH."""
+    many = [f"c{i:08x}" for i in range(8)]
+    rows = {
+        "a": [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        "b": [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        "c": [0.1, 0.9, 0.2, 0.8, 0.3, 0.7, 0.4, 0.6],
+    }
+    by_group = {g: {t: v[i] for t, v in rows.items()} for i, g in enumerate(many)}
+    marks = group_statistics(_scored(by_group, many), many, many)["task_corr_marks"]
+    assert marks["pairs"] == 3 and marks["marks"] == []
 
 
 def test_eight_groups_mark_a_real_duplicate_among_forty_tasks():
@@ -565,7 +581,8 @@ def test_a_tail_of_one_value_is_flagged_flat():
 def test_length_bias_ranks_tokens_inside_each_task_and_clusters_p_by_task():
     """Harder tasks take more tokens and score lower, so pooled ranks run negative;
     inside each task longer runs score higher, which the board reads, p over tasks."""
-    noise = [0.0, 0.005, -0.004, 0.002]
+    # The 0.025 swaps two trials' ranks in some tasks, so the tasks do not all agree.
+    noise = [0.0, 0.025, -0.024, 0.002]
     rows = []
     for t in range(8):
         for j in range(4):
@@ -611,6 +628,21 @@ def test_length_bias_takes_rho_over_tasks_whose_trials_differ_in_length():
     assert bias["rho"] == pytest.approx(alone["rho"])
     # The label's counts describe one sample: the 24 trials in the 6 ranked tasks.
     assert (bias["n"], bias["tasks"]) == (24, 6)
+
+
+def test_length_bias_ranks_rewards_as_well_as_tokens_inside_each_task():
+    """Rewards that rise with tokens but unevenly (0, 0.01, 1) are a rank correlation
+    of 1; ranking tokens against raw rewards read about 0.87."""
+    rows = []
+    for t, rewards in enumerate([[0.0, 0.01, 1.0], [0.0, 0.02, 0.9]]):
+        for j, reward in enumerate(rewards):
+            rows += [
+                TrialValue("c0", f"dev-admin/t{t}", "reward", reward, f"{t}-{j}"),
+                TrialValue(
+                    "c0", f"dev-admin/t{t}", "output_tokens", 900 + j, f"{t}-{j}"
+                ),
+            ]
+    assert length_bias(rows)["rho"] == pytest.approx(1.0)
 
 
 def test_rasch_stores_how_many_tasks_place_each_group():

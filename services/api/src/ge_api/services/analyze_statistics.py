@@ -35,6 +35,9 @@ ALPHA = 0.05
 #: Most orderings a correlation test counts exactly: all 5,040 of seven groups (24,531
 #: pairs in 0.79 s, 2026-11-03). More groups take the t test, held to the tie floor.
 EXACT_ORDERINGS = 5040
+#: Seeded orderings that estimate the chance count above EXACT_ORDERINGS: an expected
+#: count tolerates their sampling error, where a test's p floor of 1/1000 would not.
+SAMPLED_ORDERINGS = 999
 #: Power the smallest detectable gap is stated at, for a two-sided 5% paired t test.
 POWER = 0.80
 #: Tool-class shares compared across attempts for action consistency.
@@ -122,8 +125,8 @@ def _standard(rows: np.ndarray) -> np.ndarray:
 
 
 def _tie_floor(rows: np.ndarray) -> np.ndarray:
-    """Per row, the share of the orderings of its groups that leave it unchanged: the
-    smallest p any ordering test can give it (1/14 when one of 14 groups scored 1)."""
+    """Per row, the smallest two-sided p an ordering test gives it: the orderings that
+    keep it, twice over when it is symmetric and an ordering reflects it (r = -1)."""
     k = rows.shape[1]
     ordered = np.sort(rows, axis=1)
     starts = np.ones(rows.shape, dtype=bool)
@@ -131,7 +134,32 @@ def _tie_floor(rows: np.ndarray) -> np.ndarray:
     runs = np.cumsum(starts, axis=1) - 1
     counts = np.zeros(rows.shape, dtype=int)
     np.add.at(counts, (np.repeat(np.arange(len(rows)), k), runs.ravel()), 1)
-    return np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
+    kept = np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
+    centre = ordered.mean(axis=1, keepdims=True)
+    mirrored = np.all(np.abs(ordered + ordered[:, ::-1] - 2 * centre) <= FLAT, axis=1)
+    return np.minimum(1.0, kept * np.where(mirrored, 2, 1))
+
+
+def _ordering_shares(
+    zx: np.ndarray,
+    zy: np.ndarray,
+    observed: np.ndarray,
+    order: np.ndarray,
+    threshold: float | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per row, the share of *order*'s orderings of `zy` whose |r| reaches the observed
+    |r|, and the share whose r reaches `threshold`."""
+    k = zx.shape[1]
+    hits, reach = np.zeros(len(zx)), np.zeros(len(zx))
+    step = max(1, 2_000_000 // (len(order) * k))
+    for lo in range(0, len(zx), step):
+        r = np.einsum("pk,pok->po", zx[lo : lo + step], zy[lo : lo + step][:, order])
+        hits[lo : lo + step] = (
+            np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
+        ).sum(1)
+        if threshold is not None:
+            reach[lo : lo + step] = (r >= threshold - 1e-12).sum(1)
+    return hits / len(order), reach / len(order)
 
 
 def _correlation_p(
@@ -142,26 +170,20 @@ def _correlation_p(
     k = x.shape[1]
     zx, zy = _standard(x), _standard(y)
     observed = np.einsum("pk,pk->p", zx, zy)
-    if math.factorial(k) > EXACT_ORDERINGS:
-        # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
-        # the orderings give 1/14, so t is held to that tie floor.
-        floor = np.maximum(_tie_floor(x), _tie_floor(y))
-        p = np.maximum(_r_pvalue(observed, k), floor)
-        chance = 0.0 if threshold is None else float(_r_pvalue(threshold, k)) / 2
-        return p, np.full(len(x), chance)
-    # Every ordering, counted exactly: a t test reads two five-group rows scored
-    # 1, 1, 0, 0, 0 alike as p = 0, where 12 of the 120 orderings give them.
-    order = np.array(list(permutations(range(k))))
-    hits, reach = np.zeros(len(x)), np.zeros(len(x))
-    step = max(1, 2_000_000 // (len(order) * k))
-    for lo in range(0, len(x), step):
-        r = np.einsum("pk,pok->po", zx[lo : lo + step], zy[lo : lo + step][:, order])
-        hits[lo : lo + step] = (
-            np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
-        ).sum(1)
-        if threshold is not None:
-            reach[lo : lo + step] = (r >= threshold - 1e-12).sum(1)
-    return hits / len(order), reach / len(order)
+    if math.factorial(k) <= EXACT_ORDERINGS:
+        # Every ordering, counted exactly: a t test reads two five-group rows scored
+        # 1, 1, 0, 0, 0 alike as p = 0, where 12 of the 120 orderings give them.
+        order = np.array(list(permutations(range(k))))
+        return _ordering_shares(zx, zy, observed, order, threshold)
+    # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
+    # the orderings give 1/14, so t is held to that tie floor.
+    p = np.maximum(_r_pvalue(observed, k), np.maximum(_tie_floor(x), _tie_floor(y)))
+    if threshold is None:
+        return p, np.zeros(len(x))
+    # The chance count is an expectation, so seeded orderings estimate it with ties.
+    draws = np.random.default_rng(0).random((SAMPLED_ORDERINGS, k))
+    _, reach = _ordering_shares(zx, zy, observed, np.argsort(draws, axis=1), threshold)
+    return p, reach
 
 
 def family_p(row: Mapping[str, Any]) -> float:
@@ -630,13 +652,14 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     by_task: dict[str, list[tuple[float, float]]] = defaultdict(list)
     for task, tokens, reward in points:
         by_task[task].append((tokens, reward))
-    # Tokens ranked and rewards demeaned inside each task, so a hard task's long runs
-    # and low scores do not read as length being rewarded or punished.
+    # Tokens and rewards ranked inside each task, so a hard task's long runs and low
+    # scores do not read as length being rewarded or punished.
     groups = []
     for rows in by_task.values():
+        centre = (len(rows) + 1) / 2
         tokens, reward = np.array(rows).T
         groups.append(
-            (stats.rankdata(tokens) - (len(rows) + 1) / 2, reward - reward.mean())
+            (stats.rankdata(tokens) - centre, stats.rankdata(reward) - centre)
         )
     x = np.concatenate([g[0] for g in groups])
     y = np.concatenate([g[1] for g in groups])

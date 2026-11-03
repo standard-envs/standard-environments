@@ -620,7 +620,9 @@ const significant = (t: { discrimination_significant?: boolean }) => t.discrimin
 /** How well each task agrees with the rest at ranking run groups. */
 export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
-  // A task with no discrimination (saturated, or scored alike by every compared run group) is named, not dropped.
+  // A task with no discrimination is named, not dropped. Review finding shown invalid (PR 1437): a varying task
+  // also has none when every other task is flat, which needs all of them scored alike by every group; the 546
+  // task rows on production's 34 stored boards (2026-11-03) hold no such task, so the summary names two causes.
   const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination)).map((t) => v.m.taskName(t.task));
   const groups = v.m.d.stats.omnibus?.configs ?? v.m.compared.length;
   if (!rows.length) return empty(v, flat.length ? `Every ${setName(v.m, "compared run group", true)} scored each task the same or the task is saturated, so no task discriminates` : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);

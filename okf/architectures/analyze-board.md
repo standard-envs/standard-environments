@@ -368,20 +368,23 @@ the covered tasks (`task`, the `org/name` key every cell and statistic uses, wit
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
 an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, or that one could not be computed, and
 names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
-fit and length bias (2026-11-03: within each task, output tokens ranked against demeaned reward, from five
+fit and length bias (2026-11-03: within each task, output tokens and reward both ranked, from five
 trials, the p-value clustered by task). Also from 2026-11-03: a task's discrimination is stored as none when
 it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
 (Benjamini-Hochberg across tasks over `_correlation_p`); `task_corr_marks` lists the pairs at r >= 0.9
 that the same test holds significant and the number of such pairs chance alone would give.
 `_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings; 24,531
 pairs took 0.79 s); with more it takes the t test on r, raised to the share of orderings that leave a tied
-row unchanged. A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
+row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.
+Above seven groups the chance count comes from 999 seeded orderings, which an expected count tolerates
+(0.2 s for 254 tasks of 8 groups, 2 s for 600 tasks of 14; the smooth t tail put two one-hot rows of
+eight at 0.001 against the orderings' 1/8). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
 the 120 orderings give that pattern (RandomBench, 2026-11-03: 0 of 9,453 pairs marked, against 199 under
 the t test); a sample of 999 orderings, tried first, could never mark a real duplicate across hundreds of
 pairs, since its smallest p is 0.001. A pair whose differences are all equal and non-zero (spread under
 1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
 verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
-decides from six tasks up; `cvar20_flat` flags a one-valued tail; `irt_ability` carries each group's
+decides from six tasks up, and the Gap card's explanation names that test; `cvar20_flat` flags a one-valued tail; `irt_ability` carries each group's
 `tasks`, the scored tasks that place it; and length bias takes rho, its p and its trial count `n` over the tasks
 whose trials differ in length, so the card's "n trials in k tasks" describes one sample.
 On a model setup's board (2026-11-02), `compared_set` receives every model group with
