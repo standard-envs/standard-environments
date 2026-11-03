@@ -148,7 +148,7 @@ export function CompleteRoundAction({
   const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
   // Set once the caller types a cap or spend limit; until then each plan's defaults show.
-  const [edited, setEdited] = useState(false);
+  const edited = useRef(false);
   const [replanning, setReplanning] = useState(false);
   // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
@@ -175,7 +175,7 @@ export function CompleteRoundAction({
   const prepare = async (chosen: CompletionJudge | null) => {
     planRead.current += 1;
     setState({ step: "preparing" });
-    setEdited(false);
+    edited.current = false;
     setHarnessVersion(null);
     try {
       const completion = await fetchPlan(chosen, null);
@@ -194,7 +194,7 @@ export function CompleteRoundAction({
     try {
       const completion = await fetchPlan(chosen, version);
       if (read !== planRead.current) return;
-      if (!edited || (state.step === "confirm" && state.plan === null)) prefill(completion);
+      if (!edited.current || (state.step === "confirm" && state.plan === null)) prefill(completion);
       // A pick the server refused would refuse every later plan; the next asks anew.
       // A refusal that only asks for another judge keeps the pick.
       if (completion.kind === "refused" && !completion.judgeReplaceable) setHarnessVersion(null);
@@ -362,7 +362,7 @@ export function CompleteRoundAction({
           {choosingJudge ? (
             <CompletionJudgePicker
               devUserId={identity.userId}
-              onChange={(chosen, refusal) => {
+              onChange={/** Show the picker's refusal, and re-plan on a new usable judge. */ (chosen, refusal) => {
                 setJudgeRefusal(refusal);
                 if (refusal === null && chosen && JSON.stringify(chosen) !== JSON.stringify(judge)) {
                   setJudge(chosen);
@@ -385,7 +385,7 @@ export function CompleteRoundAction({
                 aria-label="Tasks at a time"
                 className="input w-16"
                 onChange={(event) => {
-                  setEdited(true);
+                  edited.current = true;
                   setCap(event.target.value);
                 }}
               />
@@ -396,7 +396,7 @@ export function CompleteRoundAction({
               userId={identity.userId}
               value={spend}
               onChange={(value) => {
-                setEdited(true);
+                edited.current = true;
                 setSpend(value);
               }}
             /> : null}

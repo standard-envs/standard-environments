@@ -230,7 +230,10 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
     const answers: Array<(completion: RoundCompletion) => void> = [];
-    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      /** Hold each plan read open until the test answers it. */
+      () => new Promise(/** Record this read's resolver. */ (resolve) => answers.push(resolve)),
+    );
     const ready: RoundCompletion = { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] };
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
     /** Leave the round's judge and pick it again, which re-plans. */
@@ -256,7 +259,10 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
     const answers: Array<(completion: RoundCompletion) => void> = [];
-    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      /** Hold each plan read open until the test answers it. */
+      () => new Promise(/** Record this read's resolver. */ (resolve) => answers.push(resolve)),
+    );
     const ready: RoundCompletion = { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] };
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
 
@@ -268,6 +274,29 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await act(async () => answers[1]!(ready));
 
     expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a cap typed while a re-plan is still answering", /** Review 1444: the late answer must not prefill over the caller's edit. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const answers: Array<(completion: RoundCompletion) => void> = [];
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      /** Hold each plan read open until the test answers it. */
+      () => new Promise(/** Record this read's resolver. */ (resolve) => answers.push(resolve)),
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await act(async () => answers[0]!({ kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] }));
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    const cap = screen.getByRole("spinbutton", { name: "Tasks at a time" });
+    await user.type(cap, "5");
+    await act(async () => answers[1]!({ kind: "ready", missingTaskCount: 1, requests: [{ run: { max_concurrency: 2 } }], regrades: [] }));
+
+    expect(cap).toHaveValue(5);
   });
 
   it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** Review 1444: a judge's subscription cap must not post as `null`. */ async () => {

@@ -778,6 +778,9 @@ async def _current_tasks(
 ) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
     """Each scored task key's current task in `source` (the same task, else its
     family's member), and every key's task name for a refusal."""
+    # Review 1444: keys are task ids under Any version too; `comparison_members` puts
+    # `*["org","name"]` in each value and keys a family by its first task id. An
+    # Any-version private round plans with 200 (checked on worktree code, 2026-11-03).
     keyed = {
         str(task.task_id): task
         for task in await session.scalars(
