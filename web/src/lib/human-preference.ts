@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { MACHINE_RESULT_ROLES, type MachineResultRole } from "@/contracts/atif";
+import type { HumanReviewOutcome } from "@/data/human-reviews-client";
 
 /** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
 export const machineResultRoleSchema = z.enum(MACHINE_RESULT_ROLES);
@@ -48,8 +49,8 @@ export function humanPreferenceFromWire(
 export function combinedPreference(
   preferences: readonly (HumanPreference | null | undefined)[],
 ): HumanPreference | undefined {
-  if (preferences.length === 0 || !preferences.every((p) => ranksByPreference(p?.role))) return undefined;
-  const ranked = preferences as readonly HumanPreference[];
+  const ranked = preferences.filter(isRanked);
+  if (ranked.length === 0 || ranked.length !== preferences.length) return undefined;
   return {
     role: "execution_integrity",
     reviewEnabled: ranked.some((p) => p.reviewEnabled),
@@ -59,9 +60,21 @@ export function combinedPreference(
   };
 }
 
+/** Whether a run's preference ranks by votes rather than by its grader's score. */
+function isRanked(preference: HumanPreference | null | undefined): preference is HumanPreference {
+  return ranksByPreference(preference?.role);
+}
+
 /** Whether a preference cell has votes to open: a reviewed output with a decision saved. */
 export function hasVotes(preference: HumanPreference | null | undefined): boolean {
-  return ranksByPreference(preference?.role) && preference!.reviewEnabled && preference!.decided > 0;
+  return isRanked(preference) && preference.reviewEnabled && preference.decided > 0;
+}
+
+/** How one reviewer's decision treated this output, not the round's other outputs. */
+export function decisionLabel({ outcome, chosen }: { outcome: HumanReviewOutcome; chosen: boolean }): string {
+  if (outcome === "favorite") return chosen ? "Favorite" : "Chose another output";
+  if (outcome === "tie") return chosen ? "Tied best" : "Tie between other outputs";
+  return outcome === "none" ? "None acceptable" : "Skipped";
 }
 
 /** An integrity check passes at 1; a mean short of it keeps its number. */

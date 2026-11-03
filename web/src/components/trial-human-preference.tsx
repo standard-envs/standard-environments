@@ -8,22 +8,12 @@ import { queryKeys } from "@/data/hooks";
 import {
   fetchTrialHumanReview,
   humanReviewKeys,
-  type TrialHumanReview,
 } from "@/data/human-reviews-client";
 import type { MachineResultRole } from "@/contracts/atif";
-import { humanPreferenceFromWire, preferenceLabel, ranksByPreference } from "@/lib/human-preference";
+import { decisionLabel, humanPreferenceFromWire, preferenceLabel, ranksByPreference } from "@/lib/human-preference";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 import { useRunHumanReview, type ReviewedRun } from "./human-review-run";
-
-type Decision = TrialHumanReview["decisions"][number];
-
-/** How one reviewer's decision treated this output, not the round's other outputs. */
-export function decisionLabel({ outcome, chosen }: Pick<Decision, "outcome" | "chosen">): string {
-  if (outcome === "favorite") return chosen ? "Favorite" : "Chose another output";
-  if (outcome === "tie") return chosen ? "Tied best" : "Tie between other outputs";
-  return outcome === "none" ? "None acceptable" : "Skipped";
-}
 
 /** Every saved decision on this trial's output, for a launch whose grader checks only
  *  that the run worked and that people will review (*role*, *reviewEnabled*: the trial read). */

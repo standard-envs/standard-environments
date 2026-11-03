@@ -4,11 +4,10 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchTrialHumanReview, humanReviewKeys, type VotedRun } from "@/data/human-reviews-client";
+import { decisionLabel } from "@/lib/human-preference";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { formatViewerTimestamp } from "@/lib/utils";
-
-import { decisionLabel } from "./trial-human-preference";
 
 /** One run's saved votes, read when its preference cell opens; the trial page's
  *  Human preference section reads the same entry. */

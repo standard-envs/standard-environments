@@ -278,6 +278,9 @@ async def _reviews(
 def _leaders(reviews: list[set[UUID]], counts: dict[UUID, Tally]) -> set[UUID]:
     """The keys holding the most chosen votes in their review; tied leaders all lead,
     and a review no decision has chosen from yet has no leader."""
+    # Review note: a job's tally is one review's, since a job runs one task
+    # (`job_submissions.task_id`) and its group membership records only that task;
+    # production held no job spanning two reviews on 2026-11-03 (0 of 6,696).
     leading: set[UUID] = set()
     for members in reviews:
         votes = {
