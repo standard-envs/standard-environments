@@ -3,6 +3,8 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { ApiRequestError, requestErrorDetail } from "./client";
+import { queryKeys } from "./hooks";
+import { runKeys } from "./runs-hooks";
 
 const outcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
 const decisionWireSchema = z.object({
@@ -108,8 +110,11 @@ export async function fetchTrialHumanReview(trialId: string, signal?: AbortSigna
 
 /** Refetch every read that counts saved decisions: run lists, task trial lists, trial pages. */
 export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
-  return client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === "runs"
-    || queryKey[0] === "human-review-trial" || (queryKey[0] === "task" && queryKey[3] === "runs") });
+  const runs = runKeys.list("", {})[0];
+  const trial = humanReviewKeys.trial("", "")[0];
+  const [taskRoot, , , taskRuns] = queryKeys.taskRuns("", "");
+  return client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === runs
+    || queryKey[0] === trial || (queryKey[0] === taskRoot && queryKey[3] === taskRuns) });
 }
 
 /** Read a reviewer's existing presentation and saved decision. */

@@ -19,6 +19,8 @@
  * Nothing is optional defensively.
  */
 
+import type { MachineResultRole } from "@/lib/human-preference";
+
 /** Who produced a step. `system`/`user` set the scene; `agent` is the run. */
 export type AtifSource = "system" | "user" | "agent";
 
@@ -266,8 +268,8 @@ export interface VerifierArtifacts {
   } | null;
   /** Set when these results come from a succeeded regrade of the trial asked for. */
   readonly regrade?: { readonly jobId: string | null } | null;
-  /** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
-  readonly machineResultRole?: "task_score" | "execution_integrity" | null;
+  /** The launch's declared result role; the regraded trial's, when this is its regrade. */
+  readonly machineResultRole?: MachineResultRole | null;
 }
 
 /**

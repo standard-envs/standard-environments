@@ -61,6 +61,7 @@ from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
 )
+from ge_api.human_review_schemas import HumanReviewOutcome
 from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
@@ -2624,7 +2625,7 @@ class TrialHumanReviewDecisionRead(BaseModel):
     round_number: int
     #: The blind label this output carried in that reviewer's presentation.
     label: str
-    outcome: Literal["favorite", "tie", "none", "skip"]
+    outcome: HumanReviewOutcome
     #: Whether the decision chose this output, as the favorite or in a tie.
     chosen: bool
     saved_at: datetime

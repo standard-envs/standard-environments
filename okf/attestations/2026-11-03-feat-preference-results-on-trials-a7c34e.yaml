@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: named because services/api/openapi.json changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: no hits. The rest of the note was not read."
   details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T02:08:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Reading results section against services/api/src/ge_api/services/human_review_results.py (_saved_decisions now joins the sample's slot and filters on shown_task_ids), services/human_review_decisions.py (how shown_task_ids is saved), web/src/data/trial-stream.ts (regrade keeps the regraded trial's role) and web/src/components/trial-gradings.tsx. The rest of the note was not re-read."
+  details: "Review round: a decision counts only for outputs of the versions its reviewer showed, a regrade keeps the regraded trial's role, and the Gradings of this run table is named as keeping its numbers."

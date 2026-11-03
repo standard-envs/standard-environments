@@ -50,7 +50,7 @@ from ge_api.schemas import (
     TrialRewardRead,
 )
 from ge_api.services.evaluation_config import retained_reasoning_effort
-from ge_api.services.human_review_results import trial_preferences
+from ge_api.services.human_review_results import trial_preference
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     OWNER_REGRADES_THE_RUN,
@@ -194,9 +194,9 @@ async def load_trial_detail(
     detail.solved = await session.scalar(
         sa.select(TrialOutcome.solved).where(TrialOutcome.trial_id == trial.trial_id)
     )
-    detail.human_preference = (
-        await trial_preferences(session, [(trial.trial_id, trial.job_id)])
-    ).get(trial.trial_id)
+    detail.human_preference = await trial_preference(
+        session, trial.trial_id, trial.job_id
+    )
     detail.judge = (
         (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)
         if trial.job_id is not None

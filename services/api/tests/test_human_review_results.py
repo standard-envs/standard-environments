@@ -2,6 +2,8 @@
 
 import pytest
 import sqlalchemy as sa
+from human_review_artifact_fixtures import prepare_as_worker
+from test_human_review_across_groups import _versions
 from test_human_reviews import EDITOR, OWNER, VIEWER, _cohort, _open
 
 from ge_api.db.tables import Trial
@@ -156,3 +158,42 @@ async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(
     assert read.status_code == 200, read.text
     [decision] = read.json()["decisions"]
     assert decision["reviewer_id"] == EDITOR and decision["chosen"] is True
+
+
+async def test_a_version_the_reviewer_hid_is_not_counted_as_judged(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A decision judges only the versions its reviewer showed, so a hidden version's
+    output lists no decision and counts none, rather than a loss."""
+    first, _second, groups = await _versions(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    await prepare_as_worker(client, groups[0], first, OWNER)
+    path = f"/run-groups/{groups[0]}/human-review/{first}"
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    by_version = {
+        item["version"]: item["candidate_id"] for item in opened["candidates"]
+    }
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key="first-version-only",
+            outcome="favorite",
+            selected_candidate_ids=[by_version[1]],
+            shown_task_ids=[str(first)],
+        ),
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+
+    for version, listed, counts in ((1, 1, (1, 1)), (2, 0, (0, 0))):
+        trial_id = await _trial_of(session, by_version[version])
+        read = await client.get(
+            f"/trials/{trial_id}/human-review", headers=as_user(OWNER)
+        )
+        body = read.json()
+        assert len(body["decisions"]) == listed, version
+        preference = body["human_preference"]
+        assert (preference["preferred_count"], preference["decided_count"]) == counts

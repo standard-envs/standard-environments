@@ -15,6 +15,7 @@ import {
   type DerivedDimension,
   type GateRung,
 } from "@/lib/verifier";
+import { ranksByPreference } from "@/lib/human-preference";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -55,7 +56,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   );
   const graded = !voided && !notJudged && (verdict.reward !== null || verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0);
   // The grader only checks the run worked; people rank the outputs (`ge.toml` result role).
-  const integrity = graded && verdict.reward !== null && data.verifier.machineResultRole === "execution_integrity";
+  const integrity = graded && verdict.reward !== null && ranksByPreference(data.verifier.machineResultRole);
 
   return (
     <div>

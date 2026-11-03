@@ -81,6 +81,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.human_review_results import (
     trial_decisions,
+    trial_preference,
     trial_preferences,
 )
 from ge_api.services.jobs import (
@@ -1214,11 +1215,10 @@ async def get_trial_human_review(
     """Every reviewer's current decision on each round that showed this trial's output,
     readable by anyone who can open the trial (principal, 2026-11-02)."""
     trial = await _get_visible_trial(session, principal, trial_id)
-    preferences = await trial_preferences(session, [(trial.trial_id, trial.job_id)])
     return TrialHumanReviewRead(
         trial_id=trial.trial_id,
         job_id=trial.job_id,
-        human_preference=preferences.get(trial.trial_id),
+        human_preference=await trial_preference(session, trial.trial_id, trial.job_id),
         decisions=await trial_decisions(session, trial.trial_id),
     )
 

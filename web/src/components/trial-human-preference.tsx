@@ -10,7 +10,7 @@ import {
   humanReviewKeys,
   type TrialHumanReview,
 } from "@/data/human-reviews-client";
-import { humanPreferenceFromWire, preferenceLabel } from "@/lib/human-preference";
+import { humanPreferenceFromWire, preferenceLabel, ranksByPreference, type MachineResultRole } from "@/lib/human-preference";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 import { useRunHumanReview, type ReviewedRun } from "./human-review-run";
@@ -25,26 +25,28 @@ export function decisionLabel({ outcome, chosen }: Pick<Decision, "outcome" | "c
 }
 
 /** Every saved decision on this trial's output, for a launch whose grader checks only
- *  that the run worked; anyone who can open the trial reads them. */
-export function TrialHumanPreference({ trialId, taskId, taskName, devUserId }: {
-  trialId: string; taskId: string | null; taskName: string | null; devUserId: string;
+ *  that the run worked (*role*, from the trial read); anyone who can open the trial reads them. */
+export function TrialHumanPreference({ trialId, role, taskId, taskName, devUserId }: {
+  trialId: string; role: MachineResultRole | null | undefined; taskId: string | null; taskName: string | null; devUserId: string;
 }) {
+  const integrity = ranksByPreference(role);
   const read = useQuery({
     queryKey: humanReviewKeys.trial(devUserId, trialId),
     queryFn: ({ signal }) => fetchTrialHumanReview(trialId, signal),
+    enabled: integrity,
   });
   const preference = humanPreferenceFromWire(read.data?.human_preference);
   const jobId = read.data?.job_id ?? null;
-  const integrity = preference?.role === "execution_integrity";
   const job = useQuery({
     queryKey: queryKeys.job(jobId ?? "", devUserId),
     queryFn: () => fetchJob(jobId as string),
     enabled: integrity && jobId !== null,
   });
+  if (!integrity) return null;
   if (read.isError) {
     return <p role="alert" className="border-t border-border-soft px-3.5 py-3 text-xs text-warn">Saved review decisions could not be loaded.</p>;
   }
-  if (!read.data || !integrity) return null;
+  if (!read.data) return null;
   return (
     <section id="human-preference" aria-label="Human preference" className="border-t border-border-soft px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">

@@ -255,9 +255,10 @@ to choose the entry again rather than opening a dialog unasked.
 ## Reading results
 
 `services/human_review_results.py` reads saved decisions back onto the outputs they
-judged. A decision counts when it is a presentation's current revision; a skip judges
-nothing, so it is in neither count. A favorite chooses its candidate, and a tie chooses
-every candidate it names. The role comes from the launch's `RunGroupTask` through
+judged. A decision counts when it is a presentation's current revision, and only for
+outputs of the versions its reviewer showed (`shown_task_ids`; an empty list, saved before
+versions were recorded, is every version). A skip judges nothing, so it is in neither
+count. A favorite chooses its candidate, and a tie chooses every candidate it names. The role comes from the launch's `RunGroupTask` through
 `group_job_membership`, so a run in no group has none.
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
@@ -272,13 +273,15 @@ every candidate it names. The role comes from the launch's `RunGroupTask` throug
 For an `execution_integrity` launch the web relabels what a user expects to be a score:
 
 - The verifier panel heads the trial "Execution integrity" and shows passed or failed
-  (a value between 0 and 1 keeps its number) instead of an overall score.
+  (a value between 0 and 1 keeps its number) instead of an overall score. A regrade's
+  job joins no run group, so the panel keeps the regraded trial's role on its grading.
 - The trial page adds a Human preference section listing those decisions, with Review
   task outputs opening the task's newest round as the run menu does.
 - The reward cell on the Runs page, the benchmark's Runs list and the task page reads
   "Preferred n of m", or "Awaiting review" before any decision, linked to that section.
   The benchmark list keeps its number on a configuration row that sums several runs,
-  and on a trial row whose run holds more than one trial.
+  and on a trial row whose run holds more than one trial. The trial page's Gradings of
+  this run table keeps each grading's number, since it compares judges of one run.
 
 A `task_score` launch, and a run no group launched, keep their reward everywhere.
 Saving a decision invalidates the runs, task trial and trial decision reads, so these

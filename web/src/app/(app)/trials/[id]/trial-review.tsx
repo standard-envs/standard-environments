@@ -318,6 +318,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 <TrialGradings trialId={trialId} devUserId={identity.userId} />
                 <TrialHumanPreference
                   trialId={trialId}
+                  role={verifierData.machineResultRole}
                   taskId={associatedTaskId ?? null}
                   taskName={transcript?.taskName ?? null}
                   devUserId={identity.userId}

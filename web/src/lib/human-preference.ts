@@ -2,15 +2,23 @@
 
 import { z } from "zod";
 
+/** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
+export const machineResultRoleSchema = z.enum(["task_score", "execution_integrity"]);
+export type MachineResultRole = z.infer<typeof machineResultRoleSchema>;
+
+/** Whether a launch's people, not its grader, rank its outputs. */
+export function ranksByPreference(role: MachineResultRole | null | undefined): boolean {
+  return role === "execution_integrity";
+}
+
 export const humanPreferenceWireSchema = z.object({
-  machine_result_role: z.enum(["task_score", "execution_integrity"]),
+  machine_result_role: machineResultRoleSchema,
   preferred_count: z.number().int().nonnegative(),
   decided_count: z.number().int().nonnegative(),
 });
 
 export interface HumanPreference {
-  /** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
-  readonly role: "task_score" | "execution_integrity";
+  readonly role: MachineResultRole;
   /** Saved decisions that chose this output, as the favorite or in a tie. */
   readonly preferred: number;
   /** Saved decisions on rounds showing this output; a skip judges nothing. */
@@ -28,7 +36,7 @@ export function humanPreferenceFromWire(
 
 /** What a reward cell reads for a run whose grader checks integrity only; null keeps the score. */
 export function preferenceLabel(preference: HumanPreference | null | undefined): string | null {
-  if (preference?.role !== "execution_integrity") return null;
+  if (!preference || !ranksByPreference(preference.role)) return null;
   return preference.decided === 0
     ? "Awaiting review"
     : `Preferred ${preference.preferred} of ${preference.decided}`;

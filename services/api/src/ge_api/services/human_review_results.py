@@ -9,7 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RunGroupTask
+from ge_api.db.tables import RunGroupAttemptSlot, RunGroupTask
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
@@ -43,11 +43,12 @@ async def machine_result_roles(
 
 
 def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
-    """Each reviewer's current decision on every round holding one of *keys*' outputs,
-    with whether it chose that output."""
+    """Each reviewer's current decision on every round holding one of *keys*' outputs
+    in a version the reviewer showed, with whether it chose that output."""
     chosen = HumanReviewCandidate.candidate_id == sa.any_(
         HumanReviewDecision.selected_candidate_ids
     )
+    shown = HumanReviewDecision.shown_task_ids
     return (
         sa.select(
             key.label("key"),
@@ -56,6 +57,9 @@ def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
             chosen.label("chosen"),
         )
         .select_from(HumanReviewSample)
+        # Review note (2026-11-02): no index leads with candidates.sample_id; production
+        # plans this join from presentations by their key (1.4 ms for a 50-run page,
+        # EXPLAIN ANALYZE 2026-11-02), so an index waits for a measured slow read.
         .join(
             HumanReviewCandidate,
             HumanReviewCandidate.sample_id == HumanReviewSample.sample_id,
@@ -73,7 +77,18 @@ def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
                 HumanReviewDecision.revision == HumanReviewPresentation.revision,
             ),
         )
-        .where(key.in_(list(keys)))
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == HumanReviewSample.slot_id,
+        )
+        .where(
+            key.in_(list(keys)),
+            # A decision saved before versions were recorded showed every version.
+            sa.or_(
+                sa.func.cardinality(shown) == 0,
+                RunGroupAttemptSlot.task_id == sa.any_(shown),
+            ),
+        )
     )
 
 
@@ -135,6 +150,13 @@ async def trial_preferences(
         trial_id: _preference(role, counts.get(trial_id, (0, 0)))
         for trial_id, role in launched.items()
     }
+
+
+async def trial_preference(
+    session: AsyncSession, trial_id: UUID, job_id: UUID | None
+) -> HumanPreferenceRead | None:
+    """One trial's read, for its detail and its decisions route."""
+    return (await trial_preferences(session, [(trial_id, job_id)])).get(trial_id)
 
 
 async def trial_decisions(

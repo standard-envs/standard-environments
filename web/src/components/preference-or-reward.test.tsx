@@ -20,6 +20,8 @@ describe("a run's reward cell", () => {
     cell({ machine_result_role: "execution_integrity", preferred_count: 1, decided_count: 1 });
     const link = screen.getByRole("link", { name: "Preferred 1 of 1" });
     expect(link).toHaveAttribute("href", `/trials/${TRIAL}#human-preference`);
+    // Neutral, so a cell coloured by the integrity check does not tint the preference.
+    expect(link).toHaveClass("text-text");
     expect(screen.queryByText("1.00")).toBeNull();
   });
 

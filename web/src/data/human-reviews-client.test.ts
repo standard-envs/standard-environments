@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./client";
 import { queryKeys } from "./hooks";
+import { runKeys } from "./runs-hooks";
 import {
   fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
   fetchHumanReviewEvidence, fetchRunHumanReview, humanReviewKeys, invalidatePreferenceReads,
@@ -112,11 +113,11 @@ it("keeps decision outcomes and fields aligned with the generated API contract",
 
 it("refreshes every read that counts saved decisions after a save, and nothing else", async () => {
   const client = new QueryClient();
-  const counted = [["runs", "task-scroll", "reviewer", TASK, false], queryKeys.taskRuns(TASK, "reviewer"),
-    humanReviewKeys.trial("reviewer", FIRST)];
+  const counted = [runKeys.list("reviewer", {}), ["runs", "task-scroll", "reviewer", TASK, false],
+    queryKeys.taskRuns(TASK, "reviewer"), humanReviewKeys.trial("reviewer", FIRST)];
   const untouched = [humanReviewKeys.document("reviewer", FIRST), ["trial", FIRST, "traces", "reviewer"]];
   for (const key of [...counted, ...untouched]) client.setQueryData(key, 1);
   await invalidatePreferenceReads(client);
-  expect(counted.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
+  expect(counted.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true]);
   expect(untouched.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, false]);
 });

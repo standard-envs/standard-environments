@@ -1413,7 +1413,10 @@ export async function fetchTrialVerifier(
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
     // An unreadable regrade leaves the original's grading in place, not an error.
     const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
-    if (regraded !== null) return regraded;
+    // A regrade job joins no run group, so its role is the regraded trial's launch's.
+    if (regraded !== null) {
+      return { ...regraded, machineResultRole: retry?.human_preference?.machine_result_role ?? regraded.machineResultRole };
+    }
   }
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);

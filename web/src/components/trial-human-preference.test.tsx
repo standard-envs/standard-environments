@@ -43,11 +43,11 @@ beforeEach(() => {
   vi.mocked(fetchRunHumanReview).mockRejectedValue(new Error("Review is not ready"));
 });
 
-/** Render the trial page's preference section over a fresh client. */
-function mount() {
+/** Render the trial page's preference section, for a trial read declaring *role*. */
+function mount(role: "task_score" | "execution_integrity" = "execution_integrity") {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <TrialHumanPreference trialId={TRIAL} taskId={TASK} taskName="editorial-skills" devUserId="reviewer" />
+      <TrialHumanPreference trialId={TRIAL} role={role} taskId={TASK} taskName="editorial-skills" devUserId="reviewer" />
     </QueryClientProvider>,
   );
 }
@@ -76,12 +76,12 @@ it("says no decision is saved yet while the review is still open", async () => {
   expect(within(section).getByText("No decisions saved yet.")).toBeInTheDocument();
 });
 
-it("adds nothing to a task-score trial, whose reward is its score", async () => {
-  vi.mocked(fetchTrialHumanReview).mockResolvedValue(read({
-    human_preference: { machine_result_role: "task_score", preferred_count: 1, decided_count: 1 },
-  }));
-  mount();
-  await vi.waitFor(() => expect(fetchTrialHumanReview).toHaveBeenCalled());
+it("adds nothing to a task-score trial, and asks the API nothing for it", async () => {
+  vi.mocked(fetchTrialHumanReview).mockRejectedValue(new Error("not reached"));
+  mount("task_score");
+  await Promise.resolve();
   expect(screen.queryByRole("region", { name: "Human preference" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetchTrialHumanReview).not.toHaveBeenCalled();
   expect(fetchJob).not.toHaveBeenCalled();
 });
