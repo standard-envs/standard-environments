@@ -121,7 +121,8 @@ it.each([
 });
 
 it("renders partial evidence without treating provisional Harbor metrics as authoritative", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire(), 51)));
+  const fingerprint = { version: "ge.comparison-fingerprint/v1", digest: `sha256:${"c".repeat(64)}` };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({ comparison_fingerprint: fingerprint }), 51)));
   renderTable();
 
   expect(await screen.findByText("grok-build")).toBeInTheDocument();
@@ -144,9 +145,9 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   expect(screen.getByText("1 unscored")).toBeInTheDocument();
   expect(screen.getByText("2:00 elapsed")).toBeInTheDocument();
   expect(screen.getByText("$1.25 retained cost")).toBeInTheDocument();
-  expect(
-    screen.getByText("Harbor metrics available when every task is terminal"),
-  ).toBeInTheDocument();
+  // An unfinished group shows no placeholder for its Harbor metrics or comparable cohort.
+  expect(screen.queryByText(/Harbor metrics/)).not.toBeInTheDocument();
+  expect(screen.queryByText("comparable cohort")).not.toBeInTheDocument();
   expect(screen.queryByText(/reward 0.375/)).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -1988,7 +1989,7 @@ it("shows a group's known partial recorded cost when no estimate is available", 
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({ cost_usd: null, retained_metrics: { total_trajectories: 8, observed_trajectories: 8, known_cost_usd: 0.25, cost_usd_covered_trajectories: 6 } }))));
   renderTable();
   fireEvent.click(await screen.findByText("63e9790c"));
-  expect(screen.getByText("$0.2500 recorded · partial (6/8 trajectories)")).toBeVisible();
+  expect(screen.getByText("$0.2500 recorded · partial")).toBeVisible();
 });
 
 

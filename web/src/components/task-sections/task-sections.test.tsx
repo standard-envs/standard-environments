@@ -582,6 +582,6 @@ describe("TaskRunsSection", () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items });
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    expect(await screen.findByText("$0.5000 estimated · partial (6/8 trajectories)")).toBeVisible();
+    expect(await screen.findByText("$0.5000 estimated · partial")).toBeVisible();
   });
 });

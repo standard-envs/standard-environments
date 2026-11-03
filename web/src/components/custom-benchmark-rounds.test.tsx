@@ -153,6 +153,6 @@ it("uses retained token coverage when legacy task totals are incomplete", async 
       known_completion_tokens: 25, completion_tokens_covered_trajectories: 2,
     },
   })]);
-  expect(table).toHaveTextContent("250 · partial (2/3 trajectories)");
-  expect(table).toHaveTextContent("25 · partial (2/3 trajectories)");
+  expect(table).toHaveTextContent("250 · partial");
+  expect(table).toHaveTextContent("25 · partial");
 });

@@ -77,9 +77,8 @@ describe("header", () => {
       }),
     }));
 
-    const coverage = `${covered}/2 trajectories${missingInventory ? " + unreported usage" : ""}`;
-    expect(screen.getByText(`1,234 · partial (${coverage}) input`)).toBeInTheDocument();
-    expect(screen.getByText(`56 · partial (${coverage}) output`)).toBeInTheDocument();
+    expect(screen.getByText("1,234 · partial input")).toBeInTheDocument();
+    expect(screen.getByText("56 · partial output")).toBeInTheDocument();
     expect(screen.getByText("19,200 cache")).toBeInTheDocument();
   });
 
