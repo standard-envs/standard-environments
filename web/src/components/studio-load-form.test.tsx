@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EndpointModel, StudioLoadStatus } from "@/contracts";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects, markReady } from "@/lib/live-events.test-support";
 import { STUDIO_LOAD_HELP } from "@/lib/studio-load-help";
 
 import { StudioLoadForm } from "./studio-load-form";
@@ -760,6 +760,34 @@ describe("StudioLoadForm settings wait", () => {
     expect(streamSubjects()).toEqual([]);
     expect(await outcome).toBe("Settings editor changed during load.");
     expect(onLoadProgress).toHaveBeenCalledOnce();
+  });
+
+  it("does not reconcile a superseded form when a failed read's retry lands after unmount", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    const onLoaded = vi.fn();
+    const onLoadProgress = vi.fn()
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockRejectedValueOnce(new Error("progress read failed"));
+    const view = renderLive(<StudioLoadForm
+      endpointId={ENDPOINT_ID}
+      model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+        cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+        llama_extra_args: ["--flash-attn", "on"],
+      } } })}
+      onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+      onLoaded={onLoaded} onController={onController}
+    />);
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied.then(() => "resolved", (error: Error) => error.message);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(0); });
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    view.rerender(<></>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(await outcome).toBe("Settings editor changed during load.");
+    expect(onLoaded).not.toHaveBeenCalled();
   });
 });
 

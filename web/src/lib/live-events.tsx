@@ -107,9 +107,10 @@ export class LiveEvents {
       this.readySet = new Set();
       return;
     }
-    // Review note: no subject bound. Lists send one subject per row of a 50-row page (about
-    // 2.3 KB); the Next bridge refuses near 16 KB (measured: 300 subjects pass, 400 get 431),
-    // which only an Analyze lineup of about 350 hand-picked run groups would reach.
+    // Review note: no subject bound. The Next bridge refuses near 16 KB (measured: 300 subjects
+    // pass, 400 get 431); a 50-row page sends about 2.3 KB, and off-page run groups are capped by
+    // a benchmark's groups (largest in production: 84, 2026-11-03). Only an Analyze lineup of
+    // about 350 hand-picked run groups would reach it.
     const query = subjects.map((s) => `s=${encodeURIComponent(s)}`).join("&");
     const stream = new EventSource(`${this.url}?${query}`);
     this.stream = stream;

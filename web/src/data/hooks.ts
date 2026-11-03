@@ -924,7 +924,8 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       }
       if (!relisted || before === undefined) return;
       // A good list keeps serving until the new one lands: wait for its stored listing.
-      const stop = live?.add([`listings:${devUserId}`], queryKey);
+      const listings = liveSubject.listings(devUserId);
+      const stop = listings ? live?.add([listings], queryKey) : undefined;
       try {
         await waitForQuery(queryClient, queryKey, () => listedAt() !== before, LISTING_DEADLINE_MS,
           () => new Error(listingStalledMessage(pick.harness)));

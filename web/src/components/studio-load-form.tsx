@@ -422,7 +422,7 @@ export function StudioLoadForm({
               if (read?.state === "loading" && token === followTokenRef.current) setStatus(read);
               return read;
             } catch (error) {
-              await onLoaded();
+              if (token === followTokenRef.current) await onLoaded();
               throw error;
             }
           },
