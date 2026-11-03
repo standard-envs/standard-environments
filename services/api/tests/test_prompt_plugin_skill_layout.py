@@ -5,14 +5,20 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from ge_api.services import prompt_discovery
 from ge_api.services import prompt_workspaces as workspace
-from ge_api.services.prompt_discovery import _plugin_manifests, prompts_from_picks
+from ge_api.services.prompt_discovery import (
+    WorkspaceRefused,
+    _plugin_manifests,
+    prompts_from_picks,
+)
 from ge_api.services.repo_sources import ManifestReport
 from ge_api.services.skill_refinement_targets import editable_overlay_path
-from ge_core.github_app import TreeEntry
+from ge_core.github_app import GithubFileMissing, TreeEntry
 from ge_core.repo_manifest import parse_manifest
 from ge_core.run_plugins import copy_skill, load_plugins, parse_skill_manifest
 
@@ -175,6 +181,68 @@ class _Blobs:
     async def blob(self, token: str, full_name: str, sha: str):
         """The blob's bytes in one chunk, as GitHub streams them."""
         yield (ROOT / self.paths[sha]).read_bytes()
+
+
+class _MissingBlobs(_Blobs):
+    """A repository GitHub no longer returns blobs for, as after access is revoked."""
+
+    async def blob(self, token: str, full_name: str, sha: str):
+        """GitHub's 404 for the blob, as `GithubApp.blob` raises it."""
+        raise GithubFileMissing(f"no blob {sha} in {full_name}")
+        yield b""
+
+
+async def test_a_plugin_manifest_github_cannot_return_refuses_the_read() -> None:
+    """A `plugin.toml` GitHub no longer has refuses the Prompts read, as the other
+    repository blob reads do (`fetch_verified_blob`), instead of a server error."""
+    tree = _tree()
+    manifest = parse_manifest((PLUGINS / "run-analysis" / "ge.toml").read_bytes())
+    report = ManifestReport("found", manifest=manifest, tree=tree)
+
+    with pytest.raises(WorkspaceRefused):
+        await _plugin_manifests([report], _MissingBlobs(tree), "token", "owner/repo")
+
+
+def test_an_overlay_refuses_two_skills_of_one_name() -> None:
+    """Two skill folders with one name would write the same overlay paths, so the
+    overlay is refused, as the listing refuses them."""
+    first = TreeEntry("a/review/SKILL.md", "100644", "blob", "1" * 40, 3)
+    second = TreeEntry("b/review/SKILL.md", "100644", "blob", "2" * 40, 3)
+    skills = {
+        "a/review": workspace._plain_skill("a/review", [first]),
+        "b/review": workspace._plain_skill("b/review", [second]),
+    }
+
+    with pytest.raises(workspace.WorkspaceInvalid):
+        workspace._skill_members(
+            SimpleNamespace(blob=print),
+            SimpleNamespace(token="t"),
+            None,
+            "owner/repo",
+            skills,
+            {},
+            {},
+        )
+
+
+async def test_picks_changed_since_the_read_refuse_its_plugin_manifests() -> None:
+    """Manifests fetched for other picks are refused, so a newly picked plugin skill
+    is never laid out as a plain folder; the read for these picks is accepted."""
+    tree = _tree()
+    manifest = parse_manifest((PLUGINS / "run-analysis" / "ge.toml").read_bytes())
+    bare = manifest.model_copy(
+        update={"prompts": manifest.prompts.model_copy(update={"skills": []})}
+    )
+    report = ManifestReport("found", manifest=bare, tree=tree)
+    picked = [f"{RUN_ANALYSIS}/src/plugin/skills/analyze-runs"]
+    refuse = prompt_discovery.refuse_unread_manifests
+
+    with pytest.raises(WorkspaceRefused):
+        refuse(tree, picked, {})
+    fetched = await _plugin_manifests(
+        [report], _Blobs(tree), "token", "owner/repo", picked=picked
+    )
+    refuse(tree, picked, fetched)
 
 
 async def test_a_picked_plugin_skill_folder_is_the_plugins_whole_skill() -> None:

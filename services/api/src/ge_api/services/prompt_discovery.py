@@ -346,22 +346,48 @@ async def _plugin_manifests(
 ) -> dict[str, str]:
     """The `plugin.toml` in each folder at or above a declared or picked skill root, as
     text; the read cannot know which list `open_repo` applies, so it covers both."""
+    from ge_api.services.repo_blobs import fetch_verified_blob  # it imports this module
+
+    # Review (PR 1447, manifests of every eval set in one map) does not hold: each tree
+    # is the whole repository at the read's one commit, so a path is the same blob in
+    # every report, and `RepoPrompts` reads only the manifests above its own skills.
     found: dict[str, str] = {}
     for report in reports:
         if report.tree is None:
             continue
         declared = report.manifest.prompts.skills if report.manifest else []
         blobs = {e.path: e for e in report.tree if e.kind == "blob"}
-        for root in dict.fromkeys([*declared, *picked]):
-            parts = root.split("/")
-            for end in range(len(parts) + 1):
-                path = "/".join([*parts[:end], "plugin.toml"])
-                if path in blobs and path not in found:
-                    chunks = [
-                        c async for c in github.blob(token, full_name, blobs[path].sha)
-                    ]
-                    found[path] = b"".join(chunks).decode(errors="replace")
+        # Review (PR 1447, child skills' manifests unread) does not hold: `skill_files`
+        # finds skills at a root or its direct children, and `_plugin_skill` reads only
+        # above a skill's folder, so every manifest it reads is at or above the root.
+        for path in plugin_manifest_paths([*declared, *picked]):
+            if path in blobs and path not in found:
+                data = await fetch_verified_blob(
+                    github, token, full_name, blobs[path].sha
+                )
+                found[path] = data.decode(errors="replace")
     return found
+
+
+def plugin_manifest_paths(roots: Sequence[str]) -> list[str]:
+    """Each `plugin.toml` path at or above a skill root, where `RepoPrompts` looks for
+    the skill's plugin."""
+    paths: dict[str, None] = {}
+    for root in roots:
+        parts = root.split("/")
+        for end in range(len(parts) + 1):
+            paths["/".join([*parts[:end], "plugin.toml"])] = None
+    return list(paths)
+
+
+def refuse_unread_manifests(
+    tree: Sequence[TreeEntry], roots: Sequence[str], plugins: Mapping[str, str]
+) -> None:
+    """Refuse a read whose manifests were fetched for picks the owner has since changed,
+    so a newly picked plugin skill is never laid out as a plain folder."""
+    blobs = {e.path for e in tree if e.kind == "blob"}
+    if any(p in blobs and p not in plugins for p in plugin_manifest_paths(roots)):
+        raise WorkspaceRefused("Prompt picks changed; reload before continuing")
 
 
 async def lock_source(

@@ -306,7 +306,7 @@ is then what `ge_core.run_plugins.skill_layout` bakes for that plugin (the entry
 `include` folder under its own name, and a `VERSION` made from the manifest), so the listing,
 the overlay, Refine's editable set and the pull request's mirrors cover scripts, config and
 brief templates that sit outside the skill folder. `RepoPrompts.skills` builds it from the manifests
-`fetch_repo_read` reads with the tree, at or above every declared or picked skill root. A `plugin.toml` that does not parse, or names another entry,
+`fetch_repo_read` reads with the tree, at or above every declared or picked skill root (`plugin_manifest_paths`), each through `fetch_verified_blob` like any other repository blob, so a manifest GitHub no longer has refuses the read. If the owner changes picks while that read is in flight and the new picks need a manifest it did not fetch, `open_repo` refuses with "Prompt picks changed; reload before continuing" rather than lay a plugin skill out as a plain folder. An overlay with two skills of one name is refused, as the listing refuses it. A `plugin.toml` that does not parse, or names another entry,
 leaves the folder plain. Each list, declared or picked, holds
 at most `MAX_PROMPT_PATHS` (200) entries, which bounds a listing's matching work. A
 picked `SKILL.md` file stands for its skill folder, so its edits run instead of only

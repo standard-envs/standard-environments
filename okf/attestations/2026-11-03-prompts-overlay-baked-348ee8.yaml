@@ -39,3 +39,10 @@
   status: pass
   method: "Re-read the plugin-skill and cached committed overlay paragraph of prompt-workspaces.md against prompt_discovery.py (_repo_read_input, fetch_repo_read, _plugin_manifests), prompt_workspaces.py (RepoPrompts.skills, _plugin_skill, _members_digest, build_overlays) and run_plugins.py (skill_layout). The rest of the note was not re-read."
   details: "The plugin manifests are read at or above every declared or picked skill root, so an owner's pick of a plugin skill folder holds the whole baked skill too."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-03T21:04:13Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "PR 1447 round 1: read prompt_discovery._plugin_manifests, plugin_manifest_paths, refuse_unread_manifests and prompt_workspaces.open_repo, _skill_members and _one_skill_per_name; the edited sentences match that code."

@@ -79,6 +79,7 @@ from ge_api.services.prompt_discovery import (
     prompts_from_picks,
     read_prompt_source_identity,
     read_repo,
+    refuse_unread_manifests,
     revalidate_repo_read,
 )
 from ge_api.services.prompt_instruction_recovery import (
@@ -220,6 +221,9 @@ class RepoPrompts:
 
         files: list[TreeEntry] = []
         baked: dict[str, str] = {}
+        # Review (PR 1447, one source baked at two paths) does not hold here: no
+        # plugin's includes overlap or hold its entry (run-analysis, trace-to-skill:
+        # `src/scripts` and `src/config` beside `src/plugin/skills`), so one path each.
         for relative, source in skill_layout(spec, listing).items():
             if source is not None and (entry := blobs.get(_joined(root, source))):
                 files.append(entry)
@@ -308,6 +312,7 @@ async def open_repo(
     if picks is not None:
         chosen = prompts_from_picks(picks.picked_skills or [], picks.picked_files or [])
         chosen = chosen.model_copy(update={"mirrors": prompts.mirrors})
+        refuse_unread_manifests(report.tree, chosen.skills, read.plugins)
         return RepoPrompts(
             read.token, report.tree, chosen, picked=True, plugins=read.plugins
         )
@@ -1214,8 +1219,17 @@ def _refuse_links(tree: list[TreeEntry], folders: list[str]) -> None:
 
 def skill_source_paths(skills: Mapping[str, Skill]) -> dict[str, str]:
     """Map canonical overlay paths to repository files, refusing ambiguous names."""
+    _one_skill_per_name(skills)
+    return {
+        overlay: source
+        for skill in skills.values()
+        for source, overlay in skill.baked.items()
+    }
+
+
+def _one_skill_per_name(skills: Mapping[str, Skill]) -> None:
+    """Refuse two skills of one name, whose overlay paths would collide."""
     names: set[str] = set()
-    paths: dict[str, str] = {}
     for skill in skills.values():
         if skill.name in names:
             raise WorkspaceInvalid(
@@ -1223,8 +1237,6 @@ def skill_source_paths(skills: Mapping[str, Skill]) -> dict[str, str]:
                 "rename one or disable it in Prompts"
             )
         names.add(skill.name)
-        paths.update((overlay, source) for source, overlay in skill.baked.items())
-    return paths
 
 
 def _members_digest(skills: Mapping[str, Skill]) -> str:
@@ -1252,6 +1264,7 @@ def _skill_members(
 ) -> list[ArchiveMember]:
     """Every skill file as the overlay's top-level folders: edits and kept blobs from
     the content store, the rest from GitHub."""
+    _one_skill_per_name(skills)
     members: list[ArchiveMember] = []
     for skill in skills.values():
         for entry in skill.files:

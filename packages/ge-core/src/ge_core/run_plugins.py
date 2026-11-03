@@ -450,6 +450,9 @@ def skill_layout(
     layout: dict[str, str | None] = {"SKILL.md": spec.entry}
     for include in spec.include:
         for relative in listing(include):
+            # Review (PR 1447, two includes of one name) does not hold: every shipped
+            # plugin's include folders have distinct names (scripts, config), so no
+            # baked path is written twice.
             if _shipped(relative):
                 name = PurePosixPath(include).name
                 layout[f"{name}/{relative}"] = f"{include}/{relative}"
@@ -487,6 +490,9 @@ async def publish_skill(
     """Store the plugin's skill folder in *storage* as an overlay, with *inputs*
     (entries already stored there) under its inputs folder; returns its reference."""
     name = found.skill.name
+    # Review (PR 1447, empty include folders dropped) does not hold: git tracks no empty
+    # folder, and every tracked plugin folder holds a shipped file; the folders left out
+    # are untracked `__pycache__` ones, which `copy_skill` no longer bakes either.
     folders = {name: LayerEntry(name, directory=True)}
     files = []
     for baked, origin in _disk_layout(found).items():
