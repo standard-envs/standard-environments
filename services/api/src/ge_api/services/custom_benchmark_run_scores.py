@@ -37,6 +37,7 @@ from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.score_state import scores_state
+from ge_api.services.task_access import visible_to
 from ge_api.services.visibility import (
     run_group_evidence_allowed,
     trial_evidence_allowed,
@@ -68,6 +69,29 @@ def private_group_scope(
             RunGroup.custom_benchmark_id == benchmark_id
         )
     )
+    slot_task = sa.orm.aliased(Task, name="newer_slot_task")
+    # Each slot's newer versions this reader may read: a counted regrade grades on the
+    # newest one, and a changed task's evidence needs that task's own access.
+    newer = (
+        sa.select(
+            RunGroupTask.group_id,
+            RunGroupTask.task_id.label("slot_task_id"),
+            Task.task_id,
+            Task.digest.label("task_digest"),
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .join(slot_task, slot_task.task_id == RunGroupTask.task_id)
+        .join(Task, pinned_version_of(ran=slot_task, pinned=Task))
+        .where(
+            RunGroup.custom_benchmark_id == benchmark_id,
+            benchmark_evaluation_access(principal),
+            run_group_evidence_allowed(principal),
+            Task.task_id != slot_task.task_id,
+            visible_to(principal),
+        )
+        .cte("newer_versions")
+        .prefix_with("MATERIALIZED")
+    )
 
     def ran_in_slot(group_id: Any, slot: Any) -> sa.ColumnElement[bool]:
         """The trial ran the slot's committed version or its group's recorded draft."""
@@ -88,27 +112,21 @@ def private_group_scope(
 
     def lineage(statement: sa.Select[Any]) -> sa.Select[Any]:
         """Keep trials of a task some group of this benchmark selected, or of a newer
-        indexed version of it; `rounds` keys each to its root's launch slot."""
-        slot_task = sa.orm.aliased(Task, name="lineage_slot_task")
-        version = sa.orm.aliased(Task, name="lineage_version")
-        # One set of slot tasks and their newer versions keeps the task_id semi-join;
-        # an OR of two EXISTS ran per harbor trial (RandomBench: 0.05 s to 1.4 s).
-        slots = (
+        version of it the reader may read; `rounds` keys each to its root's slot."""
+        # One EXISTS over both sets keeps main's semi-join; an OR of two EXISTS ran
+        # per harbor trial (RandomBench, 2026-11-03: 0.08 s to 1.4 s).
+        slots = sa.union_all(
             sa.select(
-                RunGroupTask.group_id,
-                version.task_id,
-                version.digest.label("task_digest"),
+                RunGroupTask.group_id, RunGroupTask.task_id, RunGroupTask.task_digest
             )
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-            .join(slot_task, slot_task.task_id == RunGroupTask.task_id)
-            .join(version, pinned_version_of(ran=slot_task, pinned=version))
             .where(
                 RunGroup.custom_benchmark_id == benchmark_id,
                 benchmark_evaluation_access(principal),
                 run_group_evidence_allowed(principal),
-            )
-            .subquery("lineage_slots")
-        )
+            ),
+            sa.select(newer.c.group_id, newer.c.task_id, newer.c.task_digest),
+        ).subquery("lineage_slots")
         pinned = (
             sa.select(1)
             .select_from(slots)
@@ -118,11 +136,20 @@ def private_group_scope(
         )
         return statement.where(pinned, trial_evidence_allowed(principal))
 
-    slot_task = sa.orm.aliased(Task, name="scored_slot_task")
-    ran = sa.orm.aliased(Task, name="scored_ran_task")
-
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
         """Join the group that launched the lineage root and the slot it launched in."""
+        regraded = (
+            sa.select(1)
+            .select_from(newer)
+            .where(
+                newer.c.group_id == member.group_id,
+                newer.c.slot_task_id == member.task_id,
+                newer.c.task_id == Trial.task_id,
+                newer.c.task_digest == Trial.task_digest,
+            )
+            .correlate(member, Trial)
+            .exists()
+        )
         return (
             statement.join(launched, launched.c.job_id == root_agent_job.job_id)
             .join(
@@ -141,17 +168,7 @@ def private_group_scope(
                     member.task_id == launched.c.task_id,
                 ),
             )
-            .join(slot_task, slot_task.task_id == member.task_id)
-            .outerjoin(ran, ran.task_id == Trial.task_id)
-            .where(
-                sa.or_(
-                    ran_in_slot(group.group_id, member),
-                    sa.and_(
-                        pinned_version_of(ran=slot_task, pinned=ran),
-                        ran.digest == Trial.task_digest,
-                    ),
-                )
-            )
+            .where(sa.or_(ran_in_slot(group.group_id, member), regraded))
         )
 
     return RoundScope(

@@ -24,3 +24,10 @@
   status: pass
   method: "Reread the slot-version paragraph against the final private_group_scope: rounds() joins member on launched.c.task_id (the root's launch slot) and admits ran_in_slot or pinned_version_of(ran=slot_task, pinned=ran) with the trial's digest; lineage() is one EXISTS over the slot set built with pinned_version_of. Production parity over all 7 benchmarks: two rows change (5e7f1668 228->229, b0407d05 223->224). The rest of the note was not re-read."
   details: "Benchmark slots key trials to the root's launch slot and admit newer versions of the slot's task."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-regrade-slot-lineage"
+  at: "2026-11-03T20:10:24Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: reread the slot-version paragraph against the final private_group_scope (newer_versions materialized CTE with pinned_version_of and visible_to; rounds keyed on launched.task_id; lineage one EXISTS over own slots UNION ALL newer) and against line 262's existing rule that a descendant on another task version needs its own read access; added the access sentence and the lanes. test_a_regrade_on_a_private_successor_counts_only_for_its_readers red before, green after. The rest of the note was not re-read."
+  details: "A newer version counts only for readers who may read it, on every lane."
