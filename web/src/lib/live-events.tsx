@@ -168,6 +168,9 @@ export class LiveEvents {
   }
 
   /** Whether this subscription's last read failed for a reason a retry can fix. */
+  // Review note: a failed background refetch keeps its data but still sets `status: "error"`
+  // (query-core 5.104.4's reducer), so it is retried here too. Test: "re-reads a read that
+  // failed on the server's next heartbeat".
   private failed(subscription: Subscription): boolean {
     if (typeof subscription.key === "function") return false;
     return this.client.getQueryCache().findAll({ queryKey: subscription.key }).some(({ state }) =>

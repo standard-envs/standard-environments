@@ -190,8 +190,10 @@ async def _follow_one(
     sessionmaker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Read one load's progress from Studio and store it if it changed."""
-    # An adopted load has no task to end it: a started load's lease does, checked before
-    # the read so an unreachable Studio cannot extend it, or Studio going idle does.
+    # An adopted load ends when Studio goes idle or a started load's lease, counted from
+    # adoption, runs out; checked before the read, so a dead Studio cannot extend it.
+    # Review note: not the stored lease. Ending at a lapsed one while Studio still loads
+    # re-adopts it on the next read every tick; refusing adoption freezes the page.
     expired = job.task is None and datetime.now(UTC) - job.started_at > _ADOPTED_LEASE
     live = None
     if job.follow is not None and not expired:

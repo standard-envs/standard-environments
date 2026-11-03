@@ -56,11 +56,15 @@ describe("LiveEvents", () => {
     await client.prefetchQuery({ queryKey: ["job", "b"], queryFn: fails(new ApiRequestError("gone", 404)), retry: false });
     await client.prefetchQuery({ queryKey: ["job", "c"], queryFn: () => Promise.resolve(1) });
     await client.prefetchQuery({ queryKey: ["job", "d"], queryFn: fails(new TypeError("Failed to fetch")), retry: false });
+    // A background refetch that fails keeps its data and still reports `status: "error"`.
+    await client.prefetchQuery({ queryKey: ["job", "e"], queryFn: () => Promise.resolve(1) });
+    await client.fetchQuery({ queryKey: ["job", "e"], queryFn: fails(new ApiRequestError("down", 502)), retry: false }).catch(() => undefined);
+    expect(client.getQueryState(["job", "e"])).toMatchObject({ status: "error", data: 1 });
     const live = new LiveEvents(client, "/live");
-    for (const id of ["a", "b", "c", "d"]) live.add([`job:${id}`], ["job", id]);
+    for (const id of ["a", "b", "c", "d", "e"]) live.add([`job:${id}`], ["job", id]);
     await tick();
     FakeSource.instances[0].emit("heartbeat");
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "d"] }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "d"] }], [{ queryKey: ["job", "e"] }]]);
   });
 
   it("keeps the old stream until the new subject set is ready, then closes every older one", async () => {
