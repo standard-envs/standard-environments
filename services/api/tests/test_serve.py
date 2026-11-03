@@ -27,9 +27,11 @@ def test_two_copies_listen_on_one_port_at_once() -> None:
 def test_the_app_loads_before_the_port_is_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The port takes this copy only after the (slow) app import has finished."""
     order: list[object] = []
 
     def bind(host: str, port: int) -> str:
+        """Record the bind in call order instead of opening a socket."""
         order.append(("bind", host, port))
         return "sock"
 
