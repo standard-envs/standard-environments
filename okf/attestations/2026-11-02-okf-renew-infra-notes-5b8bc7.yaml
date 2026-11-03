@@ -145,3 +145,24 @@
   status: pass
   method: "Review round 5: checked the frontmatter description against migrate-database.yml lines 56-72 (no applied deployment on record migrates before any path diff)."
   details: "The description names the never-succeeded case as the body's opening does."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:40:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rechecked against the final gcp-control-plane diff (runner-trust secret reads, metadata list, Zero pilot sentence, deployer billing-job rights, migrate-trigger pointer). Searched both for deployer, run.developer, serviceAccountUser, ge-billing, billing_job, runtime account, migration, runner-trust, metadata and Zero: compute-usage-metering:151-156 describes ge-billing's schedule and work and :206-210 the runtime account's BigQuery grants; capacity-model:101-103 says accounting runs as ge-billing. None states the deployer's rights or the migrate triggers. Bodies not re-read."
+  details: "Supersedes this PR's earlier dependency record for these two notes; nothing they state depends on the final corrections."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:40:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rechecked against the final gcp-control-plane diff (runner-trust secret reads, metadata list, Zero pilot sentence, deployer billing-job rights, migrate-trigger pointer). Searched both for deployer, run.developer, serviceAccountUser, ge-billing, billing_job, runtime account, migration, runner-trust, metadata and Zero: compute-usage-metering:151-156 describes ge-billing's schedule and work and :206-210 the runtime account's BigQuery grants; capacity-model:101-103 says accounting runs as ge-billing. None states the deployer's rights or the migrate triggers. Bodies not re-read."
+  details: "Supersedes this PR's earlier dependency record for these two notes; nothing they state depends on the final corrections."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-03T00:40:51Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: read scripts/release_healer.py (decide skips everything while DEPLOY_PAUSED; chain_decision repairs main's tip once, re-running a missing or failed Build or its CI and otherwise dispatching Migrate; recorded() keeps a per-tip record so a dispatch happens once)."
+  details: "The healer sentence says it repairs main's tip once, by a re-run or a Migrate dispatch, and does nothing while paused."

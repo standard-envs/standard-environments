@@ -51,8 +51,10 @@ have moved.
 Otherwise it starts nothing. `Deploy` follows it, so production's code and schema change
 with the same merge ([main VM runbook](main-vm.md)). The repository owner can also
 dispatch it from `main` to deploy by hand; a dispatch makes the same decision, so it
-migrates only when a migration is pending. Beast's release healer dispatches it
-the same way, as the owner, once for a merge whose chain stopped without releasing it
+migrates only when a migration is pending. Beast's release healer
+(`scripts/release_healer.py`) repairs `main`'s tip once when its chain stopped without
+releasing it: it re-runs a missing or failed Build (or the CI it follows) and otherwise
+dispatches Migrate as the owner, and it does nothing while `DEPLOY_PAUSED` is `true`
 ([main VM runbook](main-vm.md)). Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a merge, the actor
 who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job refuses
