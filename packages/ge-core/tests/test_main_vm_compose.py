@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -349,12 +351,32 @@ def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
         assert "stop_grace_period" not in services[name], name
 
 
-def test_the_api_serves_on_a_port_the_next_release_can_share() -> None:
-    """ge-release.sh starts the new api beside the old; ge_api.serve shares the port."""
-    assert _services()["api"]["command"] == [
-        "python",
-        "-m",
-        "ge_api.serve",
-        "--host=127.0.0.1",
-        "--port=8001",
-    ]
+@pytest.mark.parametrize(
+    ("has_serve", "runs"),
+    [(True, "python -m ge_api.serve"), (False, "uvicorn ge_api.main:app")],
+)
+def test_the_api_serves_on_a_shared_port_or_falls_back_on_an_older_image(
+    tmp_path: Path, has_serve: bool, runs: str
+) -> None:
+    """ge_api.serve shares the port; a rollback image without it runs plain uvicorn."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    probe = 0 if has_serve else 1
+    (bin_dir / "python").write_text(
+        f'#!/bin/sh\n[ "$1" = -c ] && exit {probe}\necho python "$@"\n'
+    )
+    (bin_dir / "uvicorn").write_text('#!/bin/sh\necho uvicorn "$@"\n')
+    for tool in ("python", "uvicorn"):
+        (bin_dir / tool).chmod(0o755)
+    # Compose turns `$$` into `$` before the container runs the command.
+    command = [part.replace("$$", "$") for part in _services()["api"]["command"]]
+
+    done = subprocess.run(
+        command,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert done.stdout.strip() == f"{runs} --host=127.0.0.1 --port=8001"

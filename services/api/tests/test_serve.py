@@ -10,6 +10,7 @@ from ge_api import serve
 
 
 def test_two_copies_listen_on_one_port_at_once() -> None:
+    """The next release's api can bind and listen on the port this one holds."""
     first = serve.bind_shared("127.0.0.1", 0)
     port = first.getsockname()[1]
     second = serve.bind_shared("127.0.0.1", port)

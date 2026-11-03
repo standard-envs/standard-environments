@@ -42,6 +42,7 @@ case " $* " in
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
   *" ps -q "?*)
     [[ " ${FAKE_RUNNING-$FAKE_SERVICES} " == *" ${*: -1} "* ]] && echo "${*: -1}-old"
+    [[ " ${FAKE_TWO_RUNNING:-} " == *" ${*: -1} "* ]] && echo "${*: -1}-new"
     exit 0 ;;
   *" ps -aq "?*)
     service="${*: -1}"
@@ -715,6 +716,7 @@ def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
 def test_a_service_with_nothing_running_is_left_to_the_plain_up(
     watcher: Watcher,
 ) -> None:
+    """With no api or web running, nothing is swapped; the plain `up` starts them."""
     watcher.env["FAKE_RUNNING"] = "worker identity-sync"
     watcher.state.release = json.dumps(RELEASE)
 
@@ -731,4 +733,17 @@ def test_a_failing_ss_leaves_the_release_to_the_plain_up(watcher: Watcher) -> No
     watcher.once()
 
     assert not any("--scale" in call for call in watcher.docker_calls())
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_two_running_containers_skip_the_swap(watcher: Watcher) -> None:
+    """Review (PR 1427): a cut-short swap leaves two; stopping both drops the api."""
+    watcher.env["FAKE_TWO_RUNNING"] = "api"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    calls = watcher.docker_calls()
+    assert not any("--scale api=2" in call for call in calls)
+    assert not any(call.startswith(("stop api", "rm api")) for call in calls)
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
