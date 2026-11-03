@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -44,6 +44,7 @@ from ge_api.schemas import (
     DatasetLeaderboardContributorRead,
     DatasetLeaderboardMissingTaskRead,
     DatasetLeaderboardProgressConfigurationRead,
+    DatasetLeaderboardProgressJudgeConfigurationRead,
     DatasetLeaderboardProgressRead,
     HarnessModels,
     JobEnvSelectors,
@@ -60,6 +61,7 @@ from ge_api.services.dataset_leaderboard import (
     contributor_label,
     dataset_leaderboard,
     progress_configuration,
+    shown_judge,
 )
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
@@ -90,6 +92,7 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
+from ge_api.services.task_access import visible_to
 from ge_api.services.trial_policy import complete_grade
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
@@ -307,7 +310,11 @@ async def complete_gap(
     if not remaining:
         version = progress.configuration.harness_version
         return RoundCompletion(progress, [], planned_regrades, [version], version)
-    job, document, digest = await _source_job(session, principal, gap.digests)
+    # Keeping the round's judge replays a run graded by one it shows; another overrides.
+    shown = progress.configuration.judges if judge is None else None
+    job, document, digest = await _source_job(
+        session, principal, gap.digests, judges=shown
+    )
     configuration, choices = await _launch_configuration(
         session, gap, document, digest, harness_version
     )
@@ -633,6 +640,7 @@ async def private_round_gap(
         lambda row: row.configuration_id == configuration_id,
         round_number,
         TaskSource(custom_benchmark_id=benchmark.benchmark_id),
+        principal=principal,
         admitted=group.harness_versions if group is not None else None,
         admitted_models=group.harness_models if group is not None else None,
         task_range=(
@@ -684,6 +692,7 @@ async def model_group_round_gap(
             if owner.benchmark is not None
             else TaskSource(dataset_id=owner.owner_id)
         ),
+        principal=owner.principal,
         admitted=group.harness_versions,
         task_range=(group.task_version_from, group.task_version_to),
         row_key=json.dumps(
@@ -710,6 +719,7 @@ async def _row_gap(
     round_number: int,
     source: TaskSource,
     *,
+    principal: Principal | None,
     admitted: dict[str, list[str]] | None,
     task_range: tuple[int, int] | None,
     row_key: str,
@@ -732,7 +742,7 @@ async def _row_gap(
             "this round is complete or no longer offered; refresh the leaderboard"
         )
     current, names = await _current_tasks(
-        session, source, page.task_keys, task_range=task_range
+        session, source, page.task_keys, principal=principal, task_range=task_range
     )
     if absent := [names.get(key, key) for key in missing_keys if key not in current]:
         raise RoundCompletionRefused(
@@ -797,6 +807,7 @@ async def _current_tasks(
     source: TaskSource,
     keys: list[str],
     *,
+    principal: Principal | None,
     task_range: tuple[int, int] | None = None,
 ) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
     """Each scored task key's current task in `source` (the same task, else its family's
@@ -830,7 +841,10 @@ async def _current_tasks(
         )
     rows = (
         await session.execute(
-            members.where(sa.tuple_(Task.org, Task.name).in_(families))
+            # A share reader sees a member only as the page lists it to them.
+            members.where(
+                sa.tuple_(Task.org, Task.name).in_(families), visible_to(principal)
+            )
         )
     ).all()
     # A benchmark may hold several versions of one family; the group's range picks.
@@ -911,6 +925,29 @@ async def _round_trials(session: AsyncSession, trial_ids: list[UUID]) -> _RoundT
     )
 
 
+def _judge_key(
+    judge: DatasetLeaderboardProgressJudgeConfigurationRead,
+) -> dict[str, Any]:
+    """A shown judge without its trial count, the part a source run can match."""
+    return judge.model_dump(mode="json", exclude={"trial_count"})
+
+
+def _shown_judge(document: dict[str, Any]) -> dict[str, Any] | None:
+    """The judge a round would show for a trial of `document`, built as the round's own
+    are so the two compare equal; None for a judge record too partial to show."""
+    judge = document.get("judge")
+    if (
+        not isinstance(judge, dict)
+        or not {"backend", "model", "effort"} <= judge.keys()
+    ):
+        return None
+    return _judge_key(
+        DatasetLeaderboardProgressJudgeConfigurationRead.model_validate(
+            {**shown_judge(judge), "trial_count": 1}
+        )
+    )
+
+
 #: The refusal when every replayable source ran an overlay the caller lacks.
 _UNLOADED_OVERLAY = (
     "this round ran uploaded skills you have not uploaded; push the same "
@@ -919,10 +956,15 @@ _UNLOADED_OVERLAY = (
 
 
 async def _source_job(
-    session: AsyncSession, principal: Principal, config_digests: frozenset[str]
+    session: AsyncSession,
+    principal: Principal,
+    config_digests: frozenset[str],
+    *,
+    judges: Sequence[DatasetLeaderboardProgressJudgeConfigurationRead] | None = None,
 ) -> tuple[JobSubmission, dict[str, Any], str]:
     """The newest replayable job that produced one of these digests, with that digest
-    and its stored configuration: one the caller's route holds first, then no route."""
+    and its stored configuration: one the caller's route holds first, then no route;
+    one graded by a judge in `judges` (what the confirm shows) before any other."""
     produced = (
         Trial.evaluation_config_digest.in_(config_digests),
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -970,6 +1012,8 @@ async def _source_job(
         )
     ).all()
     unloadable = False
+    shown = None if judges is None else [_judge_key(judge) for judge in judges]
+    fallback: tuple[JobSubmission, dict[str, Any], str] | None = None
     for job in jobs:
         try:
             execution_snapshot(job)
@@ -992,7 +1036,12 @@ async def _source_job(
                 .limit(1)
             )
         ).one()
-        return job, document, digest
+        # The digest leaves the judge out, so the source's judge must be one shown.
+        if shown is None or _shown_judge(document) in shown:
+            return job, document, digest
+        fallback = fallback or (job, document, digest)
+    if fallback is not None:
+        return fallback
     if unloadable:
         raise RoundCompletionRefused(_UNLOADED_OVERLAY)
     retired = (

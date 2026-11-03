@@ -977,7 +977,8 @@ spend limit only when it launches through the gateway, so a panel at rest makes 
 (`services/round_completion.py`, `private_round_gap` and `model_group_round_gap`) and finds
 the row and its round. It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
-passing over a run whose skill overlay the caller has no copy of (so a pooled row can
+preferring one graded by a judge the round shows when the caller keeps its judge (the digest
+leaves the judge out), passing over a run whose skill overlay the caller has no copy of (so a pooled row can
 replay a plain run it also pools; with none left it refuses as an overlay to upload),
 handles the judge and regrades alike (a private round regrades only a trial one of this
 benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's
@@ -993,7 +994,9 @@ member is inside the group's task-version range, since the row counts only those
 continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
 scored task itself, else its family's newest member, preferring one the group's task-version
-range admits when a benchmark holds several versions of one family.
+range admits when a benchmark holds several versions of one family. That lookup reads only
+members visible to the caller (`visible_to`), so a share reader's missing-task list and plan
+never name a member hidden from them, such as an unapproved skill2env task.
 The model, reasoning, harness and options stay locked; the judge may change. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,

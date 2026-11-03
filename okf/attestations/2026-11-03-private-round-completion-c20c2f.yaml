@@ -153,3 +153,21 @@
   kind: reread
   status: pass
   method: "Review round 10 on PR 1444: re-read the current-member sentence against services/round_completion.py _current_tasks, which now keeps every family member newest first and picks the scored task, else a member inside the row gap's task_range."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:14:56Z"
+  kind: reread
+  status: pass
+  method: "Review round 11 on PR 1444: re-read both Complete this round source sentences against services/round_completion.py _source_job (judges preference via _shown_judge, built with dataset_leaderboard.progress_configuration) and complete_gap (passes progress.configuration.judges only when the caller keeps the round's judge)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:14:56Z"
+  kind: reread
+  status: pass
+  method: "Review round 11 on PR 1444: re-read both Complete this round source sentences against services/round_completion.py _source_job (judges preference via _shown_judge, built with dataset_leaderboard.progress_configuration) and complete_gap (passes progress.configuration.judges only when the caller keeps the round's judge)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:23:16Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 on PR 1444: re-read the current-member sentence against services/round_completion.py _current_tasks, which now filters members by task_access.visible_to(principal) as passed from _row_gap by private_round_gap and model_group_round_gap."

@@ -1323,11 +1323,7 @@ def progress_configuration(
                 credential_sources[0] if len(credential_sources) == 1 else None
             ),
             "judges": [
-                {
-                    **public_judge(share["judge"]),
-                    **_judge_route(share["judge"]),
-                    "trial_count": share["trial_count"],
-                }
+                {**shown_judge(share["judge"]), "trial_count": share["trial_count"]}
                 for share in judges
             ],
         }
@@ -1346,6 +1342,11 @@ def progress_configuration(
             }
         )
     return configuration
+
+
+def shown_judge(judge: dict[str, Any]) -> dict[str, Any]:
+    """A judge as a round's progress shows it, before its trial count."""
+    return {**public_judge(judge), **_judge_route(judge)}
 
 
 def _judge_route(judge: dict[str, Any]) -> dict[str, Any]:

@@ -126,7 +126,7 @@ function withRunFields(
 
 /** Complete a round's missing tasks with its model locked; the judge may change (it is
  *  not part of the round's identity), and a pooled round offers its group's CLI versions. */
-export function CompleteRoundAction({
+function CompleteRoundAction({
   target,
   configuration,
   missingTaskTotal,

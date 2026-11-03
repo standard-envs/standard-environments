@@ -69,6 +69,22 @@ async def _private_source(client, session, fake_catalogs, *, count: int = 2):
     return benchmark, tasks, children, request
 
 
+def _newer_version(task: Task) -> Task:
+    """Version 2 of `task`'s family, with its own bundle, not yet added to a session."""
+    return Task(
+        org=task.org,
+        name=task.name,
+        version=2,
+        digest="sha256:" + "7" * 64,
+        archive_digest="sha256:" + "8" * 64,
+        contributor_id=task.contributor_id,
+        title=task.title,
+        state=task.state,
+        provenance=task.provenance,
+        visibility=task.visibility,
+    )
+
+
 def _standard_url(benchmark, **params) -> tuple[str, dict]:
     """The private Standard completion route and its row identity."""
     return (
@@ -695,6 +711,48 @@ async def test_a_private_round_regrades_only_a_trial_its_own_groups_ran(
     ]
 
 
+async def test_a_round_replays_a_run_of_a_judge_its_confirm_shows(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: the round digest leaves the judge out, so a newer run of it under
+    another judge is passed over for one whose judge the confirm shows."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import Trial
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import _source_job
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, _, children, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    shown = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    await _score(session, children[1], harness_version="0.155.0")
+    other = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[1].job_id)
+    )
+    other.evaluation_config = {
+        **other.evaluation_config,
+        "judge": {
+            "backend": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "effort": "high",
+        },
+    }
+    other.finished_at = datetime(2026, 10, 1, tzinfo=UTC)
+    await session.commit()
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    newest, _, _ = await _source_job(session, caller, frozenset({ROUND_DIGEST}))
+    assert newest.job_id == children[1].job_id
+    job, _, _ = await _source_job(
+        session, caller, frozenset({ROUND_DIGEST}), judges=shown.judges
+    )
+    assert job.job_id == children[0].job_id
+
+
 async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running(
     client, session, users, fake_catalogs
 ) -> None:
@@ -711,18 +769,7 @@ async def test_a_pooled_round_holds_a_family_whose_older_member_is_still_running
         "/run-groups", json=plan.json()["requests"][0], headers=as_user(USER)
     )
     assert launched.status_code == 202, launched.text
-    newer = Task(
-        org=tasks[1].org,
-        name=tasks[1].name,
-        version=2,
-        digest="sha256:" + "7" * 64,
-        archive_digest="sha256:" + "8" * 64,
-        contributor_id=tasks[1].contributor_id,
-        title=tasks[1].title,
-        state=tasks[1].state,
-        provenance=tasks[1].provenance,
-        visibility=tasks[1].visibility,
-    )
+    newer = _newer_version(tasks[1])
     session.add(newer)
     await session.flush()
     await session.execute(
@@ -749,18 +796,7 @@ async def test_a_family_hold_counts_only_members_inside_the_groups_versions(
     from ge_api.services.round_completion import _held_by_family
 
     _, tasks, _, _ = await _private_source(client, session, fake_catalogs)
-    newer = Task(
-        org=tasks[1].org,
-        name=tasks[1].name,
-        version=2,
-        digest="sha256:" + "7" * 64,
-        archive_digest="sha256:" + "8" * 64,
-        contributor_id=tasks[1].contributor_id,
-        title=tasks[1].title,
-        state=tasks[1].state,
-        provenance=tasks[1].provenance,
-        visibility=tasks[1].visibility,
-    )
+    newer = _newer_version(tasks[1])
     session.add(newer)
     await session.commit()
     group = uuid4()
@@ -778,20 +814,10 @@ async def test_a_family_with_two_members_completes_with_the_one_its_range_admits
     """Review 1444: a benchmark may hold v1 and v2 of one family; a v1-only group's
     round is filled by v1 even when its scored key names v2."""
     from ge_api.services.round_completion import TaskSource, _current_tasks
+    from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
-    newer = Task(
-        org=tasks[1].org,
-        name=tasks[1].name,
-        version=2,
-        digest="sha256:" + "7" * 64,
-        archive_digest="sha256:" + "8" * 64,
-        contributor_id=tasks[1].contributor_id,
-        title=tasks[1].title,
-        state=tasks[1].state,
-        provenance=tasks[1].provenance,
-        visibility=tasks[1].visibility,
-    )
+    newer = _newer_version(tasks[1])
     session.add(newer)
     await session.flush()
     session.add(
@@ -806,10 +832,89 @@ async def test_a_family_with_two_members_completes_with_the_one_its_range_admits
     source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
     key = str(newer.task_id)
 
-    narrow, _ = await _current_tasks(session, source, [key], task_range=(1, 1))
+    owner = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    narrow, _ = await _current_tasks(
+        session, source, [key], principal=owner, task_range=(1, 1)
+    )
     assert narrow[key].task_id == tasks[1].task_id
-    wide, _ = await _current_tasks(session, source, [key], task_range=(1, 2))
+    wide, _ = await _current_tasks(
+        session, source, [key], principal=owner, task_range=(1, 2)
+    )
     assert wide[key].task_id == newer.task_id
+
+
+async def test_a_member_the_reader_cannot_see_never_fills_their_round(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a share reader cannot see an unapproved skill2env member, so the
+    round's lookup never returns it, while its author's lookup does."""
+    from ge_api.db.tables.skill2env import (
+        Skill2EnvGeneration,
+        Skill2EnvSource,
+        Skill2EnvTaskOrigin,
+    )
+    from ge_api.services.round_completion import TaskSource, _current_tasks
+    from ge_core.models.task import TaskVisibility
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, children, _ = await _private_source(
+        client, session, fake_catalogs
+    )
+    newer = _newer_version(tasks[1])
+    session.add(newer)
+    await session.flush()
+    # A new version inherits its family's visibility at insert; narrow it after.
+    newer.visibility = TaskVisibility.PRIVATE
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id="dev-reviewer",
+            can_edit=False,
+            granted_by=USER,
+        )
+    )
+    source = Skill2EnvSource(owner_id=USER, manifest_digest=newer.digest, snapshot={})
+    session.add(source)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=len(tasks),
+            task_id=newer.task_id,
+            task_digest=newer.digest,
+        )
+    )
+    generation = Skill2EnvGeneration(
+        job_id=children[0].job_id,
+        source_id=source.source_id,
+        owner_id=USER,
+        idempotency_key=str(uuid4()),
+        options={},
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=newer.task_id,
+            digest=newer.digest,
+            generation_id=generation.generation_id,
+        )
+    )
+    await session.commit()
+    where = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    key = str(tasks[1].task_id)
+    reader = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+    author = Principal(user_id=newer.contributor_id, role=Role.CONTRIBUTOR)
+
+    hidden, _ = await _current_tasks(
+        session, where, [key], task_range=(2, 2), principal=reader
+    )
+    # Only the visible v1 remains; `_row_gap` then refuses it as outside v2-v2.
+    assert hidden[key].task_id == tasks[1].task_id
+    seen, _ = await _current_tasks(
+        session, where, [key], task_range=(2, 2), principal=author
+    )
+    assert seen[key].task_id == newer.task_id
 
 
 async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(
@@ -820,18 +925,7 @@ async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(
     base = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
     group = _model_group()
     await _save_model_group(client, base, group)
-    newer = Task(
-        org=tasks[1].org,
-        name=tasks[1].name,
-        version=2,
-        digest="sha256:" + "7" * 64,
-        archive_digest="sha256:" + "8" * 64,
-        contributor_id=tasks[1].contributor_id,
-        title=tasks[1].title,
-        state=tasks[1].state,
-        provenance=tasks[1].provenance,
-        visibility=tasks[1].visibility,
-    )
+    newer = _newer_version(tasks[1])
     session.add(newer)
     await session.flush()
     await session.execute(
