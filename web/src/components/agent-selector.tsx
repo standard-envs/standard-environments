@@ -991,9 +991,15 @@ export function AgentSelector({
   const pickSeq = useRef(new Map<string, number>());
   // Ends a pick's listing wait, and its live subscription, once a newer pick or unmount supersedes it.
   const pickWaits = useRef(new Map<string, AbortController>());
+  // Set at unmount, so a pick whose first read answers afterwards starts no listing wait.
+  const unmounted = useRef(false);
   useEffect(() => {
     const waits = pickWaits.current;
-    return () => { for (const wait of waits.values()) wait.abort(); };
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+      for (const wait of waits.values()) wait.abort();
+    };
   }, []);
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
@@ -1020,6 +1026,7 @@ export function AgentSelector({
       // eslint-disable-next-line react-hooks/purity
       const readAt = Date.now();
       let row = await onLoadAgentModels(name);
+      if (unmounted.current) return;
       // A first-time sign-in has no list yet: re-read when the main VM stores one,
       // or say it has not once the wait runs out.
       if (catalogIsListing(row)) {

@@ -167,7 +167,6 @@ export class LiveEvents {
       .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < changed);
   }
 
-  /** Re-read every matching subscription once: invalidate its queries or run its read. */
   /** Whether this subscription's last read failed for a reason a retry can fix. */
   private failed(subscription: Subscription): boolean {
     if (typeof subscription.key === "function") return false;
@@ -175,7 +174,7 @@ export class LiveEvents {
       state.status === "error" && !(state.error instanceof ApiRequestError && state.error.status < 500));
   }
 
-  /** Re-read every subscription that matches, or only the one given. */
+  /** Re-read every matching subscription once: invalidate its queries or run its read. */
   private rerun(matches: (s: Subscription) => boolean, only?: Subscription): void {
     for (const subscription of only ? [only] : this.subscriptions) {
       if (!matches(subscription)) continue;

@@ -4854,6 +4854,24 @@ describe("stored CLI lists (main VM)", () => {
     }
   });
 
+  it("starts no listing wait when the selector unmounts during the pick's first read", async () => {
+    let answer: (row: AgentRosterEntry) => void = () => undefined;
+    const view = pickWhileListing([listingRow]);
+    view.onLoadAgentModels.mockReset();
+    view.onLoadAgentModels.mockReturnValueOnce(new Promise<AgentRosterEntry>((resolve) => { answer = resolve; }));
+    view.onLoadAgentModels.mockResolvedValue(listingRow);
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+    view.unmountSelector();
+    const reads = view.onLoadAgentModels.mock.calls.length;
+    await act(async () => {
+      answer(listingRow);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(streamSubjects()).toEqual([]);
+    expect(view.onLoadAgentModels).toHaveBeenCalledTimes(reads);
+  });
+
   it("says the main VM has not listed a first-time sign-in once the pick's wait runs out", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
