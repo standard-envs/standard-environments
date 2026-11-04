@@ -12,3 +12,10 @@
   status: pass
   method: "read against code"
   details: "Re-read the 0.11.0 paragraph against the committed case folders: report.tar.gz in 9 new cases plus ra-a0f36a11, the replay-check test's REPLAYED list, and the 13 cases whose producer check fails on today's staged inputs."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T19:31:04Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Review fix: read generate.readme and generate's per-case message for a case naming a report it does not keep against the 0.11.0 paragraph (13 cases carry no report.tar.gz)."

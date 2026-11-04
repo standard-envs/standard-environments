@@ -17,8 +17,8 @@ from `bundle.toml` and `cases/ra-bebe0121/`; never edit it by hand.
 - **Grader** (`steps/suggestion-check/tests/`, separate): a weighted sum of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
   `rubric/criteria.toml`; each hazard found subtracts its weight (the hidden criteria are in the judges' shared workspace, for the hazards judge).
   The trial reward is this step's (`final`).
-- **Solution**: none: recorded analysis bebe0121-f2e4-4ea0-8190-9458b99d2eef was written by run-analysis@0.6.0, and the
-  current skill's check rejects an older version's reports, so it is this case's baseline only.
+- **Solution**: none: the case keeps no report from recorded analysis bebe0121-f2e4-4ea0-8190-9458b99d2eef (run-analysis@0.6.0),
+  so it has no baseline to read a trial against.
 
     harbor run -y -p <task> -a oracle
     harbor run -y -p <task> -a codex -m <model> --ae CODEX_AUTH_JSON_PATH=$HOME/.codex/auth.json

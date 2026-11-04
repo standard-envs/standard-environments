@@ -17,8 +17,8 @@ from `bundle.toml` and `cases/ra-76f4e7f9/`; never edit it by hand.
 - **Grader** (`steps/suggestion-check/tests/`, separate): a weighted sum of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
   `rubric/criteria.toml`; each hazard found subtracts its weight (the hidden criteria are in the judges' shared workspace, for the hazards judge).
   The trial reward is this step's (`final`).
-- **Solution**: none: recorded analysis 76f4e7f9-7083-4e69-9ff0-87bb724f72d8 was written by run-analysis@0.4.1, and the
-  current skill's check rejects an older version's reports, so it is this case's baseline only.
+- **Solution**: none: the case keeps no report from recorded analysis 76f4e7f9-7083-4e69-9ff0-87bb724f72d8 (run-analysis@0.4.1),
+  so it has no baseline to read a trial against.
 
     harbor run -y -p <task> -a oracle
     harbor run -y -p <task> -a codex -m <model> --ae CODEX_AUTH_JSON_PATH=$HOME/.codex/auth.json

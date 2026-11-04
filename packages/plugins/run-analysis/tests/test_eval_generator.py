@@ -552,6 +552,18 @@ def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: 
     assert "run-analysis@0.6.0" in (task / "README.md").read_text()
 
 
+def test_a_case_that_keeps_no_report_does_not_claim_a_baseline(tmp_path: Path) -> None:
+    """Review (Sonnet, PR on 22 cases): a case naming its source analysis without keeping that
+    report has nothing to grade a baseline from, so its README says no report is kept."""
+    case = _case(tmp_path / "cases", report=False)
+    facts = (case / "case.toml").read_text().replace(f"run-analysis@{VERSION}", "run-analysis@0.4.1")
+    (case / "case.toml").write_text(facts)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    text = (tmp_path / "tasks" / "c" / "README.md").read_text()
+    assert "baseline only" not in text
+    assert "keeps no report from recorded analysis c974dceb" in text
+
+
 def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path) -> None:
     """The principal's rows on a weak report land in that case's judges, a hazard as a hazard."""
     case = _case(tmp_path / "cases")
