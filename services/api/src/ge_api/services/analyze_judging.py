@@ -124,6 +124,9 @@ def summarize(
             | _correlation([g[0] for g in again], [g[1] for g in again])
         )
     many = [r for r in by_run.values() if len(r) >= 3]
+    # Fleiss' kappa needs the same number of verdicts per run, not the same judges
+    # (Fleiss 1971 lets raters differ between subjects), so a run with more keeps its
+    # first `width` by name. On the 2026-11-04 production copy no run had three judges.
     width = min((len(r) for r in many), default=0)
     verdicts = [
         [sum(r[j]) / len(r[j]) >= PASS_LINE for j in sorted(r)[:width]] for r in many

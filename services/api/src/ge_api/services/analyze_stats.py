@@ -2783,6 +2783,9 @@ async def _status(
         "building": await _building(session, stored, pending),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": await _regrades(session, principal, stored.trial_ids),
+        # Per viewer like the regrades, so the shared document cannot hold it. It took
+        # 25 ms warm on the largest board (1,388 trials, 2026-11-04 production copy), and
+        # the page reads status on a replica change, never a timer.
         "judging": await board_judging(
             session, principal, stored.board_id, stored.trial_ids
         ),
