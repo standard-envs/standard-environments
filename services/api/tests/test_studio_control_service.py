@@ -397,6 +397,41 @@ async def test_a_failed_progress_read_keeps_the_stored_progress(monkeypatch) -> 
     assert stored == [after]
 
 
+async def test_a_load_whose_task_ended_while_loading_is_not_followed(monkeypatch):
+    """A task can end with its job still loading (its endpoint deleted, or cancelled);
+    nothing loads any more, so the follower stops reading Studio for it."""
+    import asyncio
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+    reads: list[object] = []
+
+    async def fetch(*args: object) -> StudioLoadProgress:
+        """Record each read Studio is asked for."""
+        reads.append(args)
+        return StudioLoadProgress("loading_weights", 50, 100, 0.5)
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
+    ended = asyncio.create_task(asyncio.sleep(0))
+    await ended
+    job = studio_control.StudioLoadJob(
+        load_request_id="r",
+        gateway_alias="a",
+        started_at=datetime.now(UTC),
+        follow=(object(), object()),  # type: ignore[arg-type]
+    )
+    job.task = ended
+    assert job.state == "loading"
+    await asyncio.wait_for(
+        studio_control._follow_loads({uuid4(): job}, None), timeout=2
+    )  # type: ignore[arg-type]
+    assert reads == []
+
+
 async def test_an_adopted_follow_ends_at_a_normal_loads_lease(monkeypatch) -> None:
     """An adopted load has no task to bound it, so Studio stuck loading would be read
     forever; it ends at the lease a load started here gets."""

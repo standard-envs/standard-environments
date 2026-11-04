@@ -189,6 +189,12 @@ async def _store_progress(
     return bool(cast(CursorResult[Any], result).rowcount)
 
 
+def _still_loading(job: StudioLoadJob) -> bool:
+    """Whether a load is in flight: an adopted one has no task, and a task can end with
+    its job still loading (endpoint deleted, or cancelled), which nothing follows."""
+    return job.task is None or not job.task.done()
+
+
 async def _clear_lease(
     sessionmaker: async_sessionmaker[AsyncSession],
     endpoint_id: UUID,
@@ -287,7 +293,7 @@ async def _follow_loads(
             loading = [
                 (key, job)
                 for key, job in jobs.items()
-                if job.state == "loading" or job.clear_pending
+                if job.clear_pending or (job.state == "loading" and _still_loading(job))
             ]
             if not loading:
                 return
