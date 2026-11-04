@@ -240,6 +240,40 @@ async def test_the_backfill_stores_what_the_projector_stores(session, users):
     assert await backfill_stored_inputs(sessions) == 0
 
 
+async def test_a_row_another_writer_stored_meanwhile_does_not_stop_the_backfill(
+    session, users
+):
+    """A second start-up pass or the live drain may store a missing row between the
+    backfill's select and its insert; the backfill keeps that row and goes on."""
+    await _retried(session)
+    await session.execute(
+        sa.delete(TrialMetricValue).where(
+            TrialMetricValue.metric_key == "agent_failure"
+        )
+    )
+    real = worker_sessions(session)
+    raced: list[dict] = []
+
+    def sessions():
+        """Sessions whose first metric insert finds its first row already stored."""
+        s = real()
+        execute = s.execute
+
+        async def racing(statement, *args, **kwargs):
+            """Store the insert's first row as the other writer would, then insert."""
+            table = getattr(getattr(statement, "table", None), "name", None)
+            if table == TrialMetricValue.__tablename__ and args and not raced:
+                raced.append(args[0][0])
+                await execute(sa.insert(TrialMetricValue), [args[0][0]])
+            return await execute(statement, *args, **kwargs)
+
+        s.execute = racing
+        return s
+
+    assert await backfill_stored_inputs(sessions) > 0
+    assert raced and raced[0]["trial_id"] in await _values(session, "agent_failure")
+
+
 def test_agent_failure_value_truth_table():
     """The measure the board counted: 0 scored, 1 agent failure, none otherwise."""
     assert agent_failure_value("scored", None) == 0.0

@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricValue, TrialOutcome
@@ -151,6 +152,14 @@ async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> 
     return written
 
 
+def _missing() -> Insert:
+    """An insert of stored-input rows that keeps a row another writer stored after this
+    pass read it missing (a second start-up pass, or the live drain)."""
+    return insert(TrialMetricValue).on_conflict_do_nothing(
+        index_elements=[TrialMetricValue.trial_id, TrialMetricValue.metric_key]
+    )
+
+
 async def _backfill_failure_rows(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Insert the `agent_failure` row of each counted outcome lacking it."""
     written = 0
@@ -182,7 +191,7 @@ async def _backfill_failure_rows(sessions: async_sessionmaker[AsyncSession]) -> 
             if not rows:
                 return written
             await session.execute(
-                sa.insert(TrialMetricValue),
+                _missing(),
                 [
                     {
                         "trial_id": trial,
@@ -254,5 +263,5 @@ async def _backfill_retried(sessions: async_sessionmaker[AsyncSession]) -> int:
             ]
             done |= {trial for trial, _ in roots}
             if inserts:
-                await session.execute(sa.insert(TrialMetricValue), inserts)
+                await session.execute(_missing(), inserts)
                 written += len(inserts)
