@@ -97,6 +97,9 @@ def _config_homes() -> list[Path]:
     """The folders a login is read from, newest name first: only the first
     `<NAME>_CONFIG_HOME` that is set, else `~/.config/<name>` for each name."""
     for name in COMMAND_NAMES:
+        # Review note (PR 1455): a set home is read alone, with no fallback to
+        # `~/.config/ge`. Tests and CI set it to keep the real login out of reach,
+        # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
         if home := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
             return [Path(home)]
     return [Path.home() / ".config" / name for name in COMMAND_NAMES]

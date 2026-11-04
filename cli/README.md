@@ -111,8 +111,8 @@ These were all learned by running real tasks, not by reading the schema:
 ## Install
 
 ```bash
-uv sync                       # from the repo root; `se` (and the older `ge`) land on PATH
-se doctor                     # confirm harbor, ge-rewardkit, and docker are visible
+uv sync                       # from the repo root; installs `se` (and the older `ge`) in .venv
+uv run se doctor              # confirm harbor, ge-rewardkit, and docker are visible
 ```
 
 `harbor` must be installed separately (`uv tool install harbor`). `se grade`
