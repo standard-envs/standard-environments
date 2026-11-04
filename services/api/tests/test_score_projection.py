@@ -632,9 +632,19 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
         )
     )
 
+    live = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261103_live_changes_notify.py"
+        )
+    )
+
     def round_trip(connection):
         """Downgrade, record a failed family the old way, upgrade again."""
         with Operations.context(MigrationContext.configure(connection)):
+            # The live-change triggers watch the queue's failed_at, which the
+            # revision under test drops, so they come off first and go back last.
+            live["downgrade"]()
             # The comparison triggers this revision repoints exist only below the
             # stored-page revision, which dropped them.
             stored["downgrade"]()
@@ -648,6 +658,7 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             )
             revision["upgrade"]()
             stored["upgrade"]()
+            live["upgrade"]()
         return connection.execute(
             sa.text(
                 "SELECT task_org, task_name, job_id, failed_at IS NOT NULL, last_error "
