@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import AnalyzeBoardCell, AnalyzeBoardConfig, AnalyzeBoardTrial
@@ -139,6 +140,23 @@ ON CONFLICT (board_id, config_key, trial_id) DO UPDATE SET
   task_org = excluded.task_org, task_name = excluded.task_name,
   run_group_id = excluded.run_group_id, job_id = excluded.job_id,
   attempt = excluded.attempt
+-- An unchanged member takes no write: an update would rewrite the row anyway.
+WHERE (analyze_board_trials.task_org, analyze_board_trials.task_name,
+       analyze_board_trials.run_group_id, analyze_board_trials.job_id,
+       analyze_board_trials.attempt)
+  IS DISTINCT FROM (excluded.task_org, excluded.task_name, excluded.run_group_id,
+                    excluded.job_id, excluded.attempt)
+"""
+
+#: The configuration's cells (on the scope's tasks) that a recalculation left out.
+_GONE_CELLS = """
+DELETE FROM analyze_board_cells c
+ WHERE c.board_id = :board AND c.config_key = :key
+   AND (CAST(:tasks AS text[]) IS NULL OR c.task = ANY(CAST(:tasks AS text[])))
+   AND NOT EXISTS (
+     SELECT 1 FROM unnest(CAST(:kept_tasks AS text[]), CAST(:kept_keys AS text[]))
+       AS f(task, key)
+      WHERE f.task = c.task AND f.key = c.key)
 """
 
 
@@ -180,18 +198,31 @@ async def _store_members(
 async def write_cells(
     session: AsyncSession, board: UUID, key: str, tasks: Collection[str] | None
 ) -> int:
-    """Recalculate one configuration's cells from its stored trials, on *tasks* or all,
-    replacing what was there; returns the rows written."""
+    """Recalculate one configuration's cells from its stored trials, on *tasks* or all:
+    changed cells updated, gone ones deleted; returns the cells calculated."""
     rows = (await session.execute(sa.text(STORED), _params(board, [key], tasks))).all()
-    clear = sa.delete(AnalyzeBoardCell).where(
-        AnalyzeBoardCell.board_id == board, AnalyzeBoardCell.config_key == key
+    await session.execute(
+        sa.text(_GONE_CELLS),
+        {
+            "board": board,
+            "key": key,
+            "tasks": None if tasks is None else sorted(tasks),
+            "kept_tasks": [r.task for r in rows],
+            "kept_keys": [r.key for r in rows],
+        },
     )
-    if tasks is not None:
-        clear = clear.where(AnalyzeBoardCell.task.in_(sorted(tasks)))
-    await session.execute(clear)
     if rows:
+        upsert = insert(AnalyzeBoardCell)
+        values = ("n", "mean", "sd", "lo", "hi")
         await session.execute(
-            sa.insert(AnalyzeBoardCell),
+            upsert.on_conflict_do_update(
+                index_elements=["board_id", "config_key", "task", "key"],
+                set_={v: upsert.excluded[v] for v in values},
+                # A cell whose figures did not move takes no write.
+                where=sa.tuple_(
+                    *(AnalyzeBoardCell.__table__.c[v] for v in values)
+                ).is_distinct_from(sa.tuple_(*(upsert.excluded[v] for v in values))),
+            ),
             [
                 {
                     "board_id": board,

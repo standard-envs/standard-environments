@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import REWARDS, SAMPLED, _boards, _scored
+from test_analyze_board import REWARDS, SAMPLED, _boards, _rebuilt, _scored
 from test_custom_benchmark_rounds_api import FINISHED, _trial
 
 from ge_api.db.tables import (
@@ -144,6 +144,28 @@ async def test_a_built_board_stores_what_its_document_counts(session, users):
     assert sorted(round(v[0], 9) for v in stored_cells.values()) == pytest.approx(
         sorted(round(v[0], 9) for v in shown.values())
     )
+
+
+async def _places(session, table, board):
+    """Each stored row's physical address, which any update or rewrite moves."""
+    return set(
+        await session.execute(
+            sa.text(f"SELECT ctid::text FROM {table} WHERE board_id = :b"), {"b": board}
+        )
+    )
+
+
+async def test_a_rebuild_that_changes_nothing_rewrites_no_stored_row(session, users):
+    """A whole build of an unchanged board leaves every counted trial and cell row where
+    it was: the shared database takes no write for rows whose values did not move."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    tables = ("analyze_board_trials", "analyze_board_cells")
+    before = {t: await _places(session, t, board) for t in tables}
+    assert all(before.values())
+    await _rebuilt(session, benchmark)
+    assert {t: await _places(session, t, board) for t in tables} == before
 
 
 async def test_a_followed_trial_writes_only_its_configurations_new_cell(session, users):
