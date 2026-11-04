@@ -118,7 +118,6 @@ from ge_api.services.metric_registry import (
     metric_row,
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
-from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
@@ -129,6 +128,7 @@ from ge_api.services.stored_leaderboard import (
     viewer_reads_all,
     viewer_sees_every_task,
 )
+from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
     trial_visible_to,
     visible_to,
@@ -404,8 +404,8 @@ TOTAL_TOKENS = "total_tokens"
 
 
 def tool_names(rows: Iterable[Any]) -> list[dict[str, Any]]:
-    """Each configuration's tool names and MCP servers with mean calls per read trace, a
-    tool's class under its trial's harness (a name two harnesses use takes the busier's)."""
+    """Each configuration's tool names and MCP servers with mean calls per read trace,
+    and a tool's class under its harness (two harnesses: the busier one's)."""
     by: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in rows:
         entry = by.setdefault(
