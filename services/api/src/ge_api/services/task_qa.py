@@ -32,7 +32,10 @@ from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.plugin_runs import PluginRunRefused, load, parties_active
-from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_group_membership import (
+    credited_membership,
+    group_job_membership,
+)
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
@@ -186,6 +189,9 @@ async def task_sources(
     found = group_job_membership(job_ids=job_ids)
     membership_rows = await db.execute(sa.select(found.c.job_id, found.c.group_id))
     memberships = {job_id: group_id for job_id, group_id in membership_rows}
+    # Review (PR 1450, regrade slot pins): a regrade has no run here on purpose, since
+    # `retry_grading_job` runs its task's published archive, never the run's slot or
+    # draft pins, so that archive is its source.
     groups = set(memberships.values())
     slots = {
         (row.group_id, row.task_id): row
@@ -406,9 +412,11 @@ async def authorize_context(
         membership = group_job_membership(group_ids=[group_id])
         selected = sa.select(membership.c.job_id)
         if probe is not None:
-            selected = selected.where(
-                membership.c.job_id.in_([UUID(value) for value in probe])
+            # A named regrade counts in the run it regraded, as Analyze names it.
+            named = credited_membership(
+                [UUID(value) for value in probe], group_ids=[group_id]
             )
+            selected = sa.select(named.c.job_id)
         job_ids = set(await db.scalars(selected))
         if requested is not None:
             requested_ids = {UUID(value) for value in requested}

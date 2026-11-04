@@ -452,6 +452,152 @@ async def test_context_freezes_job_subset_and_rejects_foreign_trial(
     assert str(sibling_job.job_id) not in frozen["jobs_by_group"][gid]
 
 
+async def _regraded_run(session):
+    """A run whose graded trial has a regrade as `jobs.retry_grading_job` writes it, its
+    outcome projected by the real writer, and a regrade of another run's trial."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import TrialOutcome
+    from ge_api.services.score_projection import project_changes
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    task, other_task = versions[1][0], versions[2][0]
+    job, graded = await _trial(session, runs[0], task)
+    other_job, other_graded = await _trial(session, runs[1], other_task)
+    regrade, regraded = await _trial(session, runs[0], task, member=False, reward=0.5)
+    regrade.retry_of_trial_id, regrade.source_agent_job_id = graded.trial_id, job.job_id
+    foreign, _ = await _trial(session, runs[1], other_task, member=False, reward=0.5)
+    foreign.retry_of_trial_id = other_graded.trial_id
+    foreign.source_agent_job_id = other_job.job_id
+    await session.flush()
+    await project_changes(session, [(task.org, task.name, None)])
+    root = sa.select(TrialOutcome.root_agent_job_id).where(
+        TrialOutcome.job_id == regrade.job_id
+    )
+    assert set(await session.scalars(root)) == {job.job_id}
+    return SimpleNamespace(
+        benchmark=benchmark,
+        run=runs[0],
+        task=task,
+        job=job,
+        regrade=regrade,
+        regraded=regraded,
+        foreign=foreign,
+    )
+
+
+def _owner():
+    """The benchmark owner the comparison seed launches every run as."""
+    return Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+
+
+async def test_a_regrade_is_selectable_in_the_run_it_regraded(session, client, users):
+    """A regrade counts in the run its root agent job launched in, as the leaderboard
+    credits it; a regrade of another run's trial stays outside this one."""
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.task_qa_schemas import QaContext
+
+    seeded = await _regraded_run(session)
+    gid = str(seeded.run.group_id)
+    context = QaContext(
+        group_ids=[seeded.run.group_id],
+        selected_jobs={seeded.run.group_id: [seeded.regrade.job_id]},
+        trial_ids=[seeded.regraded.trial_id],
+    ).model_dump(mode="json")
+    context["group_snapshots"] = {gid: {"group_id": gid}}
+    bench = seeded.benchmark.benchmark_id
+    frozen = await authorize_context(session, _owner(), bench, context)
+    assert frozen["jobs_by_group"] == {gid: [str(seeded.regrade.job_id)]}
+    assert (await authorize_context(session, _owner(), bench, frozen))["trial_ids"] == [
+        str(seeded.regraded.trial_id)
+    ]
+    with pytest.raises(HTTPException, match="outside this run"):
+        await authorize_context(
+            session,
+            _owner(),
+            bench,
+            {
+                **context,
+                "selected_jobs": {gid: [str(seeded.foreign.job_id)]},
+                "trial_ids": None,
+            },
+        )
+
+
+async def test_a_whole_run_selection_takes_its_members_not_their_regrades(
+    session, client, users
+):
+    """A run selected without naming jobs keeps its own executions; a regrade counts
+    only when the selection names it, so none joins or blocks the run unasked."""
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.task_qa_schemas import QaContext
+
+    seeded = await _regraded_run(session)
+    gid = str(seeded.run.group_id)
+    context = QaContext(group_ids=[seeded.run.group_id]).model_dump(mode="json")
+    context["group_snapshots"] = {gid: {"group_id": gid}}
+    frozen = await authorize_context(
+        session, _owner(), seeded.benchmark.benchmark_id, context
+    )
+    assert str(seeded.job.job_id) in frozen["jobs_by_group"][gid]
+    assert str(seeded.regrade.job_id) not in frozen["jobs_by_group"][gid]
+
+
+async def test_a_selected_regrade_reads_the_task_version_it_ran(session, client, users):
+    """A regrade runs its task's published archive (`jobs.retry_grading_job`), so its
+    source is that, while its root reads the draft the run pinned for the slot."""
+    from ge_api.db.tables import DraftRevision, RunGroupTaskRevision, TaskDraft
+    from ge_api.services.task_qa import task_sources
+
+    seeded = await _regraded_run(session)
+    task, run = seeded.task, seeded.run
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add(
+        TaskDraft(
+            draft_id=draft_id,
+            base_task_id=task.task_id,
+            contributor_id=OWNER,
+            org=task.org,
+            name=task.name,
+            current_revision_id=revision_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftRevision(
+            revision_id=revision_id,
+            draft_id=draft_id,
+            sequence=1,
+            manifest_digest="sha256:" + "d" * 64,
+            harbor_digest="sha256:" + "e" * 64,
+            created_by=OWNER,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupTaskRevision(
+            group_id=run.group_id,
+            task_id=task.task_id,
+            draft_id=draft_id,
+            revision_id=revision_id,
+            revision_digest="sha256:" + "e" * 64,
+            manifest_digest="sha256:" + "d" * 64,
+        )
+    )
+    await session.flush()
+    gid = str(run.group_id)
+    jobs = [str(seeded.job.job_id), str(seeded.regrade.job_id)]
+    context = {"task_ids": [str(task.task_id)], "jobs_by_group": {gid: jobs}}
+    by_job = {s["job_id"]: s for s in await task_sources(session, _owner(), context)}
+    assert by_job[str(seeded.job.job_id)]["revision_id"] == str(revision_id)
+    regraded = by_job[str(seeded.regrade.job_id)]
+    assert (regraded["revision_id"], regraded["group_id"]) == (None, None)
+    assert (regraded["manifest_digest"], regraded["task_digest"]) == (
+        task.archive_digest,
+        task.digest,
+    )
+
+
 @pytest.mark.parametrize("draft_override", [False, True])
 async def test_unindexed_cancelled_job_is_selectable(
     client, session, users, draft_override
