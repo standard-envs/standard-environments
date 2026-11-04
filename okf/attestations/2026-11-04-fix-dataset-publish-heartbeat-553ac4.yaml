@@ -33,3 +33,17 @@
   status: pass
   method: "Read the changed sentences against dataset_workflow._RETRY_POLICY (maximum_attempts=20); test_workflow_outlasts_repeated_worker_restarts_on_one_activity failed before and passes after. The rest of both notes was not re-read."
   details: "Dataset activity attempt ceiling raised from 5 to 20; notes say so."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:22:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two changed sentences against _finalize_cancel (30 s, no heartbeat timeout) and the undecorated mark_cancelled; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout now also checks each pipeline activity is wrapped. The rest of both notes was not re-read."
+  details: "Heartbeat sentences name the cancellation finalizer as the exception."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:22:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two changed sentences against _finalize_cancel (30 s, no heartbeat timeout) and the undecorated mark_cancelled; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout now also checks each pipeline activity is wrapped. The rest of both notes was not re-read."
+  details: "Heartbeat sentences name the cancellation finalizer as the exception."

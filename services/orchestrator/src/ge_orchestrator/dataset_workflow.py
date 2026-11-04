@@ -23,7 +23,7 @@ with workflow.unsafe.imports_passed_through():
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
 #: Activities beat every 30 s, so five minutes rides out a stalled loop yet
 #: sends a dead attempt back to a live worker within minutes, not 24 hours.
-HEARTBEAT_TIMEOUT = timedelta(minutes=5)
+_HEARTBEAT_TIMEOUT = timedelta(minutes=5)
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
 #: Temporal counts a worker-shutdown failure as an attempt and cannot exclude it, so
 #: the ceiling is high enough for a day of releases to land mid-publish.
@@ -95,7 +95,7 @@ async def _activity(name: str, request: object, result_type: type):
         name,
         request,
         start_to_close_timeout=_ACTIVITY_TIMEOUT,
-        heartbeat_timeout=HEARTBEAT_TIMEOUT,
+        heartbeat_timeout=_HEARTBEAT_TIMEOUT,
         retry_policy=_RETRY_POLICY,
         result_type=result_type,
     )
@@ -246,7 +246,6 @@ class DatasetPublishWorkflow:
 
 
 __all__ = [
-    "HEARTBEAT_TIMEOUT",
     "CatalogSyncResult",
     "CatalogSyncWorkflow",
     "ClassificationResult",

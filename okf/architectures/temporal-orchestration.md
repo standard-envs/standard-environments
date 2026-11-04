@@ -237,7 +237,7 @@ activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
 beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 20,
 image and runner image 3): its build failures are not typed yet, so an uncapped policy would
 retry a real build failure forever.
-Every `DatasetPublishWorkflow` activity heartbeats every 30 s (`_heartbeating`) under a five-minute
+Every `DatasetPublishWorkflow` activity scheduled through `_activity` (all but the 30 s cancellation finalizer, `dataset_mark_cancelled`) heartbeats every 30 s (`_heartbeating`) under a five-minute
 heartbeat timeout, so a killed attempt is retried on the live worker in minutes, not after its
 24-hour deadline; a restart still spends one of the twenty attempts (Temporal cannot exclude a shutdown failure from the count), and publish retries are safe
 because uploads are content-addressed and the publication commits in one transaction.

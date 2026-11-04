@@ -24,9 +24,12 @@ from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_orchestrator import dataset_workflow
-from ge_orchestrator.dataset_activities import _pinned_definition, _publication_failure
+from ge_orchestrator.dataset_activities import (
+    DatasetActivities,
+    _pinned_definition,
+    _publication_failure,
+)
 from ge_orchestrator.dataset_workflow import (
-    HEARTBEAT_TIMEOUT,
     ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
@@ -552,8 +555,14 @@ async def test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout() -
         if event.HasField("activity_task_scheduled_event_attributes")
     }
     assert set(scheduled) == {f"dataset_{call}" for call in activities.calls}
-    assert all(timeout == HEARTBEAT_TIMEOUT for timeout in scheduled.values())
-    assert timedelta(0) < HEARTBEAT_TIMEOUT <= timedelta(minutes=10)
+    assert all(
+        timeout == dataset_workflow._HEARTBEAT_TIMEOUT for timeout in scheduled.values()
+    )
+    # The failure path also goes through `_activity`, so it must beat as well.
+    for name in {*scheduled, "dataset_mark_failed"}:
+        method = getattr(DatasetActivities, name.removeprefix("dataset_"))
+        assert hasattr(method, "__wrapped__"), f"{name} does not heartbeat"
+    assert timedelta(0) < dataset_workflow._HEARTBEAT_TIMEOUT <= timedelta(minutes=10)
 
 
 async def test_workflow_outlasts_repeated_worker_restarts_on_one_activity() -> None:
@@ -601,7 +610,7 @@ async def test_workflow_retries_an_attempt_that_stops_heartbeating(
     activities = LostAttemptActivities()
     # Time does not skip while an activity runs, so shrink the real timeout; the
     # workflow module passes through the sandbox so the patched value is read.
-    monkeypatch.setattr(dataset_workflow, "HEARTBEAT_TIMEOUT", timedelta(seconds=1))
+    monkeypatch.setattr(dataset_workflow, "_HEARTBEAT_TIMEOUT", timedelta(seconds=1))
     runner = SandboxedWorkflowRunner(
         restrictions=SandboxRestrictions.default.with_passthrough_modules(
             "ge_orchestrator.dataset_workflow"
