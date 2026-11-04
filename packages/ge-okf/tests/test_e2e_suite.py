@@ -1541,14 +1541,14 @@ class TestTier4RealWorldAcceptance:
 
     def test_live_ge_cli_okf_subcommand_mount(self):
         """Verify that the ge CLI properly mounts and executes okf subcommands."""
-        # 1. ge okf validate okf/
+        # 1. se okf validate okf/
         res_ge_val = runner.invoke(
             ge_app, ["okf", "validate", str(self.OKF_ROOT), "--strict"]
         )
         assert res_ge_val.exit_code == 0
         assert "PASSED" in res_ge_val.stdout
 
-        # 2. ge okf graph okf/ --json
+        # 2. se okf graph okf/ --json
         res_ge_graph = runner.invoke(
             ge_app, ["okf", "graph", str(self.OKF_ROOT), "--json"]
         )
@@ -1556,7 +1556,7 @@ class TestTier4RealWorldAcceptance:
         data_graph = json.loads(res_ge_graph.stdout)
         assert data_graph["node_count"] >= 100
 
-        # 3. ge okf freshness okf/
+        # 3. se okf freshness okf/
         res_ge_fresh = runner.invoke(ge_app, ["okf", "freshness", str(self.OKF_ROOT)])
         assert res_ge_fresh.exit_code == 0
         assert "ALL CONCEPTS FRESH" in res_ge_fresh.stdout

@@ -1,9 +1,9 @@
-"""`ge` -- the general-environments CLI.
+"""`se` -- the Standard Environments CLI (also installed as `ge`).
 
 A thin wrapper over `harbor` (SPEC 4). It adds four things and delegates the
 rest: the ge profile, the validity gate, our grading entry point, and platform
 I/O. Anyone comfortable with `harbor` can use it directly for most of the loop;
-`ge` exists so that the parts which are *ours* have one obvious front door.
+`se` exists so that the parts which are *ours* have one obvious front door.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import typer
 
-from ge_cli import _gate, _harbor, _profile, _push
+from ge_cli import COMMAND, _gate, _harbor, _profile, _push
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._gateway_smoke import run_gateway_smoke
 from ge_cli._harness import app as harness_app
@@ -57,12 +57,12 @@ _EFFORT_HELP = (
 )
 
 app = typer.Typer(
-    name="ge",
+    name=COMMAND,
     help=(
-        "The general-environments CLI -- a thin wrapper over `harbor`.\n\n"
-        "Adds the ge task profile, the submission validity gate, and grading "
+        "The Standard Environments CLI -- a thin wrapper over `harbor`.\n\n"
+        "Adds the `[ge]` task profile, the submission validity gate, and grading "
         "via resilient ge-rewardkit. Execution shells out to harbor, so "
-        "a ge task stays runnable by stock `harbor run`."
+        "a task stays runnable by stock `harbor run`."
     ),
     no_args_is_help=True,
     add_completion=False,
@@ -206,7 +206,7 @@ def _report(title: str, findings: list[Finding]) -> bool:
     return all(f.ok for f in findings)
 
 
-# --- ge task init ------------------------------------------------------------
+# --- se task init ------------------------------------------------------------
 
 
 @task_app.command("init")
@@ -303,10 +303,10 @@ def task_init(
             "     the top-level key; a copy inside a table is not read.",
             fg=typer.colors.YELLOW,
         )
-    typer.echo(f"\nThen: ge task validate {task_dir}")
+    typer.echo(f"\nThen: {COMMAND} task validate {task_dir}")
 
 
-# --- ge task validate --------------------------------------------------------
+# --- se task validate --------------------------------------------------------
 
 
 @task_app.command("validate")
@@ -543,7 +543,7 @@ def _gate_quality(task_dir: Path, model: str) -> Finding:
         return Finding("harbor check", True, "quality rubric passed")
 
 
-# --- ge auth / ge push -------------------------------------------------------
+# --- se auth / se push -------------------------------------------------------
 
 
 @app.command("auth")
@@ -557,7 +557,7 @@ def auth(
         False, "--key-stdin", help="Read the API key from stdin instead of a prompt."
     ),
 ) -> None:
-    """Store a platform API key (`ge-sk-...`, issued by an admin) for `ge push`."""
+    """Store a platform API key (`ge-sk-...`, issued by an admin) for `se push`."""
     key = (
         typer.get_text_stream("stdin").read().strip()
         if key_stdin
@@ -647,7 +647,7 @@ def push(
 
 @dataclass(frozen=True)
 class _Judge:
-    """The oracle rung's judge as `ge push --trust` names it, passed as one value."""
+    """The oracle rung's judge as `se push --trust` names it, passed as one value."""
 
     judge: str | None
     model: str | None
@@ -804,7 +804,7 @@ def models_refresh(
         typer.echo(f"{label}: listing {harness} {version} again")
 
 
-# --- ge run ------------------------------------------------------------------
+# --- se run ------------------------------------------------------------------
 
 
 @app.command(
@@ -917,7 +917,7 @@ def run(
         raise typer.Exit(code=1)
 
 
-# --- ge grade ----------------------------------------------------------------
+# --- se grade ----------------------------------------------------------------
 
 
 @app.command("grade")
@@ -951,7 +951,7 @@ def grade(
     raise typer.Exit(code=_harbor.rewardkit(*args))
 
 
-# --- ge criteria list --------------------------------------------------------
+# --- se criteria list --------------------------------------------------------
 
 
 @criteria_app.command("list")
@@ -1002,12 +1002,12 @@ def criteria_list(
     typer.echo(f"\n{total} criteria available.")
 
 
-# --- ge doctor ---------------------------------------------------------------
+# --- se doctor ---------------------------------------------------------------
 
 
 @app.command("doctor")
 def doctor() -> None:
-    """Report which external tools `ge` can find, and their versions.
+    """Report which external tools `se` can find, and their versions.
 
     Harbor is checked against the pin, not merely found. Repo rule 1 pins it
     exactly because `tasks.digest` reimplements Harbor's content-digest

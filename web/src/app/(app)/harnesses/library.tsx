@@ -68,7 +68,7 @@ export function HarnessLibrary() {
       .toLowerCase()
       .includes(search),
   );
-  /** Upload through the same bounded archive endpoint used by ge harness push. */
+  /** Upload through the same bounded archive endpoint used by se harness push. */
   async function upload(file: File) {
     await saveVersion(/** Upload the selected gzip archive as a private version. */ () => harnessRequest("/versions", harnessVersionSchema, {
       method: "POST",
@@ -129,7 +129,7 @@ export function HarnessLibrary() {
           <>
             <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
               <p className="text-muted">
-                Edit locally, then <code>ge harness push ./my-harness</code>.
+                Edit locally, then <code>se harness push ./my-harness</code>.
                 Versions are private.
               </p>
               <label className="cursor-pointer rounded-lg border border-border px-3 py-2">

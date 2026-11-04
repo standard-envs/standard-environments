@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review"
-description: "How a verifier is run with ge-rewardkit, ge grade and ge run, how judge failures are recorded, and the review receipt and local gate a branch passes before its first push."
+description: "How a verifier is run with ge-rewardkit, se grade and se run, how judge failures are recorded, and the review receipt and local gate a branch passes before its first push."
 resource: ".notes/runbooks/agent-and-review.md"
 tags:
   - runbook
@@ -121,8 +121,8 @@ ge-rewardkit /tests --workspace /app --output /logs/verifier/reward.json
 The CLI in `cli/src/ge_cli/main.py` exposes the same grading:
 
 ```bash
-ge grade tests --workspace /app --output reward.json   # runs ge-rewardkit
-ge run --task <task-dir> --agent claude-code           # harbor run, then reads the reward files
+se grade tests --workspace /app --output reward.json   # runs ge-rewardkit
+se run --task <task-dir> --agent claude-code           # harbor run, then reads the reward files
 ```
 
 `ge-rewardkit` also takes `--judge`, `--model`, `--judge-attempt-timeout`, `--judge-env-file` and `--redaction-file`.
@@ -133,7 +133,7 @@ ge run --task <task-dir> --agent claude-code           # harbor run, then reads 
 - **Judge failures** go to `reward-errors.json` beside it, keyed by dimension, each with `status`, `kind`, `error` and `attempts`. `reward-details.json` holds the per-criterion detail.
 - **Retries and time**: up to 3 judge attempts inside a 570 s overall deadline, under Harbor's 600 s limit. An attempt gets `--judge-attempt-timeout` when given, else the rubric's `judge.timeout`, else 180 s, capped at the time left (`_attempt_timeout`). A rubric that declares 600 s, as the APEX template does, can spend the whole deadline on its first attempt and leave no retry.
 - **Empty declared evidence** is a real 0.0 and does not call a reference-aware judge.
-- **Void runs**: `ge run` exits 1 when `reward-errors.json` is non-empty, or when `reward.json` is missing or unreadable.
+- **Void runs**: `se run` exits 1 when `reward-errors.json` is non-empty, or when `reward.json` is missing or unreadable.
 - **Scrubbing**: error and detail sidecars are scrubbed of credential values before they are written. See `images/verifier/README.md`.
 
 ## Review and Gate Protocol

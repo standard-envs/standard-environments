@@ -381,9 +381,9 @@ it, an admin who can write gets Build with agent, which opens the chat at `/task
 (`okf/architectures/benchmark-builder.md`). That page hosts `TaskQaWorkspace` with a
 `plugin`, which keys its history and last-conversation pointer by plugin; a session
 with `evidence` false shows no selection rail, refinement mode or sources. Tasks
-uploaded with `ge push` land here as the caller's contributed versions; a private
+uploaded with `se push` land here as the caller's contributed versions; a private
 version that passed the schema check builds its images on demand with no trust step, and `POST
-/tasks/{task_id}/trust` (author only, `ge push --trust`) only records local gate scores. Task reads carry `run_readiness`
+/tasks/{task_id}/trust` (author only, `se push --trust`) only records local gate scores. Task reads carry `run_readiness`
 (run-submission.md), which the task tables render. On the task workbench the owner's current private version (the
 workspace's `can_edit`) shows Edit in place of Submit, which opens its successor draft; that draft's
 run controls show "Save version" in place of Submit, with no gate or authored-run

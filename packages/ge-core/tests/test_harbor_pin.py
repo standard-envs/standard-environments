@@ -4,7 +4,7 @@
 adapter and rewardkit's `agy` judge backend -- landed in a fork nobody has
 released. A git pin at an exact commit is what carries them, and ticket 125
 called out ahead of time that `pinned_harbor_version()` would refuse to read
-one and take `ge doctor` and 002's drift check offline with it.
+one and take `se doctor` and 002's drift check offline with it.
 
 The invariant survives the change of shape: exactly one declared pin, and it
 names one immutable thing. A commit is a *stricter* pin than a version -- a
@@ -216,7 +216,7 @@ def test_the_stamp_distinguishes_two_commits_of_the_same_version() -> None:
 
 
 def test_identity_says_which_shape_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ge doctor` prints this, so it has to be readable by a person."""
+    """`se doctor` prints this, so it has to be readable by a person."""
     assert HarborPin.parse("harbor==0.21.0").identity == "harbor==0.21.0"
     identity = HarborPin.parse(f"harbor @ git+{_FORK}@{_SHA}").identity
     assert identity == f"{_FORK}@{_SHA}"

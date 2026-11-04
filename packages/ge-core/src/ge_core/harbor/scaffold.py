@@ -2,7 +2,7 @@
 
 The CLI and API both consume this byte model.  Keeping one renderer matters:
 the first API revision must be the same bundle a contributor gets from
-``ge task init``, including modes, canary, task identity, and RewardKit layout.
+``se task init``, including modes, canary, task identity, and RewardKit layout.
 
 This is a deliberately small supported subset of Harbor 0.24.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit

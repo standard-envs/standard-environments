@@ -38,7 +38,7 @@ supersedes: []
 
 ## Specification Overview
 
-`task.toml` holds a task's identity, agent and verifier limits, environment, artifacts and GE profile. `ge_core.harbor.scaffold` renders it for `ge task init`, and Harbor's `TaskConfig` (schema 1.4) parses it. `ge task validate` checks the whole task directory.
+`task.toml` holds a task's identity, agent and verifier limits, environment, artifacts and GE profile. `ge_core.harbor.scaffold` renders it for `se task init`, and Harbor's `TaskConfig` (schema 1.4) parses it. `se task validate` checks the whole task directory.
 
 ## Scaffolded `task.toml`
 
@@ -97,7 +97,7 @@ review_state = "draft"
 1. A separate verifier is selected by declaring `[verifier.environment]`; Harbor infers the mode from that table.
 2. The scaffold does not write `environment_mode`, because `[verifier.environment]` without it already implies `separate`. Setting `environment_mode = "separate"` as a key in the existing `[verifier]` table is also valid (the APEX task template does), while `shared` together with `[verifier.environment]` is refused. Only a second `[verifier]` header is a TOML duplicate-table error.
 3. The separate verifier image comes from `tests/Dockerfile`. Harbor does not upload `tests/` to a separate verifier, so a `docker_image` key under `[verifier.environment]` in place of that build fails grading with a missing `/tests/test.sh` (comment in `cli/example/demo-sheet/task.toml`).
-4. `ge task init --shared-verifier` omits `[verifier.environment]` and `tests/Dockerfile`, so grading runs in the agent's container.
+4. `se task init --shared-verifier` omits `[verifier.environment]` and `tests/Dockerfile`, so grading runs in the agent's container.
 5. `--no-network` sets `network_mode = "no-network"` on the verifier environment, or on `[environment]` in shared mode.
 
 ## Where task.toml is read and edited in the web app

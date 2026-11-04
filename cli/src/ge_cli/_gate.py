@@ -174,7 +174,7 @@ class LocalGate:
         Not the same question as `passed`, and the difference is the exit code.
         `passed` is the database's five-of-five verdict and it is what goes in
         the JSON, unchanged, so CI and the server read one number. This is what
-        `ge task validate` exits on, and it differs in exactly one way: **a
+        `se task validate` exits on, and it differs in exactly one way: **a
         check the operator skipped is not a check that failed.**
         `--skip-quality` exists so a contributor can iterate without paying for
         tokens, and `--skip-run` so they can check structure without waiting on

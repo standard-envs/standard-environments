@@ -25,7 +25,7 @@ class UploadSession(Base):
     )
     #: The `org/name` the client says it pushes; it only narrows the skipped files.
     task_name: Mapped[str | None] = mapped_column(sa.Text)
-    #: `ge push --allow` globs, applied by the credential check at finalize.
+    #: `se push --allow` globs, applied by the credential check at finalize.
     allow: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )

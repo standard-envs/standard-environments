@@ -36,7 +36,7 @@ function task(index: number, runReadiness?: RunReadiness): CorpusTask {
 const BLOCKED: RunReadiness = {
   runnable: false,
   admission: "needs_trust",
-  reason: "Trust this version with ge push --trust.",
+  reason: "Trust this version with se push --trust.",
 };
 
 /** A selection over a set of ids that records toggles and refuses at `cap`. */

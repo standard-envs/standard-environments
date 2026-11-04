@@ -203,7 +203,7 @@ benchmark's dated jobs folder. The runner's evidence GC removes the smoke
 run directory after cleanup, so `--record-dir` is the durable record.
 
 ```bash
-ge registry smoke-gateway \
+se registry smoke-gateway \
   --task /path/to/harbor-datasets/<benchmark>/tasks/<id> \
   --harness goose \
   --model sh-<endpoint8hex>-<slug>[-<quant>][-<8hex>] \

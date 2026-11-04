@@ -62,7 +62,7 @@ The root descriptor for the task. It sets agent and verifier timeouts, the envir
 
 ### 2. `instruction.md`
 Contains the problem prompt presented to the agent. The scaffold writes only the `harbor-canary` line.
-A multi-step task has no root file; each `[[steps]]` entry in `task.toml` needs `steps/<name>/instruction.md` (bundle parsing and `ge task validate` require them), the first sorted step stands in as the task's instruction, and the canary check reads a bounded prefix (2 MiB per file, 8 MiB in total, distinct files once) of the instructions Harbor runs (every declared step, else the root file; a step directory `task.toml` does not declare is ignored, and a symlinked `steps/` or step directory is never followed).
+A multi-step task has no root file; each `[[steps]]` entry in `task.toml` needs `steps/<name>/instruction.md` (bundle parsing and `se task validate` require them), the first sorted step stands in as the task's instruction, and the canary check reads a bounded prefix (2 MiB per file, 8 MiB in total, distinct files once) of the instructions Harbor runs (every declared step, else the root file; a step directory `task.toml` does not declare is ignored, and a symlinked `steps/` or step directory is never followed).
 
 ### 3. `environment/`
 Harbor requires the directory even when `[environment].docker_image` selects a prebuilt image, so the scaffold creates it empty. A task that builds its own world adds a `Dockerfile` here, as `cli/example/demo-sheet/environment/Dockerfile` does.

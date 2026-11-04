@@ -16,7 +16,7 @@ import pathspec
 import typer
 
 # CLI commands deliberately share this internal login and error-handling module.
-from ge_cli import _push
+from ge_cli import COMMAND, _push
 from ge_core.harness_package import (
     MAX_FILES,
     MAX_UNPACKED,
@@ -253,7 +253,8 @@ def pull_adapter(
     )
     if response.status_code == 404:
         raise ValueError(
-            "Source cloned; no adapter available. Use ge harness init for a starter"
+            f"Source cloned; no adapter available. Use {COMMAND} harness init "
+            "for a starter"
         )
     if not response.is_success:
         raise ValueError(_push._detail(response))

@@ -112,7 +112,7 @@ async def ingest(
     services: CoreServices,
     _slot: UploadSlot,
     allow: Annotated[
-        list[str] | None, Query(description="Repeatable path glob, as ge push --allow")
+        list[str] | None, Query(description="Repeatable path glob, as se push --allow")
     ] = None,
 ) -> BundleIngestResponse:
     """Store a bundle file by file and index it under Harbor's per-file digest; a file

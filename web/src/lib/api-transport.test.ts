@@ -374,7 +374,7 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(["skill2env", "sources", "upload"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill-overlays"], 2 * 1024 * 1024)).status).toBe(200);
     // An upload session's file, which a local store takes through the API, streams as an
-    // upload; its file list does not, so `ge push` packs a task whose list is larger.
+    // upload; its file list does not, so `se push` packs a task whose list is larger.
     const file = ["uploads", "s1", "files", "3"];
     expect((await send(file, 2 * 1024 * 1024, true, "PUT")).status).toBe(200);
     expect((await send(file, 2 * 1024 * 1024, true, "POST")).status).toBe(413);

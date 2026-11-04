@@ -946,7 +946,7 @@ def test_pin_parser_accepts_equivalent_metadata_spacing_and_spelling(
 
 
 def test_doctor_fails_when_the_installed_harbor_is_not_the_pinned_one(monkeypatch):
-    """`ge doctor` has to say *which* harbor, not merely that there is one.
+    """`se doctor` has to say *which* harbor, not merely that there is one.
 
     Our `tasks.digest` reimplements Harbor's content-digest algorithm (002), so
     an unpinned Harbor stops trials resolving to tasks with no error anywhere.

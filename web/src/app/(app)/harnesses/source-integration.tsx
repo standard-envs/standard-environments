@@ -91,8 +91,8 @@ export function SourceIntegration({ harness }: { harness?: AgentCatalogEntry }) 
           </div>
         </dl>}
         <p>
-          Edit your clone locally, then use <code>ge harness init</code> and{" "}
-          <code>ge harness push .</code> to save a private version.
+          Edit your clone locally, then use <code>se harness init</code> and{" "}
+          <code>se harness push .</code> to save a private version.
         </p>
       </div>
     </details>

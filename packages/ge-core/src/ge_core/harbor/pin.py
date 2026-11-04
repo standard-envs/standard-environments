@@ -3,7 +3,7 @@
 Repo rule 1 pins Harbor exactly, and ticket 002 made that pin load-bearing: our
 `tasks.digest` is a hand reimplementation of Harbor's content-digest algorithm,
 so a Harbor that is not the pinned one can silently stop trials resolving to
-tasks. `ge doctor` therefore has to be able to say *which* Harbor is on PATH and
+tasks. `se doctor` therefore has to be able to say *which* Harbor is on PATH and
 whether it is the one we conform to (ticket 011).
 
 The declaration lives in `packages/ge-core/pyproject.toml` as the `harbor`
@@ -92,7 +92,7 @@ class PinUnreadable(RuntimeError):
     """The pin could not be read from the installed metadata.
 
     Its own type because "we cannot tell you what Harbor should be" is a
-    different report from "Harbor is the wrong version", and `ge doctor`
+    different report from "Harbor is the wrong version", and `se doctor`
     renders them differently.
     """
 
@@ -112,7 +112,7 @@ class HarborPin:
 
     @property
     def identity(self) -> str:
-        """One line naming the pinned thing, for `ge doctor` and receipts."""
+        """One line naming the pinned thing, for `se doctor` and receipts."""
         if self.kind == "version":
             return f"harbor=={self.version}"
         return f"{self.url}@{self.commit}"

@@ -1,5 +1,5 @@
 """Credential checks on files about to be stored: names, contents, archive members and
-task.toml literals. The API runs all but archive members, which only `ge push` opens."""
+task.toml literals. The API runs all but archive members, which only `se push` opens."""
 
 from __future__ import annotations
 
@@ -704,7 +704,7 @@ def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
         return tarfile.open(fileobj=stream, mode="r|", tarinfo=_Charged)
     # By magic, never tarfile's guess, whose lzma reader takes any dictionary size.
     if head[:2] == b"\x1f\x8b":
-        # gzip members are not metered one by one: only `ge push` opens nested
+        # gzip members are not metered one by one: only `se push` opens nested
         # archives, on the author's own files, so a slow one costs only the author.
         return tarfile.open(fileobj=handle, mode="r:gz", tarinfo=_Charged)
     if head[:3] == b"BZh":
@@ -717,7 +717,7 @@ def _open_tar(handle: Any, budget: InspectionBudget) -> tarfile.TarFile:
 
 class _XzReader(io.RawIOBase):
     """One xz stream's decoded bytes, with liblzma held to `_XZ_MEMLIMIT`; it runs only
-    in `ge push`, on the author's own files, so its time is the author's alone."""
+    in `se push`, on the author's own files, so its time is the author's alone."""
 
     def __init__(self, raw: Any) -> None:
         """Decode *raw* from its start."""

@@ -99,7 +99,7 @@ stores its error and a failed refresh stores the snapshot marked stale; either w
 (`services/api/tests/test_harness_registry_rows.py`). An unreadable Harbor pin leaves no
 key to store a row under, so it answers an unavailable view and nothing is saved
 (`test_an_unreadable_harbor_pin_is_an_unavailable_registry_not_a_500`). The API reads proofs only from
-the seed ledger shipped in its image. The operator CLI (`ge registry
+the seed ledger shipped in its image. The operator CLI (`se registry
 refresh-harnesses`, `smoke-gateway`) keeps its local `harnesses.json` and
 `gateway-smokes.json` and shares `build_harness_registry`, `stale_harness_registry` and
 `current_harness_registry` with the API.
@@ -219,7 +219,7 @@ sign-in has a request queued. `claude-code`
 keeps one unversioned (`*`) list per sign-in. `POST
 /settings/credentials/{id}/models/refresh` queues one listing per CLI the sign-in
 has a list for; the launcher's "refresh models" (offered on a good list too since
-2026-10-15) and `ge models refresh` both call it. The in-process CLI catalogs (`CLI_CATALOG_ADAPTERS`, the darwin
+2026-10-15) and `se models refresh` both call it. The in-process CLI catalogs (`CLI_CATALOG_ADAPTERS`, the darwin
 rows of `pinned_clis.toml`, `mise run clis` and the API's `cli:*` capabilities) are
 gone; `build_model_catalog_service` skips `USER_LISTED` rows. The CLI the sweep runs
 is baked into the control-plane image at its newest release (`ge_core/baked_clis.py`).
@@ -294,7 +294,7 @@ harness and never inherited. A user's own server (LM Studio, Ollama, vLLM,
 LiteLLM) is registered as platform-LiteLLM deployments under slash-free
 aliases `sh-<endpoint8hex>-<slug>[-<quant>]` (`gateway_alias` in `self_hosted.py`),
 which gain a trailing `-<digest>`, `sha256(model_id, quantization)[:8]`, only when
-another row already holds the readable name; the alias shape sidesteps Codex's model-name truncation. `ge registry smoke-gateway --harness <name> --model
+another row already holds the readable name; the alias shape sidesteps Codex's model-name truncation. `se registry smoke-gateway --harness <name> --model
 sh-…` retains a proof with `provider = "self-hosted"`, which sets
 `routing.self_hosted_smoke_proven` on the roster row; any connected alias of
 the caller is then admitted for that harness through

@@ -2023,7 +2023,7 @@ class ShareRead(ORMModel):
 
 
 class TrustCreate(BaseModel):
-    """The local validity gate document (`ge task validate --json`) it rests on."""
+    """The local validity gate document (`se task validate --json`) it rests on."""
 
     evidence: dict[str, Any]
 
@@ -2068,7 +2068,7 @@ class UploadSessionCreate(BaseModel):
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
     files: list[UploadFileRef] = Field(min_length=1, max_length=100_000)
-    #: `ge push --allow` globs, applied by the credential check at finalize.
+    #: `se push --allow` globs, applied by the credential check at finalize.
     allow: list[Annotated[str, StringConstraints(max_length=MAX_ALLOW_GLOB_CHARS)]] = (
         Field(default_factory=list, max_length=MAX_ALLOW_GLOBS)
     )

@@ -43,12 +43,12 @@ export function ApiKeys() {
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Keys for the <code>ge</code> command line: <code>ge auth --url {"<site>"}/api/ge</code>, then{" "}
-        <code>ge push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
+        Keys for the <code>se</code> command line: <code>se auth --url {"<site>"}/api/ge</code>, then{" "}
+        <code>se push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
         keys; do that here.
       </p>
 
-      {/* Keys exist for `ge push`, which only an account that can write may use. */}
+      {/* Keys exist for `se push`, which only an account that can write may use. */}
       {canWrite ? (
       <section className="surface-card space-y-3 p-4">
         <h2 className="text-[12.5px] font-medium">Create a key</h2>

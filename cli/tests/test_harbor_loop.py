@@ -3,7 +3,7 @@
 Every other test in `cli/tests` exercises help text, argument rejection, or a
 file reader with no Harbor anywhere. A thin wrapper's only real failure mode is
 *disagreeing with the tool it wraps*, and none of those tests can catch it. So
-these run `ge task init`, `ge task validate`, `ge run`, and `ge grade` against
+these run `se task init`, `se task validate`, `se run`, and `se grade` against
 Harbor 0.21.0 and Docker, end to end, and read back what Harbor actually wrote.
 
 **Cost.** Nothing here invokes a judge. The scaffolded task grades through
@@ -39,7 +39,7 @@ from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 
 pytestmark = [pytest.mark.docker, pytest.mark.harbor]
 
-#: The scripts directory of the interpreter running the tests. `ge`, `harbor`
+#: The scripts directory of the interpreter running the tests. `se`, `harbor`
 #: and `ge-rewardkit` live in a fully integrated synced workspace; putting it
 #: first on PATH proves those installed entry points rather than global tools.
 BIN = Path(sys.executable).parent
@@ -83,7 +83,7 @@ def require_pinned_harbor() -> None:
 
 
 def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    """Invoke the installed `ge` console script, not the Typer app in-process.
+    """Invoke the installed `se` console script, not the Typer app in-process.
 
     The acceptance commands are shell commands, so the thing under test is the
     console script: an in-process `CliRunner` would not catch an entry point
@@ -92,7 +92,7 @@ def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     """
     env = {**os.environ, "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}"}
     return subprocess.run(
-        [str(BIN / "ge"), *args],
+        [str(BIN / "se"), *args],
         cwd=cwd,
         env=env,
         text=True,
@@ -112,7 +112,7 @@ def _validate(task_dir: Path, cwd: Path, *extra: str, expected_exit: int) -> dic
 def _author(task_dir: Path) -> None:
     """Turn the scaffold into a task that can actually be solved.
 
-    Three of the four things `ge task init` tells the author to do, done: a
+    Three of the four things `se task init` tells the author to do, done: a
     real `solve.sh`, and the top-level `artifacts` key filled in so the separate
     verifier has something to grade. The seeded `tests/criteria.py` already
     checks `output.txt`, so the criteria half needs no edit.
@@ -159,7 +159,7 @@ def test_full_loop_on_a_scaffolded_task(tmp_path: Path):
     """init -> validate -> run -> grade, on a task this test scaffolds itself.
 
     The scaffold is not skipped in favour of the ready-made `cli/example`
-    fixture on purpose: `ge task init` is half of what this ticket exists to
+    fixture on purpose: `se task init` is half of what this ticket exists to
     prove, and a fixture would let the scaffold rot while the test stayed green.
     """
     init = _run(
@@ -211,7 +211,7 @@ def test_full_loop_on_a_scaffolded_task(tmp_path: Path):
     assert gate["outcome"] == "checks_failed", gate
     assert gate["skipped"] == ["quality"], gate
 
-    # --- ge run: harbor's own run, plus our sidecar -------------------------
+    # --- se run: harbor's own run, plus our sidecar -------------------------
     run = _run(
         "run",
         "--task",
@@ -227,7 +227,7 @@ def test_full_loop_on_a_scaffolded_task(tmp_path: Path):
     assert summary["agent"] == "oracle"
     assert summary["rewards"]["reward"] == 1.0, summary
 
-    # --- ge grade: rewardkit over a workspace, no harbor ---------------------
+    # --- se grade: rewardkit over a workspace, no harbor ---------------------
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "output.txt").write_text("done\n")
