@@ -36,6 +36,9 @@ function readCollapsedLineup(userId: string) {
 
 /** This viewer's lineup preference, shared by every Analyze board without changing its selection. */
 function useCollapsedLineup(userId: string) {
+  // Review finding (37e915d7d, storage state mismatches hydration) does not hold: useTheme starts
+  // null on the server and first client render, so neither draws lineup markup; the cached-board
+  // renderToString/hydrateRoot regression restores collapsed storage without recoverable errors.
   const [saved, setSaved] = useState(() => ({ userId, collapsed: readCollapsedLineup(userId) }));
   if (saved.userId !== userId) setSaved({ userId, collapsed: readCollapsedLineup(userId) });
   const collapsed = saved.userId === userId && saved.collapsed;

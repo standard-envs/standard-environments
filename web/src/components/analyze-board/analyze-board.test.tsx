@@ -1,8 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { apiUrl } from "@/data/test-support";
+import { analyzeBoardKey, boardSourceKey } from "@/data/analyze-board";
 import { AnalyzeBoard } from "./analyze-board";
 import { labelFor } from "./board-model";
 import stored from "./fixtures/stored-board.json";
@@ -576,7 +579,7 @@ it("measures the nearest workspace header and resized lineup for sticky and sect
   });
   let headerHeight = 64, lineupHeight = 180;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return { height: this.matches("header") ? headerHeight : this.getAttribute("aria-label") === "Lineup" ? lineupHeight : 0 } as DOMRect;
+    return { height: this.tagName === "HEADER" ? headerHeight : this.getAttribute("aria-label") === "Lineup" ? lineupHeight : 0 } as DOMRect;
   });
   serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -614,4 +617,37 @@ it("omits the removed stored-calculation and Sources footer", async () => {
   await screen.findByRole("heading", { name: "Outcome and quality" });
   expect(screen.queryByText(/Every value here was calculated/)).toBeNull();
   expect(screen.queryByText(/Sources: Miller/)).toBeNull();
+});
+
+
+it("hydrates a cached board with a browser-only collapsed preference without a recoverable error", async () => {
+  const fetchMock = serve(), recoverable = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const board = [...analyzeBoardKey("owner", BENCHMARK), ...boardSourceKey(SOURCE)];
+  client.setQueryData([...board, null, "status", null, null], STATUS);
+  client.setQueryData([...board, null, STATUS.computed_at], { ...STATUS, board: stored, judge: null });
+  const tree = <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const browserStorage = localStorage;
+  browserStorage.setItem("analyze-lineup-collapsed:owner", "true");
+  let markup = "";
+  vi.stubGlobal("localStorage", undefined);
+  try { markup = renderToString(tree); } finally { vi.stubGlobal("localStorage", browserStorage); }
+  // Both reads are already cached: the theme guard, rather than a pending request, omits server markup.
+  expect(markup).toBe("");
+  const container = document.createElement("div");
+  container.innerHTML = markup;
+  document.body.append(container);
+  let root: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    await act(async () => { root = hydrateRoot(container, tree, { onRecoverableError: recoverable }); });
+    const expand = await within(container).findByRole("button", { name: "Expand lineup" });
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
+    expect(within(container).getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+    expect(recoverable).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    act(() => root?.unmount());
+    container.remove();
+    client.clear();
+  }
 });
