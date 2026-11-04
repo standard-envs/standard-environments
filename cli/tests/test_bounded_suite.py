@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from scripts import suite_lock
 from scripts.lanes import bounded_suite
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts/lanes"))
+import rss_budget  # noqa: E402
+
 GATE = bounded_suite.BUDGETS["gate"]
 
 
@@ -118,8 +122,9 @@ def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
     assert bounded_suite.wrapper(budget) == ["nice", "-n", "19", "taskpolicy", "-b"]
     started: list[list[str]] = []
     monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
-    monkeypatch.delenv(bounded_suite.INSIDE, raising=False)
-    monkeypatch.delenv(bounded_suite.SHARE, raising=False)
+    for name in (bounded_suite.INSIDE, bounded_suite.SHARE, *bounded_suite.POOLS):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     bounded_suite.enter(budget)
     assert os.environ[bounded_suite.SHARE] == "1024"
     assert started[0][:6] == ["nice", "-n", "19", "taskpolicy", "-b", sys.executable]
@@ -136,9 +141,9 @@ def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     assert bounded_suite.wrapper(GATE) == ["nice", "-n", "10"]
     monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: None)
-    monkeypatch.delenv(bounded_suite.INSIDE, raising=False)
-    for pool in bounded_suite.POOLS:
-        monkeypatch.delenv(pool, raising=False)
+    for name in (bounded_suite.INSIDE, bounded_suite.SHARE, *bounded_suite.POOLS):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     bounded_suite.enter(GATE)
     assert {os.environ[pool] for pool in bounded_suite.POOLS} == {"1"}
 
@@ -166,6 +171,43 @@ def test_a_worker_pool_in_the_callers_options_never_reaches_a_lane(
     check = "import os\n\n\ndef test_options():\n"
     check += "    assert os.environ['PYTEST_ADDOPTS'] == '-x'\n"
     assert _run(tmp_path, {"test_a.py": check}) == 0
+
+
+def test_the_watchdog_ends_a_lane_whose_tree_passes_its_share_mid_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fake sample puts the lane and a child at 300 MB, over a 250 MB share."""
+    ended: list[int] = []
+    killed: list[int] = []
+    tree = {os.getpid(): 100 * 1024, 999_999_999: 200 * 1024}
+    monkeypatch.setattr(rss_budget, "INTERVAL", 0.01)
+    monkeypatch.setattr(rss_budget.os, "kill", lambda pid, sig: killed.append(pid))
+    rss_budget.watch(250, lambda: tree, end=ended.append)
+    assert ended == [bounded_suite.OVER_BUDGET]
+    assert killed == [999_999_999]
+
+
+def test_the_watchdog_leaves_a_lane_inside_its_share_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Below the share it keeps sampling until told to stop."""
+    monkeypatch.setattr(rss_budget, "INTERVAL", 0.01)
+    stop, ended, reads = threading.Event(), [], []
+
+    def read() -> dict[int, int]:
+        reads.append(1)
+        if len(reads) == 3:
+            stop.set()
+        return {1: 1024}
+
+    rss_budget.watch(250, read, stop, ended.append)
+    assert ended == [] and len(reads) == 3
+
+
+def test_a_tree_is_the_process_and_its_descendants() -> None:
+    """Siblings and unrelated processes do not count."""
+    ps = "10 1 100\n11 10 200\n12 11 300\n13 1 400\n"
+    assert rss_budget.tree_pids(ps, 10) == {10: 100, 11: 200, 12: 300}
 
 
 def _run(
