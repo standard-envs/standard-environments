@@ -1,0 +1,21 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/landing-harness-count"
+  at: "2026-11-04T21:55:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against services/site_counts._record_harness_count, agent_catalog.harness_library_count and routers/agents.agent_catalog; test_api_start_stores_the_count_the_harness_library_lists failed (57 == 71) before the change and passes after. The rest of the note was not re-read."
+  details: "Landing harness count (2026-11-04): the site_counts paragraph gains a sentence saying harnesses is the length of GET /agents/catalog, stored at each API start, with no notification."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-harness-count"
+  at: "2026-11-04T21:55:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for landing, counts, KV and site-counts; the sentences saying the Worker reads the counts from KV, which the API writes, and keeps the last counts while the VM is down are unchanged. The rest was not read."
+  details: "Named only because landing/README.md changed; the README's Counts paragraph now says the start-time harness count is the Harnesses page's list size."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/landing-harness-count"
+  at: "2026-11-04T21:55:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the record for agent_catalog and catalog; its '/agents/catalog returns 67 unique entries' is a dated result of that run and was left as written. The rest was not read."
+  details: "Named only because services/api/src/ge_api/services/agent_catalog.py gained harness_library_count; list_agent_catalog is unchanged."

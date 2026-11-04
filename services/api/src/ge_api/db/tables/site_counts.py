@@ -11,7 +11,8 @@ from ge_api.db.base import Base, Timestamp
 
 
 class SiteCounts(Base):
-    """Benchmarks and tasks recount after catalog writes; harnesses at API start."""
+    """Benchmarks and tasks recount after catalog writes; harnesses (the length of
+    `GET /agents/catalog`) at API start."""
 
     __tablename__ = "site_counts"
     __table_args__ = (sa.CheckConstraint("id", name="one_row"),)

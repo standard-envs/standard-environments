@@ -12,8 +12,8 @@ import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.adapters.harbor_roster import native_agent_definitions
 from ge_api.db.tables import SiteCounts
+from ge_api.services.agent_catalog import harness_library_count
 from ge_api.settings import ApiSettings
 
 logger = logging.getLogger(__name__)
@@ -95,12 +95,12 @@ def landing_kv(settings: ApiSettings) -> LandingKv | None:
 
 
 async def _record_harness_count(session: AsyncSession) -> None:
-    """Store the installed roster's size when it changed, as a Harbor pin move does."""
+    """Store the harness library's size when it changed, as a deploy does."""
     try:
-        count = len(await asyncio.to_thread(native_agent_definitions))
+        count = await asyncio.to_thread(harness_library_count)
     except Exception:
         # The row keeps the last count; the recount still runs.
-        logger.warning("could not count the harness roster", exc_info=True)
+        logger.warning("could not count the harness library", exc_info=True)
         return
     await session.execute(
         sa.update(SiteCounts)

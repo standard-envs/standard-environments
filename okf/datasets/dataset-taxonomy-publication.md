@@ -429,7 +429,10 @@ transaction. The API recounts after the notification, at most twice per burst, a
 pushes the row to the landing's KV key when a count moved (`services/site_counts.py`),
 so the landing can lag a burst of writes by a few seconds. `tests/test_site_counts.py`
 checks the row against `list_publications` and `matching_members` after each kind of
-write.
+write. Its `harnesses` is the length of `GET /agents/catalog`, the list the Harnesses page
+shows, stored at each API start by `harness_library_count`: the roster and the maintained
+catalog only change with a deploy, so no notification feeds it, and the same test checks
+it against that route.
 
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;
