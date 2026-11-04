@@ -47,8 +47,10 @@ function Listed({ summary, items }: { summary: string; items: readonly string[] 
 }
 
 /** One card: title, controls, and its chart or table. */
-function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
+function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = false }: {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
+  /** The card has no neighbour in its row, so it takes the whole row. */
+  alone?: boolean;
 }) {
   const [pressed, setScope] = useState<string | null>(null);
   // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
@@ -59,6 +61,8 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
   // repo caps nothing without a measured problem.
   const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [view, setView] = useState<"table" | "chart">("table");
+  const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
@@ -66,18 +70,22 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
-  const built = useMemo(() => (card.list && !list.length ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => (tabled || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   /** A toggle chip's classes, pressed or not. */
   const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
-  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
+  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
       <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} /></h3>
         <p className="text-xs text-muted">{say(v.m, card.sub(v, metric, tau))}</p></div>
-      {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
-        <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
+      <div className="flex gap-2">
+        {card.views ? <div role="group" aria-label="View" className="flex gap-1">{(["table", "chart"] as const).map((s) =>
+          <button key={s} type="button" aria-pressed={view === s} className={chip(view === s)} onClick={() => setView(s)}>{s === "table" ? "Table" : "Chart"}</button>)}</div> : null}
+        {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
+          <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
+      </div>
     </div>
     {list.length > 1 || card.taus ? <div className="flex flex-wrap gap-1.5">
       {list.length > 1 ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{list.map((k) =>
@@ -85,7 +93,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
-    {card.table ? card.table(v, state, judge) : built ? <>
+    {tabled ? card.table!(v, state, judge) : built ? <>
       <EChart built={built} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
       {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
@@ -96,6 +104,15 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
     {flatNote}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p>
   </article>;
+}
+
+/** Whether the half-width card at *i* has no neighbour in its two-column row: the cards before it since the
+    last wide one fill whole rows, and the next card is wide or there is none. */
+export function alone(cards: readonly Card[], i: number): boolean {
+  if (cards[i].wide) return false;
+  let since = 0;
+  for (let j = i - 1; j >= 0 && !cards[j].wide; j -= 1) since += 1;
+  return since % 2 === 0 && (i + 1 >= cards.length || !!cards[i + 1].wide);
 }
 
 /** A failed read's HTTP status from either source's client, or null for any other error. */
@@ -187,11 +204,11 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   });
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
-  const kept = useRef<{ key: string; read: NonNullable<typeof rest.data> }>(undefined);
+  const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
   const keptKey = JSON.stringify(board);
   const fresh = live ?? rest.data;
-  if (fresh) kept.current = { key: keptKey, read: fresh };
-  const shown = fresh ?? (kept.current?.key === keptKey ? kept.current.read : undefined);
+  if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
+  const shown = fresh ?? (kept?.key === keptKey ? kept.read : undefined);
   // The status read is the fresher of the two for the flags and the calculation time.
   const data = useMemo(() => (shown && ids ? { ...shown, ...ids } : shown), [shown, ids]);
   const read = { data, error: status.error ?? rest.error,
@@ -290,7 +307,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
 
     {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} className="scroll-mt-40 space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
-      <div className="grid gap-4 xl:grid-cols-2">{list.map((c) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} />)}</div>
+      <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
     </section> : null; })}
     <p className="text-xs text-muted">Every value here was calculated when this board&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>
   </div>;

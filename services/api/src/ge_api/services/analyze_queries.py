@@ -85,11 +85,22 @@ spans AS (
     SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s
    GROUP BY key
   HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM raw))),
+-- A criterion id is local to its task's rubric (RandomBench's r003 names 8 criteria on 8
+-- tasks, 2026-11-04): one worded differently on two tasks is no one measure, so it is dropped.
+mixed AS (
+  SELECT 'judge:' || CASE WHEN r.dimension = :primary THEN '' ELSE r.dimension || '/' END
+         || r.criterion_id AS key
+    FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
+   WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
+     AND r.status = 'scored' AND r.score IS NOT NULL
+   GROUP BY 1
+  HAVING count(DISTINCT coalesce(r.description, r.criterion_name, '')) > 1),
 v AS (
   SELECT * FROM raw
-   WHERE key IN (SELECT key FROM spans)
-      OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
-                      WHERE starts_with(raw.key, g.prefix))),
+   WHERE (key IN (SELECT key FROM spans)
+          OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                          WHERE starts_with(raw.key, g.prefix)))
+     AND key NOT IN (SELECT key FROM mixed)),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
          max(value) AS hi, stddev_samp(value) AS sd

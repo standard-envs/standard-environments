@@ -466,7 +466,7 @@ it("shows what retried attempts spent beside Per round once a run group retried 
   serve({ board: { ...stored, usage } });
   mount([]);
   const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
-  expect(card.textContent).toMatch(/what the attempts a retry replaced spent/);
+  expect(card.textContent).toMatch(/spent on attempts that a retry replaced/);
   const round = screen.getByRole("heading", { name: /^Per round/ }).closest("article")!;
   expect(round.textContent).toMatch(/counted attempts/);
 });

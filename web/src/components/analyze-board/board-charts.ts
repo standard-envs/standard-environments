@@ -663,15 +663,18 @@ export function taskDifficulty(v: View): Built {
 
 /** Correlation of task scores across the compared run groups. */
 export function taskCorr(v: View): Built {
-  const s = v.m.d.stats, tasks = [...new Set(s.task_corr.map((r) => r.a))];
-  if (!tasks.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
+  const s = v.m.d.stats, every = [...new Set(s.task_corr.map((r) => r.a))];
+  if (!every.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   if (s.task_corr.every((r) => bad(r.r))) return empty(v, `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no correlation is defined`);
-  const ix = Object.fromEntries(tasks.map((t, i) => [t, i]));
-  const paged = tasks.length > TASK_WINDOW;
   // A pair at the duplicate line is marked dark when significant for the group count and grey when chance alone could give it.
   const marks = s.task_corr_marks, threshold = marks?.threshold ?? 0.9;
   const marked = new Set((marks?.marks ?? []).flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
   const high = s.task_corr.filter((r) => !bad(r.r) && r.a !== r.b && r.r! >= threshold);
+  // Only the tasks in a pair at the line are drawn: RandomBench's 253 x 253 matrix could not be read (2026-11-03).
+  const paired = new Set(high.flatMap((r) => [r.a, r.b]));
+  const tasks = paired.size ? every.filter((t) => paired.has(t)) : every;
+  const ix: Record<string, number> = Object.fromEntries(tasks.map((t, i) => [t, i]));
+  const paged = tasks.length > TASK_WINDOW;
   const note = marks ? `${high.length / 2} task pairs correlate at ${threshold} or more; ${marks.marks.length} are significant for ${marks.groups} run groups (grey dots are not). Chance alone would give about ${Math.round(marks.chance ?? 0)} among ${marks.pairs}.` : undefined;
   return { h: Math.max(320, Math.min(tasks.length, TASK_WINDOW) * 26 + 100), note, opt: { ...base(v),
     grid: { left: 18, right: paged ? 30 : 8, top: 8, bottom: paged ? 84 : 60, containLabel: true },
@@ -681,7 +684,7 @@ export function taskCorr(v: View): Built {
     visualMap: { min: -1, max: 1, dimension: 2, show: false, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#2d86bb"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y, r] = item(p).value;
       return `<span style="font-family:${v.T.mono}">${esc(v.m.taskName(tasks[y]))} · ${esc(v.m.taskName(tasks[x]))}</span><br>r = ${r.toFixed(2)} over ${s.omnibus?.configs ?? v.m.compared.length} ${esc(setName(v.m, "run groups"))}${x !== y && r >= threshold ? (marked.has(`${tasks[y]}|${tasks[x]}`) || !marks ? " · may duplicate" : " · not significant for this many run groups") : ""}` + tipNote(v, "task_corr"); } }),
-    series: [{ type: "heatmap", data: s.task_corr.filter((r) => !bad(r.r)).map((r) => ({ value: [ix[r.b], ix[r.a], r.r] })), itemStyle: { borderColor: v.T.panel, borderWidth: 1.5, borderRadius: 2 },
+    series: [{ type: "heatmap", data: s.task_corr.filter((r) => !bad(r.r) && r.a in ix && r.b in ix).map((r) => ({ value: [ix[r.b], ix[r.a], r.r] })), itemStyle: { borderColor: v.T.panel, borderWidth: 1.5, borderRadius: 2 },
       label: { show: tasks.length <= 14, fontFamily: v.T.mono, fontSize: 9.5, color: DARK_LABEL, formatter: (p: Params) => { const [x, y, r] = item(p).value; return x === y ? "" : r.toFixed(1); } } },
     { type: "scatter", name: "may duplicate", symbolSize: 6, z: 3, data: high.map((r) => ({ value: [ix[r.b], ix[r.a], r.r],
       itemStyle: { color: marked.has(`${r.a}|${r.b}`) || !marks ? v.T.ink : NOT_SIGNIFICANT, borderColor: v.T.panel, borderWidth: 1 } })) }] } };

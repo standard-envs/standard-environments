@@ -652,6 +652,48 @@ async def test_a_judge_criterion_graded_on_one_task_is_not_stored(session, users
     assert "judge:lonely" not in json.dumps(board)
 
 
+async def test_a_criterion_id_worded_differently_on_two_tasks_is_not_stored(
+    session, users
+):
+    """A rubric's local id names a different criterion on each task, as RandomBench's
+    r003 does on 8 tasks: it is left out, while one worded alike on both is stored."""
+    benchmark, _, _ = await _scored(session)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.model_name == "model-a")
+            .order_by(Trial.finished_at)
+        )
+    )
+    assert trials[0].task_id != trials[1].task_id
+    for trial, criterion, description in (
+        (trials[0], "r003", "The answer cites the 2019 filing."),
+        (trials[1], "r003", "The chart labels both axes."),
+        (trials[0], "known_issues", "Finds the known issues."),
+        (trials[1], "known_issues", "Finds the known issues."),
+    ):
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="rubric_01",
+                criterion_id=criterion,
+                criterion_name=criterion,
+                description=description,
+                score=1.0,
+                weight=1.0,
+                passed=True,
+                status="scored",
+                kind="agent",
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
+    assert judged == {"judge:rubric_01/known_issues"}
+    assert "judge:rubric_01/r003" not in json.dumps(board)
+
+
 async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, users):
     """A scored trial of a failed job is no error and no leaderboard sample, so it adds
     no reward, cost or failure observation to the board."""

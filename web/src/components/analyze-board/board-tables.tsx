@@ -1,0 +1,102 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { logScale, type View } from "./board-charts";
+import { bad, fmt, meta, say, setName } from "./board-model";
+
+/** Rows a task table shows before "Show all": RandomBench's 254 tasks drew charts nobody could read (2026-11-03). */
+const FIRST = 15;
+const TH = "px-2 py-1.5 text-left font-medium text-muted";
+const TD = "px-2 py-1.5 text-right font-mono tabular-nums";
+
+/** One row of a task table: its search text, its sort values, and its cells in column order. */
+interface TaskRow { key: string; search: string; sort: Record<string, number | null>; cells: ReactNode[] }
+
+/** A table of tasks that opens on its first rows, with a search over task names and a way to show every row. */
+function PagedTable({ v, noun, headers, rows, sorts, empty }: {
+  v: View; noun: string; headers: ReactNode[]; rows: TaskRow[];
+  /** The orders the reader may pick, the first being the opening one; each sorts descending, nulls last. */
+  sorts: [key: string, label: string][]; empty: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [all, setAll] = useState(false);
+  const [order, setOrder] = useState(sorts[0]?.[0] ?? "");
+  const found = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const kept = q ? rows.filter((r) => r.search.toLowerCase().includes(q)) : rows;
+    return [...kept].sort((a, b) => (b.sort[order] ?? -Infinity) - (a.sort[order] ?? -Infinity));
+  }, [rows, query, order]);
+  if (!rows.length) return <p className="text-sm text-muted">{say(v.m, empty)}</p>;
+  const shown = all || query ? found : found.slice(0, FIRST);
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <input aria-label={`Search ${noun}`} placeholder={`Search ${noun}…`} value={query} onChange={(e) => setQuery(e.target.value)}
+        className="rounded border border-border-soft bg-panel px-2 py-1 text-sm" />
+      {sorts.length > 1 ? <div role="group" aria-label="Order" className="flex gap-1">{sorts.map(([key, label]) =>
+        <button key={key} type="button" aria-pressed={order === key} onClick={() => setOrder(key)}
+          className={`rounded border px-2 py-0.5 ${order === key ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`}>{label}</button>)}</div> : null}
+      <span className="text-muted">{query ? `${found.length} of ${rows.length} ${noun} match` : `${shown.length} of ${rows.length} ${noun}`}</span>
+      {!query && rows.length > FIRST ? <button type="button" className="text-accent underline" onClick={() => setAll(!all)}>{all ? `Show the first ${FIRST}` : `Show all ${rows.length}`}</button> : null}
+    </div>
+    <div className={`overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
+      <thead className="sticky top-0 bg-panel"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
+      <tbody>{shown.map((r) => <tr key={r.key} className="border-b border-border-soft">{r.cells.map((c, i) => i ? <td key={i} className={TD}>{c}</td>
+        : <td key={i} className="max-w-[22rem] truncate px-2 py-1.5 font-mono text-xs" title={r.search}>{c}</td>)}</tr>)}</tbody>
+    </table></div>
+  </div>;
+}
+
+/** One measure task by task for run groups *ids*: each group's value, the field median, and how far the groups
+    differ there, opening on the tasks where they differ most. */
+export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: readonly string[] }) {
+  const { unit, direction } = meta(v.m, metric);
+  const tasks = v.m.tasks.filter((t) => ids.some((id) => !bad(v.m.cell(metric, id, t)?.mean)));
+  // A measure spanning ten times or more compares by ratio, so a 14-hour trial does not hide a 2-minute gap.
+  const ratio = logScale(v, metric, tasks.flatMap((t) => ids.map((id) => v.m.cell(metric, id, t)?.mean)));
+  const rows = tasks.map((t): TaskRow => {
+    const values = ids.map((id) => v.m.cell(metric, id, t)?.mean);
+    const got = values.filter((x): x is number => !bad(x));
+    const hi = Math.max(...got), lo = Math.min(...got);
+    const gap = got.length < 2 ? null : ratio ? (lo > 0 ? hi / lo : null) : hi - lo;
+    const best = direction === "higher" ? hi : direction === "lower" ? lo : null;
+    const median = v.m.taskField(metric, t)?.median;
+    return { key: t, search: v.m.taskName(t), sort: { gap, median: bad(median) ? null : median, worst: direction === "higher" ? -lo : direction === "lower" ? hi : null },
+      cells: [v.m.taskShort(t), ...values.map((x, i) => <span key={ids[i]} className={!bad(x) && x === best && got.length > 1 ? "font-semibold text-text" : ""}>{fmt(unit, x)}</span>),
+        fmt(unit, median), gap === null ? "–" : ratio ? `${gap.toFixed(1)}×` : fmt(unit, gap)] };
+  });
+  const headers: ReactNode[] = ["Task", ...ids.map((id) => <span key={id} className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id) ?? "transparent" }} />{v.m.label[id]}</span>),
+    "Field median", ratio ? "Highest ÷ lowest" : "Highest − lowest"];
+  const worst = direction === "higher" ? "Lowest first" : "Highest first";
+  return <PagedTable v={v} noun="tasks" headers={headers} rows={rows} empty="No values recorded for this measure."
+    sorts={[["gap", "Where they differ most"], ...(direction === "neutral" ? [] : [["worst", worst] as [string, string]]), ["median", "Field median"]]} />;
+}
+
+/** The tasks by how well each agrees with the rest at ranking run groups, weakest first. */
+export function WeakTasks({ v }: { v: View }) {
+  const stats = v.m.d.stats.tasks;
+  const scored = stats.filter((t) => !bad(t.discrimination));
+  const groups = v.m.d.stats.omnibus?.configs ?? v.m.compared.length;
+  const signif = scored.filter((t) => t.discrimination_significant !== false).length;
+  const low = scored.filter((t) => t.discrimination! < 0.2).length, saturated = stats.filter((t) => t.saturated).length;
+  const rows = scored.map((t): TaskRow => ({ key: t.task, search: v.m.taskName(t.task), sort: { weak: -t.discrimination!, mean: t.field_mean ?? null },
+    cells: [v.m.taskShort(t.task), fmt("fraction", t.discrimination), fmt("fraction", t.field_mean), t.saturated ? "saturated" : t.discrimination! < 0.2 ? "below 0.2" : "",
+      t.discrimination_significant === false ? "no" : "yes"] }));
+  return <div className="space-y-2">
+    <p className="text-sm">{say(v.m, `${scored.length} tasks discriminate: ${low} below 0.2, ${saturated} saturated, ${stats.length - scored.length} with none.`)}{" "}
+      {signif === 0 && scored.length ? <span className="text-muted">{say(v.m, `None is significant: with ${groups} ${setName(v.m, "run groups")} a task's correlation with the rest needs to be very high to clear chance.`)}</span> : null}</p>
+    <PagedTable v={v} noun="tasks" headers={["Task", "Discrimination", "Field mean", "Flag", "Significant"]} rows={rows} empty="No task discriminates."
+      sorts={[["weak", "Weakest first"], ["mean", "Easiest first"]]} />
+  </div>;
+}
+
+/** Task pairs whose scores move together at the duplicate line, strongest first, and how many chance gives. */
+export function DuplicatePairs({ v }: { v: View }) {
+  const s = v.m.d.stats, marks = s.task_corr_marks, threshold = marks?.threshold ?? 0.9;
+  const held = new Set((marks?.marks ?? []).flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
+  const pairs = s.task_corr.filter((r) => !bad(r.r) && r.a < r.b && r.r! >= threshold);
+  const rows = pairs.map((r): TaskRow => ({ key: `${r.a}|${r.b}`, search: `${v.m.taskName(r.a)} ${v.m.taskName(r.b)}`, sort: { r: r.r! },
+    cells: [`${v.m.taskShort(r.a)} · ${v.m.taskShort(r.b)}`, r.r!.toFixed(2), held.has(`${r.a}|${r.b}`) ? "yes" : "no, within chance"] }));
+  return <div className="space-y-2">
+    {marks ? <p className="text-sm">{say(v.m, `${pairs.length} task pairs correlate at ${threshold} or more; ${marks.marks.length} hold after correcting for ${marks.pairs} pairs, and chance alone gives about ${Math.round(marks.chance ?? 0)}.`)}</p> : null}
+    <PagedTable v={v} noun="pairs" headers={["Task pair", "r", "Significant"]} rows={rows} sorts={[["r", "Strongest first"]]}
+      empty={`No task pair correlates at ${threshold} or more.`} />
+  </div>;
+}
