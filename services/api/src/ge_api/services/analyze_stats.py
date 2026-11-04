@@ -511,7 +511,7 @@ async def _document(
         chosen["trials"].append(trial)
         chosen["trial_runs"].append(pool)
     trials = chosen["trials"]
-    inputs = board_inputs(chosen, samples)
+    inputs = board_inputs(chosen, samples, source.runs)
     if FOLLOW.get() is not None:
         return [UUID(t) for t in trials], chosen["runs"], {"group": group}, inputs
     counted = list(zip(chosen["configs"], trials, chosen["trial_runs"], strict=True))

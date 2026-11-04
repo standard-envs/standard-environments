@@ -52,9 +52,10 @@ class BoardInputs:
     )
 
 
-def board_inputs(chosen: Mapping[str, Any], samples: int) -> BoardInputs:
+def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardInputs:
     """The inputs of `_selection`'s choice: its first *samples* trials are leaderboard
-    samples, the rest errored attempts added from the outcome tables."""
+    samples, the rest errored attempts; *runs* is False where a trial's pool is no run
+    group (a dataset's communal round), so no run group is stored for it."""
     ids: dict[str, str] = chosen["row_ids"]
     digests: dict[str, list[str]] = {}
     for digest, keys in chosen["digests"].items():
@@ -75,7 +76,7 @@ def board_inputs(chosen: Mapping[str, Any], samples: int) -> BoardInputs:
         (
             ids[key],
             trial,
-            run[0] if run else None,
+            run[0] if run and runs else None,
             run[1] if run else None,
             index >= samples,
         )
