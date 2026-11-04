@@ -82,3 +82,10 @@
   status: pass
   method: "Read both changed sentences against dataset_workflow._RETRY_POLICY/_FINALIZER_RETRY_POLICY and dataset_activities._sweep_stale_attempts/_sweep_finished_run; the scheduling test now asserts maximum_attempts 20, and the sweep test removes another run's 3-day-old dir. The rest of the note was not re-read."
   details: "Stage 5 splits the finalizers' five-attempt policy from the twenty-attempt one; curation start sweeps the whole envelope root."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:59:18Z"
+  kind: reread
+  status: pass
+  method: "Read the curate-row sentence against _attempt_root, _sweep_stale_attempts, _STALE_MARKER_AGE and the _heartbeating loop; test_a_finished_envelope_reclaims_only_attempts_that_stopped_beating and test_the_heartbeat_keeps_an_attempts_marker_fresh failed on the previous code and pass now. The rest of the note was not re-read."
+  details: "Curate row describes the liveness marker rule for sweeping work dirs."

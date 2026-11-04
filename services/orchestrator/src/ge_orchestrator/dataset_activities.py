@@ -127,8 +127,12 @@ _ATTEMPT_CANCELLED: ContextVar[threading.Event | None] = ContextVar(
 
 #: Past the 24-hour activity deadline no attempt can still be running.
 _STALE_ATTEMPT_AGE = timedelta(hours=25)
-#: Once an envelope is finished, an attempt older than a heartbeat timeout is lost.
-_ORPHAN_ATTEMPT_AGE = timedelta(minutes=10)
+#: An attempt whose liveness marker is this stale has missed two heartbeat timeouts.
+_STALE_MARKER_AGE = timedelta(minutes=10)
+#: Liveness markers of the running attempt's work dirs, touched on every heartbeat.
+_ATTEMPT_MARKERS: ContextVar[list[Path] | None] = ContextVar(
+    "attempt_markers", default=None
+)
 
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
@@ -138,10 +142,13 @@ _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
 def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
     """Heartbeat while the activity runs so a lost attempt is retried in minutes."""
 
-    async def beat() -> None:
-        """Heartbeat on the interval until cancelled."""
+    async def beat(markers: list[Path]) -> None:
+        """Heartbeat and refresh the work dirs' markers until cancelled."""
         while True:
             activity.heartbeat()
+            for marker in markers:
+                with suppress(FileNotFoundError):
+                    os.utime(marker)
             await asyncio.sleep(_HEARTBEAT_INTERVAL.total_seconds())
 
     @functools.wraps(work)
@@ -150,8 +157,10 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
         if not activity.in_activity():
             return await work(*args, **kwargs)
         cancelled = threading.Event()
+        markers: list[Path] = []
         _ATTEMPT_CANCELLED.set(cancelled)
-        beating = asyncio.create_task(beat())
+        _ATTEMPT_MARKERS.set(markers)
+        beating = asyncio.create_task(beat(markers))
         try:
             return await work(*args, **kwargs)
         except asyncio.CancelledError:
@@ -317,35 +326,63 @@ def _curated_task_tree_digests(envelope: CuratedEnvelope) -> dict[str, str]:
     return digests
 
 
+def _marker(attempt_root: Path) -> Path:
+    """The file whose mtime says the attempt owning `attempt_root` is alive."""
+    return attempt_root.with_name(f"{attempt_root.name}.alive")
+
+
 def _attempt_root(final_root: Path, kind: str) -> Path:
-    """A work dir no other attempt shares, stamped so a dead one can be swept."""
-    return final_root.with_name(
+    """A work dir no other attempt shares, with a marker the heartbeat keeps fresh."""
+    root = final_root.with_name(
         f".{final_root.name}.{kind}-{int(_now())}-{uuid4().hex[:8]}"
     )
+    marker = _marker(root)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    registered = _ATTEMPT_MARKERS.get()
+    if registered is not None:
+        registered.append(marker)
+    return root
 
 
-def _sweep_stale_attempts(
-    parent: Path, pattern: str, max_age: timedelta = _STALE_ATTEMPT_AGE
-) -> None:
-    """Remove work dirs under `parent` matching `pattern` older than `max_age`."""
-    cutoff = _now() - max_age.total_seconds()
+def _drop_attempt(attempt_root: Path) -> None:
+    """Remove an attempt's own work dir and marker."""
+    if (
+        not attempt_root.is_symlink()
+        and attempt_root.exists()
+        and attempt_root.is_dir()
+    ):
+        shutil.rmtree(attempt_root)
+    _marker(attempt_root).unlink(missing_ok=True)
+
+
+def _sweep_stale_attempts(parent: Path, pattern: str) -> None:
+    """Remove work dirs under `parent` whose attempt has stopped beating.
+
+    A marker older than `_STALE_MARKER_AGE` marks a dead attempt; a dir with no
+    marker (an older release's) goes after the 24-hour activity deadline.
+    """
     for stale in parent.glob(pattern):
-        try:
-            started = int(stale.name.rsplit("-", 2)[-2])
-        except ValueError:
+        if stale.name.endswith(".alive") or stale.is_symlink() or not stale.is_dir():
             continue
-        if started < cutoff and stale.is_dir() and not stale.is_symlink():
+        try:
+            idle = _now() - _marker(stale).stat().st_mtime
+            limit = _STALE_MARKER_AGE
+        except FileNotFoundError:
+            try:
+                idle = _now() - int(stale.name.rsplit("-", 2)[-2])
+            except ValueError:
+                continue
+            limit = _STALE_ATTEMPT_AGE
+        if idle > limit.total_seconds():
             shutil.rmtree(stale, ignore_errors=True)
+            _marker(stale).unlink(missing_ok=True)
 
 
 def _sweep_finished_run(final_root: Path) -> None:
     """Reclaim this run's lost attempts once its envelope is finished."""
     for kind in ("revalidating", "curating"):
-        _sweep_stale_attempts(
-            final_root.parent,
-            f".{final_root.name}.{kind}-*",
-            _ORPHAN_ATTEMPT_AGE,
-        )
+        _sweep_stale_attempts(final_root.parent, f".{final_root.name}.{kind}-*")
 
 
 def _install_envelope(attempt_root: Path, final_root: Path) -> None:
@@ -449,12 +486,7 @@ def _expected_manifest_digest(
             context, admission_report, attempt_root, limits
         ).manifest_digest
     finally:
-        if (
-            not attempt_root.is_symlink()
-            and attempt_root.exists()
-            and attempt_root.is_dir()
-        ):
-            shutil.rmtree(attempt_root)
+        _drop_attempt(attempt_root)
 
 
 def _curate_atomically(
@@ -477,12 +509,7 @@ def _curate_atomically(
         _install_envelope(attempt_root, final_root)
         _sweep_finished_run(final_root)
     finally:
-        if (
-            not attempt_root.is_symlink()
-            and attempt_root.exists()
-            and attempt_root.is_dir()
-        ):
-            shutil.rmtree(attempt_root)
+        _drop_attempt(attempt_root)
     return CuratedEnvelope(
         root=final_root,
         manifest=envelope.manifest,

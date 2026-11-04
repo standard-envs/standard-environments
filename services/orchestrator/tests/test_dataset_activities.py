@@ -40,11 +40,13 @@ from ge_orchestrator.dataset_activities import (
     _ATTEMPT_CANCELLED,
     DatasetActivities,
     _approved_source_published_at,
+    _attempt_root,
     _contained,
     _curate_atomically,
     _curation_relative_license_evidence,
     _expected_manifest_digest,
     _heartbeating,
+    _marker,
     _pinned_definition,
     _task_total,
 )
@@ -2923,23 +2925,35 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
     assert flags[0].is_set()
 
 
-async def test_a_finished_envelope_reclaims_lost_attempts_work_dirs(
+def _attempt_dir(
+    final_root: Path, kind: str, started: int, *, beat_seconds_ago: int | None
+) -> Path:
+    """A work dir named for `started`, with a marker last touched as stated."""
+    root = final_root.with_name(f".run-id.{kind}-{started}-{uuid4().hex[:6]}")
+    (root / "tasks").mkdir(parents=True)
+    if beat_seconds_ago is not None:
+        marker = _marker(root)
+        marker.touch()
+        stamp = time.time() - beat_seconds_ago
+        os.utime(marker, (stamp, stamp))
+    return root
+
+
+async def test_a_finished_envelope_reclaims_only_attempts_that_stopped_beating(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A killed attempt's partial tree must not outlive the run that finished."""
+    """Liveness is the marker, not the start time: a long-running retry survives."""
     _, context, final_root = _heartbeat_context(tmp_path)
     report = validate_dataset_admission(
         tmp_path / "catalog", context.pipeline, mode="full"
     )
     final_root.parent.mkdir(parents=True)
     now = int(time.time())
-    lost = [
-        final_root.with_name(f".run-id.curating-{now - 1800}-aaaa0001"),
-        final_root.with_name(f".run-id.revalidating-{now - 1800}-aaaa0002"),
+    abandoned = [
+        _attempt_dir(final_root, "curating", now - 7200, beat_seconds_ago=1800),
+        _attempt_dir(final_root, "revalidating", now - 7200, beat_seconds_ago=1800),
     ]
-    recent = final_root.with_name(f".run-id.curating-{now - 30}-bbbb0001")
-    for leftover in (*lost, recent):
-        (leftover / "tasks").mkdir(parents=True)
+    live_retry = _attempt_dir(final_root, "curating", now - 7200, beat_seconds_ago=20)
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.curate_dataset",
         lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
@@ -2947,9 +2961,38 @@ async def test_a_finished_envelope_reclaims_lost_attempts_work_dirs(
 
     _curate_atomically(context, report)
 
-    assert not lost[0].exists()
-    assert recent.exists()
-    lost[0].mkdir()
+    assert not abandoned[0].exists()
+    assert not _marker(abandoned[0]).exists()
+    assert live_retry.exists()
+    abandoned[0].mkdir()
+    _marker(abandoned[0]).touch()
+    os.utime(_marker(abandoned[0]), (now - 1800, now - 1800))
     _expected_manifest_digest(context, report)
-    assert not any(path.exists() for path in lost)
-    assert recent.exists()
+    assert not any(path.exists() for path in abandoned)
+    assert live_retry.exists()
+
+
+async def test_the_heartbeat_keeps_an_attempts_marker_fresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marker a sweep reads is refreshed by the same loop that beats."""
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+    marked: list[Path] = []
+
+    @_heartbeating
+    async def work() -> None:
+        """Register an attempt dir, then outlast several beats."""
+        root = _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
+        marker = _marker(root)
+        os.utime(marker, (1, 1))
+        marked.append(marker)
+        await asyncio.sleep(0.2)
+
+    await work()
+
+    assert marked[0].stat().st_mtime > time.time() - 60
