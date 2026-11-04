@@ -60,7 +60,7 @@ export function Organizations() {
               <input
                 value={name}
                 maxLength={128}
-                placeholder="general-environments"
+                placeholder={SITE_NAME.toLowerCase().replaceAll(" ", "-")}
                 onChange={(event) => { setName(event.target.value); changes.create.reset(); }}
                 className="input w-56"
               />

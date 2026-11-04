@@ -60,7 +60,7 @@ describe("Organizations", () => {
 
     expect(await screen.findByText(/You belong to no orgs yet/)).toBeInTheDocument();
     expect(fetchMock.mock.calls[0][0]).toBe(apiUrl("/orgs"));
-    await user.type(screen.getByPlaceholderText("general-environments"), "general-environments");
+    await user.type(screen.getByPlaceholderText("standard-environments"), "general-environments");
     await user.type(screen.getByPlaceholderText("Standard Environments"), "Standard Environments");
     await user.click(screen.getByRole("button", { name: "Create org" }));
 
@@ -76,7 +76,7 @@ describe("Organizations", () => {
     const user = userEvent.setup();
     mount();
 
-    const field = await screen.findByPlaceholderText("general-environments");
+    const field = await screen.findByPlaceholderText("standard-environments");
     for (const bad of ["Standard Environments", "acme!", "bad..org"]) {
       await user.clear(field);
       await user.type(field, bad);

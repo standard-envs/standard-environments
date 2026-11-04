@@ -38,7 +38,7 @@ describe("AppShell own name", () => {
 describe("AppShell narrow-screen controls", () => {
   it("links the app brand to benchmarks while keeping Tasks available", () => {
     render(<AppShell><p>workspace</p></AppShell>);
-    expect(screen.getByRole("link", { name: "general environments" })).toHaveAttribute("href", "/benchmarks");
+    expect(screen.getByRole("link", { name: "standard environments" })).toHaveAttribute("href", "/benchmarks");
     expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/tasks");
   });
 
