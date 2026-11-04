@@ -474,7 +474,8 @@ def test_a_process_over_its_share_ends_the_run(
 
 
 class _Queue:
-    """A lock one run waits for once, recording when it was handed over."""
+    """A lock one run starts waiting for once the first chunk has run, recording
+    when it was handed over."""
 
     def __init__(self, tmp_path: Path) -> None:
         """Nothing handed over yet."""
@@ -482,8 +483,8 @@ class _Queue:
         self.tmp_path = tmp_path
 
     def queued(self) -> bool:
-        """Wanted until it has been handed over once."""
-        return not self.handed
+        """Wanted from the first chunk's end until it has been handed over once."""
+        return not self.handed and (self.tmp_path / "ran_0").exists()
 
     def step_aside(self) -> None:
         """Note which chunks had finished when the lock changed hands."""
@@ -497,7 +498,7 @@ def test_a_waiting_run_gets_the_lock_between_chunks(tmp_path: Path) -> None:
     files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(2)}
     lock = _Queue(tmp_path)
     assert _run(tmp_path, files, lock=lock) == 0
-    assert lock.handed == [set()]
+    assert lock.handed == [{"ran_0"}]
     assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1"}
 
 

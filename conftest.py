@@ -11,6 +11,7 @@ from ge_core.pytest_isolation import (  # noqa: F401
 
 # isort: on
 import ast
+import gc
 import os
 import re
 import signal
@@ -81,6 +82,13 @@ def pytest_configure(config: pytest.Config) -> None:
     if re.fullmatch(r"gw\d+", worker) is None:
         raise pytest.UsageError(f"unsafe xdist worker identity: {worker!r}")
     os.environ[_WORKER_SUFFIX_ENV] = f"_{worker}"
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Freeze what collection left alive, so each test's collection in
+    `forget_fastapi_callables` scans only what tests made since."""
+    gc.collect()
+    gc.freeze()
 
 
 @pytest.fixture(autouse=True)

@@ -28,6 +28,7 @@ import hashlib
 import os
 import re
 import shutil
+import sys
 import time
 from argparse import Namespace
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
@@ -432,14 +433,19 @@ def migrated_database(database_url: str) -> str:
 
 @pytest.fixture(autouse=True)
 def forget_fastapi_callables() -> Iterator[None]:
-    """Empty FastAPI's per-callable caches after each test and collect, so finalizers
-    run in the test that made them, not during the next one."""
+    """After a test that ran FastAPI, empty its per-callable caches and collect, so its
+    finalizers run in its own teardown; a test that never ran FastAPI pays nothing."""
     yield
-    from fastapi.dependencies import models
-
-    for value in vars(models).values():
-        if callable(getattr(value, "cache_clear", None)):
-            value.cache_clear()
+    models = sys.modules.get("fastapi.dependencies.models")
+    caches = [
+        value
+        for value in (vars(models).values() if models else ())
+        if callable(getattr(value, "cache_clear", None))
+    ]
+    if not any(cache.cache_info().currsize for cache in caches):
+        return
+    for cache in caches:
+        cache.cache_clear()
     gc.collect()
 
 

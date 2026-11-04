@@ -1,12 +1,16 @@
 """A finished test leaves no engine behind, so a long suite's memory stays flat."""
 
+import gc
 import os
 import shutil
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
+import httpx
 import sqlalchemy as sa
+from fastapi import Depends, FastAPI
 
 from ge_api import testing
 
@@ -40,13 +44,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 def pytest_sessionfinish(session):
     gc.collect()
     live = sum(isinstance(o, AsyncEngine) for o in gc.get_objects())
-    print(f"LIVE_ENGINES={live}")
+    print(f"LIVE_ENGINES={live} FROZEN={gc.get_freeze_count()}")
 """
 
 
 def test_three_requests_leave_no_engine_alive(tmp_path: Path) -> None:
-    """FastAPI caches every callable it classifies, each test's session override
-    among them; the suite empties that cache, so the test's engine can go."""
+    """FastAPI caches each test's session override; the suite empties that cache, so
+    the engine can go, and freezes collection's objects, so that collect stays cheap."""
     shutil.copy(REPO / "conftest.py", tmp_path / "conftest.py")
     (tmp_path / "tests").mkdir()
     shutil.copy(REPO / "services/api/tests/conftest.py", tmp_path / "tests")
@@ -72,26 +76,55 @@ def test_three_requests_leave_no_engine_alive(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "LIVE_ENGINES=0" in result.stdout, result.stdout
+    assert "FROZEN=0" not in result.stdout, result.stdout
 
 
-def test_a_test_s_garbage_is_collected_in_its_own_teardown() -> None:
-    """An earlier test's cyclic garbage must not be finalized during the next test."""
-    import gc
-    import weakref
+class _Cycle:
+    """An object that references itself, so only the collector frees it."""
 
-    class Cycle:
-        """An object that references itself, so only the collector frees it."""
+    def __init__(self) -> None:
+        """Point at itself."""
+        self.me = self
 
-        def __init__(self) -> None:
-            """Point at itself."""
-            self.me = self
 
+def _tear_down() -> None:
+    """Run the autouse fixture's teardown, as pytest does after a test."""
+    teardown = testing.forget_fastapi_callables.__wrapped__()
+    next(teardown)
+    next(teardown, None)
+
+
+async def _run_fastapi() -> None:
+    """Build an app whose route has a dependency and request it once, as a test does."""
+    app = FastAPI()
+
+    def dependency() -> int:
+        """A value the route depends on."""
+        return 1
+
+    @app.get("/")
+    async def read(value: int = Depends(dependency)) -> int:
+        """The dependency's value."""
+        return value
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        assert (await http.get("/")).json() == 1
+
+
+async def test_a_test_that_ran_fastapi_has_its_garbage_collected_in_its_teardown() -> (
+    None
+):
+    """An earlier test's cyclic garbage must not be finalized during the next test,
+    and a test that never ran FastAPI pays for no collection."""
     gc.disable()
     try:
-        ref = weakref.ref(Cycle())
-        teardown = testing.forget_fastapi_callables.__wrapped__()
-        next(teardown)
-        next(teardown, None)
+        _tear_down()
+        ref = weakref.ref(_Cycle())
+        _tear_down()
+        assert ref() is not None
+        await _run_fastapi()
+        _tear_down()
         assert ref() is None
     finally:
         gc.enable()
