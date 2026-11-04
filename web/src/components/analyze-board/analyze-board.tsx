@@ -9,6 +9,7 @@ import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, graderName, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
+import { chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -104,8 +105,6 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   </article>;
 }
 
-/** A toggle chip's classes, pressed or not. */
-const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
 
 /** A card's measure picker: measures every task records first, then each grader's own measures with
     how many tasks record them, behind a fold when there are many (RandomBench offered 55, 2026-11-03). */

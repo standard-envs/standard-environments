@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { buildModel } from "./board-model";
 import type { View } from "./board-charts";
 import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
+import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
 
@@ -74,4 +75,12 @@ it("says why a small board shows no sectors", () => {
   const gate = { ...v.m.d.sectors!.gate, ok: false, labelled: 12, tasks: 20, sectors: 1 };
   render(<SectorGate v={{ ...v, m: buildModel({ ...v.m.d, sectors: { gate, axes: [], cross: [] } }) }} />);
   expect(screen.getByText(/12 of 20 tasks labelled, in 1 such domains/)).toBeTruthy();
+});
+
+it("offers every measure the stored sector cells carry, in the order the build wrote them", () => {
+  const v = view();
+  const [axis] = v.m.d.sectors!.axes;
+  axis.cells.push({ config: v.m.order[0], term: "s1", key: "input_tokens", mean: 1200, n_tasks: 20, sd: null });
+  const card = CARDS.find((c) => c.id === "sec-grid")!;
+  expect(card.list!(v, null)).toEqual(["reward", "input_tokens"]);
 });

@@ -1,16 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { View } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
+import { chip, Swatch, Table } from "./board-ui";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 
-const TH = "px-2 py-1.5 text-left font-medium text-muted";
-const TD = "px-2 py-1.5 text-right font-mono tabular-nums";
-/** The measures a sector figure is drawn for, in the order the board's sections read. */
-export const SECTOR_KEYS = ["reward", "cost_usd", "wall_seconds", "agent_execution_seconds", "output_tokens", "agent_failure"];
-
-/** A toggle chip's classes, pressed or not. */
-const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
 
 /** The board's sector axes, and the one picked, with a switch between them when there are two or more. */
 function useAxis(v: View): [Axis | undefined, ReactNode] {
@@ -21,15 +15,6 @@ function useAxis(v: View): [Axis | undefined, ReactNode] {
   const control = axes.length > 1 ? <div role="group" aria-label="Axis" className="flex gap-1">{axes.map((a) =>
     <button key={a.axis} type="button" aria-pressed={axis?.axis === a.axis} className={chip(axis?.axis === a.axis)} onClick={() => setPicked(a.axis)}>{name(a.axis)}</button>)}</div> : null;
   return [axis, control];
-}
-
-/** A table: a header row and rows of cells, the first column left-aligned. */
-function Table({ head, rows }: { head: ReactNode[]; rows: { key: string; cells: ReactNode[]; muted?: boolean }[] }) {
-  return <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={i} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map((r) => <tr key={r.key} className={`border-b border-border-soft ${r.muted ? "text-muted" : ""}`}>
-      {r.cells.map((c, i) => <td key={i} className={i ? TD : "px-2 py-1.5"}>{c}</td>)}</tr>)}</tbody>
-  </table></div>;
 }
 
 /** Why a board shows no sectors: too few of its tasks carry a domain, with the counts. */
@@ -75,7 +60,7 @@ export function SectorGrid({ v, metric }: { v: View; metric: string }) {
   const ids = v.m.order.filter((id) => axis.cells.some((c) => c.config === id && c.key === metric));
   return <div className="space-y-2">
     {control}
-    <Table head={["Sector", ...ids.map((id) => <span key={id} className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id) ?? "transparent" }} />{v.m.label[id]}</span>)]}
+    <Table head={["Sector", ...ids.map((id) => <Swatch key={id} v={v} id={id} />)]}
       rows={axis.terms.map((t) => {
         const values = ids.map((id) => at(id, t.key)?.mean).filter((x): x is number => !bad(x));
         const best = direction === "higher" ? Math.max(...values) : direction === "lower" ? Math.min(...values) : null;

@@ -6,7 +6,8 @@ import {
 } from "./board-charts";
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
-import { SECTOR_KEYS, SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
+import { TD, TH } from "./board-ui";
+import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -302,7 +303,8 @@ export const CARDS: Card[] = [
     sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label; the switch opens the capability inside each domain.",
     why: ["Table with shares.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
-    list: (v) => SECTOR_KEYS.filter((k) => v.m.d.sectors?.axes.some((a) => a.cells.some((c) => c.key === k))),
+    // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
+    list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],
     sub: (v, k) => `${whatWhy(v.m, k).label} by sector: a run group's mean over the sector's tasks, the best in each row in bold.`,
     why: ["Table.", "Where each run group gains or loses, measure by measure."], table: (v, c) => <SectorGrid v={v} metric={c.metric} /> },
   { sector: "sectors", id: "sec-marks", wide: true, title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
@@ -350,8 +352,6 @@ export const CARDS: Card[] = [
     why: ["Table, or a correlation heatmap.", "Duplicate tasks count the same signal twice; the heatmap draws only the tasks in a pair at the line."], build: (v) => taskCorr(v) },
 ];
 
-const TH = "px-2 py-1.5 text-left font-medium text-muted";
-const TD = "px-2 py-1.5 text-right font-mono tabular-nums";
 
 /** One labelled figure in a small bordered box. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {

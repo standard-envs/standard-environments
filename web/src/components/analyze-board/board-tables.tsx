@@ -1,11 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { logScale, type View } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
+import { chip, Swatch, Table, TD, TH } from "./board-ui";
 
 /** Rows a task table shows before "Show all": RandomBench's 254 tasks drew charts nobody could read (2026-11-03). */
 const FIRST = 15;
-const TH = "px-2 py-1.5 text-left font-medium text-muted";
-const TD = "px-2 py-1.5 text-right font-mono tabular-nums";
 
 /** One row of a task table: its search text, its sort values, and its cells in column order. */
 interface TaskRow { key: string; search: string; sort: Record<string, number | null>; cells: ReactNode[] }
@@ -32,7 +31,7 @@ function PagedTable({ v, noun, headers, rows, sorts, empty }: {
         className="rounded border border-border-soft bg-panel px-2 py-1 text-sm" />
       {sorts.length > 1 ? <div role="group" aria-label="Order" className="flex gap-1">{sorts.map(([key, label]) =>
         <button key={key} type="button" aria-pressed={order === key} onClick={() => setOrder(key)}
-          className={`rounded border px-2 py-0.5 ${order === key ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`}>{label}</button>)}</div> : null}
+          className={chip(order === key)}>{label}</button>)}</div> : null}
       <span className="text-muted">{query ? `${found.length} of ${rows.length} ${noun} match` : `${shown.length} of ${rows.length} ${noun}`}</span>
       {!query && rows.length > FIRST ? <button type="button" className="text-accent underline" onClick={() => setAll(!all)}>{all ? `Show the first ${FIRST}` : `Show all ${rows.length}`}</button> : null}
     </div>
@@ -62,7 +61,7 @@ export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: re
       cells: [v.m.taskShort(t), ...values.map((x, i) => <span key={ids[i]} className={!bad(x) && x === best && got.length > 1 ? "font-semibold text-text" : ""}>{fmt(unit, x)}</span>),
         fmt(unit, median), gap === null ? "–" : ratio ? `${gap.toFixed(1)}×` : fmt(unit, gap)] };
   });
-  const headers: ReactNode[] = ["Task", ...ids.map((id) => <span key={id} className="inline-flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id) ?? "transparent" }} />{v.m.label[id]}</span>),
+  const headers: ReactNode[] = ["Task", ...ids.map((id) => <Swatch key={id} v={v} id={id} />),
     "Field median", ratio ? "Highest ÷ lowest" : "Highest − lowest"];
   const worst = direction === "higher" ? "Lowest first" : "Highest first";
   return <PagedTable v={v} noun="tasks" headers={headers} rows={rows} empty="No values recorded for this measure."
@@ -119,22 +118,19 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
   if (!all.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
   const traced = ids.map((id) => all.find((r) => r.config === id)?.traced ?? 0);
   const headers: ReactNode[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? ["Class"] : []),
-    ...ids.map((id, i) => <span key={id} className="inline-flex items-center gap-1.5" title={`${traced[i]} read traces`}><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id) ?? "transparent" }} />{v.m.label[id]}</span>)];
+    ...ids.map((id, i) => <Swatch key={id} v={v} id={id} title={`${traced[i]} read traces`} />)];
   return <div className="space-y-2">
     <div role="group" aria-label="Kind" className="flex gap-1 text-xs">{(["tool", "server"] as const).map((k) =>
       <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}
-        className={`rounded border px-2 py-0.5 ${kind === k ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
+        className={chip(kind === k)}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
     <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} empty={kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded."}
       sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
   </div>;
 }
 
-/** A small plain table: a header row and its rows of cells. */
+/** A small table whose rows are keyed by position. */
 function Plain({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
-  return <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={h} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map((r, k) => <tr key={k} className="border-b border-border-soft">{r.map((c, i) => <td key={i} className={i ? TD : "px-2 py-1.5"}>{c}</td>)}</tr>)}</tbody>
-  </table></div>;
+  return <Table head={head} rows={rows.map((cells, k) => ({ key: String(k), cells }))} />;
 }
 
 /** Every judge that graded the board's runs, how two agree on the runs both graded, a judge against
