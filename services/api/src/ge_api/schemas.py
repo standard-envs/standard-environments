@@ -126,7 +126,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
-from ge_core.repo_manifest import MAX_MANIFEST_PATH, relative_repo_path
+from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
 from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
@@ -910,7 +910,7 @@ class RepoSourceCreate(BaseModel):
 
     installation_id: int = Field(gt=0)
     github_repo_id: int = Field(gt=0)
-    #: None keeps a re-added source's stored path; a new source gets `ge.toml`.
+    #: None keeps a re-added source's stored path; a new source gets `se.toml`.
     manifest_path: str | None = Field(
         default=None, min_length=1, max_length=MAX_MANIFEST_PATH
     )
@@ -918,8 +918,8 @@ class RepoSourceCreate(BaseModel):
     @field_validator("manifest_path")
     @classmethod
     def _relative_manifest_path(cls, value: str | None) -> str | None:
-        """A relative path inside the repository, when one is given."""
-        return None if value is None else relative_repo_path(value)
+        """A relative path inside the repository under the manifest's newest name."""
+        return None if value is None else manifest_path(value)
 
 
 class OrgMemberRead(BaseModel):
@@ -985,7 +985,7 @@ class OrgGithubLink(BaseModel):
 class RepoSetBenchmarkRead(BaseModel):
     """One eval set's benchmark and the import it holds."""
 
-    #: The set's `ge.toml` path; null for a link from before eval sets not yet named.
+    #: The set's `se.toml` path; null for a link from before eval sets not yet named.
     manifest_path: str | None
     benchmark_id: UUID
     current_import_id: UUID | None
@@ -1020,8 +1020,8 @@ class RepoImportCreate(BaseModel):
     @field_validator("manifest_path")
     @classmethod
     def _relative_manifest_path(cls, value: str | None) -> str | None:
-        """A relative path inside the repository, when one is given."""
-        return None if value is None else relative_repo_path(value)
+        """A relative path inside the repository under the manifest's newest name."""
+        return None if value is None else manifest_path(value)
 
 
 class RepoImportTaskRead(BaseModel):
@@ -1071,7 +1071,7 @@ class RepoBenchmarkRead(BaseModel):
 
 
 class RepoSetRead(BaseModel):
-    """One eval set: its `ge.toml`, found, missing (so `evals/` is read) or invalid."""
+    """One eval set: its `se.toml`, found, missing (so `evals/` is read) or invalid."""
 
     path: str
     status: Literal["found", "missing", "invalid"]

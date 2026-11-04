@@ -343,7 +343,7 @@ describe("the first article", () => {
     }
     assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 19);
     assert.equal(count(page, '<figure class="figure"'), 22);
-    for (const name of ["app-leaderboard-group1", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-ge-toml-loop"]) {
+    for (const name of ["app-leaderboard-group1", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-se-toml-loop"]) {
       assert.match(page, new RegExp(`<a href="/_astro/${name}\\.[\\w-]+\\.png"><img src="/_astro/${name}\\.[\\w-]+\\.png" width="\\d+" height="\\d+" alt="[^"]{40,}"`), name);
     }
     assert.doesNotMatch(page, /Open items before publishing/);

@@ -32,9 +32,12 @@ from ge_core.ports.identity import Principal
 from ge_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     DEFAULT_TASKS_ROOT,
+    MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
     RepoManifest,
+    canonical_manifest_path,
+    manifest_candidates,
     nameable_manifest_path,
     parse_manifest,
 )
@@ -345,17 +348,26 @@ async def _read_set(
     path: str,
     tree: list[TreeEntry] | None,
 ) -> ManifestReport:
-    """The eval set whose manifest is at *path* of *commit*: found, missing, invalid."""
-    try:
-        raw = await github.read_file(
-            token, source.full_name, path, commit, MAX_MANIFEST_BYTES
-        )
-    except GithubFileMissing as exc:
-        return ManifestReport("missing", commit, str(exc), path=path, tree=tree)
-    # Review note (PR 797): the one ValueError expected here is read_file's size cap.
-    # head_commit reads GitHub's commits API, which never answers 200 with non-JSON.
-    except ValueError as exc:
-        return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+    """The eval set keyed by *path* at *commit*, read from the newest-named manifest
+    there, among the files *tree* lists when one is given: found, missing, invalid."""
+    listed = None if tree is None else {e.path for e in tree if e.kind == "blob"}
+    names = [n for n in manifest_candidates(path) if listed is None or n in listed]
+    path, raw, missing = canonical_manifest_path(path), None, None
+    for name in names:
+        try:
+            raw = await github.read_file(
+                token, source.full_name, name, commit, MAX_MANIFEST_BYTES
+            )
+            break
+        except GithubFileMissing as exc:
+            missing = missing or exc
+        # Review note (PR 797): the one ValueError expected here is read_file's size
+        # cap. head_commit reads GitHub's commits API, which never answers non-JSON.
+        except ValueError as exc:
+            return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+    if raw is None:
+        reason = str(missing) if missing else f"no {path} at {commit}"
+        return ManifestReport("missing", commit, reason, path=path, tree=tree)
     try:
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
@@ -381,16 +393,31 @@ async def manifest_at(
     return await _read_set(source, github, token, commit, path, None)
 
 
+def _manifests_listed(tree: list[TreeEntry]) -> list[str]:
+    """One manifest per eval set in the tree, in set order, the newest-named where a
+    folder holds both; a path an import or link cannot name is skipped."""
+    rank = {name: order for order, name in enumerate(MANIFEST_NAMES)}
+    found: dict[str, str] = {}
+    for entry in sorted(
+        (e for e in tree if e.kind == "blob" and PurePosixPath(e.path).name in rank),
+        key=lambda e: rank[PurePosixPath(e.path).name],
+    ):
+        key = canonical_manifest_path(entry.path)
+        if nameable_manifest_path(key):
+            found.setdefault(key, entry.path)
+    return [found[key] for key in sorted(found)]
+
+
 async def eval_sets(
     source: RepoSource, github: GithubApp, token: str, ref: str
 ) -> list[ManifestReport]:
-    """Each eval set at *ref*: every `ge.toml` in the tree for a source left at the
-    default path, else its own file; with none, `evals/` under the default path."""
+    """Each eval set at *ref*: every `se.toml` (or older-named manifest) in the tree for
+    a source left at the default path, else its own file; with none, `evals/`."""
     try:
         commit = await github.head_commit(token, source.full_name, ref)
     except GithubFileMissing as exc:
         return [ManifestReport("missing", reason=str(exc), path=source.manifest_path)]
-    if source.manifest_path != DEFAULT_MANIFEST_PATH:
+    if canonical_manifest_path(source.manifest_path) != DEFAULT_MANIFEST_PATH:
         return [
             await _read_set(source, github, token, commit, source.manifest_path, None)
         ]
@@ -399,20 +426,9 @@ async def eval_sets(
     # Each is one 64 KiB read of the owner's own repository, which holds a few sets;
     # a cap is a new refusal, and none is added without a measured reason.
     # A truncated tree lists nothing, so only the root manifest is read.
-    paths = (
-        [DEFAULT_MANIFEST_PATH]
-        if tree is None
-        else sorted(
-            entry.path
-            for entry in tree
-            if entry.kind == "blob"
-            and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
-            # A path no import or link could name is no set to offer.
-            and nameable_manifest_path(entry.path)
-        )
-    )
+    paths = [DEFAULT_MANIFEST_PATH] if tree is None else _manifests_listed(tree)
     if not paths:
-        reason = "no ge.toml in the repository"
+        reason = f"no {DEFAULT_MANIFEST_PATH} in the repository"
         return [
             ManifestReport(
                 "missing", commit, reason, path=DEFAULT_MANIFEST_PATH, tree=tree

@@ -12,11 +12,11 @@ from ge_core.harness_package import SourceFiles, pack, unpack
 
 def test_init_preserves_existing_project_and_requires_implementation(tmp_path):
     """A starter is explicit and existing project metadata survives initialization."""
-    (tmp_path / "ge.toml").write_text('schema = 1\n[other]\nvalue = "keep"\n')
+    (tmp_path / "se.toml").write_text('schema = 1\n[other]\nvalue = "keep"\n')
     runner = CliRunner()
     result = runner.invoke(_harness.app, ["init", str(tmp_path), "--name", "native"])
     assert result.exit_code == 0, result.output
-    assert 'value = "keep"' in (tmp_path / "ge.toml").read_text()
+    assert 'value = "keep"' in (tmp_path / "se.toml").read_text()
     assert "NotImplementedError" in (tmp_path / "ge_harness.py").read_text()
     validation = runner.invoke(_harness.app, ["validate", str(tmp_path)])
     assert validation.exit_code == 0, validation.output
@@ -28,7 +28,7 @@ def test_push_and_pull_preserve_executable_source(tmp_path, monkeypatch):
     """The CLI uses the archive endpoint and restores executable files on pull."""
     project = tmp_path / "project"
     project.mkdir()
-    (project / "ge.toml").write_text('[harness]\nname="native"\n')
+    (project / "se.toml").write_text('[harness]\nname="native"\n')
     script = project / "run.sh"
     script.write_text("#!/bin/sh\necho hello\n")
     script.chmod(0o755)
@@ -348,7 +348,7 @@ def test_root_harness_registration_exposes_authoring_commands(tmp_path):
         app, ["harness", "init", str(tmp_path), "--name", "root-dispatch"]
     )
     assert result.exit_code == 0, result.output
-    assert 'name = "root-dispatch"' in (tmp_path / "ge.toml").read_text()
+    assert 'name = "root-dispatch"' in (tmp_path / "se.toml").read_text()
     assert "NotImplementedError" in (tmp_path / "ge_harness.py").read_text()
 
 
@@ -360,7 +360,7 @@ def test_root_native_init_preserves_project_without_adapter(tmp_path, existing_a
     from ge_cli.main import app
 
     project = 'schema = 1\n[project]\nname = "native-project"\n[other]\nkeep = [1, 2]\n'
-    (tmp_path / "ge.toml").write_text(project)
+    (tmp_path / "se.toml").write_text(project)
     adapter = tmp_path / "ge_harness.py"
     original = b"# existing native integration\nVALUE = 42\n"
     if existing_adapter:
@@ -369,7 +369,7 @@ def test_root_native_init_preserves_project_without_adapter(tmp_path, existing_a
         app, ["harness", "init", str(tmp_path), "--name", "native-only", "--no-adapter"]
     )
     assert result.exit_code == 0, result.output
-    written = (tmp_path / "ge.toml").read_text()
+    written = (tmp_path / "se.toml").read_text()
     assert written.startswith(project)
     assert tomllib.loads(written) == {
         "schema": 1,
@@ -480,7 +480,7 @@ def test_local_files_retains_dotenv_templates_and_excludes_live_credentials(tmp_
 
 def test_dotenv_template_with_real_credentials_is_still_refused(tmp_path):
     """Keeping template files does not bypass their credential-content scan."""
-    (tmp_path / "ge.toml").write_text('[harness]\nname="template"\n')
+    (tmp_path / "se.toml").write_text('[harness]\nname="template"\n')
     (tmp_path / ".env.example").write_text("GE_API_KEY=ge-sk-012345abcdef." + "a" * 32)
     result = CliRunner().invoke(_harness.app, ["validate", str(tmp_path)])
     assert result.exit_code != 0
@@ -511,3 +511,26 @@ def test_local_files_propagates_directory_traversal_errors(
     with pytest.raises(OSError) as refused:
         _harness.local_files(tmp_path)
     assert refused.value is failure
+
+
+def test_init_edits_a_manifest_still_named_ge_toml(tmp_path):
+    """A project on the older name keeps one manifest: `init` edits it in place."""
+    (tmp_path / "ge.toml").write_text('schema = 1\n[other]\nvalue = "keep"\n')
+    result = CliRunner().invoke(
+        _harness.app, ["init", str(tmp_path), "--name", "native", "--no-adapter"]
+    )
+    assert result.exit_code == 0, result.output
+    assert 'name = "native"' in (tmp_path / "ge.toml").read_text()
+    assert not (tmp_path / "se.toml").exists()
+
+
+def test_init_writes_se_toml_where_both_names_exist(tmp_path):
+    """Beside `ge.toml`, the `se.toml` the platform reads is the one `init` edits."""
+    (tmp_path / "ge.toml").write_text("schema = 1\n")
+    (tmp_path / "se.toml").write_text("schema = 1\n")
+    result = CliRunner().invoke(
+        _harness.app, ["init", str(tmp_path), "--name", "native", "--no-adapter"]
+    )
+    assert result.exit_code == 0, result.output
+    assert 'name = "native"' in (tmp_path / "se.toml").read_text()
+    assert "[harness]" not in (tmp_path / "ge.toml").read_text()

@@ -118,7 +118,7 @@ benchmark, and its forks take the next name (`-fork-2`), since the earlier forks
 ## Evals
 
 `okf/architectures/benchmark-builder-evals.md` runs this skill against a frozen catalog and a simulated
-user; `packages/plugins/benchmark-builder/ge.toml` makes the set editable and runnable from the Prompts
+user; `packages/plugins/benchmark-builder/se.toml` makes the set editable and runnable from the Prompts
 tab.
 
 ## Rules users see

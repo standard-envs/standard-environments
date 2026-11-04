@@ -3185,7 +3185,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     * `run_groups.launch_request` is the validated launch a group was submitted
       with, replayed whole by Run again and never queried into.
     * `repo_import_trees.tree` and `.manifest` are one import commit's GitHub tree
-      and parsed `ge.toml`, kept whole for Prompts reads and never queried into.
+      and parsed `se.toml`, kept whole for Prompts reads and never queried into.
     * `repo_imports.allow_globs` is the `[scan] allow` list one import read, compared
       whole and never queried into.
     * `campaigns.setup` is one campaign's locked launch settings, read back whole;

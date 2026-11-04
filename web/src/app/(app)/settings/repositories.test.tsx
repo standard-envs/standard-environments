@@ -29,13 +29,13 @@ const sourceWire = {
   github_repo_id: 747019986,
   full_name: "davidbzyk/Ollama",
   default_branch: "main",
-  manifest_path: "ge.toml",
+  manifest_path: "se.toml",
   created_at: "2026-10-09T18:00:00Z",
   benchmarks: [],
 };
 
 /** `RepoImportRead` as `routers/repo_sources.py` returns it. */
-function importWire(state: "running" | "done", read: number, manifest_path = "ge.toml") {
+function importWire(state: "running" | "done", read: number, manifest_path = "se.toml") {
   return {
     import_id: "5d1e2f3a-0b4c-4d5e-8f60-718293a4b5c6",
     source_id: SOURCE,
@@ -99,9 +99,9 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: null,
-          reason: "ge.toml is not in davidbzyk/Ollama",
+          reason: "se.toml is not in davidbzyk/Ollama",
           manifest: null,
-          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in davidbzyk/Ollama" }],
+          sets: [{ path: "se.toml", status: "missing", reason: "se.toml is not in davidbzyk/Ollama" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -117,7 +117,7 @@ describe("Repositories", () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
-    expect(await within(row).findByText("no ge.toml: evals/ is read")).toBeInTheDocument();
+    expect(await within(row).findByText("no se.toml: evals/ is read")).toBeInTheDocument();
     expect(await within(row).findByText("not imported yet")).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Import evals" }));
 
@@ -137,7 +137,7 @@ describe("Repositories", () => {
   });
 
   it("gives each eval set its own row and imports the set whose button was pressed", async () => {
-    const plugins = ["packages/plugins/code-review/ge.toml", "packages/plugins/run-analysis/ge.toml"];
+    const plugins = ["packages/plugins/code-review/se.toml", "packages/plugins/run-analysis/se.toml"];
     const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
@@ -175,7 +175,7 @@ describe("Repositories", () => {
       .toEqual(new Set(plugins));
   });
 
-  it("names where a ge.toml found away from the root was read", async () => {
+  it("names where a se.toml found away from the root was read", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
@@ -184,8 +184,8 @@ describe("Repositories", () => {
           commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
           reason: null,
           manifest: null,
-          path: "packages/plugins/code-review/ge.toml",
-          sets: [{ path: "packages/plugins/code-review/ge.toml", status: "found", reason: null }],
+          path: "packages/plugins/code-review/se.toml",
+          sets: [{ path: "packages/plugins/code-review/se.toml", status: "found", reason: null }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -194,8 +194,8 @@ describe("Repositories", () => {
     mount();
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
-    expect(await within(row).findByText("ge.toml found")).toBeInTheDocument();
-    expect(within(row).getByText("packages/plugins/code-review/ge.toml")).toBeInTheDocument();
+    expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(within(row).getByText("packages/plugins/code-review/se.toml")).toBeInTheDocument();
   });
 
   it("shows a lab user the newest import without an Import evals they cannot run", async () => {
@@ -210,7 +210,7 @@ describe("Repositories", () => {
             commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
             reason: null,
             manifest: null,
-            sets: [{ path: "ge.toml", status: "found", reason: null }],
+            sets: [{ path: "se.toml", status: "found", reason: null }],
             full_name: "davidbzyk/Ollama",
             default_branch: "main",
           }),
@@ -234,9 +234,9 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: null,
-          reason: "ge.toml is not in davidbzyk/Ollama",
+          reason: "se.toml is not in davidbzyk/Ollama",
           manifest: null,
-          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in davidbzyk/Ollama" }],
+          sets: [{ path: "se.toml", status: "missing", reason: "se.toml is not in davidbzyk/Ollama" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -259,9 +259,9 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: null,
-          reason: "ge.toml is not in davidbzyk/Ollama",
+          reason: "se.toml is not in davidbzyk/Ollama",
           manifest: null,
-          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in davidbzyk/Ollama" }],
+          sets: [{ path: "se.toml", status: "missing", reason: "se.toml is not in davidbzyk/Ollama" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -306,7 +306,7 @@ describe("Repositories", () => {
     ).toBeInTheDocument();
   });
 
-  it("lists connected repositories with what their ge.toml says", async () => {
+  it("lists connected repositories with what their se.toml says", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
         response([sourceWire]),
@@ -315,7 +315,7 @@ describe("Repositories", () => {
           status: "invalid",
           commit: "871cadc",
           reason: "schema: Input should be 1",
-          sets: [{ path: "ge.toml", status: "invalid", reason: "schema: Input should be 1" }],
+          sets: [{ path: "se.toml", status: "invalid", reason: "schema: Input should be 1" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -326,7 +326,7 @@ describe("Repositories", () => {
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
     expect(within(row).getByText("main")).toBeInTheDocument();
     expect(
-      await within(row).findByText("ge.toml is invalid"),
+      await within(row).findByText("se.toml is invalid"),
     ).toBeInTheDocument();
     expect(
       within(row).getByText("schema: Input should be 1"),
@@ -806,8 +806,8 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: "871cadc",
-          reason: "ge.toml is not in",
-          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in" }],
+          reason: "se.toml is not in",
+          sets: [{ path: "se.toml", status: "missing", reason: "se.toml is not in" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -855,8 +855,8 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: "871cadc",
-          reason: "ge.toml is not in",
-          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in" }],
+          reason: "se.toml is not in",
+          sets: [{ path: "se.toml", status: "missing", reason: "se.toml is not in" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -1013,8 +1013,8 @@ describe("Repositories", () => {
         ? response({
             status: "missing",
             commit: null,
-            reason: "no ge.toml",
-            sets: [{ path: "ge.toml", status: "missing", reason: "no ge.toml" }],
+            reason: "no se.toml",
+            sets: [{ path: "se.toml", status: "missing", reason: "no se.toml" }],
             full_name: "davidbzyk/Ollama",
             default_branch: "main",
           })
@@ -1041,9 +1041,9 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: "871cadc",
-          reason: "ge.toml is not in",
+          reason: "se.toml is not in",
           manifest: null,
-          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in" }],
+          sets: [{ path: "se.toml", status: "missing", reason: "se.toml is not in" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -1119,15 +1119,15 @@ describe("Repositories", () => {
         response({
           status: "missing",
           commit: "871cadc",
-          reason: "no ge.toml",
+          reason: "no se.toml",
           manifest: null,
-          sets: [{ path: "ge.toml", status: "missing", reason: "no ge.toml" }],
+          sets: [{ path: "se.toml", status: "missing", reason: "no se.toml" }],
           full_name: "davidbzyk/ollama-v2",
           default_branch: "trunk",
         }),
     });
     mount();
-    await screen.findByText("no ge.toml: evals/ is read");
+    await screen.findByText("no se.toml: evals/ is read");
 
     await vi.waitFor(() =>
       expect(

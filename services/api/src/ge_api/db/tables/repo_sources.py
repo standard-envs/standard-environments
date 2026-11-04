@@ -112,10 +112,10 @@ class RepoImport(Base):
         nullable=False,
     )
     commit_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: The eval set imported: its `ge.toml`'s path. None for an import from before
+    #: The eval set imported: its `se.toml`'s path. None for an import from before
     #: eval sets, until `resolve_legacy` names the set its folders came from.
     manifest_path: Mapped[str | None] = mapped_column(sa.Text)
-    #: The gate result file each task folder carries, from `ge.toml` at that commit.
+    #: The gate result file each task folder carries, from `se.toml` at that commit.
     gate_evidence: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=DEFAULT_GATE_EVIDENCE
     )
@@ -124,7 +124,7 @@ class RepoImport(Base):
     review_settings: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
-    #: The `[scan] allow` globs in `ge.toml` at that commit.
+    #: The `[scan] allow` globs in `se.toml` at that commit.
     allow_globs: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
@@ -138,7 +138,7 @@ class RepoImport(Base):
 
 
 class RepoImportTree(Base):
-    """An import's commit tree and parsed `ge.toml`, kept on the first Prompts read so
+    """An import's commit tree and parsed `se.toml`, kept on the first Prompts read so
     later reads skip GitHub's tree calls; its own row, so import lists stay small."""
 
     __tablename__ = "repo_import_trees"

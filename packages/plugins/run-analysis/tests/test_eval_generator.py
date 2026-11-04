@@ -874,7 +874,7 @@ def test_a_missing_check_file_writes_no_reward_so_the_trial_errors(tmp_path: Pat
 def test_the_pipeline_digest_ignores_the_local_inputs(tmp_path: Path) -> None:
     """Review (eval cases): the gitignored inputs/ folders differ by machine, so the
     pipeline digest skips them and one commit digests alike everywhere."""
-    manifest = tomllib.loads((GENERATOR.parents[1] / "ge.toml").read_text())
+    manifest = tomllib.loads((GENERATOR.parents[1] / "se.toml").read_text())
     package = tmp_path / "packages" / "plugins" / "run-analysis"
     for part in ("src", "evals/generator/rubric"):
         shutil.copytree(GENERATOR.parents[1] / part, package / part)

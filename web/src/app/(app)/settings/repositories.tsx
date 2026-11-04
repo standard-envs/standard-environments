@@ -32,9 +32,9 @@ import {
 } from "../github/repo-picker";
 
 const MANIFEST_TEXT = {
-  found: "ge.toml found",
-  missing: "no ge.toml: evals/ is read",
-  invalid: "ge.toml is invalid",
+  found: "se.toml found",
+  missing: "no se.toml: evals/ is read",
+  invalid: "se.toml is invalid",
   disconnected: "App removed on GitHub",
   "no-access": "you no longer have access on GitHub",
 } as const;
@@ -267,7 +267,7 @@ export function Repositories() {
       <p className="max-w-prose text-[12.5px] text-muted">
         Connect a repository through the platform&apos;s GitHub App. The
         platform reads it with a short-lived token for that repository alone.
-        Each <code>ge.toml</code> in it is an eval set, imported and kept on a
+        Each <code>se.toml</code> in it is an eval set, imported and kept on a
         benchmark of its own: Import evals reads every folder holding a{" "}
         <code>task.toml</code> under the folder it names (<code>evals/</code>{" "}
         when the repository has none) into your tasks.

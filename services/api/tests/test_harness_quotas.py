@@ -13,7 +13,7 @@ from ge_core.harness_package import pack
 def source(number: int) -> dict[str, bytes]:
     """Give every save distinct immutable bytes under one harness name."""
     return {
-        "ge.toml": b'[harness]\nname="quota"\n',
+        "se.toml": b'[harness]\nname="quota"\n',
         "main.py": f"print({number})".encode(),
     }
 

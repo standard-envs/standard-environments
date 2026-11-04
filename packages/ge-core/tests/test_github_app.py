@@ -171,17 +171,17 @@ async def test_a_removed_installation_reads_as_gone() -> None:
 
 async def test_a_file_reads_whole_and_a_missing_or_oversized_one_is_refused() -> None:
     """The manifest read: present, absent (404) or past its cap."""
-    path = "GET /repos/davidbzyk/Ollama/contents/ge.toml"
+    path = "GET /repos/davidbzyk/Ollama/contents/se.toml"
     present = github({path: (200, b"schema = 1\n")}, [])
     absent = github({path: (404, recorded("contents_not_found"))}, [])
 
-    assert await present.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 100) == (
+    assert await present.read_file("t", "davidbzyk/Ollama", "se.toml", "main", 100) == (
         b"schema = 1\n"
     )
     with pytest.raises(ValueError, match="over 4 bytes"):
-        await present.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 4)
+        await present.read_file("t", "davidbzyk/Ollama", "se.toml", "main", 4)
     with pytest.raises(GithubFileMissing):
-        await absent.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 100)
+        await absent.read_file("t", "davidbzyk/Ollama", "se.toml", "main", 100)
 
 
 def test_an_install_state_holds_for_its_user_until_it_expires() -> None:

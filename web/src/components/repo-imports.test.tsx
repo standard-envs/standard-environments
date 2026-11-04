@@ -14,8 +14,8 @@ const BENCHMARK = "5d0c1e2f-0000-4000-8000-00000000c0de";
 const NEWER = "11111111-0000-4000-8000-000000000001";
 const OLDER = "22222222-0000-4000-8000-000000000002";
 /** The eval set the benchmark keeps, and another set of the same repository. */
-const SET = "packages/plugins/code-review/ge.toml";
-const OTHER_SET = "packages/plugins/run-analysis/ge.toml";
+const SET = "packages/plugins/code-review/se.toml";
+const OTHER_SET = "packages/plugins/run-analysis/se.toml";
 
 /** A source as `GET /repo-sources` returns it, its set `SET` kept on *benchmark*. */
 function source(benchmark: string | null): repoSources.RepoSource {
@@ -25,7 +25,7 @@ function source(benchmark: string | null): repoSources.RepoSource {
     github_repo_id: 747019986,
     full_name: "davidbzyk/code_review",
     default_branch: "main",
-    manifest_path: "ge.toml",
+    manifest_path: "se.toml",
     created_at: "2026-10-09T18:00:00Z",
     benchmarks: benchmark
       ? [{ manifest_path: SET, benchmark_id: benchmark, current_import_id: NEWER }]

@@ -137,7 +137,7 @@ async def test_a_link_with_no_import_takes_the_repositorys_only_set(
     )
 
     assert read.status_code == 200, read.text
-    assert await _link_set(session, benchmark_id) == "ge.toml"
+    assert await _link_set(session, benchmark_id) == "se.toml"
 
 
 async def test_a_read_at_another_ref_names_no_row(client, session, users, repo) -> None:
@@ -558,7 +558,7 @@ async def test_a_benchmark_another_repository_holds_is_refused_past_an_archived_
         github_user_id=3,
         full_name="davidbzyk/other",
         default_branch="main",
-        manifest_path="ge.toml",
+        manifest_path="se.toml",
     )
     session.add(other)
     await session.flush()
@@ -630,7 +630,7 @@ async def test_a_link_racing_an_import_finish_still_holds_that_import(
             github_user_id=3,
             full_name="davidbzyk/Ollama",
             default_branch="main",
-            manifest_path="ge.toml",
+            manifest_path="se.toml",
         )
         seed.add(source)
         await seed.flush()

@@ -889,7 +889,7 @@ settings, harness runner, Cloud SQL and CAS; there is no separate standalone ser
 database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
-`ge.toml` or saved Pick prompts selection. All eligible prose remains available,
+`se.toml` or saved Pick prompts selection. All eligible prose remains available,
 and the caller's database-backed Prompts view defines initial editable files through
 exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
 without a saved view, enabled skill entrypoints start selected. Successful Prompts view saves

@@ -75,6 +75,11 @@ def github_app(overrides: dict | None = None) -> GithubApp:
         "GET /user/130847618": (200, recorded("user_by_id")),
         PERMISSION: (200, recorded("collaborator_permission_admin")),
         "GET /repos/davidbzyk/Ollama/commits/main": (200, recorded("commit_head")),
+        "GET /repos/davidbzyk/Ollama/contents/se.toml": (
+            404,
+            recorded("contents_not_found"),
+        ),
+        # GitHub answers 404 for the older name too, which a set with no se.toml reads.
         "GET /repos/davidbzyk/Ollama/contents/ge.toml": (
             404,
             recorded("contents_not_found"),
@@ -281,7 +286,7 @@ async def test_a_connected_repository_is_read_only_by_its_owner(
 @pytest.mark.parametrize(
     ("contents", "status", "reason"),
     [
-        ((404, recorded("contents_not_found")), "missing", "no ge.toml"),
+        ((404, recorded("contents_not_found")), "missing", "no se.toml"),
         ((200, b"schema = 2\n"), "invalid", "schema"),
         ((200, VALID_MANIFEST), "found", None),
     ],
@@ -291,11 +296,11 @@ async def test_the_manifest_reads_at_the_default_branch_head(
 ) -> None:
     """Missing, invalid with its reason, or found and parsed, at a named commit."""
     await session.commit()
-    # GitHub's tree lists a committed root ge.toml, as it lists every file.
-    tree = tree_with("ge.toml") if contents[0] == 200 else TREE
+    # GitHub's tree lists a committed root se.toml, as it lists every file.
+    tree = tree_with("se.toml") if contents[0] == 200 else TREE
     api_app.state.github_app = github_app(
         {
-            "GET /repos/davidbzyk/Ollama/contents/ge.toml": contents,
+            "GET /repos/davidbzyk/Ollama/contents/se.toml": contents,
             TREE_ROUTE: (200, tree),
         }
     )
@@ -329,12 +334,12 @@ async def _manifest(client, source_id: str) -> dict:
 async def test_a_source_with_no_root_manifest_reads_the_one_in_its_tree(
     client, session, users, api_app
 ) -> None:
-    """A monorepo's one `ge.toml` is found and read, so no path has to be set."""
+    """A monorepo's one `se.toml` is found and read, so no path has to be set."""
     await session.commit()
-    nested = "packages/plugins/code-review/ge.toml"
+    nested = "packages/plugins/code-review/se.toml"
     api_app.state.github_app = github_app(
         {
-            TREE_ROUTE: (200, tree_with(nested, "README.md.ge.toml")),
+            TREE_ROUTE: (200, tree_with(nested, "README.md.se.toml")),
             f"GET /repos/davidbzyk/Ollama/contents/{nested}": (200, VALID_MANIFEST),
         }
     )
@@ -350,13 +355,13 @@ async def test_a_source_with_no_root_manifest_reads_the_one_in_its_tree(
 async def test_several_manifests_in_the_tree_are_each_an_eval_set(
     client, session, users, api_app
 ) -> None:
-    """Every ge.toml is a set, each read alone, so one invalid file spoils no other."""
+    """Every se.toml is a set, each read alone, so one invalid file spoils no other."""
     await session.commit()
     api_app.state.github_app = github_app(
         {
-            TREE_ROUTE: (200, tree_with("a/ge.toml", "b/ge.toml")),
-            "GET /repos/davidbzyk/Ollama/contents/a/ge.toml": (200, VALID_MANIFEST),
-            "GET /repos/davidbzyk/Ollama/contents/b/ge.toml": (200, b"schema = 2\n"),
+            TREE_ROUTE: (200, tree_with("a/se.toml", "b/se.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/a/se.toml": (200, VALID_MANIFEST),
+            "GET /repos/davidbzyk/Ollama/contents/b/se.toml": (200, b"schema = 2\n"),
         }
     )
     await _connect(client)
@@ -366,8 +371,8 @@ async def test_several_manifests_in_the_tree_are_each_an_eval_set(
 
     assert (body["status"], body["path"]) == ("found", None)
     assert [(s["path"], s["status"]) for s in body["sets"]] == [
-        ("a/ge.toml", "found"),
-        ("b/ge.toml", "invalid"),
+        ("a/se.toml", "found"),
+        ("b/se.toml", "invalid"),
     ]
     assert body["sets"][0]["manifest"]["generate"]["output"] == "build/tasks"
 
@@ -375,14 +380,14 @@ async def test_several_manifests_in_the_tree_are_each_an_eval_set(
 async def test_discovery_lists_only_set_paths_an_import_can_name(
     client, session, users, api_app
 ) -> None:
-    """Review (PR 945): a `ge.toml` path the import and link routes refuse (a `..`, or
+    """Review (PR 945): a `se.toml` path the import and link routes refuse (a `..`, or
     over the columns' 255 characters) is not listed as a set."""
     await session.commit()
-    long_path = "x" * 250 + "/ge.toml"
+    long_path = "x" * 250 + "/se.toml"
     api_app.state.github_app = github_app(
         {
-            TREE_ROUTE: (200, tree_with("ok/ge.toml", "a..b/ge.toml", long_path)),
-            "GET /repos/davidbzyk/Ollama/contents/ok/ge.toml": (200, b"schema = 2\n"),
+            TREE_ROUTE: (200, tree_with("ok/se.toml", "a..b/se.toml", long_path)),
+            "GET /repos/davidbzyk/Ollama/contents/ok/se.toml": (200, b"schema = 2\n"),
         }
     )
     await _connect(client)
@@ -390,7 +395,7 @@ async def test_discovery_lists_only_set_paths_an_import_can_name(
 
     body = await _manifest(client, source_id)
 
-    assert [item["path"] for item in body["sets"]] == ["ok/ge.toml"]
+    assert [item["path"] for item in body["sets"]] == ["ok/se.toml"]
 
 
 async def test_several_sets_none_usable_read_as_the_first_ones_status(
@@ -401,9 +406,9 @@ async def test_several_sets_none_usable_read_as_the_first_ones_status(
     await session.commit()
     api_app.state.github_app = github_app(
         {
-            TREE_ROUTE: (200, tree_with("a/ge.toml", "b/ge.toml")),
-            "GET /repos/davidbzyk/Ollama/contents/a/ge.toml": (200, b"schema = 2\n"),
-            "GET /repos/davidbzyk/Ollama/contents/b/ge.toml": (200, b"schema = 2\n"),
+            TREE_ROUTE: (200, tree_with("a/se.toml", "b/se.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/a/se.toml": (200, b"schema = 2\n"),
+            "GET /repos/davidbzyk/Ollama/contents/b/se.toml": (200, b"schema = 2\n"),
         }
     )
     await _connect(client)
@@ -421,7 +426,7 @@ async def test_a_truncated_tree_finds_no_manifest(
 ) -> None:
     """Review: GitHub truncating a huge tree reads as missing, never as an error."""
     await session.commit()
-    truncated = {**tree_with("deep/ge.toml"), "truncated": True}
+    truncated = {**tree_with("deep/se.toml"), "truncated": True}
     api_app.state.github_app = github_app({TREE_ROUTE: (200, truncated)})
     await _connect(client)
     source_id = (await _add(client)).json()["source_id"]
@@ -429,8 +434,8 @@ async def test_a_truncated_tree_finds_no_manifest(
     body = await _manifest(client, source_id)
 
     # Only the root is read, so the one set is `evals/` under the default path.
-    assert (body["status"], body["path"]) == ("missing", "ge.toml")
-    assert [s["path"] for s in body["sets"]] == ["ge.toml"]
+    assert (body["status"], body["path"]) == ("missing", "se.toml")
+    assert [s["path"] for s in body["sets"]] == ["se.toml"]
 
 
 async def test_a_named_manifest_path_is_never_searched_for(
@@ -440,22 +445,26 @@ async def test_a_named_manifest_path_is_never_searched_for(
     await session.commit()
     api_app.state.github_app = github_app(
         {
-            TREE_ROUTE: (200, tree_with("other/ge.toml")),
+            TREE_ROUTE: (200, tree_with("other/se.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/config/se.toml": (
+                404,
+                recorded("contents_not_found"),
+            ),
             "GET /repos/davidbzyk/Ollama/contents/config/ge.toml": (
                 404,
                 recorded("contents_not_found"),
             ),
-            "GET /repos/davidbzyk/Ollama/contents/other/ge.toml": (200, VALID_MANIFEST),
+            "GET /repos/davidbzyk/Ollama/contents/other/se.toml": (200, VALID_MANIFEST),
         }
     )
     await _connect(client)
-    source_id = (await _add(client, manifest_path="config/ge.toml")).json()["source_id"]
+    source_id = (await _add(client, manifest_path="config/se.toml")).json()["source_id"]
 
     body = await _manifest(client, source_id)
 
-    # Its one set is the named file; the tree's other ge.toml is not a set of it.
+    # Its one set is the named file; the tree's other se.toml is not a set of it.
     assert body["status"] == "missing"
-    assert [s["path"] for s in body["sets"]] == ["config/ge.toml"]
+    assert [s["path"] for s in body["sets"]] == ["config/se.toml"]
 
 
 async def test_a_removed_installation_reads_as_disconnected(
@@ -585,8 +594,8 @@ async def test_a_manifest_read_follows_a_rename_on_github(
                 200,
                 recorded("commit_head"),
             ),
-            "GET /repos/davidbzyk/ollama-v2/contents/ge.toml": (200, VALID_MANIFEST),
-            TREE_ROUTE.replace("Ollama", "ollama-v2"): (200, tree_with("ge.toml")),
+            "GET /repos/davidbzyk/ollama-v2/contents/se.toml": (200, VALID_MANIFEST),
+            TREE_ROUTE.replace("Ollama", "ollama-v2"): (200, tree_with("se.toml")),
         }
     )
 
@@ -687,7 +696,7 @@ async def test_a_manifest_path_with_dotdot_is_refused_as_bad_input(
     await session.commit()
     await _connect(client)
 
-    refused = await _add(client, manifest_path="docs/a..b/ge.toml")
+    refused = await _add(client, manifest_path="docs/a..b/se.toml")
 
     assert refused.status_code == 422, refused.text
 
@@ -700,10 +709,10 @@ async def test_adding_again_with_a_new_manifest_path_stores_it(
     await _connect(client)
     first = (await _add(client)).json()
 
-    again = await _add(client, manifest_path="config/ge.toml")
+    again = await _add(client, manifest_path="config/se.toml")
 
     assert again.json()["source_id"] == first["source_id"]
-    assert again.json()["manifest_path"] == "config/ge.toml"
+    assert again.json()["manifest_path"] == "config/se.toml"
 
 
 async def test_a_failed_token_revocation_fails_the_connect(
@@ -847,11 +856,11 @@ async def test_adding_again_without_a_path_keeps_the_one_stored(
     """The picker sends no path, so it must not reset one set through the API."""
     await session.commit()
     await _connect(client)
-    await _add(client, manifest_path="config/ge.toml")
+    await _add(client, manifest_path="config/se.toml")
 
     again = await _add(client)
 
-    assert again.json()["manifest_path"] == "config/ge.toml"
+    assert again.json()["manifest_path"] == "config/se.toml"
 
 
 async def test_a_manifest_read_names_the_repository_as_now_stored(
@@ -873,7 +882,7 @@ async def test_a_manifest_read_names_the_repository_as_now_stored(
                 200,
                 recorded("commit_head"),
             ),
-            "GET /repos/davidbzyk/ollama-v2/contents/ge.toml": (
+            "GET /repos/davidbzyk/ollama-v2/contents/se.toml": (
                 404,
                 recorded("contents_not_found"),
             ),
@@ -889,3 +898,76 @@ async def test_a_manifest_read_names_the_repository_as_now_stored(
         "davidbzyk/ollama-v2",
         "trunk",
     )
+
+
+async def test_a_folder_still_on_ge_toml_is_listed_under_its_se_toml_path(
+    client, session, users, api_app
+) -> None:
+    """A set whose manifest is still `ge.toml` keeps its `se.toml` key, read from the
+    file that is there, so imports and links made under either name still match."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with("a/ge.toml", "b/se.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/a/ge.toml": (200, VALID_MANIFEST),
+            "GET /repos/davidbzyk/Ollama/contents/b/se.toml": (200, VALID_MANIFEST),
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert [(s["path"], s["status"]) for s in body["sets"]] == [
+        ("a/se.toml", "found"),
+        ("b/se.toml", "found"),
+    ]
+
+
+async def test_a_folder_holding_both_manifest_names_reads_se_toml(
+    client, session, users, api_app
+) -> None:
+    """One folder is one set: with `se.toml` and `ge.toml` side by side, `se.toml` is
+    the one read, so a half-finished rename never doubles a set."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with("a/ge.toml", "a/se.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/a/se.toml": (200, VALID_MANIFEST),
+            "GET /repos/davidbzyk/Ollama/contents/a/ge.toml": (200, b"schema = 2\n"),
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert [(s["path"], s["status"]) for s in body["sets"]] == [("a/se.toml", "found")]
+
+
+async def test_a_named_manifest_path_reads_its_older_named_file_until_renamed(
+    client, session, users, api_app
+) -> None:
+    """A source named with `ge.article.toml` is stored under `se.article.toml` and
+    reads the older file while the repository still has only that one."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with("config/ge.article.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/config/se.article.toml": (
+                404,
+                recorded("contents_not_found"),
+            ),
+            "GET /repos/davidbzyk/Ollama/contents/config/ge.article.toml": (
+                200,
+                VALID_MANIFEST,
+            ),
+        }
+    )
+    await _connect(client)
+    added = await _add(client, manifest_path="config/ge.article.toml")
+    assert added.json()["manifest_path"] == "config/se.article.toml"
+
+    body = await _manifest(client, added.json()["source_id"])
+
+    assert (body["status"], body["path"]) == ("found", "config/se.article.toml")

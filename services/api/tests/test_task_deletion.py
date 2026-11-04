@@ -106,7 +106,7 @@ async def _imported_task(session, *, visibility=TaskVisibility.PRIVATE) -> Task:
         github_user_id=3,
         full_name="davidbzyk/general-environments",
         default_branch="main",
-        manifest_path="packages/plugins/code-review/ge.toml",
+        manifest_path="packages/plugins/code-review/se.toml",
     )
     session.add_all([task, benchmark, source])
     await session.flush()

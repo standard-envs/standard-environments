@@ -106,7 +106,7 @@ class PromptRebaseConflictRead(BaseModel):
 class PromptListingRead(BaseModel):
     """What a benchmark's repository declares as prompts at the imported commit."""
 
-    #: The owner picked these prompts; otherwise they come from `ge.toml`.
+    #: The owner picked these prompts; otherwise they come from `se.toml`.
     picked: bool = False
     #: The pull request the workspace opened, as last pushed.
     pull_request: PromptPullRequestLink | None = None
@@ -118,7 +118,7 @@ class PromptListingRead(BaseModel):
     files: list[PromptFileRead]
     tasks: list[PromptTaskRead]
     #: The skills roots and file paths or globs this listing applied (picks or
-    #: `ge.toml`), unexpanded, so the picker re-saves what was configured.
+    #: `se.toml`), unexpanded, so the picker re-saves what was configured.
     roots: PromptPicks = Field(default_factory=lambda: PromptPicks())
     #: Edits of files the listing no longer shows (gone from the commit or no longer
     #: picked); they still reach a pull request until discarded.

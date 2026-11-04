@@ -12,7 +12,7 @@ prompt here is reviewed by the edited prompts.
 | `evals/team-tasks/<case>/` | Generated: one multi-step Harbor task per case, the review team graded by a rubric judge |
 | `evals/team-tasks/<case>-llm-judge/` | Generated: the same task for each case in `[llm_judge]`, graded on four weighted 1-5 scales instead of recall |
 | `generator/` | Writes `evals/`: `generate.py`, `bundle.toml`, the task templates, and one folder per case under `cases/` |
-| `ge.toml` | What the platform reads: the generate command, the output folder, the digest and the prompts |
+| `se.toml` | What the platform reads: the generate command, the output folder, the digest and the prompts |
 | `tests/` | The generator's tests, and the check that the committed evals are current |
 
 ## Changing a prompt
@@ -24,7 +24,7 @@ skills matches:
 
 A second run changes nothing. `tests/test_generator.py` fails when the committed evals differ from
 a fresh regeneration, so a prompt edit that skipped this step is red before it is pushed. The
-app's prompt editor writes the same file to every path under `[prompts].mirrors` in `ge.toml`.
+app's prompt editor writes the same file to every path under `[prompts].mirrors` in `se.toml`.
 
 ## Adding a case
 

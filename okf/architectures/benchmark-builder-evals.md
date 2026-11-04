@@ -11,7 +11,7 @@ depends_on:
   - "okf/architectures/benchmark-builder.md"
 # Code only, as for the other eval sets: the prompts and the generated tasks are left out.
 covers:
-  - "packages/plugins/benchmark-builder/ge.toml"
+  - "packages/plugins/benchmark-builder/se.toml"
   - "packages/plugins/benchmark-builder/evals/generator/*.py"
   - "packages/plugins/benchmark-builder/evals/generator/*.toml"
   - "packages/plugins/benchmark-builder/evals/generator/world/*.py"
@@ -24,7 +24,7 @@ covers:
 # Benchmark builder evals
 
 An eval task runs the shipped skill in `main` with one sidecar, `world`, and grades what the sidecar
-logged. `packages/plugins/benchmark-builder/ge.toml` connects the set to the Prompts tab, so a skill
+logged. `packages/plugins/benchmark-builder/se.toml` connects the set to the Prompts tab, so a skill
 edit runs as an eval set like any other plugin's.
 
 ## The world
@@ -54,7 +54,7 @@ it has no deletes, archives, task versions or taken names, so those refusals can
 `search_catalog`, taxonomy matches from `taxonomy_match`, admission from `admitted_by_columns`, text
 from the files `read_task` opens. Every `read_task` needs its text and a task bundle is capped, so the
 file holds a sample, not the catalog: benchmark counts are the sample's, and a task outside it reads as
-not public. `ge.toml`'s `[scan] allow` names the file, since five task names such as `world227-sk-task06-ad8e3628` end in an `-sk-` run that meets the title beside it in SQLite's records and reads as an API key; nothing in it is one. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
+not public. `se.toml`'s `[scan] allow` names the file, since five task names such as `world227-sk-task06-ad8e3628` end in an `-sk-` run that meets the title beside it in SQLite's records and reads as an API key; nothing in it is one. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
 `environment/world/snapshot/`.
 
 ## The grade

@@ -106,7 +106,7 @@ otherwise stores the caller's own copy. Task QA keeps its own owner-or-admin gat
 shared account refines in Prompts by hand; a pull request still needs the GitHub account
 that connected the repository.
 
-A share reaches only the benchmark's prompts: those `ge.toml` declares, or the owner's
+A share reaches only the benchmark's prompts: those `se.toml` declares, or the owner's
 picks where they replace them. `/prompts/tree` and the picks routes read the whole
 repository, so they stay with the owner and admins (`load_base(whole_repository=True)`)
 and the page hides **Pick prompts** from a share.
@@ -152,10 +152,10 @@ workspace CAS edits and saves all selected changes atomically.
 
 ## What is listed
 
-`ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are
+`se.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are
 skills, and `files`, other prompt paths or globs such as a generator's template
 (`ge_core/repo_manifest.py`). The table read is the one in the benchmark's own eval
-set's `ge.toml`, the set its import came from (`repo-imports.md`), so two plugins of
+set's `se.toml`, the set its import came from (`repo-imports.md`), so two plugins of
 one repository list their own prompts. `GET /custom-benchmarks/{id}/prompts` reads the
 tree at the benchmark's imported commit once, through the source's access check, and returns
 each skill folder with its files, the template files no skill folder holds, and each
@@ -170,7 +170,7 @@ No request limit refuses prompt reads, saves or listings: a user's parallel read
 run, and capacity is scaled in the infrastructure (principal, 2026-10-21). Read, save
 and discard prepare inside the request's transaction; the route commits before
 consuming the returned CAS or GitHub iterator.
-The first read of an import keeps its commit tree and parsed `ge.toml` as that
+The first read of an import keeps its commit tree and parsed `se.toml` as that
 import's `repo_import_trees` row; later reads skip GitHub's head
 commit, manifest and tree calls, since a commit never changes. Only a repository read
 loads that row (`prepare_repo_read`, `read_repo`); `load_base` leaves it, so saves, view
@@ -296,7 +296,7 @@ The owner may pick the prompts instead (Pick prompts on the tab). `GET
 /custom-benchmarks/{id}/prompts/tree` lists the commit's folders and files; `PUT
 .../prompts/picks` stores `skills` (folders) and `files` (paths or globs) on the workspace
 (`picked_skills`, `picked_files`), each refused with 422 unless the commit has it; and
-`DELETE .../prompts/picks` returns to `ge.toml`. Picks replace the manifest's `[prompts]`
+`DELETE .../prompts/picks` returns to `se.toml`. Picks replace the manifest's `[prompts]`
 for every read, save and overlay build, and the listing says which applies (`picked`). A
 skills entry holding `SKILL.md` is one skill; any other is a folder of skills,
 whose child folders count only when they hold `SKILL.md` (an unrelated sibling folder
@@ -476,7 +476,7 @@ keeping deletion distinct from empty text and preserving upstream conflict check
 an already-absent upstream file counts as landed. As before, each file takes its mode
 from `main` (or the imported tree for a file `main` lacks), so an executable stays one
 and a chmod made on `main` is not undone.
-`ge.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
+`se.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
 of each skill (the code-review repo's `evals/team-tasks/*/environment/skills`): each
 edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` in every
 matching folder on `main` whose copy of that skill has its own `SKILL.md`, at the path the

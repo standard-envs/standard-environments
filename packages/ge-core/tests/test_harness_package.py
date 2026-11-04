@@ -12,7 +12,7 @@ def test_package_round_trip_is_deterministic():
     """Both upload paths preserve source bytes and yield the same archive."""
     files = {
         "main.py": b"print('hello')\n",
-        "ge.toml": b'[harness]\nname="hello"\nentrypoint="main:Harness"\n',
+        "se.toml": b'[harness]\nname="hello"\nentrypoint="main:Harness"\n',
     }
     archive = pack(files)
     assert pack(dict(reversed(list(files.items())))) == archive
@@ -54,11 +54,11 @@ def test_links_and_special_files_are_rejected(kind):
 
 def test_manifest_checks_entrypoint_and_dependency_pins():
     """A file reference or a dependency range cannot masquerade as a runnable pin."""
-    files = {"ge.toml": b'[harness]\nname="hello"\nentrypoint="missing:Harness"\n'}
+    files = {"se.toml": b'[harness]\nname="hello"\nentrypoint="missing:Harness"\n'}
     with pytest.raises(ValueError, match="absent"):
         manifest(files)
     files["missing.py"] = b""
-    files["ge.toml"] += b'requirements="requirements.txt"\n'
+    files["se.toml"] += b'requirements="requirements.txt"\n'
     files["requirements.txt"] = b"httpx>=0.28\n"
     with pytest.raises(ValueError, match="exact"):
         manifest(files)
@@ -108,7 +108,7 @@ def test_directory_members_count_towards_archive_limit(monkeypatch, repository):
 def test_requirements_comments_and_hashes_are_exact_pins():
     """pip annotations do not change an exact package version."""
     files = {
-        "ge.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
+        "se.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
         "requirements.txt": b"httpx==0.28.1 --hash=sha256:abc # pinned\n",
     }
     assert manifest(files).requirements == "requirements.txt"
@@ -198,7 +198,7 @@ def test_nested_source_archives_share_one_inspection_budget(monkeypatch):
 def test_manifest_parent_is_a_bounded_catalog_or_version_identity(parent):
     """Untrusted parent metadata cannot become arbitrarily large list output."""
     with pytest.raises(ValueError):
-        manifest({"ge.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()})
+        manifest({"se.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()})
 
 
 @pytest.mark.parametrize("path", ["a" * 256, "é" * 128, "/".join(["a" * 250] * 17)])
@@ -216,7 +216,7 @@ def test_manifest_file_metadata_is_bounded(field, value):
     with pytest.raises(ValueError):
         manifest(
             {
-                "ge.toml": f'[harness]\nname="child"\n{field}="{value}"\n'.encode(),
+                "se.toml": f'[harness]\nname="child"\n{field}="{value}"\n'.encode(),
                 "main.py": b"",
             }
         )
@@ -227,7 +227,7 @@ def test_manifest_parent_accepts_catalog_and_version_identities():
     for parent in ("terminus-2", "01234567-89ab-cdef-0123-456789abcdef"):
         assert (
             manifest(
-                {"ge.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()}
+                {"se.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()}
             ).parent
             == parent
         )
@@ -248,8 +248,8 @@ def test_manifest_byte_limit_precedes_toml_parsing(monkeypatch):
     monkeypatch.setattr(harness_package, "MAX_MANIFEST_BYTES", 32, raising=False)
     parse = Mock(side_effect=AssertionError("parser must not run"))
     monkeypatch.setattr(harness_package.tomllib, "loads", parse)
-    with pytest.raises(ValueError, match="ge.toml.*limit"):
-        manifest({"ge.toml": b"x" * 33})
+    with pytest.raises(ValueError, match="se.toml.*limit"):
+        manifest({"se.toml": b"x" * 33})
     parse.assert_not_called()
 
 
@@ -275,7 +275,7 @@ def test_requirement_limits_precede_requirement_parsing(monkeypatch, limit, cont
     with pytest.raises(ValueError, match="requirements.*limit"):
         manifest(
             {
-                "ge.toml": (
+                "se.toml": (
                     b'[harness]\nname="bounds"\nrequirements="requirements.txt"\n'
                 ),
                 "requirements.txt": contents,
@@ -302,7 +302,7 @@ def test_requirement_limits_precede_requirement_parsing(monkeypatch, limit, cont
 )
 def test_configuration_errors_do_not_echo_uploaded_input(config, requirements):
     """Parser refusals expose bounded guidance instead of uploaded configuration."""
-    files = {"ge.toml": config}
+    files = {"se.toml": config}
     if requirements is not None:
         files["requirements.txt"] = requirements
     with pytest.raises(ValueError) as refused:
@@ -317,7 +317,7 @@ def test_requirement_continuations_keep_exact_hash_pins():
     assert (
         manifest(
             {
-                "ge.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
+                "se.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
                 "requirements.txt": (
                     b"httpx==0.28.1 \\\r\n --hash=sha256:abc # pinned\n"
                 ),
@@ -415,7 +415,7 @@ def test_all_requirement_hash_annotations_preserve_exact_pin_validation(separato
         ]
     )
     files = {
-        "ge.toml": b'[harness]\nname="hashes"\nrequirements="requirements.txt"\n',
+        "se.toml": b'[harness]\nname="hashes"\nrequirements="requirements.txt"\n',
         "requirements.txt": requirements,
     }
     assert manifest(files).requirements == "requirements.txt"
@@ -532,3 +532,10 @@ def test_many_nested_directory_headers_preserve_source_tree(repository):
             archive.addfile(member, io.BytesIO(content))
     read = unpack_repository if repository else unpack
     assert read(data.getvalue()) == files
+
+
+@pytest.mark.parametrize("names", [("ge.toml",), ("se.toml", "ge.toml")])
+def test_harness_metadata_is_read_from_the_newest_manifest_name(names):
+    """A project on `ge.toml` keeps its `[harness]`; given both, `se.toml` is read."""
+    files = {name: f'[harness]\nname="{name[:2]}"\n'.encode() for name in names}
+    assert manifest(files).name == names[0][:2]

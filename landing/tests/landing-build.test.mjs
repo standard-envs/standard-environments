@@ -66,7 +66,7 @@ test("the about page marks composing from the library as next, not shipped", () 
   assert.match(html, /Composing a benchmark straight from the library is next/, "composition reads as shipped");
 });
 
-test("the ge.toml example is a manifest the platform accepts, read from the repository root", () => {
+test("the se.toml example is a manifest the platform accepts, read from the repository root", () => {
   const figure = readBuilt(site.out, "index.html").match(/<figure class="artifact">[\s\S]*?<\/figure>/)?.[0] ?? "";
   assert.match(figure, /^schema = 1$/m, "the example has no schema line, which RepoManifest requires");
   assert.match(figure, /at the repository root/, "the caption does not say where paths are read from");

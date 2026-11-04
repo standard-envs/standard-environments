@@ -300,7 +300,7 @@ async def open_repo(
     await keep_import_tree(session, read, path)
     if report.status == "invalid":
         raise WorkspaceRefused(
-            f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"
+            f"se.toml at {base.imported.commit_sha[:7]}: {report.reason}"
         )
     if report.tree is None:
         raise WorkspaceRefused("The imported repository commit is unavailable")
