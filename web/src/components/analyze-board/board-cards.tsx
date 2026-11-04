@@ -6,6 +6,7 @@ import {
 } from "./board-charts";
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
+import { SECTOR_KEYS, SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -124,6 +125,7 @@ export const SECTORS = [
   { id: "cost", name: "Cost and tokens", blurb: "What each point of reward costs, and where the tokens go." },
   { id: "time", name: "Time and speed", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
   { id: "outcome", name: "Outcome and quality", blurb: "How well each run group did the work, how evenly across tasks, and how sure we can be." },
+  { id: "sectors", name: "By sector", blurb: "What the benchmark is made of by each task's taxonomy sector, and where each run group is strong, weak or out of order." },
   { id: "reliability", name: "Consistency and reruns", blurb: "Whether a run group does the same thing twice, and how its trials end. The rerun measures need reruns of the same task and show only run groups that reran one." },
   { id: "significance", name: "Head to head and significance", blurb: "Which differences are real: one omnibus test, then Holm-adjusted paired comparisons, rank intervals and the smallest gap these tasks can detect." },
   { id: "behaviour", name: "Behaviour", blurb: "How each run group works: turns, tools, and the mix of reading, editing and running." },
@@ -294,6 +296,24 @@ export const CARDS: Card[] = [
     sub: (v, k) => taskSub(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Table, or an interaction plot.", "Names the tasks that make an agent loop or explore."], build: (v, c) => linesByTask(v, c.metric) },
 
+  { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
+    why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
+  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
+    sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label; the switch opens the capability inside each domain.",
+    why: ["Table with shares.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
+  { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
+    list: (v) => SECTOR_KEYS.filter((k) => v.m.d.sectors?.axes.some((a) => a.cells.some((c) => c.key === k))),
+    sub: (v, k) => `${whatWhy(v.m, k).label} by sector: a run group's mean over the sector's tasks, the best in each row in bold.`,
+    why: ["Table.", "Where each run group gains or loses, measure by measure."], table: (v, c) => <SectorGrid v={v} metric={c.metric} /> },
+  { sector: "sectors", id: "sec-marks", wide: true, title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
+    sub: () => "Sectors where a run group's reward differs from its own other tasks, past a Benjamini-Hochberg correction over the sectors it was tested on.",
+    why: ["Table.", "Says what a run group is good and bad at, beyond its overall score."], table: (v) => <SectorMarks v={v} /> },
+  { sector: "sectors", id: "sec-ranks", wide: true, title: "Where the order changes", show: (v) => !!v.m.d.sectors?.gate.ok,
+    sub: () => "The compared run groups ordered by reward inside each sector, against their order overall.",
+    why: ["Table.", "Finds the sectors where the overall winner is not the best."], table: (v) => <SectorRanks v={v} /> },
+  { sector: "sectors", id: "sec-balanced", wide: true, title: "Balanced across sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
+    sub: () => "Each run group's task-weighted reward beside the mean of its sector means, so a large sector counts once.",
+    why: ["Table.", "Shows how much a rank comes from the benchmark's sector mix."], table: (v) => <SectorBalanced v={v} /> },
   { sector: "judge", id: "j-dumbbell", wide: true, info: "judge_dumbbell", title: "Two graders, side by side", list: pairs, show: (_v, j) => !!j?.pairs.length,
     sub: () => "Blue dot: the first grader, green dot: the second, each run group's mean reward on the cases both graded; the line between takes the run group's colour, and a short one means agreement.",
     why: ["Dumbbell.", "Two measures of one quantity per run group; the line length is the disagreement."], build: (v, c, j) => judgeDumbbell(v, j!, c.metric) },

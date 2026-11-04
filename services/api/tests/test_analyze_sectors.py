@@ -1,0 +1,175 @@
+"""The board's sector section: the gate, composition, strong and weak marks, ranks,
+the sector-balanced score, and what a viewer who cannot see a task is shown."""
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from scipy import stats as scipy_stats
+
+from ge_api.services import analyze_sectors
+from ge_api.services.analyze_sectors import THIN, board_sectors
+from ge_api.services.analyze_stats import _trim_hidden_sectors
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+
+DOMAINS = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)]
+CAPABILITIES = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)]
+
+
+def _row(task, axis, term, primary=True, confidence=0.99):
+    """One `LABELS` row, shaped as the query returns it."""
+    return SimpleNamespace(
+        task=task, axis=axis, term_key=term, is_primary=primary, confidence=confidence
+    )
+
+
+def _board(sizes, reward):
+    """Tasks split across domains by *sizes*, each with a capability primary, and
+    reward cells from ``reward(config, domain_index, j)`` for two run groups."""
+    rows, cells, tasks = [], [], []
+    for d, size in enumerate(sizes):
+        for j in range(size):
+            task = f"org/d{d}-t{j}"
+            tasks.append(task)
+            rows += [
+                _row(task, "domain", DOMAINS[d]),
+                _row(task, "capability", CAPABILITIES[j % 2]),
+            ]
+            for config in ("cA", "cB"):
+                cells.append(
+                    {
+                        "config": config,
+                        "task": task,
+                        "key": "reward",
+                        "mean": reward(config, d, j),
+                    }
+                )
+    return rows, cells, tasks
+
+
+def test_a_board_with_too_few_labelled_tasks_shows_no_sectors_and_says_why():
+    """Twenty tasks are under the 30-task gate: no axes, with the counts."""
+    rows, cells, tasks = _board([10, 10], lambda c, d, j: 0.5)
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    assert out["gate"]["ok"] is False and out["axes"] == []
+    assert (out["gate"]["labelled"], out["gate"]["sectors"]) == (20, 2)
+
+
+def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
+    """A task's secondary moves no figure but is counted as also touching; a 3-task
+    sector is thin; a task with no assignment is unlabelled."""
+    rows, cells, tasks = _board([12, 12, 12, 3], lambda c, d, j: 0.5)
+    rows.append(_row(tasks[0], "domain", DOMAINS[1], primary=False))
+    tasks.append("org/no-labels")
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    by = {t["key"]: t for t in domain["terms"]}
+    assert [by[k]["tasks"] for k in DOMAINS[:4]] == [12, 12, 12, 3]
+    assert by[DOMAINS[1]]["also"] == 1 and by[DOMAINS[3]]["thin"] is True
+    assert (
+        by[DOMAINS[0]]["label"]
+        == TAXONOMY_REGISTRY.term(TaxonomyAxis.DOMAIN, DOMAINS[0]).label
+    )
+    assert domain["unlabelled"] == 1
+    assert sum(t["tasks"] for t in domain["terms"]) + domain["unlabelled"] == len(tasks)
+
+
+def test_a_planted_gap_is_marked_and_a_flat_group_is_not():
+    """cA scores 0.9 in one sector and about 0.3 elsewhere; cB is flat: only cA's
+    sector is marked, strong, after Benjamini-Hochberg over its sectors."""
+    rng = np.random.default_rng(7)
+    noise = rng.normal(0, 0.02, 200)
+
+    def reward(config, d, j):
+        """A planted strong sector for cA; cB the same everywhere."""
+        base = 0.9 if (config == "cA" and d == 0) else 0.3
+        return float(base + noise[d * 20 + j])
+
+    rows, cells, tasks = _board([12, 12, 12, 12], reward)
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    marked = [(m["config"], m["term"], m["mark"]) for m in domain["marks"] if m["mark"]]
+    assert ("cA", DOMAINS[0], "strong") in marked
+    assert not [m for m in marked if m[0] == "cB"]
+    assert {m["contrasts"] for m in domain["marks"] if m["config"] == "cA"} == {4}
+
+
+def test_a_sector_whose_winner_is_not_the_overall_winner_is_a_reversal():
+    """cA leads overall; cB leads one sector; tau of that sector's order is -1."""
+
+    def reward(config, d, j):
+        """cA ahead in three sectors, cB ahead in the first."""
+        return (
+            (0.8 if config == "cB" else 0.4)
+            if d == 0
+            else (0.9 if config == "cA" else 0.5)
+        )
+
+    rows, cells, tasks = _board([10, 10, 10, 10], reward)
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    ranks = {r["term"]: r for r in domain["ranks"]}
+    assert domain["overall_order"] == ["cA", "cB"]
+    assert (
+        ranks[DOMAINS[0]]["reversal"] is True and ranks[DOMAINS[1]]["reversal"] is False
+    )
+    assert ranks[DOMAINS[0]]["tau"] == pytest.approx(
+        scipy_stats.kendalltau([0, 1], [1, 0]).statistic
+    )
+
+
+def test_the_sector_balanced_score_weighs_each_sector_once():
+    """A large sector cA does well in lifts its task-weighted score above its
+    sector-balanced one."""
+    rows, cells, tasks = _board([40, 5, 5], lambda c, d, j: 0.9 if d == 0 else 0.1)
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    [a] = [b for b in domain["balanced"] if b["config"] == "cA"]
+    assert a["micro"] == pytest.approx((40 * 0.9 + 10 * 0.1) / 50)
+    assert a["macro"] == pytest.approx((0.9 + 0.1 + 0.1) / 3)
+
+
+def test_a_sectors_interval_does_not_move_when_another_sector_changes():
+    """Each sector draws from its own seed, so adding a task elsewhere leaves it."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.1 * (j % 7))
+    first = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    rows2, cells2, tasks2 = _board([12, 12, 13], lambda c, d, j: 0.1 * (j % 7))
+    second = board_sectors(rows2, cells2, tasks2, ["cA", "cB"], ["cA", "cB"])
+
+    def interval(out):
+        """cA's reward interval in the first domain."""
+        [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+        [cell] = [
+            c
+            for c in domain["cells"]
+            if c["config"] == "cA" and c["term"] == DOMAINS[0] and c["key"] == "reward"
+        ]
+        return cell["lo"], cell["hi"]
+
+    assert interval(first) == interval(second)
+
+
+def test_a_thin_sector_holding_a_hidden_task_shows_no_figure():
+    """A sector of fewer than three tasks reveals a hidden task's score; it keeps its
+    count and loses its figures for that viewer (sector plan Q5)."""
+    rows, cells, tasks = _board([12, 12, 12, 2], lambda c, d, j: 0.5)
+    board = {"sectors": board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])}
+    _trim_hidden_sectors(board, {"org/d3-t0"})
+    [domain] = [a for a in board["sectors"]["axes"] if a["axis"] == "domain"]
+    assert not [c for c in domain["cells"] if c["term"] == DOMAINS[3]]
+    assert [c for c in domain["cells"] if c["term"] == DOMAINS[0]]
+    assert {t["key"]: t["tasks"] for t in domain["terms"]}[DOMAINS[3]] == 2
+
+
+def test_the_sector_module_names_no_registry_term():
+    """Sector names come from registry rows, never from the module's own text."""
+    source = Path(analyze_sectors.__file__).read_text()
+    keys = {
+        t.key
+        for axis in TAXONOMY_REGISTRY.axes
+        for t in TAXONOMY_REGISTRY.terms_for(axis)
+    }
+    assert not [k for k in keys if re.search(rf"\b{re.escape(k)}\b", source)]
+    assert THIN == 5

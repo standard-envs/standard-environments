@@ -43,6 +43,19 @@ const omnibusSchema = z.object({
 // (PR 1437, model the two shapes as a union) left as is: one build of `length_bias` writes each board, so
 // the shapes never mix, and a union would refuse a whole board over a coefficient the card shows as a dash.
 const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.union([z.tuple([num, num]), z.tuple([num, num, z.string()])])) });
+/** A board's sector section: the gate's counts, then per taxonomy axis its terms and per-run-group figures. */
+const sectorsSchema = z.object({
+  gate: z.object({ ok: z.boolean(), tasks: z.number(), labelled: z.number(), sectors: z.number(), min_tasks: z.number(), min_sectors: z.number(), thin: z.number() }),
+  axes: z.array(z.object({
+    axis: z.string(), primaries: z.boolean(), unlabelled: z.number(), overall_order: z.array(z.string()),
+    terms: z.array(z.object({ key: z.string(), label: z.string(), tasks: z.number(), thin: z.boolean(), task_keys: z.array(z.string()), low_confidence: z.number(), also: z.number() })),
+    cells: z.array(z.object({ config: z.string(), term: z.string(), key: z.string(), mean: z.number(), n_tasks: z.number(), sd: num, lo: num.optional(), hi: num.optional() })),
+    marks: z.array(z.object({ config: z.string(), term: z.string(), diff: z.number(), p: z.number(), q: z.number(), mark: z.enum(["strong", "weak"]).nullable(), contrasts: z.number() })),
+    ranks: z.array(z.object({ term: z.string(), order: z.array(z.string()), shared: z.number(), tau: num, reversal: z.boolean() })),
+    balanced: z.array(z.object({ config: z.string(), micro: num, macro: z.number(), sectors: z.number() })),
+  })),
+  cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number() })) })),
+});
 /** Every grade of a board's runs its viewer may read, by judge, as `analyze_judging` summarizes it. */
 const judgingSchema = z.object({
   judges: z.array(z.object({ judge: z.string(), grades: z.number(), runs: z.number() })),
@@ -64,6 +77,8 @@ export const boardSchema = z.object({
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
   // Each run group's one-round usage with its retried attempts' spend beside it, and each pair's sums
   // over the tasks both ran; a board stored before them, or with retries inside its totals, has none until its rebuild.
+  // Figures by each task's taxonomy sector (`analyze_sectors`); a board built before them has none.
+  sectors: sectorsSchema.optional(),
   // Per run group, each tool name and MCP server its read traces called; a board built before it has none.
   tool_names: z.array(z.object({ config: z.string(), kind: z.enum(["tool", "server"]), name: z.string(), class: z.string().optional(),
     calls: z.number(), trials: z.number(), traced: z.number(), per_trial: z.number() })).optional(),

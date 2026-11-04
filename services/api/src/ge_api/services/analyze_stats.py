@@ -73,6 +73,7 @@ from ge_api.services.analyze_parts import (
     store_parts,
 )
 from ge_api.services.analyze_rebuild import request_rebuilds, start_rebuilds
+from ge_api.services.analyze_sectors import LABELS, board_sectors
 from ge_api.services.analyze_statistics import (
     TrialValue,
     clean,
@@ -137,6 +138,7 @@ from ge_api.services.visibility import (
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -633,6 +635,18 @@ async def _document(
     judged = set(await session.scalars(sa.text(q.JUDGED), params))
     stats = await asyncio.to_thread(
         group_statistics, values, ids, params["compared"], judged
+    )
+    labels = await session.execute(
+        sa.text(LABELS),
+        {"trials": trials, "taxonomy_version": TAXONOMY_REGISTRY.version},
+    )
+    document["sectors"] = await asyncio.to_thread(
+        board_sectors,
+        list(labels),
+        document["cells"],
+        [t["task"] for t in document["tasks"]],
+        ids,
+        params["compared"],
     )
     document["stats"] = stats
     runs = chosen["runs"] if source.runs else []
@@ -2210,6 +2224,19 @@ async def mark_family_boards(
     return owners
 
 
+def _trim_hidden_sectors(board: dict[str, Any], hidden: set[str]) -> None:
+    """Drop a thin sector's figures when one of its tasks is hidden from the viewer,
+    which a mean over under three tasks would reveal (sector plan Q5)."""
+    for axis in (board.get("sectors") or {}).get("axes", []):
+        gone = {
+            t["key"]
+            for t in axis["terms"]
+            if t["tasks"] < 3 and hidden & set(t["task_keys"])
+        }
+        for field in ("cells", "marks"):
+            axis[field] = [r for r in axis[field] if r["term"] not in gone]
+
+
 def _relabel(value: Any, names: dict[str, str]) -> Any:
     """`value` with every string and key in `names` replaced by its alias."""
     if isinstance(value, str):
@@ -2782,6 +2809,7 @@ async def _served(
         if task["task"] in names.values():
             task["name"], task["org"] = task["task"], None
         task["case"] = cases.get(task["case"], task["case"])
+    _trim_hidden_sectors(board, set(names.values()))
     board.setdefault("stats", {})["regrades"] = status["regrades"]
     board["stats"]["judging"] = status["judging"]
     judged = documents.get(judge.board_id) if judge else None

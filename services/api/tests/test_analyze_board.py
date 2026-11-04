@@ -21,6 +21,7 @@ from leaderboard_groups_support import (
 )
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from taxonomy_support import label_task
 from test_analyze_board_public import BOARD_PARTS
 from test_analyze_statistics import IDENTITIES, _graded
 from test_analyze_statistics import _document as _judge_document
@@ -207,7 +208,12 @@ async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
     assert response.status_code == 200, response.text
     body = response.json()
     regrades = {"regraded": 0, "graded": 6}
-    assert body["board"] == board | {"stats": board["stats"] | {"regrades": regrades}}
+    # Each run's one grade came from a job naming no judge: one judge, six runs.
+    judging = body["board"]["stats"]["judging"]
+    assert judging["judges"] == [{"judge": "no judge", "grades": 6, "runs": 6}]
+    assert (judging["pairs"], judging["retest"], judging["fleiss"]) == ([], [], None)
+    stats = board["stats"] | {"regrades": regrades, "judging": judging}
+    assert body["board"] == board | {"stats": stats}
     assert body["scores_updating"] is False
 
 
@@ -743,6 +749,25 @@ async def test_the_board_names_each_groups_tools_and_mcp_servers(session, users)
     assert named[("server", "enterprise_matter")] == (3.0, 1, 2)
     assert named[("server", "filesystem_server")] == (1.0, 1, 2)
     assert ("tool", "exec") not in named
+
+
+async def test_the_board_reads_each_tasks_sector_from_its_taxonomy_labels(
+    session, users
+):
+    """The board counts the tasks a publish labelled, by the version its trials ran,
+    and a board under the 30-task gate says so instead of drawing sectors."""
+    benchmark, tasks, _ = await _scored(session)
+    for task in tasks[:-1]:
+        await label_task(session, task)
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    gate = board["sectors"]["gate"]
+    assert (gate["tasks"], gate["labelled"], gate["ok"]) == (
+        len(tasks),
+        len(tasks) - 1,
+        False,
+    )
+    assert board["sectors"]["axes"] == []
 
 
 async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, users):
