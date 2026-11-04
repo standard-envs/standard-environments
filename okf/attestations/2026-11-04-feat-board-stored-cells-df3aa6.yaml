@@ -1,0 +1,98 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:06Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Tool names, judging, sectors and length bias sections read against analyze_queries.TOOL_NAMES/JUDGED/SPANS mixed, analyze_stats._document/_status/_served/_trim_hidden_sectors, analyze_judging, analyze_sectors and metric_registry._environment_setup; the two new hide/relabel rules against the same code."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "New 'Analyze reads task labels by sector' section read against analyze_sectors.LABELS, labels_by_axis and TAXONOMY_CONFIDENCE_BAR; the rest of the note was not changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T11:19:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."

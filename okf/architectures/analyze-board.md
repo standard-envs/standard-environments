@@ -26,6 +26,10 @@ covers:
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/src/ge_api/services/watched_groups.py"
   - "services/api/src/ge_api/services/analyze_cells.py"
+  - "services/api/src/ge_api/services/analyze_judging.py"
+  - "services/api/src/ge_api/services/analyze_sectors.py"
+  - "services/api/tests/test_analyze_judging.py"
+  - "services/api/tests/test_analyze_sectors.py"
   - "services/api/src/ge_api/services/board_follow.py"
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
@@ -428,6 +432,63 @@ out, on custom and public boards alike. The criteria aggregates (`criterion_pass
 `criterion_all_pass` and the `criteria_*:` rows) carry the `Rubric` group.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
+
+## Tool names, judges and sectors (2026-11-04)
+
+The board build adds three sections to the document, and the status read adds one.
+
+- **`tool_names`**, split by configuration. `analyze_queries.TOOL_NAMES` reads each scored
+  trial's stored trace projection whose `trace_status` is `available`. It sums the per-name
+  counts of `inner_tools` (a code-mode script's calls unpacked), else `tools`, and the
+  `mcp_servers` map, per configuration. Each row gives calls, trials that made one, `traced`
+  (the configuration's read traces), `per_trial` (calls over `traced`) and, for a tool, the
+  class `trace_tool_metrics.tool_class` gives it under its trial's harness. Antigravity calls
+  MCP tools through `call_mcp_tool`, so its servers come only from `mcp_servers`; Codex names
+  `mcp__<server>__<tool>` in `inner_tools`, and its counts are call sites. The web's "Tools
+  called" card shows the table.
+- **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and the
+  taxonomy labels of the task version each task's newest counted trial ran (`LABELS`, the
+  registry's current version). A task counts once per axis, in its primary term; a task
+  with no label is "unlabelled". Per axis (domain, capability, and environment only when
+  half the tasks carry one), it stores: terms with task counts, thin flags,
+  low-confidence and secondary counts; per configuration and term, the mean of task means
+  for `KEYS`, with a seeded bootstrap interval for reward; strong or weak marks against the
+  configuration's own other tasks, Benjamini-Hochberg over its non-thin terms, q below 0.10;
+  the compared configurations' order per term on the tasks they all ran, with Kendall tau
+  against the overall order; and the sector-balanced score. `cross` holds each
+  domain-by-capability pair of five or more tasks. Term names come from `TAXONOMY_REGISTRY`.
+  The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
+  sector tables written as each trial scores; this PR computes the section in the board build,
+  as every other section is computed, and leaves those tables for the incremental board pass.
+- **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
+  trial with a scored criterion of a judge kind). Each point carries its configuration.
+- **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
+  as `regrades` is. It reads every `trial_grades` row of the board's runs the viewer may read,
+  counted and additional, and names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
+  `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`; none is "no
+  judge"). It reports each judge's grades and runs; for each judge pair, the runs both graded
+  (a run's grades by one judge averaged), mean difference, mean absolute difference, Pearson r
+  and Spearman rho; for each judge that graded a run more than once, the pooled within-run SD,
+  the share of exact repeats and first-against-second r; Fleiss' kappa over runs three or more
+  judges graded, a grade of 0.5 or more read as a pass; and the run groups holding runs
+  graded more than once (from `analyze_board_trials`). On production (read-only, 2026-11-04)
+  it reads in 70 to 140 ms.
+
+Two extractors change with it. `setup_seconds` reads Harbor's `environment_setup` phase,
+else the trial's `started_at` to `agent_setup.started_at`: 2,604 recent trials carry no phase,
+and on 1,837 that carry both the gap matched the phase within 2 s at p95 (2026-11-04).
+`TOOL_CLASSES` gains the 2026 antigravity-cli file tools (`read_file`, `write_file`,
+`edit_file`) and grok-build's command-output tools, which `unknown_tool_names` listed.
+
+A board built before these sections lacks `tool_names`, one of `BOARD_SECTIONS`, so the
+start-up pass rebuilds each once. After merge, `ge-ingest score-projection-check --requeue` re-projects
+stored values for the `TOOL_CLASSES` rows and the environment-setup derivation this PR adds.
+
+The web board opens each per-task card on a table: tasks ranked by how far the compared run
+groups differ there (a ratio for a measure spanning ten times or more), with search and Show
+all, and the chart behind a switch. The Tasks section's discrimination, duplicate-pair and
+grid cards do the same, and the correlation heatmap draws only tasks in a pair at the
+duplicate line.
 
 ## Stored as parts
 
@@ -875,6 +936,17 @@ as the stored frontier row holds it: the median across tasks of each task's mean
 
 These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
 neither `visible_run_scope` nor the trial-set rule has a lane condition.
+
+- **A judge criterion id worded differently on two tasks is not stored (2026-11-04).** A
+  rubric's criterion ids are local to its task: RandomBench's `r003` names eight criteria on
+  eight tasks. `analyze_queries.SPANS` drops a `judge:` key whose criterion text differs
+  between tasks, so no chart averages different criteria; one worded alike everywhere stays.
+- **The By sector section shows only on a board with 30 tasks labelled by domain and three
+  domains of five or more tasks (2026-11-04).** Otherwise the board says so with its counts.
+  A sector under five tasks is shown, marked thin, and never marked strong or weak, ranked or
+  counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
+  sector of fewer than three tasks keeps its count and loses its figures
+  (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
