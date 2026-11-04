@@ -121,6 +121,15 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
 /** One candidate per model row of the selected leaderboard group (or per saved model group), each holding the runs it pools.
  *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
  *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
+/** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
+ *  that id, the board key `_config_keys` writes) as the one saved group it names. */
+function savedGroupRowId(id: string, rows: readonly Candidate[]) {
+  const prefix = /^group:c([0-9a-f-]{8,})$/.exec(id)?.[1];
+  if (!prefix || rows.some((row) => row.id === id)) return id;
+  const named = rows.filter((row) => row.id.startsWith(`group:${prefix}`));
+  return named.length === 1 ? named[0].id : id;
+}
+
 function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboardPage } | { grouping: "models"; page: ModelGroupPage }): Candidate[] {
   const { page } = source;
   // A Model groups page lists every group in `items`; its unfinished ones repeat in `incomplete`.
@@ -575,7 +584,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const standardShown = !modelBoardShown && !modelDeciding, standardList = showsList && standardShown, listError = standardShown ? list.error : null;
   // Each grouping keeps its ticked rows in its own field; both default to the first row, shown ticked.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
-  const askedRows = params.getAll(rowField).filter(Boolean);
+  const savedRows = params.getAll(rowField).filter(Boolean);
+  const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
   // A saved group not run yet has no attempts to hand over, so the default skips it.
   const asked = params.has(rowField) ? askedRows : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
@@ -629,6 +639,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows]);
+  const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
+  useEffect(() => {
+    // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.
+    if (!modelRows || savedLineup === readLineup) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete(GROUPING_ROWS.models.field);
+    readLineup.split("\n").forEach((id) => url.searchParams.append(GROUPING_ROWS.models.field, id));
+    replaceUrl(`${url.pathname}${url.search}`);
+    rememberSelection(storageKey, url.searchParams);
+  }, [modelRows, savedLineup, readLineup, storageKey]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
     queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }),
