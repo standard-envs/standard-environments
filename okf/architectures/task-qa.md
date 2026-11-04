@@ -345,13 +345,15 @@ notice missed and to keep the tunnel from closing a quiet connection.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
-evidence. A selection that names a run's jobs may also name a regrade whose trial outcome roots in
-one of them (`run_group_membership.credited_membership`), the run the leaderboard credits
-that regrade's evidence to, so an Analyze handoff naming a regrade resolves (two regrades in
-RandomBench's model groups were refused before 2026-11-04). A run selected without naming
-jobs keeps its own executions and never takes a regrade; a regrade of another run's trial is
-still `A selected execution is outside this run`. A selected regrade's task source names the
-run it regraded, so that run's slot and draft pins apply to it. Each selected execution also freezes its task manifest, draft revision
+evidence. A selection naming a run's jobs may include a regrade whose trial outcome roots in a job
+that run holds (`run_group_membership.credited_membership`); the root need not be named.
+That is the run the leaderboard credits the regrade's evidence to, so an Analyze handoff
+naming a regrade resolves (two regrades in RandomBench's model groups were refused before
+2026-11-04). A run selected without naming jobs keeps its own executions and never takes a
+regrade; a regrade of another run's trial is still `A selected execution is outside this
+run`. A selected regrade's task source is the published archive of the version it ran, since
+`jobs.retry_grading_job` never runs the run's slot or draft pins.
+Each selected execution also freezes its task manifest, draft revision
 and injected skill-overlay identity. Task file tools accept `job_id` and require it
 when selected arms differ. Injected skills use the separate `skill_overlay` source;
 a changed or missing binding refuses the read instead of falling back to published

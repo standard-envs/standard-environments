@@ -44,3 +44,10 @@
   status: pass
   method: "read against code"
   details: "Review round: read the group_job_membership paragraph against run_group_membership.py's credited_membership and its two Task QA callers. The rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:53:46Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Round 2: read task_sources (regrades keep no run, so their source is the published archive) against jobs.retry_grading_job (config tasks = task.archive_digest, draft_revision_id None), and authorize_context's named-job credit via credited_membership."

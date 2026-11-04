@@ -543,32 +543,58 @@ async def test_a_whole_run_selection_takes_its_members_not_their_regrades(
     assert str(seeded.regrade.job_id) not in frozen["jobs_by_group"][gid]
 
 
-async def test_a_selected_regrade_reads_the_slot_its_run_pinned(session, client, users):
-    """A selected regrade's task source names the run it regraded and reads that run's
-    pinned slot, as its root does, not the published task with no run."""
-    import sqlalchemy as sa
-
-    from ge_api.db.tables import RunGroupTask
+async def test_a_selected_regrade_reads_the_task_version_it_ran(session, client, users):
+    """A regrade runs its task's published archive (`jobs.retry_grading_job`), so its
+    source is that, while its root reads the draft the run pinned for the slot."""
+    from ge_api.db.tables import DraftRevision, RunGroupTaskRevision, TaskDraft
     from ge_api.services.task_qa import task_sources
 
     seeded = await _regraded_run(session)
-    gid = str(seeded.run.group_id)
-    slot = await session.scalar(
-        sa.select(RunGroupTask).where(
-            RunGroupTask.group_id == seeded.run.group_id,
-            RunGroupTask.task_id == seeded.task.task_id,
+    task, run = seeded.task, seeded.run
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add(
+        TaskDraft(
+            draft_id=draft_id,
+            base_task_id=task.task_id,
+            contributor_id=OWNER,
+            org=task.org,
+            name=task.name,
+            current_revision_id=revision_id,
         )
     )
-    context = {
-        "task_ids": [str(seeded.task.task_id)],
-        "jobs_by_group": {gid: [str(seeded.regrade.job_id)]},
-    }
-    [source] = await task_sources(session, _owner(), context)
-    assert source["job_id"] == str(seeded.regrade.job_id)
-    assert source["group_id"] == gid
-    assert (source["manifest_digest"], source["task_digest"]) == (
-        slot.archive_digest,
-        slot.task_digest,
+    await session.flush()
+    session.add(
+        DraftRevision(
+            revision_id=revision_id,
+            draft_id=draft_id,
+            sequence=1,
+            manifest_digest="sha256:" + "d" * 64,
+            harbor_digest="sha256:" + "e" * 64,
+            created_by=OWNER,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupTaskRevision(
+            group_id=run.group_id,
+            task_id=task.task_id,
+            draft_id=draft_id,
+            revision_id=revision_id,
+            revision_digest="sha256:" + "e" * 64,
+            manifest_digest="sha256:" + "d" * 64,
+        )
+    )
+    await session.flush()
+    gid = str(run.group_id)
+    jobs = [str(seeded.job.job_id), str(seeded.regrade.job_id)]
+    context = {"task_ids": [str(task.task_id)], "jobs_by_group": {gid: jobs}}
+    by_job = {s["job_id"]: s for s in await task_sources(session, _owner(), context)}
+    assert by_job[str(seeded.job.job_id)]["revision_id"] == str(revision_id)
+    regraded = by_job[str(seeded.regrade.job_id)]
+    assert (regraded["revision_id"], regraded["group_id"]) == (None, None)
+    assert (regraded["manifest_digest"], regraded["task_digest"]) == (
+        task.archive_digest,
+        task.digest,
     )
 
 

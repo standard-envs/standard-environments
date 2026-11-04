@@ -189,11 +189,9 @@ async def task_sources(
     found = group_job_membership(job_ids=job_ids)
     membership_rows = await db.execute(sa.select(found.c.job_id, found.c.group_id))
     memberships = {job_id: group_id for job_id, group_id in membership_rows}
-    # A selected regrade reads the run it regraded, so its slot and draft pins apply.
-    if unheld := job_ids - memberships.keys():
-        credited = credited_membership(list(unheld))
-        rows = await db.execute(sa.select(credited.c.job_id, credited.c.group_id))
-        memberships.update(dict(rows.tuples().all()))
+    # Review (PR 1450, regrade slot pins): a regrade has no run here on purpose, since
+    # `retry_grading_job` runs its task's published archive, never the run's slot or
+    # draft pins, so that archive is its source.
     groups = set(memberships.values())
     slots = {
         (row.group_id, row.task_id): row
