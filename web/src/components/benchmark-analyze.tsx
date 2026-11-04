@@ -119,11 +119,11 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
 }
 
 /** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
- *  that id, the board key `_config_keys` writes) as the one saved group it names. */
+ *  that id without dashes, the board key `_config_keys` writes) as the one saved group it names. */
 function savedGroupRowId(id: string, rows: readonly Candidate[]) {
-  const prefix = /^group:c([0-9a-f-]{8,})$/.exec(id)?.[1];
-  if (!prefix || rows.some((row) => row.id === id)) return id;
-  const named = rows.filter((row) => row.id.startsWith(`group:${prefix}`));
+  const prefix = /^group:c([0-9a-f]{8,})$/.exec(id)?.[1];
+  if (!prefix) return id;
+  const named = rows.filter((row) => row.id.replace(/^group:/, "").replaceAll("-", "").startsWith(prefix));
   return named.length === 1 ? named[0].id : id;
 }
 
@@ -646,7 +646,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     const url = new URL(window.location.href);
     url.searchParams.delete(GROUPING_ROWS.models.field);
     readLineup.split("\n").forEach((id) => url.searchParams.append(GROUPING_ROWS.models.field, id));
-    replaceUrl(`${url.pathname}${url.search}`);
+    replaceUrl(`${url.pathname}${url.search}${url.hash}`);
     rememberSelection(storageKey, url.searchParams);
   }, [modelRows, savedLineup, readLineup, storageKey]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */

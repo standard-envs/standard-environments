@@ -286,7 +286,7 @@ async function expectEarlyLineup() {
   expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
 }
 
-/** A lineup saved before #1446 names each row by the board's key, `c` and its group id's prefix; it still ticks that group and is rewritten. */
+/** A lineup saved with board keys names each row by `c` and its group id's prefix; it still ticks that group and is rewritten. */
 it("reads a lineup saved with the board's keys as those saved groups, and rewrites it", async () => {
   serveModelBoard();
   window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:c${EARLY.slice(0, 8)}`);
@@ -294,6 +294,24 @@ it("reads a lineup saved with the board's keys as those saved groups, and rewrit
   mount("custom");
   await expectEarlyLineup();
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("model_lineup")).toEqual([`group:${EARLY}`]));
+});
+
+/** Two group ids sharing eight characters widen every board key, taken from the undashed id; such a lineup still reads as all its groups. */
+it("reads a widened board-key lineup as every group it names and keeps the URL's fragment", async () => {
+  const twin = "aaaaaaaa-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const page = modelPage();
+  page.items[1] = { ...page.items[1], model_group_id: twin };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
+    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? page : groupsResponse(path));
+  serveModelBoard();
+  const key = (id: string) => `group:c${id.replaceAll("-", "").slice(0, 9)}`;
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=${key(EARLY)}&model_lineup=${key(twin)}#reports`);
+  mount("custom");
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("model_lineup")).toEqual([`group:${EARLY}`, `group:${twin}`]));
+  expect(window.location.hash).toBe("#reports");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Early window/ })).toBeInTheDocument();
+  expect(within(lineup).getByRole("button", { name: /Remove .*Late window/ })).toBeInTheDocument();
 });
 
 it("waits for the model page before drawing a model board, and says when it fails", /** The board's rows need the page's group ids, so a failed page read shows its error instead of a board. */ async () => {
