@@ -96,3 +96,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because schema_revision.py, tables/__init__.py, main.py, schemas.py, leaderboard_scoring.py, temporal_control.py or worker main.py changed (the stored-cells lane's follow starter, board tables, narrowed samples; this PR's AnalyzeBoardStatus.judging field). Searched each note for AnalyzeBoardRebuild, analyze_rebuild, set_rebuild_starter, start_analyze, analyze_board_, AnalyzeBoardStatus, regrades and judging: only zero-display-sync.md names analyze_board_parts (unchanged), and temporal-orchestration.md already describes AnalyzeBoardFollowWorkflow. The rest of each note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T18:37:44Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Review-round changes read against analyze_cells (_MEMBERS distinct guard, _GONE_CELLS, write_cells upsert, config_keys), board_follow (Follow.narrowing, narrowed), analyze_stats (follow_owner narrowing query, _setup_families, _follow_model_setups), board_inputs (_missing on-conflict insert) and analyze_judging (groups keyed by config_keys)."

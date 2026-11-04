@@ -478,7 +478,9 @@ The board build adds three sections to the document, and the status read adds on
   - for each judge that graded a run more than once, the pooled within-run SD, the share of
     exact repeats and first-against-second r;
   - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more read as a pass;
-  - the run groups holding runs graded more than once (from `analyze_board_trials`).
+  - the run groups holding runs graded more than once (from `analyze_board_trials`), each
+    named by the board's own key (`analyze_cells.config_keys` over the board's stored
+    configurations), which the page labels.
 
   On production (read-only, 2026-11-04)
   it reads in 70 to 140 ms.
@@ -720,7 +722,10 @@ configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-ke
 which stays board-wide, so a read applies it). Every whole build writes them after the
 parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset and model
 boards alike, and a built board that has none is marked once at start-up, like a board
-missing a section. The page still reads the document: nothing reads these rows yet.
+missing a section. The page still reads the document: nothing reads these rows yet. A
+write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
+run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only
+cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
 
 Three inputs the board used to derive from raw rows are projected with each trial:
 `trial_outcomes.failure_class` (`system` or `agent`, of a failed trial only, from its job's
@@ -730,7 +735,10 @@ void, unscored or system-failed one) and, on a run's root trial, `retried:<usage
 `retried_attempts` (what its earlier attempts spent and how many there were, so a task
 whose retry recorded no usage still counts as retried). `BASE` skips the last two as
 measures. `board_inputs.py` holds these as pure functions the projector and the start-up
-backfill (a few hundred rows a commit, no re-projection, no board marked) share.
+backfill (a few hundred rows a commit, no re-projection, no board marked) share. The
+backfill skips a row another writer stored after it read the row missing (a second
+start-up pass against the same database, or the live drain), so the pass goes on to its
+later start-up marks.
 
 A scored trial changes no board in its own transaction. The drain asks the owner's follow
 workflow (`AnalyzeBoardFollowWorkflow`, id `analyze-follow-{kind}-{owner}`, signal
@@ -739,6 +747,11 @@ pass merge into the next, and the pass (`follow_owner`) runs each board's own bu
 narrowed to the configurations that hold a changed digest (`board_follow.narrowed` in
 `score_samples`, whole configurations, since a configuration's rounds need all its
 samples), in a session rolled back so nothing it touches on the page reaches the database.
+Narrowing reads `Follow.narrowing`: the changed digests plus every digest of a stored
+configuration holding one (2026-11-04), so a model group whose only sample at a changed
+digest stopped counting is rebuilt from its samples at its other digests. A model setup
+is followed only when its saved `task_families` hold a changed family, as a group board is
+only when it compares one; a setup saved without them is always followed.
 It then stores, one configuration per commit, that configuration's trials and the cells of
 the changed families and of any task a trial joined or left (a completed round brings a
 whole round of tasks in). A configuration that lost every sample is dropped. The rows may
