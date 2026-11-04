@@ -9,6 +9,7 @@ import { leaderboardCoveredUsageLine, leaderboardRoundUsageCells } from "@/lib/l
 import Link from "next/link";
 
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
+import { RowRoundProgress, incompleteRowRounds } from "@/components/round-completion";
 import { ScoresStatus } from "@/components/scores-status";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 
@@ -104,6 +105,21 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
             </div>
           ))}
         </div>
+      ) : null}
+      {/* Only the current revision is completed: a new run joins it, never a historical one. */}
+      {revision === null && !data.source_unavailable ? (
+        <RowRoundProgress
+          rounds={incompleteRowRounds([...data.items, ...data.incomplete], /** The Standard round this row completes, under the shown group and partition. */ (row, roundNumber) => ({
+            kind: "standard",
+            benchmarkId,
+            configurationId: row.configuration_id,
+            roundNumber,
+            groupId: data.group_id ?? null,
+            partitionId: data.partition_id ?? null,
+          }))}
+          runsHref={/** The benchmark's Runs view opened on a launched group. */ (groupId) => `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
+          canLaunch={canEdit}
+        />
       ) : null}
     </section>
   );

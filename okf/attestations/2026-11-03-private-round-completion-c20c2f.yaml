@@ -1,0 +1,227 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's round-completion text (custom-benchmarks Overall leaderboard: Model groups and the new Complete this round paragraph; run-submission's Complete this round paragraph; dataset-taxonomy-publication's Complete this round paragraph) against services/round_completion.py, routers/round_completion_http.py, routers/custom_benchmarks.py, routers/leaderboard_model_groups.py, routers/datasets.py and web/src/components/round-completion.tsx; other sections were not re-read."
+  details: "Complete this round now covers private Standard rows (current revision), private and dataset model groups, with a CLI version choice for pooled rows and named refusals; the public route shares its HTTP helper and reads the spend limit only on a gateway confirm."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's round-completion text (custom-benchmarks Overall leaderboard: Model groups and the new Complete this round paragraph; run-submission's Complete this round paragraph; dataset-taxonomy-publication's Complete this round paragraph) against services/round_completion.py, routers/round_completion_http.py, routers/custom_benchmarks.py, routers/leaderboard_model_groups.py, routers/datasets.py and web/src/components/round-completion.tsx; other sections were not re-read."
+  details: "Complete this round now covers private Standard rows (current revision), private and dataset model groups, with a CLI version choice for pooled rows and named refusals; the public route shares its HTTP helper and reads the spend limit only on a gateway confirm."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's round-completion text (custom-benchmarks Overall leaderboard: Model groups and the new Complete this round paragraph; run-submission's Complete this round paragraph; dataset-taxonomy-publication's Complete this round paragraph) against services/round_completion.py, routers/round_completion_http.py, routers/custom_benchmarks.py, routers/leaderboard_model_groups.py, routers/datasets.py and web/src/components/round-completion.tsx; other sections were not re-read."
+  details: "Complete this round now covers private Standard rows (current revision), private and dataset model groups, with a CLI version choice for pooled rows and named refusals; the public route shares its HTTP helper and reads the spend limit only on a gateway confirm."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:43:31Z"
+  kind: reread
+  status: pass
+  method: "Review fixes (2026-11-03): re-read the Complete this round paragraphs against round_completion._tasks_in_flight/_launches_round_model, _launch_configuration (admitted_models filter) and round-completion.tsx's replan/Cancel; checked the new sources entries name files this note's paragraph describes. The rest of each note was not re-read."
+  details: "Review fixes: a running completion holds a task only for its own model; a comparison version whose model list leaves out the round's model is not offered; a refused pick or Cancel returns to the default version; the public note lists round-completion.tsx, round_completion.py and round_completion_http.py as sources."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:43:31Z"
+  kind: reread
+  status: pass
+  method: "Review fixes (2026-11-03): re-read the Complete this round paragraphs against round_completion._tasks_in_flight/_launches_round_model, _launch_configuration (admitted_models filter) and round-completion.tsx's replan/Cancel; checked the new sources entries name files this note's paragraph describes. The rest of each note was not re-read."
+  details: "Review fixes: a running completion holds a task only for its own model; a comparison version whose model list leaves out the round's model is not offered; a refused pick or Cancel returns to the default version; the public note lists round-completion.tsx, round_completion.py and round_completion_http.py as sources."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:19:27Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now matches CLI version against the row's own or admitted versions and options both ways with continuation; require_launchable), routers/custom_benchmarks.py and routers/leaderboard_model_groups.py (plan routes call require_launchable), and web/src/components/round-completion.tsx (canLaunch hides the action; a judge-route refusal keeps the version pick)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:19:27Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now matches CLI version against the row's own or admitted versions and options both ways with continuation; require_launchable), routers/custom_benchmarks.py and routers/leaderboard_model_groups.py (plan routes call require_launchable), and web/src/components/round-completion.tsx (canLaunch hides the action; a judge-route refusal keeps the version pick)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:45:40Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model: exact rows match CLI, version and options; pooled rows match model, effort via reasoning_effort_kwarg and an admitted harness and version) and web/src/components/round-completion.tsx (the edited flag lets each ready re-plan refresh an untouched cap and spend limit)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:45:40Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model: exact rows match CLI, version and options; pooled rows match model, effort via reasoning_effort_kwarg and an admitted harness and version) and web/src/components/round-completion.tsx (the edited flag lets each ready re-plan refresh an untouched cap and spend limit)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T19:49:44Z"
+  kind: reread
+  status: pass
+  method: "Review round 4 on PR 1444: re-read the Complete this round paragraph's version-pick sentence against web/src/components/round-completion.tsx (prepare now clears harnessVersion and plans on the default version)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:14:15Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now compares provider/model, the job's skill overlay manifest digest for exact rows, and a comparison group's per-version model list for pooled rows) and web/src/components/round-completion.tsx (a plan-read counter keeps only the newest re-plan)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:14:15Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 on PR 1444: re-read the Complete this round paragraphs against services/round_completion.py (_launches_round_model now compares provider/model, the job's skill overlay manifest digest for exact rows, and a comparison group's per-version model list for pooled rows) and web/src/components/round-completion.tsx (a plan-read counter keeps only the newest re-plan)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:35:45Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 on PR 1444: re-read the Complete this round paragraph's in-flight sentence against services/round_completion.py (_held_by_family adds a pooled row's family holds) and the cap/Cancel sentence against web/src/components/round-completion.tsx (Cancel drops a pending re-plan)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T20:42:03Z"
+  kind: reread
+  status: pass
+  method: "Review round 7 on PR 1444: re-read the campaign-hold sentence against services/round_completion.py _tasks_in_campaigns, which now also requires the campaign's provider to equal the round's model_provider."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:04:07Z"
+  kind: reread
+  status: pass
+  method: "Review round 8 on PR 1444: re-read the Complete this round paragraph against services/round_completion.py (_source_job passes over unloadable overlays; _held_by_family takes the gap's task_range) and the campaign-hold sentence against _tasks_in_campaigns (admitted_models per version)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:04:07Z"
+  kind: reread
+  status: pass
+  method: "Review round 8 on PR 1444: re-read the Complete this round paragraph against services/round_completion.py (_source_job passes over unloadable overlays; _held_by_family takes the gap's task_range) and the campaign-hold sentence against _tasks_in_campaigns (admitted_models per version)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:25:24Z"
+  kind: reread
+  status: pass
+  method: "Review round 9 on PR 1444: re-read the Complete this round regrade clause against services/round_completion.py _regradable, which now scopes a private source's candidates to group_job_membership of the benchmark's run groups, as custom_benchmark_run_scores.private_group_scope counts them."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T21:52:47Z"
+  kind: reread
+  status: pass
+  method: "Review round 10 on PR 1444: re-read the current-member sentence against services/round_completion.py _current_tasks, which now keeps every family member newest first and picks the scored task, else a member inside the row gap's task_range."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:14:56Z"
+  kind: reread
+  status: pass
+  method: "Review round 11 on PR 1444: re-read both Complete this round source sentences against services/round_completion.py _source_job (judges preference via _shown_judge, built with dataset_leaderboard.progress_configuration) and complete_gap (passes progress.configuration.judges only when the caller keeps the round's judge)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:14:56Z"
+  kind: reread
+  status: pass
+  method: "Review round 11 on PR 1444: re-read both Complete this round source sentences against services/round_completion.py _source_job (judges preference via _shown_judge, built with dataset_leaderboard.progress_configuration) and complete_gap (passes progress.configuration.judges only when the caller keeps the round's judge)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:23:16Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 on PR 1444: re-read the current-member sentence against services/round_completion.py _current_tasks, which now filters members by task_access.visible_to(principal) as passed from _row_gap by private_round_gap and model_group_round_gap."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:51:59Z"
+  kind: reread
+  status: pass
+  method: "Review round on 2eed944 (PR 1444): re-read both judge-preference sentences against services/round_completion.py _source_job, whose loop now stops at the first job of a worse funding tier (held, routeless, other) once a replayable fallback is kept."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T22:51:59Z"
+  kind: reread
+  status: pass
+  method: "Review round on 2eed944 (PR 1444): re-read both judge-preference sentences against services/round_completion.py _source_job, whose loop now stops at the first job of a worse funding tier (held, routeless, other) once a replayable fallback is kept."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:11:03Z"
+  kind: reread
+  status: pass
+  method: "Review round on 6aac860 (PR 1444): re-read both replay-source sentences against services/round_completion.py _source_job, which now scores each first-tier job on the shown judge and the shown credential route (complete_gap passes progress.configuration.credential_source) and returns the first matching both."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:11:03Z"
+  kind: reread
+  status: pass
+  method: "Review round on 6aac860 (PR 1444): re-read both replay-source sentences against services/round_completion.py _source_job, which now scores each first-tier job on the shown judge and the shown credential route (complete_gap passes progress.configuration.credential_source) and returns the first matching both."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:45:29Z"
+  kind: reread
+  status: pass
+  method: "Review round on b663549 (PR 1444): re-read the Complete this round paragraphs against round_completion.py (_tasks_in_flight now outer-joins JobGatewayRoute.model and _launches_round_model resolves an sh- alias through it; _source_job adds a judge-fundable term mirroring _own_credential) and web round-completion.tsx (per-field edited flags; dropPicks after a non-replaceable refusal)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:45:29Z"
+  kind: reread
+  status: pass
+  method: "Review round on b663549 (PR 1444): re-read the Complete this round paragraphs against round_completion.py (_tasks_in_flight now outer-joins JobGatewayRoute.model and _launches_round_model resolves an sh- alias through it; _source_job adds a judge-fundable term mirroring _own_credential) and web round-completion.tsx (per-field edited flags; dropPicks after a non-replaceable refusal)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:53:14Z"
+  kind: reread
+  status: pass
+  method: "Review round on b663549, CI threads (PR 1444): re-read the completion-route sentence against routers/round_completion_http.py ROUND_COMPLETION_ERRORS and its use on the dataset, custom-benchmark and model-group completion and round-gap decorators, and services/api/openapi.json regenerated by export_openapi.py."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T23:53:14Z"
+  kind: reread
+  status: pass
+  method: "Review round on b663549, CI threads (PR 1444): re-read the completion-route sentence against routers/round_completion_http.py ROUND_COMPLETION_ERRORS and its use on the dataset, custom-benchmark and model-group completion and round-gap decorators, and services/api/openapi.json regenerated by export_openapi.py."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-04T00:37:06Z"
+  kind: reread
+  status: pass
+  method: "CodeRabbit on ab694c4 (PR 1444): re-read the harness_versions sentence against round_completion._launch_configuration (an exact row returns [configuration.harness_version]; a pooled row returns _newest_first over admitted versions passing _admits_version) and schemas.RoundCompletionRead."

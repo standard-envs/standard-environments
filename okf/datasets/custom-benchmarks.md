@@ -24,6 +24,9 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/round_completion.py"
+  - "services/api/src/ge_api/routers/round_completion_http.py"
+  - "web/src/components/round-completion.tsx"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/leaderboard_model_schemas.py"
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
@@ -968,6 +971,72 @@ scores use their own visibility rules: the setup's stored page is served only to
 who may see every trial, run and task it covers, and anyone else is scored live
 (`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
 next read.
+**Complete this round (2026-11-03).** A private leaderboard offers the public card's
+"Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
+of the view it shows. Standard puts it under `In progress · unranked`, on the current revision
+only (a historical revision shows none), and Model groups puts it under the table, on this
+benchmark and on dataset cards (`Yours` and `Public`) alike. A row's round is offered while
+some but not all of its tasks cover it: round 1 for a row with no complete round, else the
+round after its last complete one. Rounds are ordered by coverage, most first. The panel is
+built from the page already loaded. Its missing-task list (with contributors and routes) is
+read from `GET .../round-gap` only when the list opens, and the confirm reads the Settings
+spend limit only when it launches through the gateway, so a panel at rest makes no read.
+`Complete this round` calls
+`GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
+(with the page's `group_id`/`partition_id`), or
+`GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion?model_group_id=&round_number=`
+(`kind` names a dataset audience). Each one recomputes the view live
+(`services/round_completion.py`, `private_round_gap` and `model_group_round_gap`) and finds
+the row and its round. It then plans the way the public completion does: it replays the
+newest replayable run among the row's stored config digests on the caller's own credentials,
+preferring one graded by a judge the round shows when the caller keeps its judge, and run on
+the credential route the round shows (the digest leaves both out; the preference stays inside
+the best funding tier the caller has), passing over a run whose skill overlay the caller has no copy of (so a pooled row can
+replay a plain run it also pools; with none left it refuses as an overlay to upload),
+handles the judge and regrades alike (a private round regrades only a trial one of this
+benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's
+leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
+completion is still running when that completion fills this row (`_launches_round_model`).
+For an exact row its stored launch names the round's CLI, `provider/model`, CLI version and
+options (continuation included), and its job's skill overlay digest is the row's. A pooled
+row merges every option but reasoning effort, so there the launch needs the round's
+`provider/model` and effort on a CLI and version the group admits, and a comparison group's
+model list for that version must include the model (a launch naming no effort holds); a
+pooled row also holds a family whose other member a running completion is on when that
+member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version or with
+continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
+benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
+scored task itself, else its family's newest member, preferring one the group's task-version
+range admits when a benchmark holds several versions of one family. That lookup reads only
+members visible to the caller (`visible_to`), so a share reader's missing-task list and plan
+never name a member hidden from them, such as an unapproved skill2env task.
+The model, reasoning, harness and options stay locked; the judge may change. An exact
+Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
+that pools across runs) lists the versions its group admits for the source run's harness,
+newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),
+and the confirm's `CLI version` select re-plans on another one. A comparison group's version
+whose model list (`harness_models`) leaves out the round's model is not offered, since its
+run would be "Model not allowed"; a version with no list admits every model. A refused pick,
+Cancel, and each new `Complete this round` click return the plan to the default version (so a
+version the group stopped admitting cannot stick); a refusal that only asks for another judge
+keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
+types one, so a new judge's subscription cap is not posted as none, and only the newest
+re-plan's answer shows. These are refused with 409
+and the reason, never planned:
+- a caller `POST /run-groups` would refuse on this benchmark: a view-only share, or an
+  archived or deleting benchmark (`require_launchable`); the page hides `Complete this round`
+  from such a reader (`canEdit`) and still shows the round's progress and missing tasks;
+- a comparison that counts only chosen runs (`run_group_ids`), or that keeps task versions
+  separate, where a new run forms its own partition;
+- a missing task whose current version is outside the group's `task_version_from..to`,
+  named with its version;
+- a task no longer in the benchmark;
+- a round that moved, or a CLI version the group does not admit.
+Private benchmarks have no campaigns, so the campaign hold check runs for datasets only.
+The idempotency key adds the owner and row, so equal task sets on two benchmarks never
+share a group. A historical revision's rows and Standard ranked rows past the first page are
+not offered.
+
 Preview and save requests reject unknown fields in the setup and each group, and group
 names must be unique within a setup, compared trimmed and case-insensitively. Duplicate
 group opens its draft on an unused name within the 200-character limit.

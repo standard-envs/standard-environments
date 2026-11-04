@@ -1,0 +1,401 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import * as clientApi from "@/data/client";
+import * as datasetApi from "@/data/dataset-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import * as spendLimitApi from "@/data/spend-limit-client";
+import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type RoundCompletion } from "@/data/dataset-client";
+import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+
+import { RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
+
+const TASK = "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f";
+const CONFIGURATION = leaderboardConfigurationFromWire(leaderboardConfigurationWireSchema.parse(roundWire().configuration));
+
+/** A leaderboard row as the private and model-group pages carry it. */
+function row(overrides: Partial<RoundRow> = {}): RoundRow {
+  return {
+    configuration: CONFIGURATION,
+    completed_rounds: 0,
+    covered_tasks: 3,
+    next_round_covered_tasks: 0,
+    task_count: 4,
+    mean_score: 0.5,
+    evidence: [],
+    ...overrides,
+  };
+}
+
+/** The private Standard target a row's round completes. */
+function standard(roundNumber: number): RowRound["target"] {
+  return {
+    kind: "standard", benchmarkId: "bm-1", configurationId: `row-${roundNumber}`, roundNumber,
+    groupId: null, partitionId: null,
+  };
+}
+
+/** Render the panel for `rounds` inside a query client; `rerender` re-renders it. */
+function mount(rounds: readonly RowRound[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The panel for `next` inside the test's query client. */
+  const panel = (next: readonly RowRound[]) => (
+    <QueryClientProvider client={client}>
+      <RowRoundProgress rounds={next} runsHref={(groupId) => `/benchmarks/custom/bm-1?view=runs&group=${groupId}`} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(panel(rounds));
+  return { rerender: (next: readonly RowRound[]) => rerender(panel(next)) };
+}
+
+afterEach(/** Unmount the panel and restore every spied API. */ () => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("incompleteRowRounds", /** Which rounds a page's rows offer. */ () => {
+  it("offers each row's partly covered next round, most covered first", /** Round 1 for a row with no complete round, else the one after its last. */ () => {
+    const rounds = incompleteRowRounds(
+      [
+        row({ covered_tasks: 1 }),
+        row({ covered_tasks: 4 }),
+        row({
+          completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 2,
+          evidence: [{ round_number: 2, score: 0.2 }, { round_number: 2, score: 0.4 }, { round_number: 1, score: 1 }],
+        }),
+      ],
+      (_row, roundNumber) => standard(roundNumber),
+    );
+
+    expect(rounds.map((round) => [round.roundNumber, round.coveredTaskCount])).toEqual([[2, 2], [1, 1]]);
+    // A later round means only its own grades, never the complete rounds' mean.
+    expect(rounds[0]?.scoreSoFar).toBeCloseTo(0.3);
+    expect(rounds[1]?.scoreSoFar).toBe(0.5);
+  });
+});
+
+describe("RowRoundProgress", /** The panel a private or model-group page shows. */ () => {
+  it("plans the row's round, offers the group's CLI versions, and posts the picked plan", /** A pooled row's confirm re-plans on the picked version and launches that plan. */ async () => {
+    const user = userEvent.setup();
+    const request = { idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run: {} };
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) => ({
+      kind: "ready",
+      missingTaskCount: 1,
+      requests: [{ ...request, run: { harness_versions: { codex: version ?? "0.155.0" } } }],
+      regrades: [],
+      harnessVersions: ["0.156.1", "0.155.0"],
+      harnessVersion: version ?? "0.155.0",
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    }));
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+      { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+    );
+    const gap = vi.spyOn(datasetApi, "fetchRoundGap");
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(round).toHaveTextContent("Closest incomplete round");
+    expect(round).toHaveTextContent("3/4 tasks complete · 1 remaining");
+    // The missing list is read only when opened, so the panel at rest reads nothing.
+    expect(gap).not.toHaveBeenCalled();
+    await user.click(within(round).getByRole("button", { name: "Complete this round (1 task)" }));
+
+    const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+    expect(within(confirm).getByRole("link", { name: "task-1" })).toHaveAttribute("href", `/tasks/${TASK}`);
+    await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.156.1");
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
+    await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ ...request, run: { harness_versions: { codex: "0.156.1" } } }));
+    expect(await screen.findByRole("link", { name: "Open run group" })).toHaveAttribute(
+      "href", "/benchmarks/custom/bm-1?view=runs&group=11111111-1111-4111-8111-111111111111",
+    );
+  });
+
+  it("keeps an exact round's one CLI version without a choice", /** An exact setup keeps its CLI, so the confirm shows no select. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [],
+      harnessVersions: ["0.155.0"], harnessVersion: "0.155.0",
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(screen.queryByRole("combobox", { name: "CLI version" })).not.toBeInTheDocument();
+  });
+
+  it("reads the missing tasks when the list opens, and names a round no longer offered", /** A panel at rest reads nothing; opening the list reads `round-gap`. */ async () => {
+    const user = userEvent.setup();
+    const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({
+      refused: "this round is complete or no longer offered; refresh the leaderboard",
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByText("1 missing task"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("refresh the leaderboard");
+    expect(gap).toHaveBeenCalledWith(standard(1), 0);
+  });
+
+  it("pages between incomplete rounds and heads a model group's with its name", /** The pager walks the rounds; a group's round is headed with its name. */ async () => {
+    const user = userEvent.setup();
+    const rounds = incompleteRowRounds(
+      [row({ covered_tasks: 3 }), row({ covered_tasks: 2 })],
+      (_row, roundNumber) => standard(roundNumber),
+      () => "Mini high",
+    );
+    mount(rounds.map((round, index) => ({ ...round, key: `${round.key}:${index}` })));
+
+    expect(screen.getByRole("heading", { name: "Closest incomplete round · Mini high" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
+
+    expect(screen.getByRole("heading", { name: "Incomplete round · Mini high" })).toBeInTheDocument();
+    expect(screen.getByText("2/4 tasks complete · 2 remaining")).toBeInTheDocument();
+    expect(screen.getByText("2 of 2 incomplete rounds")).toBeInTheDocument();
+  });
+
+  it("renders its action and missing-task list without a duplicate React key", /** Browser walk 2026-11-03: the action and the list shared one key. */ () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+  });
+
+  it("drops a refused CLI-version pick, so the next plan asks for the round's default", /** A pick the server refused would refuse every later plan. */ async () => {
+    const user = userEvent.setup();
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) =>
+      version === "0.156.1"
+        ? { kind: "refused", reason: "codex 0.156.1 is not a version this group admits (0.155.0)", judgeReplaceable: false }
+        : { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [], harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: "0.155.0" },
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "CLI version" }), "0.156.1");
+    expect(await screen.findByRole("alert")).toHaveTextContent("not a version this group admits");
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+  });
+
+  it("keeps a picked CLI version when only the round's judge route refuses it", /** Review 1444: a judge-route refusal says nothing about the version, so the pick stays. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, judge, version) =>
+      version === "0.156.1" && judge === null
+        ? { kind: "refused", reason: "this round's judge needs your own openai credential", judgeReplaceable: true }
+        : { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [], harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: version ?? "0.155.0" },
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "CLI version" }), "0.156.1");
+    await screen.findByText(/or choose another judge\.$/);
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
+  });
+
+  it("starts a new plan from the default version after a launch refuses the pick", /** Review 1444: a version the group stopped admitting must not stick. */ async () => {
+    const user = userEvent.setup();
+    let picked = 0;
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) =>
+      version === "0.156.1" && (picked += 1) > 1
+        ? { kind: "refused", reason: "0.156.1 is not a version this group admits", judgeReplaceable: false }
+        : { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [], harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: version ?? "0.155.0" },
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "CLI version" }), "0.156.1");
+    await user.click(await screen.findByRole("button", { name: "Launch 1 task" }));
+    await screen.findByText("0.156.1 is not a version this group admits");
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null));
+    expect(await screen.findByRole("combobox", { name: "CLI version" })).toHaveValue("0.155.0");
+  });
+
+  it("keeps only the newest re-plan when an older one answers last", /** Review 1444: a late answer must not replace the confirm the caller sees. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const answers: Array<(completion: RoundCompletion) => void> = [];
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      /** Hold each plan read open until the test answers it. */
+      () => new Promise(/** Record this read's resolver. */ (resolve) => answers.push(resolve)),
+    );
+    const ready: RoundCompletion = { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] };
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+    /** Leave the round's judge and pick it again, which re-plans. */
+    const replan = async () => {
+      await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+      await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    };
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await act(async () => answers[0]!(ready));
+    await replan();
+    await replan();
+    await act(async () => answers[2]!(ready));
+    await act(async () => answers[1]!({ kind: "refused", reason: "stale refusal", judgeReplaceable: false }));
+
+    expect(screen.queryByText("stale refusal")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch 1 task" })).toBeEnabled();
+  });
+
+  it("stays closed when a re-plan answers after Cancel", /** Review 1444: a pending re-plan must not reopen a confirm the caller closed. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const answers: Array<(completion: RoundCompletion) => void> = [];
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      /** Hold each plan read open until the test answers it. */
+      () => new Promise(/** Record this read's resolver. */ (resolve) => answers.push(resolve)),
+    );
+    const ready: RoundCompletion = { kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] };
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await act(async () => answers[0]!(ready));
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => answers[1]!(ready));
+
+    expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a cap typed while a re-plan is still answering", /** Review 1444: the late answer must not prefill over the caller's edit. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    const answers: Array<(completion: RoundCompletion) => void> = [];
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      /** Hold each plan read open until the test answers it. */
+      () => new Promise(/** Record this read's resolver. */ (resolve) => answers.push(resolve)),
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await act(async () => answers[0]!({ kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [] }));
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    const cap = screen.getByRole("spinbutton", { name: "Tasks at a time" });
+    await user.type(cap, "5");
+    await act(async () => answers[1]!({ kind: "ready", missingTaskCount: 1, requests: [{ run: { max_concurrency: 2 } }], regrades: [] }));
+
+    expect(cap).toHaveValue(5);
+  });
+
+  it("refreshes an untouched cap from each re-plan and keeps one the caller typed", /** Review 1444: a judge's subscription cap must not post as `null`. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    let calls = 0;
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async () => ({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ run: (calls += 1) === 1 ? {} : { max_concurrency: 2 } }],
+    }));
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+    /** Leave the round's judge and pick it again, which re-plans. */
+    const replan = async () => {
+      await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+      await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+    };
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
+    expect(cap).toHaveValue(null);
+    await replan();
+    await waitFor(() => expect(cap).toHaveValue(2));
+    await user.clear(cap);
+    await user.type(cap, "5");
+    await replan();
+    await waitFor(() => expect(calls).toBe(3));
+    expect(cap).toHaveValue(5);
+  });
+
+  it("refreshes an untouched cap when Launch finds the round changed", /** Review 1444: the stale blank cap must not post as an override of the new plan's cap. */ async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async () => ({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ run: (calls += 1) === 1 ? {} : { max_concurrency: 2 } }],
+    }));
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+      { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
+    expect(cap).toHaveValue(null);
+    await user.click(screen.getByRole("button", { name: "Launch 1 task" }));
+    const changed = await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(changed).toHaveTextContent("The round changed since you opened this.");
+    expect(within(changed).getByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(2);
+    await user.click(within(changed).getByRole("button", { name: "Launch 1 task" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ run: { max_concurrency: 2 } }));
+  });
+
+  it("refreshes an untouched cap from a re-plan while keeping a typed spend limit", /** Review 1444: one field's edit must not freeze the other's default. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({ maxSpendPerRunUsd: 3 });
+    let calls = 0;
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async () => ({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ run: { gateway: "litellm", max_spend_per_run_usd: 25, ...((calls += 1) === 1 ? {} : { max_concurrency: 2 }) } }],
+    }));
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    const spend = await screen.findByRole("spinbutton", { name: "Max spend per task" });
+    await user.clear(spend);
+    await user.type(spend, "40");
+    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
+    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
+
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(2));
+    expect(spend).toHaveValue(40);
+  });
+
+  it("reads an open missing-task list once while the page re-renders the same round", /** The page rebuilds the target each render; reading by its value keeps one read. */ async () => {
+    const user = userEvent.setup();
+    const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({ refused: "no longer offered" });
+    /** A fresh rounds array for the same row, as each page render builds one. */
+    const build = () => incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber));
+    const { rerender } = mount(build());
+
+    await user.click(screen.getByText("1 missing task"));
+    await screen.findByRole("alert");
+    rerender(build());
+    rerender(build());
+
+    await waitFor(() => expect(gap).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("alert")).toHaveTextContent("no longer offered");
+  });
+
+  it("shows nothing when no round is partly covered", /** A finished or untouched row offers no round. */ () => {
+    mount(incompleteRowRounds([row({ covered_tasks: 4 })], (_row, roundNumber) => standard(roundNumber)));
+
+    expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument();
+  });
+});

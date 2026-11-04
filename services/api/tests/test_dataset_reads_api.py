@@ -2813,7 +2813,7 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
 def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None:
     """The environment is not shown, but two rounds on different lanes stay two
     digests, so completion refuses a panel whose round moved to the other."""
-    from ge_api.services.dataset_leaderboard import _progress_configuration
+    from ge_api.services.dataset_leaderboard import progress_configuration
 
     document = {
         "model_provider": "self-hosted",
@@ -2841,8 +2841,8 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
     }
     routes = ["byo_api_key"]
 
-    first = _progress_configuration(document, "sha256:" + "1" * 64, judges, routes)
-    second = _progress_configuration(other_lane, "sha256:" + "2" * 64, judges, routes)
+    first = progress_configuration(document, "sha256:" + "1" * 64, judges, routes)
+    second = progress_configuration(other_lane, "sha256:" + "2" * 64, judges, routes)
 
     assert first.digest != second.digest
     assert "sk-SECRET-1" not in first.model_dump_json()
@@ -2851,7 +2851,7 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
 def test_a_second_route_does_not_move_a_rounds_published_digest() -> None:
     """A round's digest is its identity, so a panel opened before a second route's
     trial landed still matches when its completion asks."""
-    from ge_api.services.dataset_leaderboard import _progress_configuration
+    from ge_api.services.dataset_leaderboard import progress_configuration
 
     document = {
         "model_provider": "self-hosted",
@@ -2875,8 +2875,8 @@ def test_a_second_route_does_not_move_a_rounds_published_digest() -> None:
     ]
     stored = "sha256:" + "1" * 64
 
-    one = _progress_configuration(document, stored, judges, ["platform"])
-    two = _progress_configuration(document, stored, judges, ["byo_oauth", "platform"])
+    one = progress_configuration(document, stored, judges, ["platform"])
+    two = progress_configuration(document, stored, judges, ["byo_oauth", "platform"])
 
     assert (one.credential_source, two.credential_source) == ("platform", None)
     assert one.digest == two.digest != stored

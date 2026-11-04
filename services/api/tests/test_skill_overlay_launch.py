@@ -363,7 +363,7 @@ async def test_completing_a_round_replays_its_overlay(session, users) -> None:
         session,
         Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
         job({"skill_overlay": record}),  # type: ignore[arg-type]
-        progress,  # type: ignore[arg-type]
+        progress.configuration,  # type: ignore[arg-type]
     )
 
     assert replayed.skill_overlay_id == mine.overlay_id
@@ -468,9 +468,9 @@ async def test_completing_another_users_overlay_round_uses_the_callers_copy(
     caller = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
 
     with pytest.raises(RoundCompletionRefused, match="ge skills push"):
-        await _replayed_launch(session, caller, source, progress)  # type: ignore[arg-type]
+        await _replayed_launch(session, caller, source, progress.configuration)  # type: ignore[arg-type]
     mine = await _overlay(session)
-    replayed = await _replayed_launch(session, caller, source, progress)  # type: ignore[arg-type]
+    replayed = await _replayed_launch(session, caller, source, progress.configuration)  # type: ignore[arg-type]
 
     assert replayed.skill_overlay_id == mine.overlay_id
 
