@@ -8,6 +8,7 @@ import {
   runGroupLineagePollingInterval,
   runGroupRetryStatePollingInterval,
   runGroupsPollingInterval,
+  useRunGroup,
   useRunGroupCohort,
 } from "./run-groups-hooks";
 
@@ -31,8 +32,36 @@ describe("run group polling cadence", () => {
     ["running", [{ progress: { queuedCount: 0, runningCount: 1 } }], 5_000],
     ["empty", [], 30_000],
     ["terminal", [{ progress: { queuedCount: 0, runningCount: 0 } }], 30_000],
+    // A paused queue cannot advance; its launched trials still can.
+    [
+      "paused queued",
+      [{ pausedAt: "2026-11-03T16:00:00Z", progress: { queuedCount: 3, runningCount: 0 } }],
+      30_000,
+    ],
+    [
+      "paused running",
+      [{ pausedAt: "2026-11-03T16:00:00Z", progress: { queuedCount: 3, runningCount: 1 } }],
+      5_000,
+    ],
   ] as const)("polls a %s page at the bounded cadence", (_name, items, interval) => {
     expect(runGroupsPollingInterval(items)).toBe(interval);
+  });
+});
+
+describe("pinned run group polling cadence", () => {
+  it("keeps a paused group's queue off the active cadence", async () => {
+    vi.useFakeTimers();
+    const fetched = vi.spyOn(api, "fetchRunGroup").mockResolvedValue({
+      pausedAt: "2026-11-03T16:00:00Z",
+      progress: { queuedCount: 2, runningCount: 0 },
+    } as unknown as Awaited<ReturnType<typeof api.fetchRunGroup>>);
+    const { Wrapper } = wrapper();
+
+    renderHook(() => useRunGroup("dev-contributor", "group-id"), { wrapper: Wrapper });
+
+    await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+    await act(async () => vi.advanceTimersByTimeAsync(5_100));
+    expect(fetched).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -80,6 +109,12 @@ describe("operator retry state polling cadence", () => {
   ] as const)("%s summary uses the expected cadence", (_name, enabled, state, interval) => {
     expect(runGroupRetryStatePollingInterval(state, enabled)).toBe(interval);
   });
+
+  it("stops polling a held paused group's retry state", () => {
+    expect(
+      runGroupRetryStatePollingInterval({ activeCount: 2, pendingCount: 1 }, true, true),
+    ).toBe(false);
+  });
 });
 
 describe("run group lineage polling cadence", () => {
@@ -95,6 +130,11 @@ describe("run group lineage polling cadence", () => {
       expect(runGroupLineagePollingInterval(items, enabled)).toBe(interval);
     },
   );
+
+  it("keeps a held paused group's queued lineage off the active cadence", () => {
+    const queued = [{ status: "pending", isCurrent: true }] as const;
+    expect(runGroupLineagePollingInterval(queued, true, true)).toBe(30_000);
+  });
 
   it("ignores an active status retained on a superseded execution", () => {
     expect(

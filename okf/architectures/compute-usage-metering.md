@@ -141,8 +141,10 @@ its `RETRY_POLICY_REGISTRY` row's kind, else the kind of that name): platform er
 kinds and `PLATFORM_FAILURE_REASONS` (stale runner image, missing runner code, GPU
 shape gap, the worker's own result processing, a runner image it could not prepare, a
 finished run with no result) are the platform's; anything unknown is
-the user's. An attempt with no user is the platform's. Reservation holds and Cloud
-Build are platform lines. `failure_class` applies the same reasons to evaluation
+the user's. An attempt with no user is the platform's. An operator rerun of a void
+trial (`void_trial`) or of a trial a group cancel stopped (`cancelled_trial`, added
+2026-11-03 with `PAYER_RULE_VERSION` 2026-11-03.1) is the user's own spend. Reservation
+holds and Cloud Build are platform lines. `failure_class` applies the same reasons to evaluation
 statistics: a system error kind or platform reason is `system` and stays out of a
 model's rates (GE Analyze's export and Compare runs), anything else is `agent`.
 

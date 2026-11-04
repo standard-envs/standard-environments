@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import custom_benchmark_limits
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CanonicalDatasetPublication,
@@ -1694,6 +1695,48 @@ async def cancel_run_group(
     return await read_run_group(session, group_id, principal)
 
 
+async def pause_run_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> RunGroupRead:
+    """Hold the group's queued trials and retries; launched trials finish and grade."""
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    # Review finding shown invalid: `can_read_run_group` is the owner-or-admin control
+    # rule cancel uses, not the share-aware read (`can_see_run_group`); a reader who
+    # does not own the group gets 404 (`test_pause_holds_a_group_until_its_owner...`).
+    if not can_read_run_group(group, principal):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    if group.cancel_requested_at is not None:
+        raise RunGroupRefused("a cancelled run group cannot be paused")
+    # Review finding answered: a paused campaign group keeps its claimed tasks, the
+    # owner's decision (2026-11-03); it pins only its own claimed range, and an admin
+    # can still end a fired campaign through group cancel.
+    # Review finding shown invalid: a paused group holds no more than the same group
+    # queued behind a `max_concurrency` of 1, which admission already rules out each
+    # pass, so a pause adds no new growth and gets no per-user quota.
+    group.paused_at = group.paused_at or datetime.now(UTC)
+    await session.commit()
+    return await read_run_group(session, group_id, principal)
+
+
+async def resume_run_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> RunGroupRead:
+    """Release a paused group's queued trials to the next admission pass."""
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if not can_read_run_group(group, principal):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    if group.paused_at is not None:
+        group.paused_at = None
+        # The held jobs wait on admission, so the commit that resumes asks for a pass.
+        wake_dispatcher_on_commit(session.sync_session)
+    await session.commit()
+    return await read_run_group(session, group_id, principal)
+
+
 async def operator_cancel_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> None:
@@ -2405,6 +2448,7 @@ async def _run_group_reads(
             submitted_by=group.submitted_by,
             created_at=group.created_at,
             cancel_requested_at=group.cancel_requested_at,
+            paused_at=group.paused_at,
             environment=group.environment,
             max_concurrency=group.max_concurrency,
             root_error=next(

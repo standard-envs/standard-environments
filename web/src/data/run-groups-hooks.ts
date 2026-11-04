@@ -16,9 +16,11 @@ import { isActiveRunStatus, type RunStatus } from "./runs-client";
 const ACTIVE_POLL_INTERVAL_MS = 5_000;
 const IDLE_POLL_INTERVAL_MS = 30_000;
 
+/** The list's refresh cadence: active while any group can advance; a paused queue cannot. */
 export function runGroupsPollingInterval(
   items:
     | readonly {
+        readonly pausedAt?: string | null;
         readonly progress: {
           readonly queuedCount: number;
           readonly runningCount: number;
@@ -28,7 +30,8 @@ export function runGroupsPollingInterval(
 ) {
   return items?.some(
     (group) =>
-      group.progress.queuedCount > 0 || group.progress.runningCount > 0,
+      (!group.pausedAt && group.progress.queuedCount > 0) ||
+      group.progress.runningCount > 0,
   )
     ? ACTIVE_POLL_INTERVAL_MS
     : IDLE_POLL_INTERVAL_MS;
@@ -42,12 +45,15 @@ export function runGroupLineagePollingInterval(
       }[]
     | undefined,
   enabled: boolean,
+  held = false,
 ) {
   if (!enabled) return false;
-  return items?.some(
-    (execution) =>
-      execution.isCurrent && isActiveRunStatus(execution.status),
-  )
+  // A held group's pending executions cannot advance until it is resumed.
+  return !held &&
+    items?.some(
+      (execution) =>
+        execution.isCurrent && isActiveRunStatus(execution.status),
+    )
     ? ACTIVE_POLL_INTERVAL_MS
     : IDLE_POLL_INTERVAL_MS;
 }
@@ -57,8 +63,9 @@ export function runGroupRetryStatePollingInterval(
     | { readonly activeCount: number; readonly pendingCount: number }
     | undefined,
   enabled: boolean,
+  held = false,
 ) {
-  if (!enabled) return false;
+  if (!enabled || held) return false;
   return state && (state.activeCount > 0 || state.pendingCount > 0)
     ? ACTIVE_POLL_INTERVAL_MS
     : false;
@@ -92,12 +99,9 @@ export function useRunGroup(devUserId: string, groupId?: string) {
       return fetchRunGroup(groupId, signal);
     },
     enabled: Boolean(groupId),
+    // The list's cadence rule, so a paused group's queue is held here too.
     refetchInterval: (query) =>
-      query.state.data &&
-      (query.state.data.progress.queuedCount > 0 ||
-        query.state.data.progress.runningCount > 0)
-        ? ACTIVE_POLL_INTERVAL_MS
-        : IDLE_POLL_INTERVAL_MS,
+      runGroupsPollingInterval(query.state.data ? [query.state.data] : undefined),
   });
 }
 
@@ -121,6 +125,7 @@ export function useRunGroupLineage(
   groupId: string,
   page: { readonly limit: number; readonly cursor: string | null },
   enabled: boolean,
+  held = false,
 ) {
   return useQuery({
     queryKey: ["run-group-lineage", devUserId, groupId, page.limit, page.cursor],
@@ -128,7 +133,7 @@ export function useRunGroupLineage(
       fetchRunGroupLineage(groupId, page, signal),
     enabled,
     refetchInterval: (query) =>
-      runGroupLineagePollingInterval(query.state.data?.items, enabled),
+      runGroupLineagePollingInterval(query.state.data?.items, enabled, held),
   });
 }
 
@@ -136,13 +141,14 @@ export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
+  held = false,
 ) {
   return useQuery({
     queryKey: ["run-group-retry-state", devUserId, groupId],
     queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
     enabled,
     refetchInterval: (query) =>
-      runGroupRetryStatePollingInterval(query.state.data, enabled),
+      runGroupRetryStatePollingInterval(query.state.data, enabled, held),
   });
 }
 

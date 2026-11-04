@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Job,
     JobGatewayRoute,
     JobSubmission,
+    RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
     Trial,
@@ -179,6 +180,34 @@ async def test_regrade_grades_the_retained_trials_and_leaves_other_failures(
     assert current == {job.job_id for job in regrades} | {jobs[2].job_id}
     after = await _state(client, group_id)
     assert (after["retryable_count"], after["regradable_count"]) == (1, 0)
+
+
+async def test_regrade_is_not_offered_for_a_cancelled_group_and_leaves_it_cancelled(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Only Retry cancelled group reopens a cancelled group: Regrade offers none of its
+    grader failures, and a regrade request creates nothing and keeps the cancel."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-cancelled", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-cancelled-1")
+
+    assert state["regradable_count"] == 0
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0
+    group = await session.get(RunGroup, UUID(group_id))
+    assert group is not None
+    await session.refresh(group)
+    assert group.cancel_requested_at is not None
 
 
 async def test_an_admin_regrades_another_users_group_for_its_owner(

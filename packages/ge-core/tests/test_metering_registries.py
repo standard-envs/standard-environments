@@ -34,14 +34,14 @@ def test_payer_rows(outcome, reason, expected):
 
 
 def test_payer_rows_are_pinned_to_their_rule_version():
-    """A row change without a `PAYER_RULE_VERSION` bump fails here, and a void-trial
-    rerun is the user's own spend (Codex and review, PR 1183)."""
+    """A row change without a `PAYER_RULE_VERSION` bump fails here; a void-trial or
+    cancelled-trial rerun is the user's own spend."""
     rows = sorted(f"{row.reason}:{row.payer.value}" for row in payer_module.PAYER_ROWS)
     digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
 
     assert (payer_module.PAYER_RULE_VERSION, digest) == (
-        "2026-10-25.1",
-        "45ad1e33858192bc",
+        "2026-11-03.1",
+        "8d70ff002d9d8a38",
     )
     assert payer_for(AttemptOutcome.FAILED, SystemErrorKind.VOID_TRIAL) is Payer.USER
 

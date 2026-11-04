@@ -1222,7 +1222,7 @@ it("retries only current typed failures and reports affected, created, and skipp
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
   expect(
-    await screen.findByText(/1 failed runs were cancelled and are/),
+    await screen.findByText(/1 failed or cancelled runs are not retried/),
   ).toBeVisible();
   expect(
     fetchMock.mock.calls.some(([input]) =>
@@ -1271,6 +1271,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "capacity_unavailable",
       "platform_failure",
       "void_trial",
+      "cancelled_trial",
     ],
     max_replacements: 256,
   });
@@ -1726,6 +1727,235 @@ it("cancels a nonterminal group, disables the action, and refreshes group state"
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["run-groups", "dev-contributor", DATASET_ID],
     });
+  });
+});
+
+it("pauses a nonterminal group through its pause route and refreshes group state", async () => {
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify(groupWire({ paused_at: "2026-11-03T16:00:00Z" })), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : pageResponse(groupWire()),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = renderTable();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(screen.getByRole("button", { name: "Pause group" }));
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl(`/run-groups/${GROUP_ID}/pause`), {
+      method: "POST",
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-group", "dev-contributor", GROUP_ID],
+      exact: true,
+    });
+  });
+});
+
+it("says a paused group's queued trials wait, and offers Resume beside Cancel", async () => {
+  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(
+      init?.method === "POST"
+        ? new Response(JSON.stringify(groupWire()), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : pageResponse(
+            groupWire({
+              paused_at: "2026-11-03T16:00:00Z",
+              progress: { ...groupWire().progress, queued_count: 2, running_count: 1 },
+            }),
+          ),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  expect(await screen.findByText("paused")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("63e9790c"));
+
+  expect(screen.getByRole("status", { name: "Pause" })).toHaveTextContent(
+    "paused — 2 queued trials wait; 1 running trial finishing and grading",
+  );
+  expect(screen.queryByRole("button", { name: "Pause group" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Resume group" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl(`/run-groups/${GROUP_ID}/resume`), {
+      method: "POST",
+    }),
+  );
+});
+
+it("labels a paused group paused while only running trials are left", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          paused_at: "2026-11-03T16:00:00Z",
+          progress: { ...groupWire().progress, queued_count: 0, running_count: 1 },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  // The summary chip; the child row keeps its own "running" status.
+  expect(await screen.findByText("paused")).toBeInTheDocument();
+});
+
+it("labels a paused group paused while only automatic retries remain", async () => {
+  const failedChildren = groupWire().children.map((child) => ({ ...child, status: "failed" }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          paused_at: "2026-11-03T16:00:00Z",
+          children: failedChildren,
+          progress: { ...groupWire().progress, queued_count: 0, running_count: 0, failed_count: 2 },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  // The summary chip; each child row keeps its own "failed" status.
+  expect(await screen.findByText("paused")).toBeInTheDocument();
+});
+
+it("disables Cancel while a Pause request is in flight", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/pause")) return new Promise<Response>(() => {});
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(await screen.findByRole("button", { name: "Pause group" }));
+
+  expect(await screen.findByRole("button", { name: "Pausing…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeDisabled();
+});
+
+it("offers Pause and Cancel while only automatic retries remain", async () => {
+  const failedChildren = groupWire().children.map((child) => ({ ...child, status: "failed" }));
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 2,
+            retryable_count: 0,
+            unavailable_count: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire({ children: failedChildren })));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  // Every child failed, but the scheduler may still create replacement trials.
+  expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeVisible();
+});
+
+it("retries a cancelled group's stopped trials under its own label and reason", async () => {
+  /** A JSON response with the given status. */
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        json({
+          active_count: 0,
+          pending_count: 0,
+          retryable_count: 2,
+          unavailable_count: 0,
+          retryable_estimated_usd: "1.50",
+        }),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(json({ items: [], total: 0, limit: 50, next_cursor: null }));
+    }
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      return Promise.resolve(
+        json(
+          {
+            group_id: GROUP_ID,
+            affected_count: 2,
+            created_count: 2,
+            skipped_count: 0,
+            replacement_job_ids: [],
+            replayed: false,
+          },
+          202,
+        ),
+      );
+    }
+    return Promise.resolve(
+      pageResponse(groupWire({ cancel_requested_at: "2026-11-03T16:00:00Z" })),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry cancelled group" }));
+
+  expect(screen.getByText(/estimated \$1\.50 for 2 runs; reopens the group/)).toBeVisible();
+  await waitFor(() => {
+    const retry = fetchMock.mock.calls.find(
+      ([input, init]) => init?.method === "POST" && String(input).endsWith("/retry"),
+    );
+    expect(JSON.parse(String(retry?.[1]?.body)).reason_codes).toContain("cancelled_trial");
   });
 });
 

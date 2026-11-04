@@ -95,10 +95,12 @@ from ge_api.services.run_groups import (
     launch_record,
     list_run_groups,
     operator_cancel_run_group,
+    pause_run_group,
     prepare_run_group,
     read_run_group,
     read_run_group_cohort,
     read_run_groups,
+    resume_run_group,
     with_task_drafts,
 )
 from ge_api.services.sandbox import (
@@ -1174,6 +1176,44 @@ async def cancel_run_group_route(
 ) -> RunGroupRead:
     try:
         return await cancel_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.post(
+    "/{group_id}/pause",
+    response_model=RunGroupRead,
+    summary="Pause a run group: queued trials wait, launched trials finish and grade",
+)
+async def pause_run_group_route(
+    principal: CurrentUser, session: DbSession, group_id: UUID
+) -> RunGroupRead:
+    """Hold the group's queued trials and retries until it is resumed."""
+    try:
+        return await pause_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except RunGroupRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+
+
+@router.post(
+    "/{group_id}/resume",
+    response_model=RunGroupRead,
+    summary="Resume a paused run group: its queued trials launch again",
+)
+async def resume_run_group_route(
+    principal: CurrentUser, session: DbSession, group_id: UUID
+) -> RunGroupRead:
+    """Release the group's queued trials to admission."""
+    try:
+        return await resume_run_group(session, group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

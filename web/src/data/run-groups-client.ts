@@ -36,6 +36,8 @@ export const RUN_GROUP_RETRY_REASONS = [
   "platform_failure",
   // A void or failed trial of a succeeded job; operator-only.
   "void_trial",
+  // A trial its group's cancel stopped; rerun only by retrying that group.
+  "cancelled_trial",
   "authentication_failure",
   "configuration_failure",
   "schema_failure",
@@ -52,6 +54,7 @@ export const OPERATOR_RUN_GROUP_RETRY_REASONS = [
   "capacity_unavailable",
   "platform_failure",
   "void_trial",
+  "cancelled_trial",
 ] as const satisfies readonly RunGroupRetryReason[];
 
 export type OperatorRunGroupRetryReason =
@@ -163,6 +166,7 @@ export const groupWireSchema = z.object({
   submitted_by: z.string(),
   created_at: z.string().datetime({ offset: true }),
   cancel_requested_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
+  paused_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   environment: z.string(),
   root_error: z.string().nullable().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
@@ -442,6 +446,8 @@ export interface RunGroup {
   readonly createdAt: string;
   /** Set by a group cancel: queued trials stopped; launched ones finish and grade. */
   readonly cancelRequestedAt?: string | null;
+  /** Set while paused: queued trials and retries wait until a resume. */
+  readonly pausedAt?: string | null;
   readonly environment: string;
   readonly rootError?: string | null;
   /** A user-set cap on concurrent trials for a subscription-routed run
@@ -692,6 +698,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     submittedBy: wire.submitted_by,
     createdAt: wire.created_at,
     cancelRequestedAt: wire.cancel_requested_at,
+    pausedAt: wire.paused_at,
     environment: wire.environment,
     rootError: wire.root_error,
     maxConcurrency: wire.max_concurrency,
@@ -1106,10 +1113,12 @@ export async function submitRunGroupBody(
   return fromWire(groupWireSchema.parse(payload));
 }
 
-export async function cancelRunGroup(
+/** One of a group's control actions; each returns the group as it now reads. */
+async function controlRunGroup(
   groupId: string,
+  action: "cancel" | "pause" | "resume",
 ): Promise<RunGroup> {
-  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/cancel`, {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/${action}`, {
     method: "POST",
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -1117,6 +1126,21 @@ export async function cancelRunGroup(
     throw new Error(requestErrorDetail(payload, response.status, "Run group"));
   }
   return fromWire(groupWireSchema.parse(payload));
+}
+
+/** Queued trials stop; launched trials finish and grade. */
+export async function cancelRunGroup(groupId: string): Promise<RunGroup> {
+  return controlRunGroup(groupId, "cancel");
+}
+
+/** Queued trials and retries wait; launched trials finish and grade. */
+export async function pauseRunGroup(groupId: string): Promise<RunGroup> {
+  return controlRunGroup(groupId, "pause");
+}
+
+/** A paused group's queued trials launch again. */
+export async function resumeRunGroup(groupId: string): Promise<RunGroup> {
+  return controlRunGroup(groupId, "resume");
 }
 
 /** A new group from this group's stored launch over its source's current tasks; the

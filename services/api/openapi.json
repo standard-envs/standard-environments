@@ -16945,7 +16945,8 @@
           "worker_lease_loss",
           "capacity_unavailable",
           "platform_failure",
-          "void_trial"
+          "void_trial",
+          "cancelled_trial"
         ],
         "title": "OperatorRetryReason",
         "type": "string"
@@ -23636,7 +23637,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots, plus succeeded jobs' void or failed trials under\n`void_trial`, for one operator; omitted `reason_codes` selects every one present.",
+        "description": "Select typed failed slots, succeeded jobs' void trials (`void_trial`) and a\ncancelled group's stopped ones (`cancelled_trial`); no codes means all present.",
         "properties": {
           "action": {
             "default": "rerun",
@@ -23665,7 +23666,7 @@
                 "items": {
                   "$ref": "#/components/schemas/OperatorRetryReason"
                 },
-                "maxItems": 7,
+                "maxItems": 8,
                 "type": "array"
               },
               {
@@ -24047,6 +24048,18 @@
           "n_attempts": {
             "title": "N Attempts",
             "type": "integer"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
           },
           "planned_trial_count": {
             "title": "Planned Trial Count",
@@ -27283,6 +27296,7 @@
           "capacity_unavailable",
           "platform_failure",
           "void_trial",
+          "cancelled_trial",
           "authentication_failure",
           "configuration_failure",
           "schema_failure",
@@ -46285,6 +46299,50 @@
         ]
       }
     },
+    "/run-groups/{group_id}/pause": {
+      "post": {
+        "description": "Hold the group's queued trials and retries until it is resumed.",
+        "operationId": "pauseRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause a run group: queued trials wait, launched trials finish and grade",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
     "/run-groups/{group_id}/recover-results": {
       "post": {
         "operationId": "recoverRunGroupResultsRoute",
@@ -46377,6 +46435,50 @@
           }
         },
         "summary": "Run a group's launch again over its source's current tasks",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/resume": {
+      "post": {
+        "description": "Release the group's queued trials to admission.",
+        "operationId": "resumeRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume a paused run group: its queued trials launch again",
         "tags": [
           "run-groups"
         ]

@@ -60,6 +60,7 @@ from ge_core.config import Settings
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.market import CredentialSource
+from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -2560,6 +2561,7 @@ async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) 
         "capacity_unavailable",
         "platform_failure",
         "void_trial",
+        "cancelled_trial",
     ]
 
 
@@ -2860,3 +2862,380 @@ async def test_operator_can_stop_private_group_without_reading_child_ids(
         await session.refresh(job)
         assert job.cancel_requested_at is not None
     assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+
+
+async def test_pause_holds_a_group_until_its_owner_resumes_it(
+    client, session, users, monkeypatch
+) -> None:
+    """Pause stamps the group, a stranger can neither pause nor resume it, and the
+    resume commit asks the dispatcher for an admission pass."""
+    from ge_api.db import session as db_session
+
+    wakes: list[bool] = []
+
+    async def wake() -> None:
+        """Record the dispatcher pass the resume commit asks for."""
+        wakes.append(True)
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="pause-resume"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    assert created.json()["paused_at"] is None
+
+    stranger = await client.post(
+        f"/run-groups/{group_id}/pause", headers=as_user("dev-reviewer")
+    )
+    paused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
+
+    assert stranger.status_code == 404, stranger.text
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["paused_at"] is not None
+    stored = await session.get(RunGroup, UUID(group_id))
+    assert stored is not None and stored.paused_at is not None
+
+    monkeypatch.setattr(db_session, "_waker", wake)
+    refused = await client.post(
+        f"/run-groups/{group_id}/resume", headers=as_user("dev-reviewer")
+    )
+    resumed = await client.post(f"/run-groups/{group_id}/resume", headers=as_user(USER))
+    await asyncio.sleep(0)
+
+    assert refused.status_code == 404, refused.text
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["paused_at"] is None
+    assert wakes == [True]
+
+
+async def test_a_cancelled_group_cannot_be_paused(client, session, users) -> None:
+    """Cancel wins: once a group is cancelled, pause is refused and nothing changes."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="pause-after-cancel"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    refused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
+
+    assert refused.status_code == 409, refused.text
+    stored = await session.get(RunGroup, UUID(group_id))
+    assert stored is not None and stored.paused_at is None
+
+
+async def test_a_partly_retried_cancelled_group_still_offers_what_it_stopped(
+    client, session, users
+) -> None:
+    """A reopening retry capped short of every stopped slot leaves the rest
+    retryable on the reopened group, so a second retry reruns them."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-partly"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    failed, queued = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert failed is not None and queued is not None
+    failed.status = failed.terminal_status = RunStatus.FAILED
+    failed.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(queued)
+    queued.status = queued.terminal_status = RunStatus.CANCELLED
+    queued.finished_at = datetime(2026, 11, 3, 12, 5, tzinfo=UTC)
+    await session.commit()
+
+    # Each job holds four slots, so a cap of four reruns one job and skips the other.
+    first = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-partly-1", "max_replacements": 4},
+        headers=as_user(USER),
+    )
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    second = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-partly-2", "max_replacements": 4},
+        headers=as_user(USER),
+    )
+
+    assert first.status_code == 202, first.text
+    assert (first.json()["affected_count"], first.json()["created_count"]) == (8, 4)
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 4
+    assert second.status_code == 202, second.text
+    assert second.json()["created_count"] == 4
+
+
+async def test_a_partly_retried_cancelled_group_keeps_its_fail_fast_slots(
+    client, session, users
+) -> None:
+    """Fail-fast siblings are cancelled with no cancel stamp, so a capped reopening
+    retry must still leave the ones it skipped retryable."""
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-fail-fast"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source, *siblings = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert source is not None
+    source.status = source.terminal_status = RunStatus.FAILED
+    source.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    # As `fail_fast_queued_run_group_siblings` writes them: no cancel stamp.
+    for sibling in siblings:
+        assert sibling is not None
+        sibling.status = RunStatus.CANCELLED
+        sibling.last_error = "environment_image_unavailable"
+        sibling.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    first = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-fail-fast-1", "max_replacements": 4},
+        headers=as_user(USER),
+    )
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+
+    assert first.status_code == 202, first.text
+    assert (first.json()["affected_count"], first.json()["created_count"]) == (12, 4)
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 8
+
+
+async def test_a_cancel_that_finishes_after_the_reopen_stays_retryable(
+    client, session, users
+) -> None:
+    """A run the cancel stamped but the worker had not yet sealed when the retry
+    reopened the group stays retryable once it ends cancelled."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-late"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    failed, queued = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert failed is not None and queued is not None
+    failed.status = failed.terminal_status = RunStatus.FAILED
+    failed.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    # The queued job is stamped but still pending: the worker has not sealed it yet.
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-late-1", "max_replacements": 16},
+        headers=as_user(USER),
+    )
+    await session.refresh(queued)
+    queued.status = queued.terminal_status = RunStatus.CANCELLED
+    queued.finished_at = datetime.now(UTC)
+    await session.commit()
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["created_count"] == 4
+    assert queued.cancel_requested_at is not None
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 4
+
+
+async def test_a_reopen_after_waiting_on_the_cancel_lock_strands_nothing(
+    client, session, users, monkeypatch
+) -> None:
+    """A retry whose clock was read before it waited on the cancel's row lock still
+    reopens after the cancel's stamps, so a capped reopen leaves the rest."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-lock"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    jobs = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    for job in jobs:
+        assert job is not None
+        job.status = job.terminal_status = RunStatus.FAILED
+        job.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    for job in jobs:
+        await session.refresh(job)
+    stamped = min(job.cancel_requested_at for job in jobs if job is not None)
+
+    class _BeforeTheLock(datetime):
+        """A clock read before the retry waited on the cancel's row lock."""
+
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            """The moment just before the cancel stamped the group."""
+            return stamped - timedelta(minutes=1)
+
+    monkeypatch.setattr(run_groups_router, "datetime", _BeforeTheLock)
+    first = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-lock-1", "max_replacements": 4},
+        headers=as_user(USER),
+    )
+    monkeypatch.undo()
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+
+    assert first.status_code == 202, first.text
+    assert first.json()["created_count"] == 4
+    assert state.json()["retryable_count"] == 4
+
+
+async def test_a_cancelled_slot_its_owner_can_no_longer_run_counts_unavailable(
+    client, session, users
+) -> None:
+    """Retry-state explains a cancel-stopped slot it cannot offer, as it does a
+    failed one, instead of reporting no work at all."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-unrunnable"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    job = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert job is not None
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(job)
+    job.status = job.terminal_status = RunStatus.CANCELLED
+    job.finished_at = datetime(2026, 11, 3, 12, 5, tzinfo=UTC)
+    # The task's author takes it private, so its owner may no longer run it.
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    await session.commit()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+
+    assert state.status_code == 200, state.text
+    assert (state.json()["retryable_count"], state.json()["unavailable_count"]) == (
+        0,
+        4,
+    )
+
+
+async def test_retrying_a_cancelled_group_reruns_what_it_stopped_and_reopens_it(
+    client, session, users
+) -> None:
+    """A cancelled group's failed and cancelled slots (four per job) are priced and
+    rerun on retry, which clears the cancel and any pause; a stranger cannot retry."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    failed, queued = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert failed is not None and queued is not None
+    failed.status = failed.terminal_status = RunStatus.FAILED
+    failed.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    # Paused first: the retry reopens the group running, not still held.
+    paused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
+    assert paused.status_code == 200, paused.text
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(queued)
+    assert queued.cancel_requested_at is not None
+    # The worker seals a cancelled claim that never started as CANCELLED.
+    queued.status = queued.terminal_status = RunStatus.CANCELLED
+    queued.finished_at = datetime(2026, 11, 3, 12, 5, tzinfo=UTC)
+    await session.commit()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    lineage = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    body = {"idempotency_key": "retry-cancelled-1", "max_replacements": 16}
+    stranger = await client.post(
+        f"/run-groups/{group_id}/retry", json=body, headers=as_user("dev-reviewer")
+    )
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry", json=body, headers=as_user(USER)
+    )
+
+    assert state.status_code == 200, state.text
+    assert (state.json()["retryable_count"], state.json()["unavailable_count"]) == (
+        8,
+        0,
+    )
+    assert lineage.status_code == 200, lineage.text
+    # Lineage reads the retry's own rule: the cancelled job's slots name their reason.
+    assert "cancelled_trial" in {
+        item["operator_retry_reason"] for item in lineage.json()["items"]
+    }
+    assert stranger.status_code == 404, stranger.text
+    assert retried.status_code == 202, retried.text
+    assert (retried.json()["affected_count"], retried.json()["created_count"]) == (8, 8)
+    stored = await session.get(RunGroup, group_id)
+    assert stored is not None
+    await session.refresh(stored)
+    assert (stored.cancel_requested_at, stored.paused_at) == (None, None)
