@@ -187,11 +187,13 @@ async def board_judging(
     )
     # Members store each run group's row id; the document and the page key it shorter.
     keys = config_keys(
-        await session.scalars(
-            sa.select(AnalyzeBoardConfig.config_key).where(
-                AnalyzeBoardConfig.board_id == board_id
+        (
+            await session.scalars(
+                sa.select(AnalyzeBoardConfig.config_key).where(
+                    AnalyzeBoardConfig.board_id == board_id
+                )
             )
-        )
+        ).all()
     )
     configs: dict[UUID, str] = {
         run: keys.get(config, config)

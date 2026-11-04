@@ -956,7 +956,7 @@ async def test_a_task_some_compared_run_groups_only_failed_stays_in_their_failur
     session, users
 ):
     """A task two compared run groups only failed stays out of the reward field, which
-    needs every group's reward, and in the failure field, which every attempt records."""
+    needs every group's reward, and in the failure field, which all attempts record."""
     benchmark, tasks, group = await _scored(session, SAMPLED)
     for model in ("model-a", "model-b"):
         _, agent = await _trial(
