@@ -49,3 +49,17 @@
   status: pass
   method: "Read the no-map paragraph against run_touched_tests.touched_surfaces and its tests; ran test_prepush_scope."
   details: "No-map fallback always keeps the owning suite."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T19:35:30Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map and RSS paragraphs against run_touched_tests.touched_surfaces and bounded_suite.guard; ran their tests."
+  details: "No-map fallback keeps the owning suite; the runner watches lanes mid-test."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T19:35:30Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map and RSS paragraphs against run_touched_tests.touched_surfaces and bounded_suite.guard; ran their tests."
+  details: "No-map fallback keeps the owning suite; the runner watches lanes mid-test."

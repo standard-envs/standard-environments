@@ -97,7 +97,7 @@ test-adapter-apex:
 	uv run python scripts/lanes/bounded_suite.py gate packages/ge-adapter-apex -- -m "not docker and not apex"
 
 test-okf:
-	uv run pytest packages/ge-okf -q -m "not live"
+	uv run python scripts/lanes/bounded_suite.py gate packages/ge-okf -- -m "not live"
 
 test-okf-live:
 	uv run pytest packages/ge-okf/tests/test_e2e_suite.py -q -m live

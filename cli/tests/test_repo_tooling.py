@@ -585,6 +585,29 @@ def test_the_full_suite_runs_on_the_bounded_runner_under_the_lock() -> None:
     )
 
 
+#: Targets that select one live marker and never run in CI or the gate.
+LIVE_TARGETS = frozenset({"test-okf-live", "test-docker", "test-apex", "test-gcs"})
+
+
+def test_no_ordinary_test_target_calls_bare_pytest() -> None:
+    """Every `make test-*` suite but the live-marker ones runs on the bounded runner."""
+    repo = Path(__file__).parents[2]
+    bare: list[str] = []
+    target = ""
+    for line in (repo / "Makefile").read_text().splitlines():
+        if re.match(r"^[\w-]+:", line):
+            target = line.split(":")[0]
+        elif (
+            line.startswith("\t")
+            and target.startswith("test-")
+            and "pytest" in line
+            and "bounded_suite.py" not in line
+        ):
+            bare.append(target)
+    assert sorted(set(bare) - LIVE_TARGETS) == []
+    assert set(bare) <= LIVE_TARGETS
+
+
 def test_no_make_target_runs_pytest_on_a_worker_per_core() -> None:
     """`-n auto` gave the full suite one worker per core, 32 on beast."""
     makefile = (Path(__file__).parents[2] / "Makefile").read_text()

@@ -13,8 +13,6 @@ from scripts import suite_lock
 from scripts.lanes import bounded_suite
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "scripts/lanes"))
-import rss_budget  # noqa: E402
 
 GATE = bounded_suite.BUDGETS["gate"]
 
@@ -154,6 +152,8 @@ def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
         ("-n auto -x", "-x"),
         ("-nauto --dist worksteal", "--dist worksteal"),
         ("--numprocesses=4 -q", "-q"),
+        ("-n=auto -x", "-x"),
+        ("-n=8 -q", "-q"),
         ("--numprocesses 4 -k 'a b'", "-k 'a b'"),
         ("-x -p no:cacheprovider", "-x -p no:cacheprovider"),
     ],
@@ -173,35 +173,48 @@ def test_a_worker_pool_in_the_callers_options_never_reaches_a_lane(
     assert _run(tmp_path, {"test_a.py": check}) == 0
 
 
-def test_the_watchdog_ends_a_lane_whose_tree_passes_its_share_mid_test(
+def test_the_guard_kills_the_tree_of_a_lane_past_its_share_and_only_that_lane(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A fake sample puts the lane and a child at 300 MB, over a 250 MB share."""
-    ended: list[int] = []
+    """Lane 10 and its child hold 300 MB, over 250; lane 20 holds 100 MB."""
+    monkeypatch.setattr(bounded_suite, "INTERVAL", 0.01)
     killed: list[int] = []
-    tree = {os.getpid(): 100 * 1024, 999_999_999: 200 * 1024}
-    monkeypatch.setattr(rss_budget, "INTERVAL", 0.01)
-    monkeypatch.setattr(rss_budget.os, "kill", lambda pid, sig: killed.append(pid))
-    rss_budget.watch(250, lambda: tree, end=ended.append)
-    assert ended == [bounded_suite.OVER_BUDGET]
-    assert killed == [999_999_999]
+    monkeypatch.setattr(bounded_suite.os, "kill", lambda pid, sig: killed.append(pid))
+    table = "10 1 102400\n11 10 204800\n20 1 102400\n"
+    over: set[int] = set()
+    stop = threading.Event()
+    stop = threading.Event()
+    reads: list[int] = []
+
+    def read_once() -> str:
+        reads.append(1)
+        if len(reads) == 2:
+            stop.set()
+        return table
+
+    bounded_suite.guard(250, lambda: [10, 20], over, stop, read_once)
+    assert over == {10} and sorted(set(killed)) == [10, 11]
 
 
-def test_the_watchdog_leaves_a_lane_inside_its_share_alone(
+def test_the_guard_keeps_reading_after_the_table_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Below the share it keeps sampling until told to stop."""
-    monkeypatch.setattr(rss_budget, "INTERVAL", 0.01)
-    stop, ended, reads = threading.Event(), [], []
+    """A failed read is logged once and the next still ends an over-share lane."""
+    monkeypatch.setattr(bounded_suite, "INTERVAL", 0.01)
+    monkeypatch.setattr(bounded_suite.os, "kill", lambda pid, sig: None)
+    calls: list[int] = []
+    over: set[int] = set()
+    stop = threading.Event()
 
-    def read() -> dict[int, int]:
-        reads.append(1)
-        if len(reads) == 3:
-            stop.set()
-        return {1: 1024}
+    def read() -> str:
+        calls.append(1)
+        if len(calls) < 3:
+            raise OSError("ps stalled")
+        stop.set()
+        return "10 1 307200\n"
 
-    rss_budget.watch(250, read, stop, ended.append)
-    assert ended == [] and len(reads) == 3
+    bounded_suite.guard(250, lambda: [10], over, stop, read)
+    assert len(calls) == 3 and over == {10}
 
 
 @pytest.mark.parametrize(
@@ -214,32 +227,13 @@ def test_the_watchdog_leaves_a_lane_inside_its_share_alone(
         "darwin",
     ],
 )
-def test_the_sampler_still_reads_the_tree_when_a_test_patches_subprocess(
+def test_the_table_is_still_read_when_a_test_patches_subprocess(
     monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
-    """The watchdog shares the process with tests that replace `subprocess.run`."""
+    """The guard shares the process with tests that replace `subprocess.run`."""
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("patched"))
-    monkeypatch.setattr(rss_budget.sys, "platform", platform)
-    assert os.getpid() in rss_budget.sample()
-
-
-def test_the_watchdog_keeps_sampling_after_a_sample_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """One failed sample is logged once and the next still ends an over-share lane."""
-    monkeypatch.setattr(rss_budget, "INTERVAL", 0.01)
-    monkeypatch.setattr(rss_budget.os, "kill", lambda pid, sig: None)
-    calls: list[int] = []
-    ended: list[int] = []
-
-    def read() -> dict[int, int]:
-        calls.append(1)
-        if len(calls) < 3:
-            raise OSError("ps stalled")
-        return {os.getpid(): 300 * 1024}
-
-    rss_budget.watch(250, read, end=ended.append)
-    assert len(calls) == 3 and ended == [bounded_suite.OVER_BUDGET]
+    monkeypatch.setattr(bounded_suite.sys, "platform", platform)
+    assert str(os.getpid()) in bounded_suite.process_table()
 
 
 def test_a_process_name_that_is_not_utf8_cannot_crash_the_scan(tmp_path: Path) -> None:
@@ -250,13 +244,26 @@ def test_a_process_name_that_is_not_utf8_cannot_crash_the_scan(tmp_path: Path) -
     (entry / "statm").write_bytes(b"10 20 5\n")
     (tmp_path / "self").mkdir()
     page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
-    assert rss_budget.proc_rows(str(tmp_path)) == f"123 1 {20 * page_kb}"
+    assert bounded_suite.proc_rows(str(tmp_path)) == f"123 1 {20 * page_kb}"
 
 
 def test_a_tree_is_the_process_and_its_descendants() -> None:
     """Siblings and unrelated processes do not count."""
-    ps = "10 1 100\n11 10 200\n12 11 300\n13 1 400\n"
-    assert rss_budget.tree_pids(ps, 10) == {10: 100, 11: 200, 12: 300}
+    table = "10 1 100\n11 10 200\n12 11 300\n13 1 400\n"
+    assert bounded_suite.tree_pids(table, 10) == {10: 100, 11: 200, 12: 300}
+
+
+def test_a_lane_past_its_share_mid_test_ends_the_run_as_over_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single test that grows past the share is stopped while it runs."""
+    monkeypatch.setenv(bounded_suite.SHARE, "150")
+    monkeypatch.setattr(bounded_suite, "INTERVAL", 0.2)
+    hog = "import time\n\n\ndef test_hog():\n    x = bytearray(300 * 1024 * 1024)\n"
+    hog += "    time.sleep(30)\n    assert x\n"
+    started = time.monotonic()
+    assert _run(tmp_path, {"test_a.py": hog}) == bounded_suite.OVER_BUDGET
+    assert time.monotonic() - started < 25
 
 
 def _run(

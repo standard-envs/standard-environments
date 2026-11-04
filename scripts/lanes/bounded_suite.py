@@ -4,15 +4,19 @@ each lane under an xdist worker identity, which gives it the per-worker database
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -143,9 +147,91 @@ def serial_options(options: str) -> str:
     for word in words:
         if word in {"-n", "--numprocesses"}:
             next(words, None)
-        elif not re.fullmatch(r"-n\w+|--numprocesses=.*", word):
+        elif not re.fullmatch(r"-n=?\w+|--numprocesses=.*", word):
             kept.append(word)
     return shlex.join(kept)
+
+
+#: Seconds between looks at the process table while lanes run.
+INTERVAL = 1.0
+#: Bound at import, so a test that patches `subprocess.run` cannot stop the watch.
+_RUN = subprocess.run
+
+
+def tree_pids(table: str, root: int) -> dict[int, int]:
+    """The resident KB of *root* and its descendants in `pid ppid rss_kb` lines."""
+    rows = [
+        tuple(map(int, line.split())) for line in table.splitlines() if line.strip()
+    ]
+    family, grew = {root}, True
+    while grew:
+        found = {pid for pid, parent, _ in rows if parent in family} - family
+        family, grew = family | found, bool(found)
+    return {pid: kb for pid, _, kb in rows if pid in family}
+
+
+def proc_rows(root: str = "/proc") -> str:
+    """Linux's processes as `pid ppid rss_kb` lines, read from *root* (`/proc`)."""
+    page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+    rows = []
+    for entry in os.listdir(root):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path(root, entry, "stat").read_bytes().decode(errors="replace")
+            pages = Path(root, entry, "statm").read_bytes().split()[1]
+        except (OSError, IndexError):
+            continue
+        parent = stat[stat.rindex(")") + 2 :].split()[1]
+        rows.append(f"{entry} {parent} {int(pages) * page_kb}")
+    return "\n".join(rows)
+
+
+def process_table() -> str:
+    """Every process as `pid ppid rss_kb` lines: `/proc` on Linux, else one `ps`."""
+    if sys.platform.startswith("linux"):
+        return proc_rows()
+    return _RUN(
+        ["ps", "-A", "-o", "pid=,ppid=,rss="],
+        capture_output=True,
+        text=True,
+        timeout=INTERVAL * 5,
+    ).stdout
+
+
+def guard(
+    share_mb: int,
+    lanes: Callable[[], Collection[int]],
+    over: set[int],
+    stop: threading.Event,
+    read: Callable[[], str] = process_table,
+) -> None:
+    """Until *stop*, read the process table once an interval and kill the tree of any
+    lane past *share_mb*, adding it to *over*; a failed read is logged once."""
+    failed = False
+    while not stop.wait(INTERVAL):
+        try:
+            table = read()
+        except Exception as error:  # noqa: BLE001 - one bad read must not end the watch
+            if not failed:
+                print(
+                    f"bounded-suite: process table unreadable ({error!r})", flush=True
+                )
+                failed = True
+            continue
+        for lane in tuple(lanes()):
+            tree = tree_pids(table, lane)
+            if (used := sum(tree.values()) / 1024) > share_mb:
+                over.add(lane)
+                print(
+                    f"bounded-suite: lane {lane} at {used:.0f} MB mid-test, over "
+                    f"{share_mb} MB; ending it",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                for pid in tree:
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGKILL)
 
 
 def test_files(target: str) -> list[str]:
@@ -239,6 +325,11 @@ def run(
     free = list(range(budget.lanes))
     codes: set[int] = set()
     fatal = started = 0
+    over: set[int] = set()
+    stop = threading.Event()
+    if share := environment.get(SHARE):
+        args = (int(share), lambda: list(running), over, stop)
+        threading.Thread(target=guard, args=args, daemon=True).start()
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
@@ -270,7 +361,8 @@ def run(
             if pid not in running:
                 continue
             process, lane, chunk, log = running.pop(pid)
-            process.returncode = code = os.waitstatus_to_exitcode(status)
+            code = OVER_BUDGET if pid in over else os.waitstatus_to_exitcode(status)
+            process.returncode = code
             free.append(lane)
             codes.add(code)
             print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
@@ -291,6 +383,7 @@ def run(
                 )
                 for other, *_ in running.values():
                     other.terminate()
+    stop.set()
     if fatal:
         return fatal
     # As one pytest session would: 5 only when no chunk collected a test.
