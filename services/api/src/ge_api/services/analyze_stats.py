@@ -638,6 +638,7 @@ async def _document(
         [t["task"] for t in document["tasks"]],
         ids,
         params["compared"],
+        params["shared"],
     )
     document["stats"] = stats
     runs = chosen["runs"] if source.runs else []
@@ -1541,8 +1542,13 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unstated),
             # A board built before its configurations, trials and cells were stored.
-            ~sa.exists().where(
-                AnalyzeBoardConfig.board_id == AnalyzeBoardPart.board_id
+            # One naming none stores no rows (4 on production, 2026-11-04): skipped.
+            sa.and_(
+                ~sa.exists().where(
+                    AnalyzeBoardConfig.board_id == AnalyzeBoardPart.board_id
+                ),
+                sa.func.jsonb_array_length(AnalyzeBoardPart.content["configurations"])
+                > 0,
             ),
         ),
     )

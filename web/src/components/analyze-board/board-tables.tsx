@@ -17,7 +17,9 @@ function PagedTable({ v, noun, headers, rows, sorts, empty }: {
 }) {
   const [query, setQuery] = useState("");
   const [all, setAll] = useState(false);
-  const [order, setOrder] = useState(sorts[0]?.[0] ?? "");
+  const [picked, setOrder] = useState(sorts[0]?.[0] ?? "");
+  // A new measure may not offer the picked order ("Lowest first" on a neutral one): open on the first.
+  const order = sorts.some(([key]) => key === picked) ? picked : sorts[0]?.[0] ?? "";
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
     const kept = q ? rows.filter((r) => r.search.toLowerCase().includes(q)) : rows;

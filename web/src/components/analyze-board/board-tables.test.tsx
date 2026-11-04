@@ -53,6 +53,16 @@ it("opens a task table on the task where the run groups differ most", () => {
   expect(within(first).getAllByRole("cell")[0].getAttribute("title")).toBe(v.m.taskName(widest));
 });
 
+it("falls back to the opening order when a new measure lacks the picked one", () => {
+  const v = view();
+  const { rerender } = render(<TaskTable v={v} metric="reward" ids={v.m.order} />);
+  fireEvent.click(screen.getByRole("button", { name: "Lowest first" }));
+  // cached_tokens has no better direction, so its table offers no "Lowest first".
+  rerender(<TaskTable v={v} metric="cached_tokens" ids={v.m.order} />);
+  const pressed = within(screen.getByRole("group", { name: "Order" })).getAllByRole("button").filter((b) => b.getAttribute("aria-pressed") === "true");
+  expect(pressed.map((b) => b.textContent)).toEqual(["Where they differ most"]);
+});
+
 it("finds a task by name and shows every task on request", () => {
   const v = view();
   render(<TaskTable v={v} metric="reward" ids={v.m.order} />);

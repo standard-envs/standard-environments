@@ -581,3 +581,29 @@ async def test_a_board_with_no_stored_inputs_is_left_for_its_rebuild(session, us
     await _follow(session, benchmark, trial)
     configs, members, cells = await _stored(session, board)
     assert not configs and not members and not cells
+
+
+async def test_a_board_built_with_no_configurations_is_not_marked_at_every_start(
+    session, users
+):
+    """A board whose document names no configuration stores no configuration rows, as
+    4 group boards on the 2026-11-04 production copy do; start-up leaves it alone."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import BOARD_PART
+    from ge_api.services.analyze_stats import backfill_board_sections
+
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    for model in (AnalyzeBoardCell, AnalyzeBoardTrial, AnalyzeBoardConfig):
+        await session.execute(sa.delete(model).where(model.board_id == board))
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(AnalyzeBoardPart.board_id == board, AnalyzeBoardPart.part == BOARD_PART)
+        .values(
+            content=AnalyzeBoardPart.content.op("||")(
+                sa.func.jsonb_build_object("configurations", sa.text("'[]'::jsonb"))
+            )
+        )
+    )
+    assert await backfill_board_sections(worker_sessions(session)) == 0

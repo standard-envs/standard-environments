@@ -448,10 +448,12 @@ The board build adds three sections to the document, and the status read adds on
   called" card shows the table.
 - **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and the
   taxonomy labels of the task version each task's newest counted trial ran (`LABELS`, the
-  registry's current version). A task counts once per axis, in its primary term; a task
-  with no label is "unlabelled". Per axis (domain, capability, and environment only when
-  half the tasks carry one), it stores:
-  - terms with task counts, thin flags, and low-confidence and secondary counts;
+  registry's current version). A task counts once per axis, in its primary term, or in
+  every term it carries when it has none (no environment label has one); a task with no
+  label is "unlabelled". Per axis (domain, capability, and environment only when half the
+  tasks carry one), it stores:
+  - terms with task counts, thin flags, low-confidence counts, and secondary counts (tasks
+    that carry the term but are not counted in it);
   - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
     interval for reward;
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
@@ -459,7 +461,11 @@ The board build adds three sections to the document, and the status read adds on
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
     over their reward values against their overall ones (a tie counts as a tie), and the
     leader differs only when no overall leader shares the term's top value;
-  - the sector-balanced score.
+  - the sector-balanced score beside the task-weighted one.
+
+  The overall order and the task-weighted score are taken over the board's shared tasks
+  (`params["shared"]`, every compared configuration's reward), so a task only some
+  compared configurations ran, which `compared_set` admits, moves neither.
 
   `cross` holds each
   domain-by-capability pair of five or more tasks. Term names come from `TAXONOMY_REGISTRY`.
@@ -723,7 +729,9 @@ is an errored attempt the outcome tables add), and `analyze_board_cells` (a
 configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-key rule,
 which stays board-wide, so a read applies it). Every whole build writes them after the
 parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset and model
-boards alike, and a built board that has none is marked once at start-up, like a board
+boards alike, and a built board that has none is marked once at start-up (one whose
+document names no configuration stores none and is skipped: 4 on production, 2026-11-04),
+like a board
 missing a section. The page still reads the document: nothing reads these rows yet. A
 write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
 run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only

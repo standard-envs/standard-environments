@@ -810,6 +810,8 @@ export function lengthBias(v: View): Built {
   const points = lb.points.filter(([x]) => !bad(x) && x > 0), zero = lb.points.length - points.length;
   // One series per run group, coloured as the lineup colours it; a board stored before points named their group draws one.
   const byGroup = new Map<string, number[][]>();
+  // Review finding (#1458, the copy per point is quadratic) does not hold at real sizes: the largest stored
+  // length-bias chart has 436 points (10 boards, 2026-11-04 production copy).
   for (const [x, y, c] of points) byGroup.set(c ?? "", [...(byGroup.get(c ?? "") ?? []), [x!, y!]]);
   return { h: 340, note: zero ? `Not on the log axis: ${zero} trial${zero === 1 ? "" : "s"} with no output tokens.` : undefined, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },

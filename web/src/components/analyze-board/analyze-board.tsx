@@ -30,9 +30,10 @@ function useTheme(): Theme | null {
   return theme;
 }
 
-/** A small (i) that shows what a chart's metric is and why it matters. */
+/** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
 function Info({ m, infoKey }: { m: Model; infoKey: string }) {
   const w = whatWhy(m, infoKey), tip = useId();
+  if (!w.what && !w.why) return null;
   return <span className="group relative ml-1.5 inline-block align-middle">
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
     <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">

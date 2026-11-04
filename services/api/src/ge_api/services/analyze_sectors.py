@@ -112,6 +112,7 @@ def _axis(
     tasks: Sequence[str],
     configs: Sequence[str],
     compared: Sequence[str],
+    common: Sequence[str],
 ) -> dict[str, Any]:
     """One axis's composition, sector cells, strong and weak marks, ranks and the
     sector-balanced score; a task without a primary counts in each term it carries."""
@@ -177,8 +178,9 @@ def _axis(
                     "contrasts": len(tests),
                 }
             )
-    # Ranks on the tasks every compared group covers in a sector, against the overall.
-    overall = {c: value(c, "reward", tasks) for c in compared}
+    # Ranks on the tasks every compared group covers in a sector, against the overall
+    # on the tasks they all cover, so a task one group alone ran moves neither order.
+    overall = {c: value(c, "reward", common) for c in compared}
     totals = {c: float(overall[c].mean()) if len(overall[c]) else 0.0 for c in compared}
     ranked_all = sorted(compared, key=lambda c: -totals[c])
     ranks: list[dict[str, Any]] = []
@@ -221,12 +223,9 @@ def _axis(
                 "low_confidence": sum(
                     labels[k].confidence < TAXONOMY_CONFIDENCE_BAR for k in members[t]
                 ),
-                # Tasks that carry the term as a secondary, which no figure counts.
-                "also": sum(
-                    t in labels[k].terms and labels[k].primary != t
-                    for k in tasks
-                    if k in labels
-                ),
+                # Tasks that carry the term but are not counted in it, as a secondary.
+                "also": sum(t in labels[k].terms for k in tasks if k in labels)
+                - len(members[t]),
             }
             for t in terms
         ],
@@ -255,9 +254,11 @@ def board_sectors(
     tasks: Sequence[str],
     configs: Sequence[str],
     compared: Sequence[str],
+    common: Sequence[str],
 ) -> dict[str, Any]:
     """The board's sector section from its `LABELS` rows and cells, or the gate's
-    reason when too few of its tasks carry a domain."""
+    reason when too few of its tasks carry a domain; *common* are the compared groups'
+    shared tasks."""
     by_axis = labels_by_axis(rows)
     domains = by_axis.get(TaxonomyAxis.DOMAIN, {})
     counts: dict[str, int] = defaultdict(int)
@@ -283,7 +284,7 @@ def board_sectors(
         carried = sum(bool(labels.get(t) and labels[t].terms) for t in tasks)
         # An axis is offered when half the board's tasks carry one of its terms.
         if 2 * carried >= len(tasks):
-            axes.append(_axis(axis, labels, values, tasks, configs, compared))
+            axes.append(_axis(axis, labels, values, tasks, configs, compared, common))
     capabilities = by_axis.get(TaxonomyAxis.CAPABILITY, {})
     pairs: dict[tuple[str, str], list[str]] = defaultdict(list)
     for task in tasks:
