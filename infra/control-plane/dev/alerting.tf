@@ -220,6 +220,11 @@ resource "google_monitoring_uptime_check_config" "public" {
       host       = var.public_web_host
     }
   }
+  # A host or path change replaces the check, and Monitoring refuses to delete one an alert policy still names;
+  # creating the new check first lets the policy move to it before the old one goes.
+  lifecycle {
+    create_before_destroy = true
+  }
   depends_on = [google_project_service.required]
 }
 
