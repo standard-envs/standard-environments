@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from bounded_suite import OVER_BUDGET, SHARE
@@ -40,9 +41,33 @@ def tree_pids(ps: str, root: int) -> dict[int, int]:
     return {pid: kb for pid, _, kb in rows if pid in family}
 
 
+#: Bound at import, so a test that patches `subprocess.run` cannot stop the sampling.
+_RUN = subprocess.run
+
+
+def proc_rows() -> str:
+    """Linux's processes as `pid ppid rss_kb` lines, read from `/proc`."""
+    page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+    rows = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path("/proc", entry, "stat").read_text()
+            pages = Path("/proc", entry, "statm").read_text().split()[1]
+        except (OSError, IndexError):
+            continue
+        parent = stat[stat.rindex(")") + 2 :].split()[1]
+        rows.append(f"{entry} {parent} {int(pages) * page_kb}")
+    return "\n".join(rows)
+
+
 def sample() -> dict[int, int]:
-    """The resident KB of this process and its descendants, by pid."""
-    ps = subprocess.run(
+    """The resident KB of this process and its descendants, by pid: from `/proc` on
+    Linux, `ps` elsewhere."""
+    if sys.platform.startswith("linux"):
+        return tree_pids(proc_rows(), os.getpid())
+    ps = _RUN(
         ["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True
     ).stdout
     return tree_pids(ps, os.getpid())

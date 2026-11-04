@@ -204,6 +204,16 @@ def test_the_watchdog_leaves_a_lane_inside_its_share_alone(
     assert ended == [] and len(reads) == 3
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_the_sampler_still_reads_the_tree_when_a_test_patches_subprocess(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    """The watchdog shares the process with tests that replace `subprocess.run`."""
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("patched"))
+    monkeypatch.setattr(rss_budget.sys, "platform", platform)
+    assert os.getpid() in rss_budget.sample()
+
+
 def test_a_tree_is_the_process_and_its_descendants() -> None:
     """Siblings and unrelated processes do not count."""
     ps = "10 1 100\n11 10 200\n12 11 300\n13 1 400\n"
