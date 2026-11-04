@@ -72,3 +72,25 @@ def test_three_requests_leave_no_engine_alive(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "LIVE_ENGINES=0" in result.stdout, result.stdout
+
+
+def test_a_test_s_garbage_is_collected_in_its_own_teardown() -> None:
+    """An earlier test's cyclic garbage must not be finalized during the next test."""
+    import gc
+    import weakref
+
+    class Cycle:
+        """An object that references itself, so only the collector frees it."""
+
+        def __init__(self) -> None:
+            self.me = self
+
+    gc.disable()
+    try:
+        ref = weakref.ref(Cycle())
+        teardown = testing.forget_fastapi_callables.__wrapped__()
+        next(teardown)
+        next(teardown, None)
+        assert ref() is None
+    finally:
+        gc.enable()
