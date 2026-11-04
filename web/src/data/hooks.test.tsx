@@ -4621,6 +4621,61 @@ describe("usePickerRoster", () => {
     vi.useRealTimers();
   });
 
+  it.each(["the relisting request", "the re-read"] as const)(
+    "starts no listing wait when the picker unmounts during %s",
+    async (pending) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+        verdicts: [verdict("antigravity-cli")],
+        unreadable: [],
+      });
+      const listed = {
+        ...row("antigravity-cli"),
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: ["antigravity/gemini-3.8-flash"],
+          freshness: "fresh" as const,
+          observedAt: "2026-10-15T19:42:39Z",
+          userListed: true,
+          listedRelease: "1.3.6",
+        },
+      };
+      let answer: () => void = () => undefined;
+      /** A request that answers only when the test says so. */
+      const held = <T,>(value: T) => new Promise<T>((resolve) => { answer = () => resolve(value); });
+      const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValueOnce(listed as never);
+      if (pending === "the re-read") models.mockImplementationOnce(() => held(listed as never));
+      models.mockResolvedValue(listed as never);
+      const queued = [{ harness: "antigravity-cli", version: "1.3.6" }];
+      const refresh = vi.spyOn(api, "refreshCredentialModels");
+      if (pending === "the relisting request") refresh.mockImplementationOnce(() => held(queued));
+      else refresh.mockResolvedValue(queued);
+      const pick = { harness: "antigravity-cli" };
+      const { Wrapper } = wrapper({ gcTime: 60_000 });
+      const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+      let outcome = "waiting";
+      void mounted.result.current.relist(pick, "cred-1").then(
+        () => { outcome = "ended"; },
+        () => { outcome = "rejected"; },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      mounted.unmount();
+      await act(async () => {
+        answer();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(outcome).toBe("ended");
+      expect(streamSubjects()).toEqual([]);
+      vi.useRealTimers();
+    },
+  );
+
   it("re-reads a card waiting on a listing when the sign-in's listing is stored, and stalls it at the deadline", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({

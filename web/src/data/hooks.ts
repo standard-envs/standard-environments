@@ -914,29 +914,33 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       const listedAt = () => catalog()?.observedAt;
       const before = listedAt();
       const release = catalog()?.listedRelease;
-      const queued = await api.refreshCredentialModels(credentialId);
-      // The sign-in's newest release is listed again; a card reading another one waits on nothing.
-      const relisted = queued.some(
-        (listing) =>
-          listing.harness === pick.harness && (release === undefined || listing.version === release),
-      );
-      queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
-        row ? withoutListingWait(row) : row,
-      );
-      await queryClient.refetchQueries({ queryKey, exact: true });
-      const other = queued.find((listing) => listing.harness === pick.harness);
-      if (!relisted && other && release !== undefined) {
-        throw new Error(
-          `The platform lists ${pick.harness} ${other.version} again, not ${release}; pick ${other.version} for its new models.`,
-        );
-      }
-      if (!relisted || before === undefined) return;
-      // A good list keeps serving until the new one lands: wait for its stored listing.
-      const listings = liveSubject.listings(devUserId);
-      const stop = listings ? live?.add([listings], queryKey) : undefined;
+      // Registered before the first request, so an unmount during any step ends the relist.
       const wait = new AbortController();
       relistWaits.current.add(wait);
+      let stop: (() => void) | undefined;
       try {
+        const queued = await api.refreshCredentialModels(credentialId);
+        if (wait.signal.aborted) return;
+        // The sign-in's newest release is listed again; a card reading another one waits on nothing.
+        const relisted = queued.some(
+          (listing) =>
+            listing.harness === pick.harness && (release === undefined || listing.version === release),
+        );
+        queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
+          row ? withoutListingWait(row) : row,
+        );
+        await queryClient.refetchQueries({ queryKey, exact: true });
+        if (wait.signal.aborted) return;
+        const other = queued.find((listing) => listing.harness === pick.harness);
+        if (!relisted && other && release !== undefined) {
+          throw new Error(
+            `The platform lists ${pick.harness} ${other.version} again, not ${release}; pick ${other.version} for its new models.`,
+          );
+        }
+        if (!relisted || before === undefined) return;
+        // A good list keeps serving until the new one lands: wait for its stored listing.
+        const listings = liveSubject.listings(devUserId);
+        stop = listings ? live?.add([listings], queryKey) : undefined;
         await waitForQuery(queryClient, queryKey, () => listedAt() !== before, LISTING_DEADLINE_MS,
           () => new Error(listingStalledMessage(pick.harness)), wait.signal);
       } catch (error) {

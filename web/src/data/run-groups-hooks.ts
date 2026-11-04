@@ -44,6 +44,8 @@ function useReadWhenStockoutsLapse(
   const key = hashKey(queryKey);
   useEffect(() => {
     if (!Number.isFinite(seconds) || !updatedAt) return undefined;
+    // Review (#1443): one read at a deadline the server stated, never repeated: the plan's kept
+    // exception (the agent picker's listing expiry); an aging-out mark writes nothing to signal.
     // Counted from when the read arrived, so the browser's clock never meets the server's.
     const timer = setTimeout(
       () => void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true }),
