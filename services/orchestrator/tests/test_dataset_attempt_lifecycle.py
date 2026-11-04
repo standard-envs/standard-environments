@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 import threading
 import time
@@ -22,16 +23,19 @@ from test_dataset_activities import (
 from ge_api.services.dataset_admission import validate_dataset_admission
 from ge_api.services.harbor_dataset_curate import CurationRefused
 from ge_orchestrator.dataset_activities import (
-    _ATTEMPT_CANCELLED,
     DatasetActivities,
-    _attempt_root,
     _curate_atomically,
     _expected_manifest_digest,
+)
+from ge_orchestrator.dataset_attempts import (
+    _ATTEMPT_CANCELLED,
+    _attempt_root,
+    _CancelFlag,
     _heartbeating,
     _marker,
     _sweep_stale_attempts,
 )
-from ge_orchestrator.dataset_activities import (
+from ge_orchestrator.dataset_attempts import (
     _HEARTBEAT_INTERVAL as _PRODUCTION_INTERVAL,
 )
 from ge_orchestrator.dataset_workflow import _HEARTBEAT_TIMEOUT, DatasetWorkflowInput
@@ -80,7 +84,7 @@ async def test_activity_heartbeats_while_blocking_thread_work_runs(
         return _curated_fixture(Path(out_root))
 
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities._HEARTBEAT_INTERVAL",
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
         timedelta(milliseconds=20),
     )
     monkeypatch.setattr(activity, "in_activity", lambda: True)
@@ -199,8 +203,8 @@ async def test_cancelled_attempt_installs_nothing(
     report = validate_dataset_admission(
         tmp_path / "catalog", context.pipeline, mode="full"
     )
-    cancelled = threading.Event()
-    cancelled.set()
+    cancelled = _CancelFlag()
+    cancelled.cancel()
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.curate_dataset",
         lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
@@ -295,7 +299,7 @@ async def test_the_heartbeat_keeps_an_attempts_marker_fresh(
     monkeypatch.setattr(activity, "in_activity", lambda: True)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities._HEARTBEAT_INTERVAL",
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
         timedelta(milliseconds=20),
     )
     marked: list[Path] = []
@@ -367,7 +371,7 @@ def test_a_cancelled_attempt_stops_curation_between_members(
         polled.append(should_stop())
         return _curated_fixture(Path(out_root))
 
-    cancelled = threading.Event()
+    cancelled = _CancelFlag()
     monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
     token = _ATTEMPT_CANCELLED.set(cancelled)
     try:
@@ -387,7 +391,7 @@ async def test_a_failing_marker_refresh_does_not_stop_the_heartbeat(
     monkeypatch.setattr(activity, "in_activity", lambda: True)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities._HEARTBEAT_INTERVAL",
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
         timedelta(milliseconds=20),
     )
 
@@ -395,7 +399,7 @@ async def test_a_failing_marker_refresh_does_not_stop_the_heartbeat(
         """Fail like a read-only or foreign-owned marker."""
         raise PermissionError(path)
 
-    monkeypatch.setattr("ge_orchestrator.dataset_activities.os.utime", refuse)
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", refuse)
 
     @_heartbeating
     async def work() -> str:
@@ -406,3 +410,50 @@ async def test_a_failing_marker_refresh_does_not_stop_the_heartbeat(
 
     assert await work() == "done"
     assert len(beats) >= 4
+
+
+def test_a_cancel_waits_for_an_install_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag cannot be raised between the check and the rename."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    installing = threading.Event()
+    release = threading.Event()
+    flag = _CancelFlag()
+
+    def slow_install(attempt_root: Path, target: Path) -> None:
+        """Hold the install open the way a slow rename would."""
+        installing.set()
+        assert release.wait(timeout=30)
+        attempt_root.rename(target)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._install_envelope", slow_install
+    )
+    token = _ATTEMPT_CANCELLED.set(flag)
+    try:
+        worker = threading.Thread(
+            target=contextvars.copy_context().run,
+            args=(_curate_atomically, context, report),
+        )
+        worker.start()
+        assert installing.wait(timeout=30)
+        canceller = threading.Thread(target=flag.cancel)
+        canceller.start()
+        canceller.join(timeout=0.3)
+        assert canceller.is_alive() and not flag.is_set()
+        release.set()
+        worker.join(timeout=30)
+        canceller.join(timeout=30)
+    finally:
+        _ATTEMPT_CANCELLED.reset(token)
+
+    assert flag.is_set()
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()

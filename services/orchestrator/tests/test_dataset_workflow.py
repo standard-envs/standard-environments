@@ -728,3 +728,57 @@ async def test_failure_finalizer_keeps_the_short_retry_ceiling() -> None:
         == "dataset_mark_failed"
     ]
     assert caps == [5]
+
+
+@pytest.mark.parametrize("stage", ["curate", "classify"])
+async def test_count_mismatch_failures_keep_the_short_finalizer_ceiling(
+    stage: str,
+) -> None:
+    """The curation and taxonomy count checks fail the run through the same cap."""
+
+    class MismatchedActivities(SuccessfulActivities):
+        """One stage reports totals that disagree with the inventory."""
+
+        @activity.defn(name="dataset_curate")
+        async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+            """Report a failed task when this stage is the mismatched one."""
+            return CurationResult(
+                manifest_digest="sha256:" + "a" * 64,
+                task_total=4,
+                failure_total=1 if stage == "curate" else 0,
+            )
+
+        @activity.defn(name="dataset_classify")
+        async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
+            """Classify fewer tasks than were curated."""
+            return ClassificationResult(
+                report_digest="sha256:" + "c" * 64, task_total=3, unresolved_total=0
+            )
+
+    activities = MismatchedActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        task_queue = f"dataset-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            activities=activities.all(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+            history = await handle.fetch_history()
+    caps = [
+        event.activity_task_scheduled_event_attributes.retry_policy.maximum_attempts
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == "dataset_mark_failed"
+    ]
+    assert caps == [5]
