@@ -116,6 +116,8 @@ class StudioLoadJob:
         default=None, repr=False
     )
     stored: StudioLoadProgress | None = field(default=None, repr=False)
+    #: Set when the load's final clear failed; the follower writes it again each tick.
+    clear_pending: bool = False
 
 
 #: Each process's one follower, by the identity of the job registry it follows.
@@ -187,6 +189,24 @@ async def _store_progress(
     return bool(cast(CursorResult[Any], result).rowcount)
 
 
+async def _clear_lease(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    endpoint_id: UUID,
+    lease_until: datetime | None,
+) -> None:
+    """Release a load's lease and its stored progress, unless another load took it."""
+    async with sessionmaker() as session:
+        await session.execute(
+            sa.update(ModelEndpoint)
+            .where(
+                ModelEndpoint.endpoint_id == endpoint_id,
+                ModelEndpoint.studio_load_expires_at == lease_until,
+            )
+            .values(studio_load_expires_at=None, **_progress_columns(None))
+        )
+        await session.commit()
+
+
 async def _wake_endpoint_pages(
     sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
 ) -> None:
@@ -208,7 +228,16 @@ async def _follow_one(
     jobs: dict[UUID, StudioLoadJob],
     sessionmaker: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Read one load's progress from Studio and store it if it changed."""
+    """Read one load's progress from Studio and store it if it changed, or write a
+    finished load's failed clear again."""
+    if job.clear_pending:
+        try:
+            await _clear_lease(sessionmaker, endpoint_id, job.lease_until)
+        except Exception:
+            logger.warning("clearing the load lease failed again for %s", endpoint_id)
+            return
+        job.clear_pending = False
+        return
     # An adopted load ends when Studio goes idle or a started load's lease, counted from
     # adoption, runs out; checked before the read, so a dead Studio cannot extend it.
     # Review note: not the stored lease. Ending at a lapsed one while Studio still loads
@@ -253,7 +282,9 @@ async def _follow_loads(
         while True:
             await asyncio.sleep(_FOLLOW_SECONDS)
             loading = [
-                (key, job) for key, job in jobs.items() if job.state == "loading"
+                (key, job)
+                for key, job in jobs.items()
+                if job.state == "loading" or job.clear_pending
             ]
             if not loading:
                 return
@@ -744,16 +775,13 @@ async def begin_load(
             # the state "loading" with the endpoint's flags just as stale (430).
             if load_sent and job.state != "loaded":
                 await _clear_loaded_flags(sessionmaker, endpoint_id)
-            async with sessionmaker() as lease_session:
-                await lease_session.execute(
-                    sa.update(ModelEndpoint)
-                    .where(
-                        ModelEndpoint.endpoint_id == endpoint_id,
-                        ModelEndpoint.studio_load_expires_at == lease_until,
-                    )
-                    .values(studio_load_expires_at=None, **_progress_columns(None))
-                )
-                await lease_session.commit()
+            try:
+                await _clear_lease(sessionmaker, endpoint_id, lease_until)
+            except Exception:
+                # The page hears the load end only from this write, so retry it.
+                logger.warning("clearing the load lease failed for %s", endpoint_id)
+                job.clear_pending = True
+                _ensure_follower(jobs, sessionmaker)
 
     job.task = asyncio.create_task(run())
     _ensure_follower(jobs, sessionmaker)

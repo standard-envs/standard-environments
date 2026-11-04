@@ -1604,6 +1604,8 @@ class RunGroupStockoutRead(BaseModel):
     region: str
     zones: list[str]
     last_seen_at: datetime
+    #: Seconds from this read until the oldest mark ages out, which no write marks.
+    expires_in_seconds: float
 
 
 class RetainedMetricsRead(BaseModel):

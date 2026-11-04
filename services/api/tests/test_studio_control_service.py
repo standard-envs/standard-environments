@@ -283,6 +283,76 @@ async def test_a_failed_progress_write_does_not_end_the_follower(monkeypatch) ->
     assert job.stored == studio_control._stored_progress(job, progress)
 
 
+async def test_a_failed_final_clear_is_written_again_by_the_follower(monkeypatch):
+    """A load's last write clears its lease and progress, which is how its page hears
+    it end; when that commit fails, the follower writes it again."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_api.services import studio_control as control
+    from ge_core.adapters.studio_control import StudioLoadOptions
+    from ge_core.models.self_hosted import ServerKind
+
+    monkeypatch.setattr(control, "_FOLLOW_SECONDS", 0)
+    session = AsyncMock()
+    session.scalar.return_value = None
+    endpoint = MagicMock(
+        endpoint_id=uuid4(), revoked_at=None, server_kind=ServerKind.UNSLOTH_STUDIO
+    )
+    endpoint.models = [
+        MagicMock(gateway_alias="alias", disappeared_at=None, model_id="muse")
+    ]
+    monkeypatch.setattr(control, "_lock", AsyncMock())
+    monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=False))
+    # The endpoint cannot be reached, so the load fails before anything is sent.
+    unreachable = AsyncMock(side_effect=ConnectionError("unreachable"))
+    monkeypatch.setattr(control, "probe_target_for_url", unreachable)
+    clears: list[object] = []
+
+    class Session:
+        """A session whose first commit fails the way a database blip does."""
+
+        async def __aenter__(self) -> Session:
+            """Open the session."""
+            return self
+
+        async def __aexit__(self, *_: object) -> bool:
+            """Close the session without swallowing an error."""
+            return False
+
+        async def execute(self, statement: object) -> None:
+            """Record each write."""
+            clears.append(statement)
+
+        async def commit(self) -> None:
+            """Fail the first commit only."""
+            if len(clears) == 1:
+                raise ConnectionError("database went away")
+
+    jobs: dict = {}
+    await control.begin_load(
+        session,
+        MagicMock(),
+        MagicMock(),
+        None,
+        None,
+        None,
+        endpoint,
+        "alias",
+        StudioLoadOptions(128000, 1),
+        jobs=jobs,
+        sessionmaker=Session,  # type: ignore[arg-type]
+    )
+    job = jobs[endpoint.endpoint_id]
+    await asyncio.gather(job.task, return_exceptions=True)
+    follower = control._followers.get(id(jobs))
+    if follower is not None:
+        await asyncio.wait_for(follower, timeout=2)
+    assert job.state == "failed"
+    assert len(clears) == 2
+
+
 async def test_a_failed_progress_read_keeps_the_stored_progress(monkeypatch) -> None:
     """A failed read keeps the stored progress; only a real snapshot replaces it."""
     import asyncio

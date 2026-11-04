@@ -55,6 +55,7 @@ from ge_api.services.run_groups import (
 from ge_api.testing import as_user
 from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -1517,6 +1518,8 @@ async def test_run_group_serializes_a_stockout_for_its_decided_region(
         "us-central1-f",
     ]
     assert stockout["last_seen_at"] is not None
+    # No write marks a mark aging out, so the read says when the oldest one does.
+    assert 0 < stockout["expires_in_seconds"] <= STOCKOUT_TTL_SECONDS
     assert detail.json()["quota_paced"]["metric"] == "SSD_TOTAL_GB"
 
 

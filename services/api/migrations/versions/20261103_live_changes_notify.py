@@ -173,6 +173,9 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
            WHERE s.source_id = r.source_id""",
         ("state", "reason", "finished_at"),
     ),
+    # A source's delete cascades to its imports after the source row is gone, so only
+    # its own row can still name the owner; no import view reads a source's columns.
+    ("repo_sources", "SELECT 'repo_imports:' || r.owner_id", ()),
     (
         "repo_import_tasks",
         """SELECT 'repo_imports:' || s.owner_id FROM repo_imports i
@@ -213,16 +216,17 @@ def upgrade() -> None:
             f"""CREATE TRIGGER live_change_write AFTER INSERT OR DELETE ON {table}
                 FOR EACH ROW EXECUTE FUNCTION live_change_{table}()"""
         )
-        op.execute(
-            f"""CREATE TRIGGER live_change_update AFTER UPDATE ON {table}
-                FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
-                EXECUTE FUNCTION live_change_{table}()"""
-        )
+        if columns:  # A row that watches no column notifies on insert and delete only.
+            op.execute(
+                f"""CREATE TRIGGER live_change_update AFTER UPDATE ON {table}
+                    FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
+                    EXECUTE FUNCTION live_change_{table}()"""
+            )
 
 
 def downgrade() -> None:
     """Drop the triggers and their functions; writes then notify nothing."""
     for table, _subjects, _columns in LIVE_TABLES:
-        op.execute(f"DROP TRIGGER live_change_update ON {table}")
+        op.execute(f"DROP TRIGGER IF EXISTS live_change_update ON {table}")
         op.execute(f"DROP TRIGGER live_change_write ON {table}")
         op.execute(f"DROP FUNCTION live_change_{table}()")

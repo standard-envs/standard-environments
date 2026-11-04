@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
@@ -28,7 +29,28 @@ export function useRunGroups(
     liveSubject.user(devUserId),
     ...(groups.data?.items ?? []).filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ], query.queryKey);
+  useReadWhenStockoutsLapse(groups.data?.items ?? [], groups.dataUpdatedAt, query.queryKey);
   return groups;
+}
+
+/** Re-read once when the soonest stockout mark in a read ages out, which no write announces. */
+function useReadWhenStockoutsLapse(
+  groups: readonly { readonly stockout: { readonly expiresInSeconds?: number } | null }[],
+  updatedAt: number,
+  queryKey: QueryKey,
+): void {
+  const client = useQueryClient();
+  const seconds = Math.min(...groups.flatMap(({ stockout }) => stockout?.expiresInSeconds ?? []));
+  const key = hashKey(queryKey);
+  useEffect(() => {
+    if (!Number.isFinite(seconds) || !updatedAt) return undefined;
+    // Counted from when the read arrived, so the browser's clock never meets the server's.
+    const timer = setTimeout(
+      () => void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true }),
+      Math.max(0, updatedAt + seconds * 1000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [seconds, updatedAt, key, client]);
 }
 
 /** Whether a group still has tasks queued or running: the one rule every run-group view follows. */
@@ -48,7 +70,7 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
 export function useRunGroup(devUserId: string, groupId?: string) {
   const queryKey = ["run-group", devUserId, groupId];
   useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
-  return useQuery({
+  const group = useQuery({
     queryKey,
     queryFn: ({ signal }) => {
       if (!groupId) throw new Error("run group ID is required");
@@ -56,6 +78,8 @@ export function useRunGroup(devUserId: string, groupId?: string) {
     },
     enabled: Boolean(groupId),
   });
+  useReadWhenStockoutsLapse(group.data ? [group.data] : [], group.dataUpdatedAt, queryKey);
+  return group;
 }
 
 /** The groups comparable with this one, re-read when this group changes while `enabled`. */

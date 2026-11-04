@@ -45,6 +45,28 @@ describe("run group reads wait for their run group's changes", () => {
     view.unmount();
   });
 
+  it.each([
+    ["the run group page", (group: object) => vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce({ items: [group], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage)
+      .mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
+      () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 })],
+    ["one run group", (group: object) => vi.spyOn(api, "fetchRunGroup").mockResolvedValueOnce(group as unknown as api.RunGroup)
+      .mockResolvedValue(working as unknown as api.RunGroup),
+      () => useRunGroup("dev-contributor", GROUP)],
+  ] as const)("re-reads %s once when its oldest stockout mark ages out, which no write announces", async (_name, spy, hook) => {
+    const stockout = { machineType: "n2-standard-4", region: "us-central1", zones: ["us-central1-a"], lastSeenAt: "2026-11-03T12:00:00Z", expiresInSeconds: 90 };
+    const fetch = spy({ ...working, stockout });
+    const { Wrapper } = liveWrapper();
+    renderHook(hook as () => unknown, { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(89_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("subscribes nothing for a disabled cohort", async () => {
     const fetch = vi.spyOn(api, "fetchRunGroupCohort");
     const { Wrapper } = liveWrapper();

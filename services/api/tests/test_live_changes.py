@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,21 @@ def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.LIVE_TABLES
+
+
+@asynccontextmanager
+async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
+    """The subjects that committed writes send while this listens, in order."""
+    async with engine.connect() as listening:
+        raw = (await listening.get_raw_connection()).driver_connection
+        heard: asyncio.Queue[str] = asyncio.Queue()
+
+        def hear(_connection, _pid, _channel: str, payload: str) -> None:
+            """Keep each subject sent."""
+            heard.put_nowait(payload)
+
+        await raw.add_listener(LIVE_CHANNEL, hear)
+        yield heard
 
 
 def _job(owner: str) -> JobSubmission:
@@ -145,7 +161,7 @@ async def test_placement_and_stockout_writes_wake_the_groups_they_change(
 
 
 @pytest.mark.parametrize("row", _live_tables(), ids=lambda row: row[0])
-async def test_every_table_row_names_real_columns_and_has_both_triggers(
+async def test_every_table_row_names_real_columns_and_has_its_triggers(
     session: AsyncSession, row
 ) -> None:
     """A wrong column in a subject query would fail every write to that table."""
@@ -166,6 +182,9 @@ async def test_every_table_row_names_real_columns_and_has_both_triggers(
             {"t": table},
         )
     ).all()
+    if not columns:  # Insert and delete only: no column to watch on an update.
+        assert triggers == ["live_change_write"]
+        return
     assert triggers == ["live_change_update", "live_change_write"]
     watched = await session.scalar(
         sa.text(
@@ -186,15 +205,7 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
         job = _job("owner")
         seed.add(job)
         await seed.commit()
-    async with isolated_engine.connect() as listening:
-        raw = (await listening.get_raw_connection()).driver_connection
-        heard: asyncio.Queue[str] = asyncio.Queue()
-
-        def hear(_connection, _pid, _channel: str, payload: str) -> None:
-            """Keep each subject the trigger sent."""
-            heard.put_nowait(payload)
-
-        await raw.add_listener(LIVE_CHANNEL, hear)
+    async with _heard(isolated_engine) as heard:
         async with factory() as writer:
             for status in (RunStatus.RUNNING, RunStatus.SUCCEEDED):
                 await writer.execute(
@@ -225,15 +236,7 @@ async def test_a_purge_names_its_job_and_owner(isolated_engine):
         job = _job("owner")
         seed.add(job)
         await seed.commit()
-    async with isolated_engine.connect() as listening:
-        raw = (await listening.get_raw_connection()).driver_connection
-        heard: asyncio.Queue[str] = asyncio.Queue()
-
-        def hear(_connection, _pid, _channel: str, payload: str) -> None:
-            """Keep each subject the trigger sent."""
-            heard.put_nowait(payload)
-
-        await raw.add_listener(LIVE_CHANNEL, hear)
+    async with _heard(isolated_engine) as heard:
         async with factory() as writer:
             await writer.execute(
                 sa.update(JobSubmission)
@@ -243,6 +246,36 @@ async def test_a_purge_names_its_job_and_owner(isolated_engine):
             await writer.commit()
         subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
         assert subjects == {f"job:{job.job_id}", "user:owner"}
+
+
+async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
+    """A source's delete cascades to its imports after the source row is gone, so
+    only the source's own row can still name the owner whose import pages wait."""
+    from ge_api.db.tables import RepoImport, RepoSource
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        source = RepoSource(
+            owner_id="owner",
+            installation_id=1,
+            github_repo_id=2,
+            full_name="acme/evals",
+            default_branch="main",
+            github_user_id=3,
+        )
+        seed.add(source)
+        await seed.flush()
+        seed.add(RepoImport(source_id=source.source_id, commit_sha="a" * 40))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            await writer.execute(
+                sa.delete(RepoSource).where(RepoSource.source_id == source.source_id)
+            )
+            await writer.commit()
+        assert await asyncio.wait_for(heard.get(), timeout=5) == "repo_imports:owner"
 
 
 async def test_an_adopted_load_ended_elsewhere_still_wakes_its_page(
@@ -287,15 +320,7 @@ async def test_an_adopted_load_ended_elsewhere_still_wakes_its_page(
         stored=StudioLoadProgress("loading_weights", 50, 100, 0.5),
     )
     jobs = {endpoint.endpoint_id: job}
-    async with isolated_engine.connect() as listening:
-        raw = (await listening.get_raw_connection()).driver_connection
-        heard: asyncio.Queue[str] = asyncio.Queue()
-
-        def hear(_connection, _pid, _channel: str, payload: str) -> None:
-            """Keep each subject sent."""
-            heard.put_nowait(payload)
-
-        await raw.add_listener(LIVE_CHANNEL, hear)
+    async with _heard(isolated_engine) as heard:
         await asyncio.wait_for(studio_control._follow_loads(jobs, factory), timeout=5)
         assert jobs == {}
         assert await asyncio.wait_for(heard.get(), timeout=5) == "endpoints:owner"

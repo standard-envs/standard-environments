@@ -61,3 +61,10 @@
   status: pass
   method: "Read the Unsloth Studio connection paragraph against web/src/components/studio-load-form.tsx. The form now re-reads load progress on endpoints: live events instead of every 2 s; the runbook covers connecting and Refresh models only and names no progress cadence. The rest was not re-read."
   details: "Browser live events (2026-11-03): Studio load progress arrives as stored rows pushed by event; connecting a server is unchanged."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-04T00:19:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed test against the ADR's decision (retries keep the original credential identity); the edit is inside a stockout test that creates no retry and binds no credential. Searched the ADR body for stockout, placement and expires: no stockout or expiry passage; placement matches only replacement, the ADR's credential replacement jobs, which the edit does not touch. The rest of the ADR was not re-read."
+  details: "Live events round 21 (2026-11-03): test_run_groups_api_replay.py's stockout serialization test now also asserts the read's new stockout.expires_in_seconds and imports STOCKOUT_TTL_SECONDS; no credential binding or retry path changed."

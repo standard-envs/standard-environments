@@ -41,7 +41,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
-  second. No page re-reads on a timer.
+  second. No page re-reads on a timer. The one change no write announces, a zone
+  stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
   heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
@@ -76,9 +77,13 @@ too, so another tab's endpoint list re-reads it. A job's group is found through 
 or, for a retried slot, through `run_group_attempt_executions` (the replacement job has no
 `run_group_jobs` row), so a retry's job, trial and grade writes wake its group too. A
 placement decision wakes its group, and a zone stockout wakes each group whose decision is in
-that zone's region for that machine shape. A stockout ages out with no write; the group's
-next placement or job write shows that. `dataset_pipeline_runs.publication_dataset_id` is
-watched, so the imports page shows Open benchmark as soon as a publish stores it.
+that zone's region for that machine shape. A stockout ages out with no write, so the run
+group read carries `stockout.expires_in_seconds` (the oldest mark's remaining life on the
+database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up. `dataset_pipeline_runs.publication_dataset_id` is
+watched, so the imports page shows Open benchmark as soon as a publish stores it. A
+repository source's delete cascades to its imports after the source row is gone, so
+`repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
+columns gets only the insert-and-delete trigger.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -141,7 +146,8 @@ stores it when it changed, one `model_endpoints` column per Studio field
 event, the load form re-reads the progress route on it, and the route serves the stored row
 instead of asking Studio. The load task clears the columns with its lease. Load state and
 errors still live in the process-local job registry, as before. A failed write is retried on
-the next tick, and a failed Studio read keeps the stored progress rather than storing zeros.
+the next tick, and so is the load's final clear of its lease and progress, which is how the
+page hears the load end. A failed Studio read keeps the stored progress rather than storing zeros.
 Each tick follows every load at once, so one slow or unreachable Studio holds back no other
 load's write.
 

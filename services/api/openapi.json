@@ -24210,6 +24210,10 @@
       "RunGroupStockoutRead": {
         "description": "Recent reservation inserts in the decided region found no stock for the\ndecided shape; placement ranks those zones last while the marks are recent.",
         "properties": {
+          "expires_in_seconds": {
+            "title": "Expires In Seconds",
+            "type": "number"
+          },
           "last_seen_at": {
             "format": "date-time",
             "title": "Last Seen At",
@@ -24235,7 +24239,8 @@
           "machine_type",
           "region",
           "zones",
-          "last_seen_at"
+          "last_seen_at",
+          "expires_in_seconds"
         ],
         "title": "RunGroupStockoutRead",
         "type": "object"
@@ -43494,6 +43499,57 @@
         "summary": "Judge catalogs and source metadata, from the provider table",
         "tags": [
           "judges"
+        ]
+      }
+    },
+    "/live/stream": {
+      "get": {
+        "description": "Send each batch of changed subjects, and `resync` after notices may be lost.",
+        "operationId": "stream",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "S"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream",
+        "tags": [
+          "live"
         ]
       }
     },
