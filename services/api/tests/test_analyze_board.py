@@ -58,6 +58,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import (
+    analyze_cells,
     analyze_parts,
     analyze_queries,
     analyze_stats,
@@ -1269,7 +1270,11 @@ async def test_the_board_compares_the_judges_that_graded_one_run(
             JobEnv(job_id=grade.grading_job_id, name="REWARDKIT_MODEL", value=model)
         )
     await session.flush()
-    judging = (await _read(client, benchmark)).json()["board"]["stats"]["judging"]
+    board = (await _read(client, benchmark)).json()["board"]
+    judging = board["stats"]["judging"]
+    # The run graded twice is named by the board's own key, which the page labels.
+    [config] = board["configurations"]
+    assert judging["groups"] == [{"config": config["key"], "runs": 1}]
     assert {j["judge"] for j in judging["judges"]} == {
         "claude-code claude-haiku-5-5",
         "codex gpt-6-luna",
@@ -1854,11 +1859,11 @@ def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
     so they do not move with rank order or with another configuration joining."""
     one, two = "sha256:" + "ab" * 32, "sha256:" + "cd" * 32
     clash = "sha256:" + "ab" * 4 + "ef" * 28
-    assert analyze_stats._config_keys([two, one]) == {
+    assert analyze_cells.config_keys([two, one]) == {
         one: "cabababab",
         two: "ccdcdcdcd",
     }
-    keys = analyze_stats._config_keys([one, two, clash])
+    keys = analyze_cells.config_keys([one, two, clash])
     assert keys[two] == "c" + ("cd" * 32)[:9]
     assert keys[one] != keys[clash] and len(set(keys.values())) == 3
 

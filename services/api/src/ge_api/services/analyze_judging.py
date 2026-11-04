@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    AnalyzeBoardConfig,
     AnalyzeBoardTrial,
     JobSubmission,
     Trial,
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import JudgeSelectorsRead
+from ge_api.services.analyze_cells import config_keys
 from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import trial_visible_to
@@ -183,8 +185,16 @@ async def board_judging(
     selectors = await judge_selectors_for_jobs(
         session, {r.grading_job_id for r in rows}
     )
+    # Members store each run group's row id; the document and the page key it shorter.
+    keys = config_keys(
+        await session.scalars(
+            sa.select(AnalyzeBoardConfig.config_key).where(
+                AnalyzeBoardConfig.board_id == board_id
+            )
+        )
+    )
     configs: dict[UUID, str] = {
-        run: config
+        run: keys.get(config, config)
         for run, config in await session.execute(
             sa.select(TrialOutcome.root_trial_id, AnalyzeBoardTrial.config_key)
             .join(TrialOutcome, TrialOutcome.trial_id == AnalyzeBoardTrial.trial_id)

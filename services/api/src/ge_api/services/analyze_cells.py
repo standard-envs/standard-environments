@@ -41,6 +41,16 @@ class ConfigInputs:
     task_count: int
 
 
+def config_keys(ids: Sequence[str]) -> dict[str, str]:
+    """Short keys that stay with their configuration across refreshes, so a rank change
+    rewrites no cell part: the shortest unique prefix of each digest, eight or more."""
+    digests = {i: i.rpartition(":")[2] for i in set(ids)}
+    width, longest = 8, max(map(len, digests.values()), default=0)
+    while width < longest and len({d[:width] for d in digests.values()}) < len(digests):
+        width += 1
+    return {i: f"c{d[:width]}" for i, d in digests.items()}
+
+
 @dataclass
 class BoardInputs:
     """What a board build chose: its configurations and the trials each counts, as

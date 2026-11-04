@@ -54,6 +54,7 @@ from ge_api.services import analyze_queries as q
 from ge_api.services.analyze_cells import (
     BoardInputs,
     board_inputs,
+    config_keys,
     prune_inputs,
     store_inputs,
 )
@@ -208,16 +209,6 @@ async def _group_families(
     return set(selected_families(stored, group, list(rows)).values())
 
 
-def _config_keys(ids: Sequence[str]) -> dict[str, str]:
-    """Short keys that stay with their configuration across refreshes, so a rank change
-    rewrites no cell part: the shortest unique prefix of each digest, eight or more."""
-    digests = {i: i.rpartition(":")[2] for i in set(ids)}
-    width, longest = 8, max(map(len, digests.values()), default=0)
-    while width < longest and len({d[:width] for d in digests.values()}) < len(digests):
-        width += 1
-    return {i: f"c{d[:width]}" for i, d in digests.items()}
-
-
 def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
     """The model group a Model groups row stands for; None for a Standard row."""
     # Review finding (PR 1382, a model row could lose `model_group_id` and pass as
@@ -264,7 +255,7 @@ def _selection(
     sampled: set[tuple[UUID, int | None]] = set()
     compares: dict[str, UUID | None] = {}
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
-    keys = _config_keys([_row_id(row) for row, _ in rows])
+    keys = config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
         key, cfg = keys[_row_id(row)], row.configuration
         row_ids[key] = _row_id(row)
