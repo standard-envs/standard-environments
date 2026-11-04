@@ -87,8 +87,9 @@ import it, and its printed selection, including the map's commit and age, is the
 record. A source file no recorded test called selects the tests naming or importing
 it and the recorded readers of the source files importing it. With no map, or one
 from a commit this clone lacks, a source file selects every test whose imports reach
-it through any chain of first-party modules and helpers, a reached `conftest.py`
-selecting its folder, and its owning suite only when nothing imports it. On ten
+it through any chain of first-party modules and helpers (a literal
+`importlib.import_module` counts as an import), a reached `conftest.py` selecting
+its folder, and its owning suite only when nothing imports it. On ten
 merged PRs that import graph missed none of the map's tests but picked about 600
 test files a PR against the map's 190 (2026-11-04), so the map stays. The hook also
 prints how many tests the last recording found red and which are newly red, so a
@@ -118,9 +119,10 @@ Only `make coverage-map` records the map (`scripts/coverage_map.py record`, from
 in five-file chunks on two lanes inside the recording budget of 2 GB and two cores:
 on Linux a `systemd-run --user` scope with `MemoryMax=2048M`, `MemorySwapMax=0` and
 `CPUQuota=200%` at `nice 19` and `ionice` idle; on macOS `nice 19` and
-`taskpolicy -b`, with `scripts/lanes/rss_budget.py` ending any process past 1 GB. A
-chunk over its share runs again a file at a time; one the cap kills, or a single
-file over its share, ends the recording and leaves the last map. On beast
+`taskpolicy -b`, with `scripts/lanes/rss_budget.py` ending any lane whose process
+and its largest finished child together pass 1 GB. A chunk over its share runs
+again a file at a time; one the cap kills, or a single file over its share, ends
+the recording and leaves the last map. On beast
 on 2026-11-04 a full recording ran 24,323 tests in 2 h 4 m and peaked at 1.62 GB. It
 holds the full-suite lock and hands it to any queued gate between chunks
 (`SuiteLock.queued`), so a push waits only for the chunks already running. Each process records,

@@ -243,11 +243,15 @@ def test_a_map_from_a_commit_this_clone_lacks_selects_the_owning_suite(
     assert gate.touched_surfaces([path])[0] == ["services/api/tests"]
 
 
+#: A test that loads its module by name, as `test_task_scaffold.py` does.
+LOADED = 'import importlib\n\nMODULE = importlib.import_module("ge_api.visibility")\n'
+
+
 def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Through any chain of modules and helpers, a conftest selecting its folder; a
-    test that imports none of them stays out."""
+    """Through any chain of modules and helpers, by name or by a literal dynamic import,
+    a conftest selecting its folder; a test that imports none of them stays out."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     _commit(
         tmp_path,
@@ -260,6 +264,7 @@ def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
             "services/api/tests/test_other.py": "import json\n",
             "services/api/tests/flows/conftest.py": "from ge_api import rounds\n",
             "services/api/tests/flows/test_flow.py": "def test_flow(): pass\n",
+            "services/api/tests/test_loaded.py": LOADED,
         },
     )
     monkeypatch.chdir(tmp_path)
@@ -268,6 +273,7 @@ def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
         "services/api/tests/flows",
         "services/api/tests/test_direct.py",
         "services/api/tests/test_helped.py",
+        "services/api/tests/test_loaded.py",
     ]
     assert "make coverage-map" in (gate.coverage_map_note([VISIBLE]) or "")
 

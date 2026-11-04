@@ -16,8 +16,12 @@ from bounded_suite import OVER_BUDGET, SHARE
 
 
 def peak_mb() -> float:
-    """This process's peak resident memory: kilobytes on Linux, bytes on macOS."""
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    """This process's peak resident memory plus its largest finished child's, as
+    `ru_maxrss` reports them: kilobytes on Linux, bytes on macOS."""
+    peak = sum(
+        resource.getrusage(who).ru_maxrss
+        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+    )
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
 
 

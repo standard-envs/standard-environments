@@ -436,8 +436,8 @@ def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
 
 
 def _imported(source: str, package: str) -> set[str]:
-    """Dotted names *source* imports anywhere (a `from` also names its submodules),
-    relative imports resolved against *package*."""
+    """Dotted names *source* imports anywhere, a `from` naming its submodules and a
+    literal `import_module` its module, relative ones resolved against *package*."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -452,7 +452,21 @@ def _imported(source: str, package: str) -> set[str]:
             stem = ".".join(part for part in parts if part)
             names.add(stem)
             names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
+        elif isinstance(node, ast.Call) and _loads_by_name(node.func):
+            first = node.args[0] if node.args else None
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                names.add(first.value)
     return names
+
+
+#: Calls that load or find a module by its dotted name, as tests of plugins do.
+NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
+
+
+def _loads_by_name(func: ast.expr) -> bool:
+    """Whether *func* is `importlib.import_module`, `__import__` or `find_spec`."""
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    return name in NAME_LOADERS
 
 
 def _payload_text(node: ast.expr) -> tuple[str, bool]:

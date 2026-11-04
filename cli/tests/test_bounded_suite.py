@@ -237,3 +237,15 @@ def test_a_run_that_collects_nothing_says_so_as_pytest_does(tmp_path: Path) -> N
     empty = {"test_a.py": "X = 1\n", "test_b.py": "Y = 1\n"}
     assert _run(tmp_path / "some", {**files, "test_b.py": "Y = 1\n"}) == 0
     assert _run(tmp_path / "none", empty) == 5
+
+
+def test_a_child_process_counts_against_its_lanes_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where no cap holds the lane's whole process tree, a child a test starts and
+    waits for counts too, so a child-heavy test cannot pass its share unseen."""
+    monkeypatch.setenv(bounded_suite.SHARE, "250")
+    child = "import subprocess, sys\n\n\ndef test_child():\n    subprocess.run(\n"
+    child += "        [sys.executable, '-c', 'x = b\"x\" * (300 * 1024 * 1024)'],\n"
+    child += "        check=True,\n    )\n"
+    assert _run(tmp_path, {"test_a.py": child}) == bounded_suite.OVER_BUDGET
