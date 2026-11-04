@@ -1140,6 +1140,9 @@ async def _replayed_launch(
                 harness=target.harness_name, provider_model_id=target.provider_model_id
             )
             for target in sorted(route.targets, key=lambda row: row.ordinal)
+            # Review 1444: the suffix match stands: no production route names a model
+            # under two providers (2026-11-03), so ambiguity only refuses, and agy runs
+            # before 2026-10-05 named the vendor (`google/`), which an exact pair drops.
             if target.harness_name == harness
             and _is_round_model(target.provider_model_id, configuration.model_name)
         ]
@@ -1362,6 +1365,8 @@ async def _tasks_in_flight(
         )
         .outerjoin(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
         .where(
+            # Review 1444: another contributor's completion holds nothing here; a task
+            # both run lands in the row's next round, so neither trial is wasted.
             RunGroup.submitted_by == principal.user_id,
             source.holds(),
             RunGroup.idempotency_key.startswith(_KEY_PREFIX),
@@ -1448,6 +1453,8 @@ def _launches_round_model(
     def fills(harness: str | None, model: str | None) -> bool:
         """Whether this launch's `harness` and `model` count toward the row."""
         # A self-hosted alias resolves through the running job's route, like identities.
+        # Review 1444: its quantization is not compared; production scores no
+        # self-hosted model at two (2026-11-03), and a false hold only waits.
         if model is not None and is_self_hosted_alias(model):
             model = routed
         # A launch spells `provider/model`, as the identity reads it; a bare name holds.
