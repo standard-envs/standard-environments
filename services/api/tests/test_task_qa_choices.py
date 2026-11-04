@@ -452,6 +452,60 @@ async def test_context_freezes_job_subset_and_rejects_foreign_trial(
     assert str(sibling_job.job_id) not in frozen["jobs_by_group"][gid]
 
 
+async def test_a_regrade_is_selectable_in_the_run_it_regraded(session, client, users):
+    """A regrade counts in the run its root agent job launched in, as the leaderboard
+    credits it; a regrade of another run's trial stays outside this one."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import TrialOutcome
+    from ge_api.services.score_projection import project_changes
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.task_qa_schemas import QaContext
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    task = versions[1][0]
+    job, graded = await _trial(session, runs[0], task)
+    other_task = versions[2][0]
+    other_job, other_graded = await _trial(session, runs[1], other_task)
+    regrade, regraded = await _trial(session, runs[0], task, member=False, reward=0.5)
+    regrade.retry_of_trial_id, regrade.source_agent_job_id = graded.trial_id, job.job_id
+    foreign, _ = await _trial(session, runs[1], other_task, member=False, reward=0.5)
+    foreign.retry_of_trial_id = other_graded.trial_id
+    foreign.source_agent_job_id = other_job.job_id
+    await session.flush()
+    await project_changes(session, [(task.org, task.name, None)])
+    root = sa.select(TrialOutcome.root_agent_job_id).where(
+        TrialOutcome.job_id == regrade.job_id
+    )
+    assert set(await session.scalars(root)) == {job.job_id}
+    gid = str(runs[0].group_id)
+    context = QaContext(
+        group_ids=[runs[0].group_id],
+        selected_jobs={runs[0].group_id: [regrade.job_id]},
+        trial_ids=[regraded.trial_id],
+    ).model_dump(mode="json")
+    context["group_snapshots"] = {gid: {"group_id": gid}}
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    frozen = await authorize_context(
+        session, principal, benchmark.benchmark_id, context
+    )
+    assert frozen["jobs_by_group"] == {gid: [str(regrade.job_id)]}
+    assert (
+        await authorize_context(session, principal, benchmark.benchmark_id, frozen)
+    )["trial_ids"] == [str(regraded.trial_id)]
+    with pytest.raises(HTTPException, match="outside this run"):
+        await authorize_context(
+            session,
+            principal,
+            benchmark.benchmark_id,
+            {
+                **context,
+                "selected_jobs": {gid: [str(foreign.job_id)]},
+                "trial_ids": None,
+            },
+        )
+
+
 @pytest.mark.parametrize("draft_override", [False, True])
 async def test_unindexed_cancelled_job_is_selectable(
     client, session, users, draft_override

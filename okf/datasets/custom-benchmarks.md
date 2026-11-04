@@ -552,7 +552,9 @@ errored ones come from stored outcomes (`eligible` and `ungraded`). Like the lea
 page returns `scores_updating` and `scores_stale` for its run groups' tasks and shows them above
 the table. The root is looked up in
 `group_job_membership` (`services/run_group_membership.py`): each task's initial job in
-`run_group_jobs` plus every slot execution in `run_group_attempt_executions`. A slot
+`run_group_jobs` plus every slot execution in `run_group_attempt_executions`. Its
+`credited_job_ids` adds each regrade whose trial outcome roots in a member, for Task QA's
+selected-execution check only (`okf/architectures/task-qa.md`). A slot
 replacement (a group Retry, automatic or by an operator, of a failed attempt) has no
 `retry_of_job_id` and no `run_group_jobs` row, so it counts through its execution row on
 every lane, in the Leaderboard, saved comparison groups, Run scores and Analyze rows

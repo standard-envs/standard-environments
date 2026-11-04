@@ -345,7 +345,11 @@ notice missed and to keep the tunnel from closing a quiet connection.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
-evidence. Each selected execution also freezes its task manifest, draft revision
+evidence. A run's selectable executions are its members plus each regrade whose trial outcome
+roots in one (`run_group_membership.credited_job_ids`), the run the leaderboard credits that
+regrade's evidence to, so an Analyze handoff naming a regrade resolves (two regrades in
+RandomBench's model groups were refused before 2026-11-04); a regrade of another run's trial
+is still `A selected execution is outside this run`. Each selected execution also freezes its task manifest, draft revision
 and injected skill-overlay identity. Task file tools accept `job_id` and require it
 when selected arms differ. Injected skills use the separate `skill_overlay` source;
 a changed or missing binding refuses the read instead of falling back to published

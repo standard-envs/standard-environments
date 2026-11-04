@@ -32,7 +32,10 @@ from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.plugin_runs import PluginRunRefused, load, parties_active
-from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_group_membership import (
+    credited_job_ids,
+    group_job_membership,
+)
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
@@ -403,11 +406,13 @@ async def authorize_context(
         requested = (selected_jobs or {}).get(str(group_id))
         frozen = context.get("jobs_by_group", {}).get(str(group_id))
         probe = requested if requested is not None else frozen
-        membership = group_job_membership(group_ids=[group_id])
-        selected = sa.select(membership.c.job_id)
+        # A regrade counts in the run it regraded, as Analyze evidence names it.
+        credited = credited_job_ids(group_job_membership(group_ids=[group_id]))
+        credited_jobs = credited.subquery("credited_jobs")
+        selected = sa.select(credited_jobs.c.job_id)
         if probe is not None:
             selected = selected.where(
-                membership.c.job_id.in_([UUID(value) for value in probe])
+                credited_jobs.c.job_id.in_([UUID(value) for value in probe])
             )
         job_ids = set(await db.scalars(selected))
         if requested is not None:

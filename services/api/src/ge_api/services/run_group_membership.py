@@ -6,7 +6,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import RunGroupAttemptExecution, RunGroupJob
+from ge_api.db.tables import RunGroupAttemptExecution, RunGroupJob, TrialOutcome
 
 
 def group_job_membership(*, group_ids: Any = None, job_ids: Any = None) -> sa.Subquery:
@@ -25,3 +25,13 @@ def group_job_membership(*, group_ids: Any = None, job_ids: Any = None) -> sa.Su
     return sa.union(arm(RunGroupJob), arm(RunGroupAttemptExecution)).subquery(
         "group_job_membership"
     )
+
+
+def credited_job_ids(membership: sa.Subquery) -> sa.CompoundSelect:
+    """*membership*'s jobs plus each regrade whose trial outcome roots in one of them,
+    since the leaderboard credits a regrade's evidence to the run it regraded."""
+    members = sa.select(membership.c.job_id)
+    regrades = sa.select(TrialOutcome.job_id).where(
+        TrialOutcome.root_agent_job_id.in_(members)
+    )
+    return sa.union(members, regrades)
