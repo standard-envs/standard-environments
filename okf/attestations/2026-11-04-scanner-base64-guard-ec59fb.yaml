@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:03:00Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Token-shape guard (2026-11-04): read the new paragraph and the literal-search paragraph against sensitive-key-policy.json, secret_scan._DASH_GUARD, _EXTRA_SHAPES, _searcher and _Searcher._holds, and scrubber.SHAPES. The rest of the note was not re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:03:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Searched the note for huggingface-token and sensitive-key-policy: its one sentence (live previews mask HF_TOKEN by the huggingface-token shape) still holds with the shape's leading guard. Nothing else was read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:03:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:04:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:04:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:04:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for the same terms: its seven scrubber lines say reviews scrub with the shape scrubber and combined job scrubbers, which still hold with the vendor shapes' leading guard; none states a shape's boundary. The rest was not read."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:11:17Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Frozen-catalog paragraph (2026-11-04): read the replaced sentence against packages/plugins/benchmark-builder/se.toml (no [scan] table now) and sensitive-key-policy.json's guarded openai-api-key shape; the live catalog (snapshot.cas.toml) matched 5 times under the old shape and 0 under the guarded one, and _leaks returned False. The rest of the note was not re-read."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:11:54Z"
+  kind: reread
+  status: pass
+  method: "searched"
+  details: "Token-shape guard (2026-11-04): test_repo_imports_api.py's three [scan] allow tests now hold a key after a NUL instead of a '-sk-' slug, which the guarded shapes no longer flag; assertions unchanged. Searched the note for scan, allow, credential and catalog: the reuse rule (same tree sha and [scan] allow list) and the credential-check sentences do not name the fixture or a shape boundary. The rest was not re-read."

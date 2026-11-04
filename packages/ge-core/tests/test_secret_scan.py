@@ -7,7 +7,14 @@ import io
 import re
 
 import pytest
-from secret_scan_support import PLATFORM, TOKEN, grows_linearly
+from secret_scan_support import (
+    BLOB_TOKENS,
+    PLATFORM,
+    TOKEN,
+    blob_around,
+    grows_linearly,
+    rollout_line,
+)
 
 from ge_core import secret_scan
 from ge_core.secret_scan import (
@@ -405,6 +412,29 @@ def test_literal_first_shapes_preserve_matches_and_word_boundaries(
             assert (
                 secret_scan._shape_in(text, secret_scan._UPLOAD_SEARCHERS) == expected
             )
+
+
+@pytest.mark.parametrize("token", BLOB_TOKENS)
+def test_a_vendor_token_shape_inside_an_opaque_blob_is_not_a_credential(
+    token: str,
+) -> None:
+    """A base64url blob can hold a token's characters by chance (it refused 1 of 27
+    folders of a run-analysis import, 2026-11-04), so such a match is no finding."""
+    line = rollout_line(blob_around(token)).encode()
+    assert not secret_scan._leaks(
+        "sessions/rollout-2026-10-13T18-08-56.jsonl", line, PLATFORM
+    )
+
+
+@pytest.mark.parametrize("token", BLOB_TOKENS)
+@pytest.mark.parametrize("before", [" ", "=", '"', ":", "/", "\n"])
+def test_a_vendor_token_after_a_separator_is_still_a_credential(
+    token: str, before: str
+) -> None:
+    """The guard rejects a match only after a base64url character: a token after a
+    space, quote, `=`, `:` or a URL's `/` is still found."""
+    text = f"HF_TOKEN{before}{token} rest".encode()
+    assert secret_scan._leaks("notes.txt", text, PLATFORM)
 
 
 @pytest.mark.parametrize("before", ["", " ", "x", "-", "_", "é", "\n"])

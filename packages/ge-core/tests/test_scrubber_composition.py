@@ -3,8 +3,9 @@
 import json
 
 import pytest
+from secret_scan_support import BLOB_TOKENS, blob_around, rollout_line
 
-from ge_core.scrubber import Scrubber, scrub_structure
+from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
 
 def _materials():
@@ -55,3 +56,16 @@ def test_combination_keeps_opaque_leaf_and_empty_union_controls():
     assert opaque not in combined("Safe control " + opaque)
     assert "Safe control" in combined("Safe control " + opaque)
     assert Scrubber.combine([])("ordinary safe control") == "ordinary safe control"
+
+
+#: The blob tokens the shared policy names; `github_pat_` is an upload-scan shape only.
+POLICY_TOKENS = [t for t in BLOB_TOKENS if not t.startswith("github_pat_")]
+
+
+@pytest.mark.parametrize("token", POLICY_TOKENS)
+def test_a_token_shape_inside_an_opaque_blob_is_left_alone(token):
+    """Scrubbing a run file keeps a Codex reasoning blob whole: a token's characters
+    inside base64url are not redacted, while the same token after `=` is."""
+    line = rollout_line(blob_around(token))
+    assert scrub(line) == line
+    assert token not in scrub("HF_TOKEN=" + token + " rest")

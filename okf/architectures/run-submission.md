@@ -1730,8 +1730,15 @@ inherited unchanged are not checked again. That rests on the base having passed 
 a version indexed before the check existed, or by a path that runs none (dataset
 publication, review approval), carries its files as they were.
 
+Every vendor token shape (`sensitive-key-policy.json`, and the scanner's `github_pat_` and
+`ya29.` shapes) opens with the platform key's guard, no ASCII key character or `-` right
+before it (`_DASH_GUARD`). A token's characters glued into a base64url blob, such as a Codex
+reasoning record's `encrypted_content`, are then neither a finding nor masked, while a
+token after a space, quote, `=`, `:` or `/` still is. Before 2026-11-04 those shapes opened
+with `\b`, which let a match start after a `-` inside such a blob and refused an import.
+
 The shared scanner searches each credential shape from its literal: a shape's leading
-`\b`, or the platform key's lookbehind, is checked at each hit rather than at every
+`\b`, or that guard, is checked at each hit rather than at every
 position, which took a 607 MB run-inputs scan from 18.6 s to 4.1 s with the same verdicts
 on 5,344 files (2026-10-29, in memory). A guard that binds only one alternative stays in
 its regex, and near-misses past one text's worth finish with the shape as written, so the

@@ -10,6 +10,39 @@ from ge_core.secret_scan import platform_key
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
 PLATFORM = platform_key(secret_scan.DEFAULT_KEY_PREFIX)
+#: Vendor tokens whose characters all fall in base64url, so one can occur by chance
+#: inside an opaque blob such as a Codex reasoning record's `encrypted_content`.
+BLOB_TOKENS = (
+    "hf_" + "fOUq3Zr8Tn" * 3 + "Kq3Z",
+    "ghp_" + "c4D5e6F7" * 4 + "a1B2",
+    "sk-ant-api03-" + "A1b2C3d4" * 5,
+    "sk-proj-" + "B2c3D4e5" * 3,
+    "AIza" + "D5e6F7g8" * 4 + "H9i",
+    "xoxb-" + "1234abcd" * 3,
+    "AKIA" + "IOSFODNN7EXAMPLE",
+    "github_pat_" + "a1B2c3D4e5" * 3,
+)
+
+
+def rollout_line(blob: str) -> str:
+    """One Codex rollout JSONL record as the CLI writes it: a reasoning item holding
+    *blob*."""
+    return (
+        '{"timestamp":"2026-10-13T18:09:02.114Z","type":"response_item","payload":'
+        '{"type":"reasoning","summary":[],"content":null,"encrypted_content":"'
+        + blob
+        + '"}}'
+    )
+
+
+def blob_around(token: str) -> str:
+    """A base64url `encrypted_content` holding *token* after a `-`, as the one flagged
+    on 2026-11-04 did."""
+    return (
+        "gAAAAABpLdN3s2c0gXH65qyMaF43DdN-TjFkq-Bw23qCEW7Y8ReqKhTlMGVebI5YwlVaJ3_-"
+        + token
+        + "_Lq0-xQe7vRk"
+    )
 
 
 def tar_of(files: dict[str, bytes], mode: str = "w", **kwargs: object) -> bytes:

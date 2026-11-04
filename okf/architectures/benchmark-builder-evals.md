@@ -54,7 +54,7 @@ it has no deletes, archives, task versions or taken names, so those refusals can
 `search_catalog`, taxonomy matches from `taxonomy_match`, admission from `admitted_by_columns`, text
 from the files `read_task` opens. Every `read_task` needs its text and a task bundle is capped, so the
 file holds a sample, not the catalog: benchmark counts are the sample's, and a task outside it reads as
-not public. `se.toml`'s `[scan] allow` names the file, since five task names such as `world227-sk-task06-ad8e3628` end in an `-sk-` run that meets the title beside it in SQLite's records and reads as an API key; nothing in it is one. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
+not public. Five task names such as `world227-sk-task06-ad8e3628` end in an `-sk-` run that meets the title beside it in SQLite's records; the import's credential scan passes it because a token shape does not start right after a `-` (`okf/architectures/run-submission.md`), so `se.toml` has no `[scan] allow`. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
 `environment/world/snapshot/`.
 
 ## The grade

@@ -50,11 +50,14 @@ def secret_name(path: str) -> bool:
 
 #: Shapes the platform's sensitive-key registry lacks. They stay here because that
 #: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
+#: The leading guard of the platform key and every vendor token shape: no ASCII key
+#: character or `-` right before it, so characters inside a base64url blob never match.
+_DASH_GUARD = "(?<![A-Za-z0-9_-])"
 _EXTRA_SHAPES = (
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}", re.ASCII),
+    re.compile(_DASH_GUARD + r"github_pat_[A-Za-z0-9_]{30,}", re.ASCII),
     # A Google access token's body is random, so one with no capital or digit is a
     # placeholder such as `ya29.not-a-real-token` that test fixtures write out.
-    re.compile(r"\bya29\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9]", re.ASCII),
+    re.compile(_DASH_GUARD + r"ya29\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9]", re.ASCII),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 #: Registry shapes whose search time grows with the square of hostile input, replaced
@@ -131,10 +134,6 @@ def key_prefix(key: str) -> str:
     """The prefix a platform key was issued under: `<prefix><12 hex>.<secret>`."""
     match = re.match(r"(.+?)[0-9a-f]{12}\.", key)
     return match.group(1) if match else DEFAULT_KEY_PREFIX
-
-
-#: The platform key's leading guard: no ASCII key character or `-` right before it.
-_DASH_GUARD = "(?<![A-Za-z0-9_-])"
 
 
 def platform_key(prefix: str) -> re.Pattern[str]:
