@@ -266,6 +266,33 @@ def test_a_lane_past_its_share_mid_test_ends_the_run_as_over_budget(
     assert time.monotonic() - started < 25
 
 
+def test_a_suite_that_never_needed_a_database_runs_on_a_lane_without_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lane's worker identity must not make the root conftest connect to Postgres:
+    `make test-okf` ran with none before the runner."""
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL", "postgresql+asyncpg://nobody@127.0.0.1:1/none"
+    )
+    done = subprocess.run(
+        [sys.executable, "scripts/lanes/bounded_suite.py", "gate"]
+        + ["packages/ge-okf/tests/test_models.py"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]
+
+
+def test_a_reused_process_id_does_not_inherit_an_earlier_over_budget_mark() -> None:
+    """Once a killed lane is reaped, a later process with its id exits as it did."""
+    over = {4242}
+    assert bounded_suite.exit_code(4242, 9, over) == bounded_suite.OVER_BUDGET
+    assert over == set()
+    assert bounded_suite.exit_code(4242, 0, over) == 0
+
+
 def _run(
     tmp_path: Path,
     files: dict[str, str],

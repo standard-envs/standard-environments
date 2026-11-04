@@ -407,15 +407,18 @@ def database_url() -> str:
     """The database this session owns, created if it is not there yet.
 
     Session-scoped, and xdist gives every worker its own session, so each
-    worker resolves and creates its own database exactly once.
+    worker recreates its own database exactly once, and a suite that never asks
+    for this fixture never needs a database.
     `PYTEST_XDIST_WORKER` is read from the environment rather than through
     xdist's `worker_id` fixture, so this works identically whether or not
     xdist is installed or active.
     """
-    url = worker_database_url(
-        test_database_url(), os.environ.get("PYTEST_XDIST_WORKER")
-    )
-    ensure_database(url)
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    url = worker_database_url(test_database_url(), worker)
+    if worker and worker != "master":
+        recreate_worker_database(url, worker)
+    else:
+        ensure_database(url)
     # Point the application at the same database, so anything constructing a
     # session from settings rather than from a fixture still lands here.
     configure_test_database_url(url)

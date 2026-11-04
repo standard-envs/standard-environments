@@ -234,6 +234,14 @@ def guard(
                         os.kill(pid, signal.SIGKILL)
 
 
+def exit_code(pid: int, status: int, over: set[int]) -> int:
+    """A reaped lane's exit code, over-budget if the guard killed it; the mark ends
+    here, so a later process given the same id exits as it did."""
+    killed = pid in over
+    over.discard(pid)
+    return OVER_BUDGET if killed else os.waitstatus_to_exitcode(status)
+
+
 def test_files(target: str) -> list[str]:
     """*target* as test files: itself, or the test modules under a folder."""
     path = Path(target)
@@ -361,8 +369,7 @@ def run(
             if pid not in running:
                 continue
             process, lane, chunk, log = running.pop(pid)
-            code = OVER_BUDGET if pid in over else os.waitstatus_to_exitcode(status)
-            process.returncode = code
+            process.returncode = code = exit_code(pid, status, over)
             free.append(lane)
             codes.add(code)
             print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
