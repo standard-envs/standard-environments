@@ -358,10 +358,7 @@ def _drop_attempt(attempt_root: Path) -> None:
 
 
 def _sweep_stale_attempts(parent: Path, pattern: str) -> None:
-    """Remove work dirs under `parent` whose attempt stopped beating (10 min).
-
-    A dir with no marker, from an older release, goes after the 24-hour deadline.
-    """
+    """Remove work dirs whose marker is 10 min stale; unmarked ones go after 25 h."""
     for marker in parent.glob(f"{pattern}.alive"):
         work_dir = marker.with_name(marker.name.removesuffix(".alive"))
         with suppress(FileNotFoundError):
