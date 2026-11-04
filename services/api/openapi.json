@@ -20990,7 +20990,7 @@
         "type": "object"
       },
       "RepoSetRead": {
-        "description": "One eval set: its `ge.toml`, found, missing (so `evals/` is read) or invalid.",
+        "description": "One eval set: its `se.toml`, found, missing (so `evals/` is read) or invalid.",
         "properties": {
           "manifest": {
             "anyOf": [
@@ -37655,7 +37655,7 @@
             "description": "GitHub did not answer"
           }
         },
-        "summary": "Forget the picked prompts, so ge.toml applies again",
+        "summary": "Forget the picked prompts, so se.toml applies again",
         "tags": [
           "custom-benchmarks"
         ]
@@ -37709,7 +37709,7 @@
             "description": "GitHub did not answer"
           }
         },
-        "summary": "Pick the prompts this benchmark edits, in place of ge.toml",
+        "summary": "Pick the prompts this benchmark edits, in place of se.toml",
         "tags": [
           "custom-benchmarks"
         ]
@@ -45256,7 +45256,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The repository's eval sets, each a ge.toml, at a commit",
+        "summary": "The repository's eval sets, each a se.toml, at a commit",
         "tags": [
           "repo-sources"
         ]

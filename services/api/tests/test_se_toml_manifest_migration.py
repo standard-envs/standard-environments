@@ -12,6 +12,9 @@ from ge_api.db.tables import (
     RepoBenchmark,
     RepoImport,
     RepoSource,
+    SkillOverlay,
+    SkillRefinement,
+    TaskQaSession,
     User,
 )
 from ge_api.testing import temporary_migrated_database
@@ -35,6 +38,16 @@ def _paths(engine: sa.Engine) -> tuple[list[str], list[str], list[str]]:
             sorted(conn.scalars(sa.text(f"SELECT manifest_path FROM {table}")).all())
             for table in ("repo_sources", "repo_imports", "repo_benchmarks")
         )
+
+
+def _snapshot_paths(engine: sa.Engine) -> tuple[str, list[str | None]]:
+    """The refinement's snapshot path and each feedback item's snapshot path."""
+    with engine.connect() as conn:
+        target, feedback = conn.execute(
+            sa.text("SELECT target, feedback FROM skill_refinements")
+        ).one()
+    items = [item.get("prompt_snapshot", {}).get("manifest_path") for item in feedback]
+    return target["prompt_snapshot"]["manifest_path"], items
 
 
 def test_manifest_paths_move_to_se_and_back(database_url):
@@ -88,6 +101,39 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                         manifest_path=SET_PATH,
                     )
                 )
+                # Production (2026-11-04): proposed refinements freeze the import's path
+                # in target.prompt_snapshot and in their apply_draft receipts.
+                qa = TaskQaSession(
+                    owner_id=user.user_id,
+                    plugin="code-review",
+                    plugin_version="0.1.0",
+                    model="gpt-6-luna",
+                )
+                overlay = SkillOverlay(
+                    owner_id=user.user_id,
+                    manifest_digest="sha256:" + "c" * 64,
+                    folders=["code-review"],
+                    file_count=1,
+                    unpacked_bytes=1,
+                )
+                session.add_all([qa, overlay])
+                session.flush()
+                snapshot = {"commit": "a" * 40, "manifest_path": SET_PATH}
+                session.add(
+                    SkillRefinement(
+                        session_id=qa.session_id,
+                        request_id=uuid4(),
+                        target={"prompt_snapshot": snapshot, "prompt_workspace": True},
+                        context={},
+                        objective="Tighten the review",
+                        base_overlay_id=overlay.overlay_id,
+                        feedback=[
+                            {"decision": "apply_draft", "prompt_snapshot": snapshot},
+                            {"decision": "comment", "text": "keep ge.toml here"},
+                        ],
+                        status="proposed",
+                    )
+                )
                 session.commit()
 
             command.upgrade(config, "head")
@@ -106,6 +152,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     )
                 )
             assert default is not None and "'se.toml'" in default
+            assert _snapshot_paths(engine) == (se_set, [se_set, None])
 
             command.downgrade(config, BEFORE)
             assert _paths(engine) == (
@@ -113,6 +160,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                 [SET_PATH],
                 [SET_PATH],
             )
+            assert _snapshot_paths(engine) == (SET_PATH, [SET_PATH, None])
             command.upgrade(config, "head")
             command.check(config)
         finally:
