@@ -118,9 +118,6 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** One candidate per model row of the selected leaderboard group (or per saved model group), each holding the runs it pools.
- *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
- *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
 /** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
  *  that id, the board key `_config_keys` writes) as the one saved group it names. */
 function savedGroupRowId(id: string, rows: readonly Candidate[]) {
@@ -130,6 +127,9 @@ function savedGroupRowId(id: string, rows: readonly Candidate[]) {
   return named.length === 1 ? named[0].id : id;
 }
 
+/** One candidate per model row of the selected leaderboard group (or per saved model group), each holding the runs it pools.
+ *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
+ *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
 function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboardPage } | { grouping: "models"; page: ModelGroupPage }): Candidate[] {
   const { page } = source;
   // A Model groups page lists every group in `items`; its unfinished ones repeat in `incomplete`.
