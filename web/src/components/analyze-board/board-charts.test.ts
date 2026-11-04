@@ -814,13 +814,13 @@ it("draws length bias on a log axis of output tokens and names the trials with n
   expect(built.note).toContain("1 trial with no output tokens");
 });
 
-it("prints a partial run group's measured task count beside its ranked value", () => {
-  const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 1, task_count: 3 })) });
+it("says beside its ranked value that a partial run group ran only some tasks", () => {
+  const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
   const rows = metricRows(v, "reward", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("3 tasks");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("ran 3 of 5 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· 3 tasks");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· ran 3 of 5 tasks");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
@@ -883,11 +883,11 @@ it("leaves a task off a one-run-group By task when neither the field nor that ru
   expect((linesByTask({ ...one, lineup: ["c0"] }, "reward").opt.xAxis as { data: string[] }).data).toEqual([t0, t1].map(one.m.taskShort));
 });
 
-it("prints a complete run group's task count where its measure covers fewer tasks than it ran", () => {
+it("says a complete run group's measure was recorded on fewer tasks than it ran", () => {
   // Production (2026-11-01): 368 stored rows of complete run groups cover fewer tasks than the run group ran.
   const v = patched({ configs: [...stored.configs.filter((r) => !(r.key === "cost_usd" && r.config === "c0")), configRow("cost_usd", "c0", 0.2, 2)] });
   const rows = metricRows(v, "cost_usd", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("2 tasks");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("recorded on 2 of 3 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
 });
 

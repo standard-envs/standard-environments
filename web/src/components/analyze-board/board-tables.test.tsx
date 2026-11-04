@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { alone } from "./analyze-board";
+import { alone, MetricChips } from "./analyze-board";
 import { buildModel, fmt, signed } from "./board-model";
 import { timeTick, type View } from "./board-charts";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
-import type { Card } from "./board-cards";
+import { CARDS, type Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
 
@@ -104,4 +104,29 @@ it("compares two judges and a judge against itself, and names the run groups tha
   expect(cells).toContainEqual(["claude-code claude-haiku-5-5 · codex gpt-6-luna", "39", "-0.09", "0.12", "0.66", "0.57"]);
   expect(cells).toContainEqual(["codex gpt-6-luna", "34", "170", "0.12", "0%", "0.58"]);
   expect(screen.getByText(new RegExp(`${v.m.label[a]} \\(9\\)`))).toBeTruthy();
+});
+
+it("prints a rare-event rate as a percent", () => {
+  expect(fmt("percent", 0.014)).toBe("1.4%");
+  expect(fmt("percent", 0.25)).toBe("25%");
+  expect(fmt("percent", 0)).toBe("0%");
+});
+
+it("says when the worst fifth of tasks scores about 0 for every run group", () => {
+  const v = view();
+  const card = CARDS.find((c) => c.id === "r-measures")!;
+  const config = (x: number) => Object.fromEntries(Object.entries(v.m.d.stats.config).map(([id, r]) => [id, { ...r, cvar20: x }]));
+  expect(card.sub(view({ stats: { ...v.m.d.stats, config: config(0.004) } }), "cvar20", "0.5")).toMatch(/scores about 0 for every run group/);
+  expect(card.sub(view({ stats: { ...v.m.d.stats, config: config(0.3) } }), "cvar20", "0.5")).not.toMatch(/scores about 0/);
+});
+
+it("offers each grader's own measures apart, with how many tasks record them", () => {
+  const v = view();
+  const [a] = v.m.order;
+  const [t0] = v.m.tasks;
+  const cell = { ...v.m.d.cells.find((c) => c.key === "reward")!, config: a, task: t0, key: "reward:recall" };
+  const w = view({ cells: [...v.m.d.cells, cell] });
+  render(<MetricChips v={w} list={["reward", "reward:recall"]} metric="reward" choose={() => {}} />);
+  expect(screen.getByRole("group", { name: "Grader measures" }).textContent).toContain(`1/${w.m.tasks.length}`);
+  expect(screen.getByRole("group", { name: "Metric" }).textContent).not.toContain("recall");
 });

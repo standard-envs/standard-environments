@@ -85,8 +85,13 @@ function withAttemptRate(v: View, row: ReturnType<typeof metricRows>[number]): R
   const mine = v.m.d.outcomes.filter((o) => o.config === row.config && ["scored", "failed"].includes(o.outcome_class) && failedBy(o) !== "system");
   const all = mine.reduce((s, o) => s + o.trials, 0);
   const failed = mine.filter((o) => failedBy(o) === "agent").reduce((s, o) => s + o.trials, 0);
-  return all ? { ...row, extra: [...(row.extra ?? []), ["Attempt-level rate", `${fmt("fraction", failed / all)} (${failed} of ${all} attempts)`]] } : row;
+  return all ? { ...row, extra: [...(row.extra ?? []), ["Attempt-level rate", `${fmt("percent", failed / all)} (${failed} of ${all} attempts)`]] } : row;
 }
+/** Whether every run group's tail risk prints as 0.00: the worst fifth of tasks scores 0 for each (RandomBench, 2026-11-04). */
+const tailNearZero = (v: View, tau: string) => {
+  const xs = v.m.ids.map((id) => relValue(v, id, "cvar20", tau)).filter((x): x is number => !bad(x));
+  return xs.length > 0 && xs.every((x) => Math.abs(x) < 0.005);
+};
 /** The measures of a list that some run group has a stored value for, less those holding one value everywhere. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !dropped(v, k));
 /** The measures of a list that hold one value in every cell, which a card names instead of offering. */
@@ -178,7 +183,8 @@ export const CARDS: Card[] = [
     sub: (v, k, tau) => {
       const lacking = v.m.ids.filter((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null);
       return `${whatWhy(v.m, k).label}.${bySize(v, k)}` + (!lacking.length ? "" : lacking.every((id) => v.m.d.stats.config[id].k_max === 1)
-        ? " Run groups that ran each task once have no value here." : " Run groups that did not rerun every task have no value here.");
+        ? " Run groups that ran each task once have no value here." : " Run groups that did not rerun every task have no value here.")
+        + (k === "cvar20" && tailNearZero(v, tau) ? " The worst fifth of tasks scores about 0 for every run group, so this tail does not tell them apart; the axis runs 0 to 1." : "");
     },
     why: ["Sorted bar.", "One number per run group; switch the measure above."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => {
@@ -187,7 +193,7 @@ export const CARDS: Card[] = [
       // A tail of one value is named, not read as a measure of how bad the bad runs are.
       const note = c.metric === "cvar20" && s?.cvar20_flat ? `worst 20% all equal (${fmt("fraction", value)})` : undefined;
       return { config: id, value, note, extra: [["Attempts per task", s ? `${s.k_min}–${s.k_max}` : "–"]] as [string, string][] };
-    }), c.metric, { unit: c.metric === "effective_attempts" ? "count" : "fraction", dir: DIRECTION[c.metric] }) },
+    }), c.metric, { unit: c.metric === "effective_attempts" ? "count" : "fraction", dir: DIRECTION[c.metric], max: c.metric === "cvar20" && tailNearZero(v, c.tau) ? 1 : undefined }) },
   { sector: "reliability", id: "r-rerun", info: "run_sd", title: "Same task, rerun", show: (v) => reran(v),
     sub: (v) => (one(v) ? `The tasks ${v.m.label[v.lineup[0]]} ran more than once: band from its lowest to highest run, dot at the mean.` : "Mean spread (SD) of reward across reruns of the same task. Lower is steadier."),
     why: ["Range band or ranked bar.", "Shows how much of a score is luck."],
@@ -197,9 +203,9 @@ export const CARDS: Card[] = [
     why: ["Stacked count.", "Failures and voids show up as coloured segments next to the scored ones."],
     build: (v, c) => outcomes(v, c.scope) },
   { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), flat: (v) => flatOf(v, FAIL), title: "Failure signals",
-    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
+    sub: (v, k) => `${whatWhy(v.m, k).label}${k === "agent_failure" ? ": each task's share of attempts the agent failed, averaged over tasks; system failures are left out, which Trial outcomes counts, and the tooltip gives the rate over attempts" : ""}. Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
     why: ["Sorted bar with coverage.", "Rare events; the count of run groups that record them is stated."],
-    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope).map((r) => (c.metric === "agent_failure" ? withAttemptRate(v, r) : r)); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
+    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope).map((r) => (c.metric === "agent_failure" ? withAttemptRate(v, r) : r)); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)), unit: meta(v.m, c.metric).unit === "fraction" ? "percent" : undefined }); } },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
     sub: (v) => `${overSet(v)}Run before any pairwise claim (Reyes 2026, following Demšar 2006).`,
@@ -262,7 +268,7 @@ export const CARDS: Card[] = [
     sub: () => "Across tasks, on a log scale: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes",
-    sub: () => "Environment setup, agent setup and the agent working, each as a share out of the three together. Grading runs after the agent finishes: it follows each bar as its own span.",
+    sub: () => "Environment setup, agent setup and the agent working, each as a share out of the three together; the label adds the three parts up (the tooltip names mean or median), where By task's legend gives a run group's median wall time. Grading runs after the agent finishes: it follows each bar as its own span.",
     why: ["Stacked share.", "Separates the agent's own working time from overhead, however long a trial runs."],
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,

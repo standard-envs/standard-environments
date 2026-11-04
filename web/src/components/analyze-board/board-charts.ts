@@ -163,7 +163,7 @@ const median = (xs: number[]) => {
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
 /** One value per run group: bars on a linear scale, dots on a log scale or with intervals. */
-export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string } = {}): Built {
+export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
@@ -212,7 +212,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
   return { h: rowsHeight(ids.length), skipped, missing, opt: { ...base(v),
     grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
-    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : unit === "fraction" ? 0 : undefined }),
+    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex]) }),
     series } };
@@ -220,10 +220,16 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
 
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
     or more tasks; a value measured on fewer than every task prints how many beside it. */
+/** What a run group's figure lacks, said plainly: a measure recorded on fewer tasks than it ran
+    (Grok's cost on 253 of 254, 2026-11-03), or a run group that ran only some tasks. */
+const shortOf = (v: View, id: string, n: number) => {
+  const { tasks, task_count } = v.m.cfg[id];
+  return n < tasks ? `recorded on ${n} of ${tasks} tasks` : tasks < task_count ? `ran ${tasks} of ${task_count} tasks` : undefined;
+};
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
-    note: v.m.cfg[id].complete && r.n >= v.m.cfg[id].task_count ? undefined : `${r.n} task${r.n === 1 ? "" : "s"}`,
+    note: shortOf(v, id, r.n),
     extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 

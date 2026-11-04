@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, graderName, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
@@ -74,7 +74,6 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   /** A toggle chip's classes, pressed or not. */
-  const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
@@ -88,8 +87,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
       </div>
     </div>
     {list.length > 1 || card.taus ? <div className="flex flex-wrap gap-1.5">
-      {list.length > 1 ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{list.map((k) =>
-        <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => setChosen(k)}>{whatWhy(v.m, k).label}</button>)}</div> : null}
+      {list.length > 1 ? <MetricChips v={v} list={list} metric={metric} choose={setChosen} /> : null}
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
@@ -104,6 +102,27 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     {flatNote}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p>
   </article>;
+}
+
+/** A toggle chip's classes, pressed or not. */
+const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
+
+/** A card's measure picker: measures every task records first, then each grader's own measures with
+    how many tasks record them, behind a fold when there are many (RandomBench offered 55, 2026-11-03). */
+export function MetricChips({ v, list, metric, choose }: { v: View; list: string[]; metric: string; choose: (k: string) => void }) {
+  const all = v.m.tasks.length;
+  const some = list.filter((k) => graderName(k) !== null && v.m.taskCount(k) < all);
+  const wide = list.filter((k) => !some.includes(k));
+  /** One measure's chip, with its task count when only some tasks record it. */
+  const one = (k: string) => <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => choose(k)}>
+    {whatWhy(v.m, k).label}{some.includes(k) ? <span className="ml-1 text-muted">{v.m.taskCount(k)}/{all}</span> : null}</button>;
+  const graders = <div role="group" aria-label="Grader measures" className="flex flex-wrap gap-1">{some.map(one)}</div>;
+  return <div className="space-y-1">
+    {wide.length ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{wide.map(one)}</div> : null}
+    {some.length ? some.length > 8
+      ? <details open={some.includes(metric)} className="text-xs"><summary className="cursor-pointer text-muted">{some.length} measures only some tasks&apos; graders record</summary><div className="mt-1">{graders}</div></details>
+      : <div className="space-y-1"><div className="text-xs text-muted">Recorded by some tasks&apos; graders</div>{graders}</div> : null}
+  </div>;
 }
 
 /** Whether the half-width card at *i* has no neighbour in its two-column row: the cards before it since the
