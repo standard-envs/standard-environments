@@ -145,7 +145,9 @@ OpenAPI probe, 2026-10-04). A process that runs loads runs one follower across a
 (`_follow_loads` in `studio_control.py`): every 2 s it reads each running load's snapshot and
 stores it when it changed, one `model_endpoints` column per Studio field
 (`studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`,
-`studio_load_fraction`). The `model_endpoints` trigger turns that write into an `endpoints:`
+`studio_load_fraction`). The phase is Studio's own text, so `load_progress` in
+`ge_core.adapters.studio_control` scrubs the endpoint's key out of it before anything stores
+or shows it, as Studio errors are. The `model_endpoints` trigger turns that write into an `endpoints:`
 event, the load form re-reads the progress route on it, and the route serves the stored row
 instead of asking Studio. The load task clears the columns with its lease. Load state and
 errors still live in the process-local job registry, as before. A failed write is retried on

@@ -21,6 +21,7 @@ from ge_core.models.load_settings import (
     load_request_fields,
     reported_load_settings,
 )
+from ge_core.scrubber import scrub
 
 __all__ = [
     "STUDIO_LOAD_TIMEOUT_SECONDS",
@@ -224,8 +225,12 @@ async def load_progress(
     payload = await _call(transport, target, "GET", "/v1/load-progress")
     if not isinstance(payload, dict):
         raise StudioControlError(502, "Studio progress response was not an object")
+    phase = _clean_str(payload.get("phase"))
     return StudioLoadProgress(
-        phase=_clean_str(payload.get("phase")),
+        # The phase is stored and shown, and the endpoint may echo the key it was sent.
+        phase=scrub(phase, (target.api_key,) if target.api_key else ())
+        if phase
+        else phase,
         bytes_loaded=_positive_int(payload.get("bytes_loaded")) or 0,
         bytes_total=_positive_int(payload.get("bytes_total")) or 0,
         fraction=_fraction(payload.get("fraction")),
