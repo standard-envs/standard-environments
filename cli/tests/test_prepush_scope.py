@@ -1,6 +1,7 @@
 """Pre-push plans exclude unrelated checks while retaining affected owners."""
 
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ def _commit(repo: Path, files: dict[str, str]) -> str:
     ).stdout.strip()
 
 
+VISIBLE = "services/api/src/ge_api/visibility.py"
 VISIBILITY = (
     "LIMIT = 1\n\n\nclass Row:\n    name: str\n\n    def key(self):\n"
     "        return 1\n\n\ndef count():\n    return LIMIT\n"
@@ -232,12 +234,53 @@ def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
 def test_a_map_from_a_commit_this_clone_lacks_selects_the_owning_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without a map it can compare against, the gate has nothing to narrow with."""
+    """Without a map it can compare against, and with no test importing the file,
+    the gate has nothing to narrow with."""
     _mapped_repo(tmp_path, monkeypatch)
     path = "services/api/src/ge_api/visibility.py"
     stale = gate.CoverageMap("f" * 40, "2026-10-29T14:00:00+00:00", {path: ("x",)})
     monkeypatch.setattr(gate, "coverage_map", lambda: stale)
     assert gate.touched_surfaces([path])[0] == ["services/api/tests"]
+
+
+def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through any chain of modules and helpers, a conftest selecting its folder; a
+    test that imports none of them stays out."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _commit(
+        tmp_path,
+        {
+            "services/api/src/ge_api/visibility.py": VISIBILITY,
+            "services/api/src/ge_api/rounds.py": "from ge_api import visibility\n",
+            "services/api/tests/rounds_helpers.py": "import ge_api.rounds\n",
+            "services/api/tests/test_direct.py": "from ge_api import visibility\n",
+            "services/api/tests/test_helped.py": "import rounds_helpers\n",
+            "services/api/tests/test_other.py": "import json\n",
+            "services/api/tests/flows/conftest.py": "from ge_api import rounds\n",
+            "services/api/tests/flows/test_flow.py": "def test_flow(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == [
+        "services/api/tests/flows",
+        "services/api/tests/test_direct.py",
+        "services/api/tests/test_helped.py",
+    ]
+    assert "make coverage-map" in (gate.coverage_map_note([VISIBLE]) or "")
+
+
+def test_the_gate_prints_how_old_its_map_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A map is recorded only on request, so every push says how stale it is."""
+    _mapped_repo(tmp_path, monkeypatch)
+    recorded = (datetime.now(UTC) - timedelta(days=3, hours=2)).isoformat()
+    current = gate.CoverageMap("a" * 40, recorded, {VISIBLE: ()})
+    monkeypatch.setattr(gate, "coverage_map", lambda: current)
+    assert "(3 days old)" in (gate.coverage_map_note([VISIBLE]) or "")
 
 
 def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
@@ -300,7 +343,18 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
             "cli/tests/test_prepush_scope.py",
             "services/worker/tests/test_restart.py",
             "services/worker/tests/test_schema_gate.py",
-            "services/worker/tests",
+            # Without a map, the tests whose imports reach it, not the whole suite.
+            "services/worker/tests/test_control_lease.py",
+            "services/worker/tests/test_display_preparation_lifecycle.py",
+            "services/worker/tests/test_instance_lock.py",
+            "services/worker/tests/test_job_row_lock_strength.py",
+            "services/worker/tests/test_job_workflow.py",
+            "services/worker/tests/test_runner_policy_checkpoints.py",
+            "services/worker/tests/test_runner_policy_configuration.py",
+            "services/worker/tests/test_runner_selected_policy.py",
+            "services/worker/tests/test_score_drain_workflow.py",
+            "services/worker/tests/test_workflow_restart_policy.py",
+            "services/worker/tests/test_workflow_sandbox.py",
         ],
         False,
         [],
@@ -441,45 +495,22 @@ def test_unmapped_source_refuses_without_starting_any_checks(
     assert commands == []
 
 
-def test_selected_python_tests_run_on_one_worker_per_cpu(
+def test_selected_python_tests_run_through_the_bounded_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The selection runs as one session on xdist workers, a file to each."""
+    """The selection runs on the gate's four lanes within 4 GB, never `-n auto`, with
+    the hook's own runner and lock so an older pushed tree gets the same bounds."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
     gate.execute([], python_roots=["services/worker/tests"])
-    assert len(commands) == 1
-    assert commands[0][-7:] == [
-        *("pyproject.toml", "services/worker/tests", "-q"),
-        *("-n", "auto", "--dist", "worksteal"),
+    (command,) = commands
+    tooling = Path(gate.__file__).resolve().parent
+    assert command == [
+        *("uv", "run", "python", str(tooling / "suite_lock.py"), "--"),
+        *("uv", "run", "python", str(tooling / "bounded_suite.py"), "gate"),
+        "services/worker/tests",
     ]
-
-
-def test_test_files_sharing_a_module_name_run_in_separate_sessions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Pytest refuses two package-less `test_compare.py` files in one session, a pair
-    `packages/ge-criteria` and the run-analysis plugin both carry."""
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "core/tests/unit").mkdir(parents=True)
-    for package in ("core/tests", "core/tests/unit"):
-        (tmp_path / package / "__init__.py").write_text("")
-    targets = ["criteria/tests/test_compare.py", "plugin/tests/test_compare.py"]
-    for path in [*targets, "core/tests/unit/test_compare.py"]:
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text("def test_x(): pass\n")
-    commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
-    gate.execute([], python_roots=[*targets, "core/tests"])
-    sessions = [
-        command[command.index("pyproject.toml") + 1 : command.index("-q")]
-        for command in commands
-        if "pytest" in command
-    ]
-    assert sessions == [
-        ["criteria/tests/test_compare.py", "core/tests"],
-        ["plugin/tests/test_compare.py"],
-    ]
+    assert "-n" not in command
 
 
 def test_full_cli_option_cannot_select_repository_wide_tests(

@@ -22,6 +22,72 @@ def lock_path(*, uid: int | None = None) -> str:
     return os.path.join(LOCK_DIRECTORY, f"ge-full-suite-{owner}.lock")
 
 
+def turn_path() -> str:
+    """The lock a run holds while it queues for the suite lock, so a long holder
+    can see it is wanted."""
+    return lock_path().removesuffix(".lock") + ".turn"
+
+
+def _open(path: str) -> int:
+    """Open one of the private lock files, creating its folder and file 0600."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    os.fchmod(fd, 0o600)
+    return fd
+
+
+class SuiteLock:
+    """The suite lock, taken in turn: a run queues on the turn lock, so the holder
+    of a long recording can step aside between its chunks."""
+
+    def __init__(self) -> None:
+        """Open both lock files; nothing is held yet."""
+        self._lock = _open(lock_path())
+        self._turn = _open(turn_path())
+
+    def acquire(self) -> None:
+        """Wait for the suite lock behind any run already queued."""
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            pass
+        print(
+            f"suite-lock: another full suite holds {lock_path()}; waiting",
+            file=sys.stderr,
+        )
+        started = time.monotonic()
+        fcntl.flock(self._turn, fcntl.LOCK_EX)
+        fcntl.flock(self._lock, fcntl.LOCK_EX)
+        fcntl.flock(self._turn, fcntl.LOCK_UN)
+        print(
+            f"suite-lock: acquired after {time.monotonic() - started:.0f}s",
+            file=sys.stderr,
+        )
+
+    def queued(self) -> bool:
+        """Whether another run waits for the lock this one holds."""
+        try:
+            fcntl.flock(self._turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(self._turn, fcntl.LOCK_UN)
+        return False
+
+    def step_aside(self) -> None:
+        """Let the queued run take the lock, then wait for it to finish."""
+        fcntl.flock(self._lock, fcntl.LOCK_UN)
+        # The queued run releases its turn once it holds the lock.
+        fcntl.flock(self._turn, fcntl.LOCK_EX)
+        fcntl.flock(self._turn, fcntl.LOCK_UN)
+        self.acquire()
+
+    def close(self) -> None:
+        """Release everything this lock holds."""
+        os.close(self._lock)
+        os.close(self._turn)
+
+
 def gate_temp_dir(worktree: str | None = None) -> str:
     """Where a suite started from *worktree* keeps its throwaway files: named for the
     worktree's folder, or the gate folder the caller already runs in."""
@@ -53,29 +119,13 @@ def main() -> int:
     if not argv:
         print("usage: suite_lock.py -- command [args...]", file=sys.stderr)
         return 2
-    path = lock_path()
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     temp = make_gate_temp_dir()
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
+    lock = SuiteLock()
     try:
-        os.fchmod(fd, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(
-                f"suite-lock: another full suite holds {path}; waiting",
-                file=sys.stderr,
-            )
-            started = time.monotonic()
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            print(
-                f"suite-lock: acquired after {time.monotonic() - started:.0f}s",
-                file=sys.stderr,
-            )
+        lock.acquire()
         return subprocess.run(argv, env=os.environ | {"TMPDIR": temp}).returncode
     finally:
-        os.close(fd)
+        lock.close()
 
 
 if __name__ == "__main__":

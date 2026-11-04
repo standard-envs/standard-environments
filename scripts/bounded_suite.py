@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Run pytest targets in small chunks on a few lanes, inside one memory and CPU cap.
+
+A lane runs one plain pytest process at a time under an xdist worker identity, so it
+gets the fresh per-worker database and suffix the suites already isolate by.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class Budget:
+    """What one bounded run may use: lanes, memory and cores, and its priority."""
+
+    name: str
+    lanes: int
+    memory_mb: int
+    cpus: int
+    background: bool
+
+
+#: Measured 2026-11-04: a five-file chunk peaked at 0.9 GB, so four lanes fit 4 GB
+#: and two fit 2 GB, the most a recording may take beside its owner's work.
+BUDGETS = {
+    "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
+    "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
+}
+#: A process's memory grows with every test it runs, so none runs more than this.
+CHUNK_FILES = 5
+#: Set on a process already inside its budget, naming that budget.
+INSIDE = "GE_BOUNDED_SUITE"
+#: A lane's share of the budget in MB, which `rss_budget` holds where no cap does.
+SHARE = "GE_TEST_RSS_BUDGET_MB"
+#: The exit status of a pytest process that went over its share.
+OVER_BUDGET = 75
+#: Pytest's default `norecursedirs`, which a folder's expansion skips as pytest does.
+SKIPPED = frozenset(
+    {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
+)
+#: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
+CONTINUE = frozenset({0, 1, 5})
+
+
+class Lock(Protocol):
+    """A held lock a long run can hand over between chunks."""
+
+    def queued(self) -> bool:
+        """Whether another run waits for it."""
+        ...
+
+    def step_aside(self) -> None:
+        """Hand it to the waiting run and take it back afterwards."""
+        ...
+
+
+@functools.cache
+def capped() -> bool:
+    """Whether this machine can put a command in a memory-capped user scope."""
+    if platform.system() != "Linux" or shutil.which("systemd-run") is None:
+        return False
+    probe = ["systemd-run", "--user", "--scope", "--quiet", "true"]
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
+
+
+def wrapper(budget: Budget) -> list[str]:
+    """The command prefix that runs a command inside *budget*: a capped scope on
+    Linux, and the lowest priority the OS offers for a background run."""
+    prefix: list[str] = []
+    if capped():
+        prefix = [
+            *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
+            *("-p", f"MemoryMax={budget.memory_mb}M", "-p", "MemorySwapMax=0"),
+            *("-p", f"CPUQuota={budget.cpus * 100}%", "--"),
+        ]
+    if budget.background:
+        prefix += ["nice", "-n", "19"]
+        if platform.system() == "Darwin":
+            prefix += ["taskpolicy", "-b"]
+        elif shutil.which("ionice"):
+            prefix += ["ionice", "-c3"]
+    return prefix
+
+
+def enter(budget: Budget) -> None:
+    """Run this process again inside *budget* unless it already is; without a cap,
+    each lane gets an even share that `rss_budget` holds it to."""
+    if os.environ.get(INSIDE) == budget.name:
+        return
+    os.environ[INSIDE] = budget.name
+    if not capped():
+        os.environ[SHARE] = str(budget.memory_mb // budget.lanes)
+    if prefix := wrapper(budget):
+        sys.stdout.flush()
+        os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
+
+
+def test_files(target: str) -> list[str]:
+    """*target* as test files: itself, or the test modules under a folder."""
+    path = Path(target)
+    if not path.is_dir():
+        return [target]
+    found = {*path.rglob("test_*.py"), *path.rglob("*_test.py")}
+    return sorted(
+        str(file)
+        for file in found
+        if not any(
+            part.startswith(".") or part.endswith(".egg") or part in SKIPPED
+            for part in file.relative_to(path).parent.parts
+        )
+    )
+
+
+def _module_keys(target: str) -> dict[str, str]:
+    """The names pytest's default `prepend` mode imports *target*'s test files under:
+    a package-less file by its stem, a packaged one by its top package."""
+    path = Path(target)
+    found = [*path.rglob("test_*.py"), *path.rglob("*_test.py")]
+    keys: dict[str, str] = {}
+    for file in [path] if path.is_file() else found:
+        package = file.parent
+        if not (package / "__init__.py").exists():
+            keys[file.stem] = str(file)
+            continue
+        while (package.parent / "__init__.py").exists():
+            package = package.parent
+        keys[package.name] = str(package)
+    return keys
+
+
+def pytest_sessions(targets: list[str]) -> list[list[str]]:
+    """*targets* split so no session imports two files under one module name, which
+    pytest refuses as an import file mismatch."""
+    sessions: list[tuple[list[str], dict[str, str]]] = []
+    for target in targets:
+        keys = _module_keys(target)
+        for chosen, seen in sessions:
+            if all(seen.get(key, origin) == origin for key, origin in keys.items()):
+                chosen.append(target)
+                seen.update(keys)
+                break
+        else:
+            sessions.append(([target], dict(keys)))
+    return [chosen for chosen, _ in sessions]
+
+
+def chunks(targets: list[str], size: int = CHUNK_FILES) -> list[list[str]]:
+    """The test files under *targets*, at most *size* to a process, and never two
+    that pytest would import under one name in the same process."""
+    files = [file for target in targets for file in test_files(target)]
+    return [
+        session[start : start + size]
+        for session in pytest_sessions(list(dict.fromkeys(files)))
+        for start in range(0, len(session), size)
+    ]
+
+
+def _meaning(code: int) -> str:
+    """What a chunk's exit status says about how it ended."""
+    if code < 0:
+        return f"killed by signal {-code}, as the memory cap kills"
+    if code == OVER_BUDGET:
+        return "over its memory share"
+    return "pytest could not run it"
+
+
+def run(
+    planned: list[list[str]],
+    budget: Budget,
+    pytest_args: list[str],
+    *,
+    python: str = sys.executable,
+    cwd: Path | None = None,
+    environment: dict[str, str] | None = None,
+    lock: Lock | None = None,
+) -> int:
+    """Run *planned* chunks on *budget*'s lanes with *python* in *cwd*, printing each
+    as it ends; 1 when a test failed, and any other ending stops the run."""
+    environment = os.environ | (environment or {})
+    plugins = str(Path(__file__).resolve().parent)
+    path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
+    pending = list(enumerate(planned))
+    running: dict[int, tuple[subprocess.Popen[bytes], int, int, Path]] = {}
+    free = list(range(budget.lanes))
+    failed, fatal = False, 0
+    with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-") as logs:
+        while pending or running:
+            stepping = lock is not None and not fatal and lock.queued()
+            while pending and free and not fatal and not stepping:
+                lane = free.pop(0)
+                index, chunk = pending.pop(0)
+                log = Path(logs, f"chunk{index}.log")
+                process = subprocess.Popen(
+                    [
+                        *(python, "-m", "pytest", "-c", "pyproject.toml"),
+                        *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                    ],
+                    cwd=cwd,
+                    stdout=log.open("wb"),
+                    stderr=subprocess.STDOUT,
+                    env=environment
+                    | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                )
+                running[process.pid] = (process, lane, index, log)
+            if not running:
+                if not (stepping and lock is not None):
+                    break
+                lock.step_aside()
+                continue
+            pid, status = os.wait()
+            if pid not in running:
+                continue
+            process, lane, index, log = running.pop(pid)
+            process.returncode = code = os.waitstatus_to_exitcode(status)
+            free.append(lane)
+            print(
+                f"bounded-suite: chunk {index + 1}/{len(planned)} exited {code}: "
+                + " ".join(planned[index])
+            )
+            sys.stdout.write(log.read_text(errors="replace"))
+            sys.stdout.flush()
+            failed |= code == 1
+            if code not in CONTINUE and not fatal:
+                fatal = code if code > 0 else 128 - code
+                print(
+                    f"bounded-suite: a chunk exited {code} ({_meaning(code)}); "
+                    "stopping the run",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                for other, *_ in running.values():
+                    other.terminate()
+    return fatal or int(failed)
+
+
+def main() -> int:
+    """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget."""
+    argv = sys.argv[1:]
+    if not argv or argv[0] not in BUDGETS:
+        print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
+        return 2
+    budget, rest = BUDGETS[argv[0]], argv[1:]
+    split = rest.index("--") if "--" in rest else len(rest)
+    targets, pytest_args = rest[:split], rest[split + 1 :]
+    enter(budget)
+    planned = chunks(targets)
+    if not planned:
+        print("bounded-suite: no test files under the targets", file=sys.stderr)
+        return 5
+    print(
+        f"bounded-suite: {len(planned)} chunks on {budget.lanes} lanes within "
+        f"{budget.memory_mb} MB and {budget.cpus} cores",
+        flush=True,
+    )
+    return run(planned, budget, pytest_args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

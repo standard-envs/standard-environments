@@ -249,11 +249,12 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
     ("paths", "surfaces", "web"),
     # This file names these paths as data, so its own `tools` shard reads them; the
     # control-plane storage guard in `core` reads the API and worker sources, and the
-    # `api` guards that parse every production module read the rest.
+    # `api` guards that parse every production module read the rest. With no map,
+    # the tests importing a file run too: the worker conftest imports the API app.
     [
         (
             ["services/api/src/ge_api/main.py"],
-            {"api-1", "api-2", "api-3", "core", "tools"},
+            {"api-1", "api-2", "api-3", "core", "tools", "worker"},
             False,
         ),
         (
@@ -275,7 +276,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
         (["web/src/components/example.tsx"], {"tools"}, True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
-            {"api-1", "api-2", "api-3", "core", "tools"},
+            {"api-1", "api-2", "api-3", "core", "tools", "worker"},
             True,
         ),
         (["cli/src/ge_cli/main.py"], {"api-1", "api-2", "api-3", "tools"}, False),
@@ -291,8 +292,10 @@ def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
     assert selected["python"] == bool(surfaces)
     assert ("lint-web" in selected["lint_targets"]) == web
     if paths == ["cli/src/ge_cli/main.py"]:
+        # ge-okf's CLI tests import ge_cli, so they run beside the CLI suite.
         rows = selected["matrix"]["include"]
-        assert next(row for row in rows if row["surface"] == "tools")["paths"] == "cli"
+        tools = next(row for row in rows if row["surface"] == "tools")["paths"]
+        assert tools == "packages/ge-okf cli"
 
 
 def test_shared_python_configuration_selects_all_python_but_not_web():

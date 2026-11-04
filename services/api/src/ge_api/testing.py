@@ -434,6 +434,18 @@ def migrated_database(database_url: str) -> str:
     return database_url
 
 
+@pytest.fixture(autouse=True)
+def forget_fastapi_callables() -> Iterator[None]:
+    """Empty FastAPI's per-callable caches after each test: they hold every override
+    a test's app classified, and with it that test's session and engine."""
+    yield
+    from fastapi.dependencies import models
+
+    for value in vars(models).values():
+        if callable(getattr(value, "cache_clear", None)):
+            value.cache_clear()
+
+
 @pytest.fixture
 async def isolated_engine(
     database_url: str,

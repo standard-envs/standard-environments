@@ -18,7 +18,8 @@ import signal
 import pytest
 from _pytest.mark.expression import IDENT_PREFIX, Scanner, expression
 
-from ge_api.testing import (
+from ge_api.testing import (  # noqa: F401 -- the autouse fixture runs for every suite
+    forget_fastapi_callables,
     recreate_worker_database,
     test_database_url,
     worker_database_url,

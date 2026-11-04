@@ -1,0 +1,213 @@
+"""Bounded runs: small chunks on a few lanes, inside one memory and CPU cap."""
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from scripts import bounded_suite, suite_lock
+
+REPO = Path(__file__).resolve().parents[2]
+GATE = bounded_suite.BUDGETS["gate"]
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    """Write *files* under *root*."""
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def test_targets_split_into_chunks_of_five_files(tmp_path: Path) -> None:
+    """A process's memory grows with each test it runs, so none runs more than five
+    files, and a folder becomes its test files, skipping what pytest skips."""
+    _write(tmp_path, {f"tests/test_{n}.py": "" for n in range(7)})
+    _write(tmp_path, {"tests/.cache/test_x.py": "", "tests/node_modules/test_y.py": ""})
+    planned = bounded_suite.chunks([str(tmp_path / "tests")])
+    assert [len(chunk) for chunk in planned] == [5, 2]
+    assert not any(".cache" in f or "node_modules" in f for c in planned for f in c)
+
+
+def test_files_sharing_a_module_name_never_share_a_chunk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pytest refuses two package-less `test_compare.py` files in one session, a pair
+    `packages/ge-criteria` and the run-analysis plugin both carry."""
+    monkeypatch.chdir(tmp_path)
+    for package in ("core/tests", "core/tests/unit"):
+        _write(tmp_path, {f"{package}/__init__.py": ""})
+    targets = ["criteria/tests/test_compare.py", "plugin/tests/test_compare.py"]
+    _write(
+        tmp_path, {path: "" for path in [*targets, "core/tests/unit/test_compare.py"]}
+    )
+    assert bounded_suite.chunks([*targets, "core/tests"]) == [
+        ["criteria/tests/test_compare.py", "core/tests/unit/test_compare.py"],
+        ["plugin/tests/test_compare.py"],
+    ]
+
+
+def test_a_capped_machine_runs_inside_a_scope_without_swap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Linux holds the whole run to the budget; only a recording yields its cores."""
+    monkeypatch.setattr(bounded_suite, "capped", lambda: True)
+    monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
+    scope = [
+        *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
+        *("-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%"),
+        "--",
+    ]
+    recording = bounded_suite.wrapper(bounded_suite.BUDGETS["recording"])
+    assert recording[: len(scope)] == scope
+    assert recording[len(scope) : len(scope) + 3] == ["nice", "-n", "19"]
+    gate = bounded_suite.wrapper(GATE)
+    assert "MemoryMax=4096M" in gate and "CPUQuota=400%" in gate
+    assert "nice" not in gate
+
+
+def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no cgroup, two lanes at background priority each get half the budget."""
+    monkeypatch.setattr(bounded_suite, "capped", lambda: False)
+    monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Darwin")
+    budget = bounded_suite.BUDGETS["recording"]
+    assert bounded_suite.wrapper(budget) == ["nice", "-n", "19", "taskpolicy", "-b"]
+    started: list[list[str]] = []
+    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
+    monkeypatch.delenv(bounded_suite.INSIDE, raising=False)
+    monkeypatch.delenv(bounded_suite.SHARE, raising=False)
+    bounded_suite.enter(budget)
+    assert os.environ[bounded_suite.SHARE] == "1024"
+    assert started[0][:6] == ["nice", "-n", "19", "taskpolicy", "-b", sys.executable]
+    bounded_suite.enter(budget)
+    assert len(started) == 1
+
+
+def _run(
+    tmp_path: Path,
+    files: dict[str, str],
+    lanes: int = 1,
+    lock: bounded_suite.Lock | None = None,
+) -> int:
+    """Run *files* as tests through the bounded runner, a file to each chunk."""
+    _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n", **files})
+    planned = bounded_suite.chunks(sorted(str(tmp_path / name) for name in files), 1)
+    budget = bounded_suite.Budget("t", lanes, 512, 1, background=False)
+    return bounded_suite.run(planned, budget, [], cwd=tmp_path, lock=lock)
+
+
+def test_lanes_run_on_their_own_worker_databases(tmp_path: Path) -> None:
+    """Each lane takes an xdist worker identity, and with it the fresh database
+    `ge_api.testing.worker_database_url` derives for that worker."""
+    record = (
+        "import os, pathlib\n\n\ndef test_lane():\n"
+        f"    pathlib.Path({str(tmp_path)!r}, os.environ['PYTEST_XDIST_WORKER'])"
+        ".write_text('')\n"
+    )
+    files = {f"test_{n}.py": record for n in range(4)}
+    assert _run(tmp_path, files, lanes=2) == 0
+    assert {"gw0", "gw1"} <= {path.name for path in tmp_path.iterdir()}
+
+
+def test_a_failing_test_fails_the_run_after_every_chunk_ran(tmp_path: Path) -> None:
+    """Failures are results: the run goes on and reports them all."""
+    ran = f"import pathlib\npathlib.Path({str(tmp_path)!r}, __name__).write_text('')\n"
+    files = {
+        "test_a.py": ran + "def test_a():\n    assert False\n",
+        "test_b.py": ran + "def test_b():\n    pass\n",
+    }
+    assert _run(tmp_path, files) == 1
+    assert (tmp_path / "test_b").exists()
+
+
+def test_a_killed_chunk_stops_the_run_loudly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The memory cap kills a process; nothing runs after it and the run fails."""
+    files = {
+        "test_a.py": "import os, signal\n\n\ndef test_a():\n"
+        "    os.kill(os.getpid(), signal.SIGKILL)\n",
+        "test_b.py": f"import pathlib\npathlib.Path({str(tmp_path)!r}, 'b')"
+        ".write_text('')\n",
+    }
+    assert _run(tmp_path, files) == 128 + 9
+    assert not (tmp_path / "b").exists()
+    assert "killed by signal 9" in capsys.readouterr().err
+
+
+def test_a_process_over_its_share_ends_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a cap, `rss_budget` ends a lane whose peak passes its share."""
+    monkeypatch.setenv(bounded_suite.SHARE, "1")
+    files = {"test_a.py": "def test_a():\n    pass\n"}
+    assert _run(tmp_path, files) == bounded_suite.OVER_BUDGET
+
+
+class _Queue:
+    """A lock one run waits for once, recording when it was handed over."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        """Nothing handed over yet."""
+        self.handed: list[set[str]] = []
+        self.tmp_path = tmp_path
+
+    def queued(self) -> bool:
+        """Wanted until it has been handed over once."""
+        return not self.handed
+
+    def step_aside(self) -> None:
+        """Note which chunks had finished when the lock changed hands."""
+        self.handed.append({path.name for path in self.tmp_path.glob("ran_*")})
+
+
+def test_a_waiting_run_gets_the_lock_between_chunks(tmp_path: Path) -> None:
+    """A recording hands the suite lock to a queued gate before its next chunk."""
+    ran = "import pathlib\npathlib.Path({!r}, 'ran_{}').write_text('')\n"
+    files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(2)}
+    lock = _Queue(tmp_path)
+    assert _run(tmp_path, files, lock=lock) == 0
+    assert lock.handed == [set()]
+    assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1"}
+
+
+def test_the_suite_lock_holder_sees_a_queued_run_and_lets_it_go_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run waiting on the lock holds the turn lock; stepping aside lets it run,
+    then takes the lock back once it ends."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    marker = tmp_path / "gate-ran"
+    holder = suite_lock.SuiteLock()
+    holder.acquire()
+    script = REPO / "scripts/suite_lock.py"
+    code = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('')"
+    waiter = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys, suite_lock as s; "
+            f"s.LOCK_DIRECTORY = {str(tmp_path / 'locks')!r}; "
+            f"sys.argv = ['suite_lock.py', '--', {sys.executable!r}, '-c', {code!r}]; "
+            "raise SystemExit(s.main())",
+        ],
+        cwd=script.parent,
+        env=os.environ | {"PYTHONPATH": str(script.parent)},
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not holder.queued():
+            assert time.monotonic() < deadline, "the waiting run never queued"
+            time.sleep(0.05)
+        assert not marker.exists()
+        holder.step_aside()
+        assert marker.exists()
+        assert waiter.wait(timeout=30) == 0
+        assert not holder.queued()
+    finally:
+        waiter.kill()
+        holder.close()

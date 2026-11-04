@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import functools
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,8 @@ PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
+#: This hook's own scripts, which run whatever tree is pushed.
+TOOLING = Path(__file__).resolve().parent
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
     # A new revision is named by no test, and the head constant is written by hand.
@@ -640,6 +644,63 @@ def recorded_readers(path: str) -> list[str]:
 
 
 @functools.cache
+def _importers(tree: str) -> dict[str, frozenset[str]]:
+    """Each tracked Python file with the files importing it: importing `a.b.c` runs
+    `a` and `a.b` too, and a test helper is imported by its bare name."""
+    try:
+        names = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
+    except subprocess.CalledProcessError:
+        return {}
+    tracked = [
+        path
+        for path in map(os.fsdecode, filter(None, names.split(b"\0")))
+        if path.startswith((*PYTHON_TEST_ROOTS, "scripts/"))
+    ]
+    modules = _module_files(tree)
+    package = {
+        path: name for name, paths in modules.items() for path in paths if "." in name
+    }
+    helpers = {
+        (python_test_root(path), Path(path).stem): path
+        for path in tracked
+        if "/tests/" in path
+    }
+    importers: dict[str, set[str]] = {}
+    for path in tracked:
+        for name in _imported(_read(tree, path), _package(package, path)):
+            parts = name.split(".")
+            targets = {
+                target
+                for end in range(1, len(parts) + 1)
+                for target in modules.get(".".join(parts[:end]), ())
+            }
+            if helper := helpers.get((python_test_root(path), parts[0])):
+                targets.add(helper)
+            for target in targets - {path}:
+                importers.setdefault(target, set()).add(path)
+    return {path: frozenset(found) for path, found in importers.items()}
+
+
+def import_readers(path: str) -> list[str]:
+    """Every test whose imports reach *path* through any chain of first-party files,
+    a reached conftest selecting its folder; what selects tests without a map."""
+    importers = _importers(str(Path.cwd()))
+    reached, pending = {path}, [path]
+    while pending:
+        for importer in importers.get(pending.pop(), ()):
+            if importer not in reached:
+                reached.add(importer)
+                pending.append(importer)
+    found: list[str] = []
+    for file in sorted(reached):
+        if python_test_role(file) == "runnable":
+            found.append(file)
+        elif Path(file).name == "conftest.py":
+            found.extend(_runnable_folder(Path(file).parent))
+    return list(dict.fromkeys(found))
+
+
+@functools.cache
 def _test_module_imports(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     """Each test file and helper, conftests aside, with the dotted names it imports."""
     return tuple(
@@ -836,12 +897,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(launchers_reading(path))
             mapped = mapped_readers(path)
             if mapped is None:
-                # The owning suite cannot see a recorded reader in another package.
-                others = recorded_readers(path)
-                mapped = [
-                    root,
-                    *(t for t in others if not Path(t).is_relative_to(root)),
-                ]
+                # With no map to narrow by, every test whose imports reach the file.
+                mapped = [*import_readers(path), *recorded_readers(path)] or [root]
             python_roots.extend(mapped)
         else:
             unknown.append(path)
@@ -862,8 +919,18 @@ def coverage_map_note(paths: list[str]) -> str | None:
         return None
     current = coverage_map()
     if current is None:
-        return "no coverage map recorded; source files select their owning suites"
+        return (
+            "no coverage map recorded (`make coverage-map` records one); source "
+            "files select every test whose imports reach them"
+        )
     note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
+    with contextlib.suppress(ValueError):
+        age = datetime.now(UTC) - datetime.fromisoformat(current.recorded)
+        note += (
+            f" ({age.days} days old)"
+            if age.days
+            else f" ({age.seconds // 3600} hours old)"
+        )
     if unmapped := [path for path in sources if path not in current.files]:
         note += f"; no recorded test ran {unmapped!r}, so tests naming them run"
     return note
@@ -987,24 +1054,13 @@ def execute(
             path != root and Path(path).is_relative_to(root) for root in candidates
         )
     ]
-    for session in pytest_sessions(pytest_targets):
+    if pytest_targets:
+        # The hook's own runner and lock, so an older pushed tree gets the same bounds.
         run(
             [
-                "uv",
-                "run",
-                "python",
-                "scripts/suite_lock.py",
-                "--",
-                "uv",
-                "run",
-                "pytest",
-                "-c",
-                "pyproject.toml",
-                *session,
-                "-q",
-                # Each worker takes its own database (ge_api.testing); idle workers take
-                # single tests from busy ones, so the slowest file sets no wall time.
-                *("-n", "auto", "--dist", "worksteal"),
+                *("uv", "run", "python", str(TOOLING / "suite_lock.py"), "--"),
+                *("uv", "run", "python", str(TOOLING / "bounded_suite.py"), "gate"),
+                *pytest_targets,
             ]
         )
     if full_web:
@@ -1014,39 +1070,6 @@ def execute(
         if lint_web:
             run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
-
-
-def _module_keys(target: str) -> dict[str, str]:
-    """The names pytest's default `prepend` mode imports *target*'s test files under:
-    a package-less file by its stem, a packaged one by its top package."""
-    path = Path(target)
-    found = [*path.rglob("test_*.py"), *path.rglob("*_test.py")]
-    keys: dict[str, str] = {}
-    for file in [path] if path.is_file() else found:
-        package = file.parent
-        if not (package / "__init__.py").exists():
-            keys[file.stem] = str(file)
-            continue
-        while (package.parent / "__init__.py").exists():
-            package = package.parent
-        keys[package.name] = str(package)
-    return keys
-
-
-def pytest_sessions(targets: list[str]) -> list[list[str]]:
-    """*targets* split so no session imports two files under one module name, which
-    pytest refuses as an import file mismatch."""
-    sessions: list[tuple[list[str], dict[str, str]]] = []
-    for target in targets:
-        keys = _module_keys(target)
-        for chosen, seen in sessions:
-            if all(seen.get(key, origin) == origin for key, origin in keys.items()):
-                chosen.append(target)
-                seen.update(keys)
-                break
-        else:
-            sessions.append(([target], dict(keys)))
-    return [chosen for chosen, _ in sessions]
 
 
 def execute_gate(paths: list[str]) -> None:

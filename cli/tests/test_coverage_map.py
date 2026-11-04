@@ -1,53 +1,59 @@
 """The coverage map names, per source file, the test files that called its code."""
 
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from scripts import coverage_map
+from scripts import bounded_suite, coverage_map
 
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _recorded_map(tmp_path: Path, tests: dict[str, str]) -> dict[str, list[str]]:
-    """Run *tests* beside two small source modules under the plugin on two workers."""
+def _record(tmp_path: Path, tests: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run *tests* beside two small source modules in one process under the plugin."""
     files = {
         "pyproject.toml": "[tool.pytest.ini_options]\n",
         "src/calc.py": "def add(a, b):\n    return a + b\n",
-        "src/table.py": "ROWS = {'a': 1}\n\n\ndef rows():\n    return ROWS\n",
+        "src/table.py": (
+            "ROWS = {'a': 1}\nLABELS = sorted(k for k in ROWS)\n\n\n"
+            "def rows():\n    return ROWS\n\n\ndef later(): ...\n"
+        ),
         "tests/test_other.py": "def test_other():\n    assert True\n",
         **tests,
     }
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
-    data = tmp_path / "data"
-    data.mkdir()
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-n",
-            "2",
-            "-p",
-            "scripts.coverage_contexts",
-        ],
+    (tmp_path / "data").mkdir()
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-s", "-p", "coverage_calls"],
         cwd=tmp_path,
         env=os.environ
-        | {"PYTHONPATH": str(REPO), "GE_COVERAGE_MAP_DATA": str(data / ".coverage")},
+        | {
+            "PYTHONPATH": str(REPO / "scripts"),
+            "GE_COVERAGE_MAP_DATA": str(tmp_path / "data"),
+        },
         check=True,
         capture_output=True,
+        text=True,
     )
-    return coverage_map.build(data, tmp_path)
+
+
+def _recorded_map(tmp_path: Path, tests: dict[str, str]) -> dict[str, list[str]]:
+    """The map a recording of *tests* builds."""
+    _record(tmp_path, tests)
+    return coverage_map.build(tmp_path / "data", tmp_path)
 
 
 def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) -> None:
-    """A module only imported inside a test is not credited to that test."""
+    """A module only imported inside a test is not credited to that test, though its
+    top level runs a generator and defines a one-line stub."""
     test_add = (
         "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
         "    import calc, table\n    assert calc.add(1, 2) == 3\n"
@@ -76,6 +82,58 @@ def test_a_function_run_while_collecting_is_credited_to_the_collecting_file(
     }
 
 
+def test_code_a_greenlet_or_a_thread_runs_is_credited(tmp_path: Path) -> None:
+    """SQLAlchemy's async engine runs ORM code in greenlets, and `to_thread` in a pool,
+    so the map credits functions whichever stack they start on."""
+    test_both = (
+        "import sys, threading\n\nimport greenlet\n\n\ndef test_both():\n"
+        "    sys.path.insert(0, 'src')\n    import calc, table\n"
+        "    assert greenlet.greenlet(calc.add).switch(1, 2) == 3\n"
+        "    worker = threading.Thread(target=table.rows)\n"
+        "    worker.start()\n    worker.join()\n"
+    )
+    assert _recorded_map(tmp_path, {"tests/test_both.py": test_both}) == {
+        "src/calc.py": ["tests/test_both.py"],
+        "src/table.py": ["tests/test_both.py"],
+    }
+
+
+def test_a_recording_holds_no_memory_per_greenlet(tmp_path: Path) -> None:
+    """Coverage's greenlet mode kept a stack per greenlet ever made (2 KB at depth 40);
+    the API suite makes millions, which is how workers reached 16 GB."""
+    test_many = (
+        "import resource\n\nimport greenlet\n\n\ndef deep(n):\n"
+        "    return 1 if n == 0 else deep(n - 1) + 1\n\n\ndef test_many():\n"
+        "    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+        "    for _ in range(300_000):\n        greenlet.greenlet(deep).switch(40)\n"
+        "    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+        "    print(f'GROWTH={after - before}')\n"
+    )
+    output = _record(tmp_path, {"tests/test_many.py": test_many}).stdout
+    growth = int(output.split("GROWTH=", 1)[1].split()[0])
+    # ru_maxrss is kilobytes on Linux and bytes on macOS; either way under 100 MB.
+    assert growth < (100 * 1024 * 1024 if sys.platform == "darwin" else 100 * 1024)
+
+
+def test_the_map_skips_a_file_a_test_deleted(tmp_path: Path) -> None:
+    """A test that writes, runs and deletes a module left a measured file the map
+    could not read, and that ended every recording on the principal's Mac."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/calc.py").write_text("def add(a, b):\n    return a + b\n")
+    (tmp_path / "data").mkdir()
+    calls = {
+        "tests/test_add.py": [
+            str(tmp_path / "src/calc.py"),
+            str(tmp_path / "install_agy"),
+            "<frozen abc>",
+        ]
+    }
+    (tmp_path / "data/calls.1.json").write_text(json.dumps(calls))
+    assert coverage_map.build(tmp_path / "data", tmp_path) == {
+        "src/calc.py": ["tests/test_add.py"]
+    }
+
+
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
     """The hook falls back to owning suites rather than misreading another format."""
     recorded = tmp_path / coverage_map.MAP_NAME
@@ -91,66 +149,59 @@ def test_a_damaged_map_is_not_read(tmp_path: Path) -> None:
     assert coverage_map.load(recorded) is None
 
 
-def test_a_recording_maps_main_again_when_main_moved_during_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A merge during a recording exits on the lock, so the running one catches up."""
-    heads = iter(["a" * 40, "b" * 40, "b" * 40])
-    recorded: list[str] = []
-    monkeypatch.setattr(
-        coverage_map, "map_path", lambda cwd=None: tmp_path / coverage_map.MAP_NAME
-    )
-    monkeypatch.setattr(coverage_map, "_git", lambda *args, cwd=None: next(heads))
+def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Stub the worktree, its environment and the lock out of a recording."""
+    monkeypatch.setattr(coverage_map, "_git", lambda *args, cwd=None: "a" * 40)
+    monkeypatch.setattr(coverage_map.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(coverage_map, "make_gate_temp_dir", lambda name: str(tmp_path))
     monkeypatch.setattr(
         coverage_map,
-        "_record_commit",
-        lambda commit, destination: recorded.append(commit) or 0,
+        "SuiteLock",
+        lambda: SimpleNamespace(acquire=lambda: None, close=lambda: None),
     )
-    assert coverage_map.record("main") == 0
-    assert recorded == ["a" * 40, "b" * 40]
 
 
-def test_a_recording_replaces_the_last_ones_log(
+def test_a_recording_runs_within_the_recording_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The refresh hook appends to one log, so each recording empties it first."""
-    log = tmp_path / "ge-coverage-map.log"
-    log.write_text("the last recording's output\n")
-    monkeypatch.setattr(
-        coverage_map, "map_path", lambda cwd=None: tmp_path / coverage_map.MAP_NAME
+    """Two lanes, 2 GB and two cores, holding the suite lock it hands to any gate."""
+    _no_tree(monkeypatch, tmp_path)
+    calls: list[dict[str, Any]] = []
+
+    def run(planned, budget, pytest_args, **kwargs):
+        calls.append({"budget": budget, "args": pytest_args, **kwargs})
+        return 0
+
+    monkeypatch.setattr(coverage_map.bounded_suite, "run", run)
+    destination = tmp_path / coverage_map.MAP_NAME
+    assert coverage_map._record_commit("a" * 40, destination) == 0
+    (call,) = calls
+    assert call["budget"] == bounded_suite.Budget(
+        "recording", lanes=2, memory_mb=2048, cpus=2, background=True
     )
-    monkeypatch.setattr(coverage_map, "_git", lambda *args, cwd=None: "a" * 40)
-    monkeypatch.setattr(coverage_map, "_record_commit", lambda commit, destination: 0)
-    with log.open("a") as stream:
-        monkeypatch.setattr(sys, "stdout", stream)
-        assert coverage_map.record("main") == 0
-    assert log.read_text() == ""
+    assert call["args"] == ["-p", "coverage_calls"]
+    assert call["lock"] is not None
+    assert coverage_map.load(destination) is not None
 
 
-def test_a_recording_runs_on_a_quarter_of_the_cpus(
+def test_a_chunk_that_dies_leaves_the_last_map(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A background recording leaves three quarters of the machine to its owner."""
-    commands: list[list[str]] = []
-    monkeypatch.setattr(coverage_map.os, "cpu_count", lambda: 18)
-    monkeypatch.setattr(
-        coverage_map.subprocess,
-        "run",
-        lambda command, **kwargs: (
-            commands.append(command) or subprocess.CompletedProcess(command, 0)
-        ),
-    )
-    (tmp_path / "cli/tests").mkdir(parents=True)
-    assert coverage_map._record_root(tmp_path, tmp_path / "cli/tests", {}) is None
-    command = commands[0]
-    assert command[command.index("-n") + 1] == "4"
-    assert command[command.index("--dist") + 1] == "worksteal"
+    """A recording that cannot fit its budget writes nothing rather than half a map."""
+    _no_tree(monkeypatch, tmp_path)
+    monkeypatch.setattr(coverage_map.bounded_suite, "run", lambda *a, **k: 137)
+    destination = tmp_path / coverage_map.MAP_NAME
+    assert coverage_map._record_commit("a" * 40, destination) == 137
+    assert not destination.exists()
 
 
-def test_the_refresh_hook_records_at_the_lowest_priority() -> None:
-    """The recording yields the CPU to anything else the machine is doing."""
-    hook = (REPO / ".githooks/coverage-map-refresh").read_text()
-    assert "nice -n 19 uv run" in hook
+def test_only_make_starts_a_recording() -> None:
+    """No hook records in the background: `make coverage-map` is the one way in."""
+    assert not (REPO / ".githooks/coverage-map-refresh").exists()
+    hooks = [path.read_text() for path in (REPO / ".githooks").iterdir()]
+    assert not any("coverage_map.py" in hook for hook in hooks)
+    makefile = (REPO / "Makefile").read_text()
+    assert "coverage-map:\n\tuv run python scripts/coverage_map.py record\n" in makefile
 
 
 def test_the_recording_plugin_writes_each_failing_test(tmp_path: Path) -> None:
@@ -167,19 +218,13 @@ def test_the_recording_plugin_writes_each_failing_test(tmp_path: Path) -> None:
     failures = tmp_path / "failures"
     failures.mkdir()
     subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-n",
-            "2",
-            "-p",
-            "scripts.coverage_contexts",
-        ],
+        [sys.executable, "-m", "pytest", "-q", "-p", "coverage_calls"],
         cwd=tmp_path,
         env=os.environ
-        | {"PYTHONPATH": str(REPO), "GE_COVERAGE_MAP_FAILURES": str(failures)},
+        | {
+            "PYTHONPATH": str(REPO / "scripts"),
+            "GE_COVERAGE_MAP_FAILURES": str(failures),
+        },
         check=False,
         capture_output=True,
     )
