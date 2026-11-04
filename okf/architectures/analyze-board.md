@@ -447,7 +447,7 @@ The board build adds three sections to the document, and the status read adds on
   `mcp__<server>__<tool>` in `inner_tools`, and its counts are call sites. The web's "Tools
   called" card shows the table.
 - **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and the
-  taxonomy labels of the task version each task's newest counted trial ran (`LABELS`, the
+  taxonomy labels of the newest task version among each task's counted trials (`LABELS`, the
   registry's current version). A task counts once per axis, in its primary term, or in
   every term it carries when it has none (no environment label has one); a task with no
   label is "unlabelled". Per axis (domain, capability, and environment only when half the

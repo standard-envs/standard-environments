@@ -37,7 +37,7 @@ KEYS = (
     "agent_failure",
 )
 
-#: Each counted task's labels on the taxonomy version its newest counted trial ran.
+#: Each counted task's labels on the newest task version among its counted trials.
 LABELS = """
 WITH ran AS (
   SELECT DISTINCT ON (o.task_org, o.task_name)

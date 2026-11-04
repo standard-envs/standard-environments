@@ -820,7 +820,7 @@ Scored run counts exclude purged jobs explicitly; grade completeness alone does 
 ## Analyze reads task labels by sector (2026-11-04)
 
 The Analyze board's By sector section reads `task_taxonomy_assignments` on the registry's
-current version, for the task version each task's newest counted trial ran
+current version, for the newest task version among each task's counted trials
 (`analyze_sectors.LABELS`). It uses a task's primary term per axis, counts secondaries only as
 "also touches", and counts a primary below `TAXONOMY_CONFIDENCE_BAR` as low-confidence. A
 relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
