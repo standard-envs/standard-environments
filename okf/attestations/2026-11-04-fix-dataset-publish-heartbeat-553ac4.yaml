@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched for heartbeat, dataset orchestrator and ge-dataset; the claims found, if any, were not changed by this PR. The rest of the note was not read."
   details: "temporal-orchestration.md gained one paragraph on dataset publish heartbeats."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T19:54:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 5 opening paragraph and the activity table rows against dataset_workflow._activity/HEARTBEAT_TIMEOUT and the @_heartbeating decorated activities in dataset_activities.py; the heartbeat test failed before and passes after. Table failure codes and the rest of the note were not re-read."
+  details: "Stage 5 now states the five-minute heartbeat timeout and 30 s activity heartbeats."

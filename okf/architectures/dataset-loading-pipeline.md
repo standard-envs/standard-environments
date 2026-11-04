@@ -333,7 +333,7 @@ stored definition becomes runnable.
 
 ## Stage 5: Temporal `DatasetPublishWorkflow`
 
-`POST /dataset-pipelines/{definition_id}/runs` (or `ge-ingest dataset-pipeline-start <definition_id>`) inserts a `dataset_pipeline_runs` row (`status = queued`, `stage = queued`, `workflow_id = dataset-publish-<run_id>`) and starts the workflow with the definition **pinned** in the request. Activities live in `dataset_activities.py`; the workflow body is deterministic and runs each activity with a 24-hour timeout and a five-attempt exponential retry policy. Every activity re-reads the definition and refuses with `catalog_definition_drift` if the registered row is no longer active or no longer equals the pinned copy.
+`POST /dataset-pipelines/{definition_id}/runs` (or `ge-ingest dataset-pipeline-start <definition_id>`) inserts a `dataset_pipeline_runs` row (`status = queued`, `stage = queued`, `workflow_id = dataset-publish-<run_id>`) and starts the workflow with the definition **pinned** in the request. Activities live in `dataset_activities.py`; the workflow body is deterministic and runs each activity with a 24-hour timeout, a five-minute heartbeat timeout (each activity heartbeats every 30 s, so a killed attempt retries on the live worker in minutes) and a five-attempt exponential retry policy. Every activity re-reads the definition and refuses with `catalog_definition_drift` if the registered row is no longer active or no longer equals the pinned copy.
 
 | Stage | Activity | What it does | Distinct failure codes |
 |---|---|---|---|
