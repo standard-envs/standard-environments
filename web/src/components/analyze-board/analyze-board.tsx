@@ -185,7 +185,13 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     placeholderData: sameBoard,
     retry: boardRetry,
   });
-  const shown = live ?? rest.data;
+  // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
+  // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
+  const kept = useRef<{ key: string; read: NonNullable<typeof rest.data> }>(undefined);
+  const keptKey = JSON.stringify(board);
+  const fresh = live ?? rest.data;
+  if (fresh) kept.current = { key: keptKey, read: fresh };
+  const shown = fresh ?? (kept.current?.key === keptKey ? kept.current.read : undefined);
   // The status read is the fresher of the two for the flags and the calculation time.
   const data = useMemo(() => (shown && ids ? { ...shown, ...ids } : shown), [shown, ids]);
   const read = { data, error: status.error ?? rest.error,
@@ -206,7 +212,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   } : null), [m, lineup, theme, tau]);
 
   // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
-  if (ids?.building && !live && !status.error) {
+  if (ids?.building && !shown && !status.error) {
     return <p role="status">{replica && ids.replicated ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
   }
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
