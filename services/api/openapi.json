@@ -13336,6 +13336,11 @@
             "title": "Decided Count",
             "type": "integer"
           },
+          "leading": {
+            "default": false,
+            "title": "Leading",
+            "type": "boolean"
+          },
           "machine_result_role": {
             "enum": [
               "task_score",
@@ -13464,6 +13469,58 @@
         "title": "HumanReviewDecisionRead",
         "type": "object"
       },
+      "HumanReviewLeaderRead": {
+        "description": "A run holding the most chosen votes in its task's review so far.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "decided_count": {
+            "title": "Decided Count",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "preferred_count": {
+            "title": "Preferred Count",
+            "type": "integer"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "agent",
+          "preferred_count",
+          "decided_count"
+        ],
+        "title": "HumanReviewLeaderRead",
+        "type": "object"
+      },
       "HumanReviewRead": {
         "description": "A caller's presentation or bounded readiness without hidden model mappings.",
         "properties": {
@@ -13578,6 +13635,48 @@
           "unavailable_count"
         ],
         "title": "HumanReviewRead",
+        "type": "object"
+      },
+      "HumanReviewRunRead": {
+        "description": "A run a review decision names, by the harness and model that produced it.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "agent"
+        ],
+        "title": "HumanReviewRunRead",
         "type": "object"
       },
       "HumanReviewSave": {
@@ -19561,11 +19660,6 @@
             "title": "Analysis Ids",
             "type": "array"
           },
-          "baseline_id": {
-            "maxLength": 200,
-            "title": "Baseline Id",
-            "type": "string"
-          },
           "candidate_ids": {
             "items": {
               "type": "string"
@@ -19581,8 +19675,24 @@
             "type": "string"
           },
           "group_id": {
-            "format": "uuid",
-            "title": "Group Id",
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "grouping": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "models"
+            ],
+            "title": "Grouping",
             "type": "string"
           },
           "partition_id": {
@@ -19605,10 +19715,8 @@
           }
         },
         "required": [
-          "group_id",
           "revision",
           "candidate_ids",
-          "baseline_id",
           "evidence_digest"
         ],
         "title": "QaAnalyzeSelection",
@@ -19808,11 +19916,6 @@
             },
             "title": "Groups",
             "type": "array"
-          },
-          "max_selected_execution_identities": {
-            "default": 500,
-            "title": "Max Selected Execution Identities",
-            "type": "integer"
           },
           "max_selected_runs": {
             "default": 100,
@@ -20040,6 +20143,20 @@
             "title": "Name",
             "type": "string"
           },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QaEvidencePart"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
           "unavailable": {
             "title": "Unavailable",
             "type": "boolean"
@@ -20052,6 +20169,34 @@
           "choices"
         ],
         "title": "QaEvidenceGroup",
+        "type": "object"
+      },
+      "QaEvidencePart": {
+        "additionalProperties": false,
+        "description": "One saved model group within the Model groups choice.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "choices"
+        ],
+        "title": "QaEvidencePart",
         "type": "object"
       },
       "QaFeedback": {
@@ -30215,6 +30360,13 @@
             "title": "Chosen",
             "type": "boolean"
           },
+          "chosen_runs": {
+            "items": {
+              "$ref": "#/components/schemas/HumanReviewRunRead"
+            },
+            "title": "Chosen Runs",
+            "type": "array"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -30285,6 +30437,13 @@
               }
             ],
             "title": "Job Id"
+          },
+          "leaders": {
+            "items": {
+              "$ref": "#/components/schemas/HumanReviewLeaderRead"
+            },
+            "title": "Leaders",
+            "type": "array"
           },
           "trial_id": {
             "format": "uuid",

@@ -1,4 +1,4 @@
-"""Analyze handoffs preserve canonical rows, baseline and immutable trial provenance."""
+"""Analyze handoffs preserve canonical rows, grouping and immutable trial provenance."""
 
 import hashlib
 import json
@@ -15,14 +15,21 @@ from leaderboard_groups_support import (
 from test_analyses_api import _job
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_leaderboard_groups import _save, _settings
+from test_leaderboard_model_lifetime import _setup
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 
-from ge_api.db.tables import Analysis, AnalysisJob
+from ge_api.db.tables import Analysis, AnalysisJob, CustomBenchmark
+from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
+from ge_api.services.leaderboard_model_groups import (
+    ModelGroupOwner,
+    model_group_context,
+    model_group_page,
+)
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_qa import authorize_context, selected_context
 from ge_api.services.task_qa_analyze import analyze_context, retain_analyze_snapshot
-from ge_api.task_qa_schemas import QaAnalyzeSelection, QaContext
+from ge_api.task_qa_schemas import QaAnalyzeSelection, QaContext, QaEvidenceFilter
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.identity import Principal, Role
 
@@ -64,7 +71,6 @@ async def selected(client, session, users):
         partition_id=page.partition_id,
         revision=page.revision,
         candidate_ids=ids,
-        baseline_id=ids[0],
         evidence_digest=hashlib.sha256(
             json.dumps(trials, separators=(",", ":")).encode()
         ).hexdigest(),
@@ -72,9 +78,7 @@ async def selected(client, session, users):
     return benchmark, principal, page, selection
 
 
-async def test_handoff_keeps_model_reasoning_rows_baseline_and_every_attempt(
-    session, selected
-):
+async def test_handoff_keeps_model_reasoning_rows_and_every_attempt(session, selected):
     """The handoff includes every eligible graded attempt."""
     benchmark, principal, page, selection = selected
     context = await analyze_context(
@@ -94,7 +98,7 @@ async def test_handoff_keeps_model_reasoning_rows_baseline_and_every_attempt(
         row["configuration"]["reasoning_effort"]
         for row in context["analyze_snapshot"]["rows"]
     } == {"high", "medium"}
-    assert context["analyze_selection"]["baseline_id"] == selection.baseline_id
+    assert "baseline_id" not in context["analyze_selection"]
     request = QaContext.model_validate(
         {key: value for key, value in context.items() if key != "analyze_snapshot"}
     ).model_dump(mode="json")
@@ -142,7 +146,6 @@ async def test_handoff_narrows_one_run_without_losing_row_identity(session, sele
     row = page.items[0]
     run = row.evidence[0].group_id
     selection.candidate_ids = [f"row:{row.configuration_id}/run:{run}"]
-    selection.baseline_id = selection.candidate_ids[0]
     ids = sorted({str(item.trial_id) for item in row.evidence if item.group_id == run})
     selection.evidence_digest = hashlib.sha256(
         json.dumps(ids, separators=(",", ":")).encode()
@@ -152,7 +155,7 @@ async def test_handoff_narrows_one_run_without_losing_row_identity(session, sele
     )
     assert context["group_ids"] == [str(run)]
     assert context["trial_ids"] == ids
-    assert context["analyze_snapshot"]["rows"][0]["id"] == selection.baseline_id
+    assert context["analyze_snapshot"]["rows"][0]["id"] == selection.candidate_ids[0]
     scores = [
         item.score for item in row.evidence if item.group_id == run and item.included
     ]
@@ -161,16 +164,14 @@ async def test_handoff_narrows_one_run_without_losing_row_identity(session, sele
     assert saved["scored_attempts"] == len(scores)
 
 
-@pytest.mark.parametrize("change", ["attempts", "revision", "baseline", "row"])
+@pytest.mark.parametrize("change", ["attempts", "revision", "row"])
 async def test_handoff_refuses_drift_or_invalid_membership(session, selected, change):
-    """A changed group or selection never substitutes a different baseline or scope."""
+    """A changed group or selection never substitutes a different scope."""
     benchmark, principal, _, selection = selected
     if change == "attempts":
         selection.evidence_digest = "0" * 64
     elif change == "revision":
         selection.revision = "changed"
-    elif change == "baseline":
-        selection.baseline_id = "not-selected"
     else:
         selection.candidate_ids.append("row:missing")
     with pytest.raises(HTTPException) as error:
@@ -405,7 +406,6 @@ async def test_small_handoff_skips_unrelated_usage(
         partition_id=off_page.partition_id,
         revision=off_page.revision,
         candidate_ids=[candidate_id],
-        baseline_id=candidate_id,
         evidence_digest=hashlib.sha256(
             json.dumps(ids, separators=(",", ":")).encode()
         ).hexdigest(),
@@ -417,3 +417,183 @@ async def test_small_handoff_skips_unrelated_usage(
     assert context["trial_ids"] == ids
     assert [row["id"] for row in context["analyze_snapshot"]["rows"]] == [candidate_id]
     assert usage_reads == []
+
+
+async def test_stored_handoff_with_a_baseline_still_validates_and_keeps_its_snapshot(
+    session, selected
+):
+    """Older chats keep their snapshot through a permission edit."""
+    benchmark, principal, _, selection = selected
+    resolved = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    # The earlier writer stored `selection.model_dump` plus its baseline.
+    stored = {
+        **resolved,
+        "analyze_selection": {
+            **resolved["analyze_selection"],
+            "baseline_id": selection.candidate_ids[0],
+        },
+    }
+    request = QaContext.model_validate(
+        {key: value for key, value in stored.items() if key != "analyze_snapshot"}
+    )
+    assert "baseline_id" not in request.analyze_selection.model_dump()
+    updated = retain_analyze_snapshot(
+        {**request.model_dump(mode="json"), "editable_paths": ["prompt.md"]}, stored
+    )
+    assert updated["analyze_snapshot"] == resolved["analyze_snapshot"]
+
+
+def test_stored_model_keys_filter_in_todays_shape_still_validates():
+    """A filter holding a model key digest, as the picker saved it, is unchanged."""
+    digest = hashlib.sha256(b"model").hexdigest()
+    saved = {
+        "comparison_id": "00000000-0000-0000-0000-000000000000",
+        "model": "",
+        "model_keys": [digest],
+        "task_ids": None,
+        "harness": "",
+        "version": "",
+        "run_id": "",
+    }
+    assert QaEvidenceFilter.model_validate(saved).model_keys == [digest]
+    assert QaContext.model_validate({"evidence_filter": saved}).evidence_filter
+
+
+def test_a_standard_selection_names_its_group_and_a_model_selection_does_not():
+    """Standard resolves one saved group; Model groups has one setup per benchmark."""
+    digest = "0" * 64
+    base = {"revision": "r", "candidate_ids": ["row:x"], "evidence_digest": digest}
+    with pytest.raises(ValueError, match="group_id"):
+        QaAnalyzeSelection.model_validate(base)
+    assert QaAnalyzeSelection.model_validate({**base, "grouping": "models"})
+
+
+@pytest.fixture
+async def model_selected(session, users):
+    """A saved setup of two groups of one model, with graded evidence."""
+    _, saved = await _setup(session, "benchmark", evidence=True)
+    return await _model_selection(session, saved)
+
+
+async def _model_selection(session, saved):
+    """The owner's selection of every group on the model page, and its trials."""
+    benchmark = await session.get(CustomBenchmark, saved.owner.owner_id)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    context = await model_group_context(
+        session, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    )
+    page = await model_group_page(session, context, limit=50, include_usage=False)
+    rows = [*page.items, *page.incomplete]
+    trials = sorted({str(item.trial_id) for row in rows for item in row.evidence})
+    selection = QaAnalyzeSelection(
+        grouping="models",
+        revision=page.revision,
+        candidate_ids=list(
+            dict.fromkeys(f"group:{row.model_group_id}" for row in rows)
+        ),
+        evidence_digest=hashlib.sha256(
+            json.dumps(trials, separators=(",", ":")).encode()
+        ).hexdigest(),
+    )
+    return benchmark, principal, page, selection, trials
+
+
+async def test_a_run_narrowed_model_row_keeps_its_group_name(session, model_selected):
+    """A candidate narrowed to one run of a model group still names that group, so two
+    groups of one model stay apart in the frozen snapshot."""
+    benchmark, principal, page, selection, _ = model_selected
+    row = page.items[0]
+    run = str(row.evidence[0].group_id)
+    trials = sorted({str(i.trial_id) for i in row.evidence if str(i.group_id) == run})
+    selection.candidate_ids = [f"group:{row.model_group_id}/run:{run}"]
+    selection.evidence_digest = hashlib.sha256(
+        json.dumps(trials, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+
+    [frozen] = context["analyze_snapshot"]["rows"]
+    assert frozen["model_group"] == row.model_group_name
+
+
+async def test_an_empty_model_group_adds_no_attempts_to_a_handoff(session, users):
+    """A saved group with no graded attempts yet is handed off as a row with none beside
+    the groups that have them; a selection with no attempts at all is refused."""
+    _, saved = await _setup(session, "benchmark", evidence=True)
+    current = await groups.read_model_settings(session, saved)
+    unrun = current.groups[0].model_copy(
+        update={"group_id": uuid4(), "name": "Unrun model", "model_name": "unrun-model"}
+    )
+    saved = await groups.write_model_settings(
+        session,
+        saved,
+        groups.LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=current.task_ids,
+            groups=[*current.groups, unrun],
+        ),
+    )
+    await drain_score_queue(session)
+    benchmark, principal, page, selection, trials = await _model_selection(
+        session, saved
+    )
+    assert [row.model_group_name for row in page.items if not row.evidence] == [
+        "Unrun model"
+    ]
+
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+
+    rows = {row["model_group"]: row for row in context["analyze_snapshot"]["rows"]}
+    assert rows["Unrun model"]["scored_attempts"] == 0
+    assert rows["Unrun model"]["trial_ids"] == []
+    assert context["trial_ids"] == trials
+    selection.candidate_ids = [f"group:{unrun.group_id}"]
+    selection.evidence_digest = hashlib.sha256(b"[]").hexdigest()
+    with pytest.raises(HTTPException) as error:
+        await analyze_context(session, principal, benchmark.benchmark_id, selection)
+    assert error.value.status_code == 409
+    assert "no graded attempts" in error.value.detail
+
+
+async def test_handoff_resolves_model_group_rows_and_keeps_groups_of_one_model_apart(
+    session, model_selected
+):
+    """Two groups of one model share a configuration id yet stay two frozen rows."""
+    benchmark, principal, page, selection, trials = model_selected
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    snapshot = context["analyze_snapshot"]
+    assert snapshot["group_name"] == "Model groups"
+    assert [row["id"] for row in snapshot["rows"]] == selection.candidate_ids
+    assert len(selection.candidate_ids) == 2
+    assert {row["model_group"] for row in snapshot["rows"]} == {
+        "First model",
+        "Second model",
+    }
+    assert context["trial_ids"] == trials
+    assert context["analyze_selection"]["grouping"] == "models"
+    assert context["analyze_selection"]["group_id"] is None
+
+
+@pytest.mark.parametrize("change", ["attempts", "revision", "row"])
+async def test_model_handoff_refuses_drift_or_an_unknown_group(
+    session, model_selected, change
+):
+    """A changed setup, trial set or missing group is refused, not substituted."""
+    benchmark, principal, _, selection, _ = model_selected
+    if change == "attempts":
+        selection.evidence_digest = "0" * 64
+    elif change == "revision":
+        selection.revision = "changed"
+    else:
+        selection.candidate_ids.append(f"group:{uuid4()}")
+    with pytest.raises(HTTPException) as error:
+        await analyze_context(session, principal, benchmark.benchmark_id, selection)
+    assert error.value.status_code == 409

@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import * as reviewsApi from "@/data/human-reviews-client";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as hooks from "@/data/runs-hooks";
 
@@ -85,23 +87,43 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
 
 /** A run's counts span its outputs, so they link to no single trial's narrower read. */
 it("names a multi-trial run's preference without linking it to one of its trials", () => {
-  const both = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 },
+  const both = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true },
     trialIds: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"] });
-  const one = run(2, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } });
+  const one = run(2, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([both, one]), error: null } as ReturnType<typeof hooks.useRuns>);
   render(<RunsTable devUserId="viewer" />);
-  const [shared, own] = screen.getAllByText("Preferred 1 of 1");
+  const [shared, own] = screen.getAllByText("Preferred 1 of 1 · Leading");
   expect(shared!.closest("a")).toBeNull();
-  expect(own!.closest("a")).toHaveAttribute("href", `/trials/${one.trialIds[0]}#human-preference`);
+  // A one-trial run opens its votes under the row instead of linking away.
+  expect(own!.closest("button")).toHaveAttribute("aria-expanded", "false");
 });
 
 /** Review preparation admits a succeeded output with no reward row, so its decisions still show. */
 it("reads a reviewed run's preference when its grader wrote no reward", () => {
-  const reviewed = run(1, { reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } });
+  const reviewed = run(1, { reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([reviewed]), error: null } as ReturnType<typeof hooks.useRuns>);
   render(<RunsTable devUserId="viewer" />);
-  expect(screen.getByRole("link", { name: "Preferred 1 of 1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" })).toBeInTheDocument();
   expect(screen.queryByText("not graded")).toBeNull();
+});
+
+/** The Runs page and a benchmark's Runs tab open a reviewed run's votes under its row. */
+it("opens a reviewed run's votes in a row under it without opening the run", async () => {
+  const reviewed = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: page([reviewed]), error: null } as ReturnType<typeof hooks.useRuns>);
+  const picked = { trial_id: reviewed.trialIds[0]!, agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
+  vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+    trial_id: picked.trial_id, job_id: reviewed.jobId,
+    human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1, leading: true },
+    decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51Z", chosen_runs: [picked] }],
+    leaders: [{ ...picked, preferred_count: 1, decided_count: 1 }],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><RunsTable devUserId="viewer" /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" }));
+  const votes = await screen.findByRole("table", { name: "Votes" });
+  expect(within(votes).getByText("Favorite")).toBeInTheDocument();
+  expect(votes.closest("td")).toHaveAttribute("colspan", "8");
 });
 
 /** Each nested activity collection measures its own direct rows, retaining all later entries. */

@@ -300,12 +300,22 @@ The owner may pick the prompts instead (Pick prompts on the tab). `GET
 for every read, save and overlay build, and the listing says which applies (`picked`). A
 skills entry holding `SKILL.md` is one skill; any other is a folder of skills,
 whose child folders count only when they hold `SKILL.md` (an unrelated sibling folder
-is skipped rather than failing the overlay build). Each list, declared or picked, holds
+is skipped rather than failing the overlay build). A skill folder is its own files unless a
+`plugin.toml` in a folder above it has a `[skill]` whose `entry` is that `SKILL.md`: the skill
+is then what `ge_core.run_plugins.skill_layout` bakes for that plugin (the entry, each
+`include` folder under its own name, and a `VERSION` made from the manifest), so the listing,
+the overlay, Refine's editable set and the pull request's mirrors cover scripts, config and
+brief templates that sit outside the skill folder. `RepoPrompts.skills` builds it from the manifests
+`fetch_repo_read` reads with the tree, at or above every declared or picked skill root (`plugin_manifest_paths`), each through `fetch_verified_blob` like any other repository blob, so a manifest GitHub no longer has refuses the read. If the owner changes picks while that read is in flight and the new picks need a manifest it did not fetch, `open_repo` refuses with "Prompt picks changed; reload before continuing" rather than lay a plugin skill out as a plain folder. An overlay with two skills of one name is refused, as the listing refuses it. A `plugin.toml` that does not parse, or names another entry,
+leaves the folder plain. Each list, declared or picked, holds
 at most `MAX_PROMPT_PATHS` (200) entries, which bounds a listing's matching work. A
 picked `SKILL.md` file stands for its skill folder, so its edits run instead of only
 reaching the pull request; picks stored before this read the same way. Changing or
 clearing the picks drops the cached committed overlay, so the next run builds it from
-the new picks. The listing returns the applied roots unexpanded (`roots`), and the
+the new picks. The cache also records `committed_members`, a digest of the overlay paths,
+blob shas and `VERSION` it was built from, and is served only while that digest and the
+commit still match, so a change to what a skill holds rebuilds it (a row written before the
+column existed has none and rebuilds once). The listing returns the applied roots unexpanded (`roots`), and the
 picker starts from them, so a picked folder of skills or a glob stays one pick; a glob
 has no tree row, so the picker lists it apart to be unticked. A skill edit
 reaches every task in the run through its overlay; a picked file outside a skill folder is
@@ -469,7 +479,9 @@ and a chmod made on `main` is not undone.
 `ge.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
 of each skill (the code-review repo's `evals/team-tasks/*/environment/skills`): each
 edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` in every
-matching folder on `main` whose copy of that skill has its own `SKILL.md`, so the pull keeps the evals in
+matching folder on `main` whose copy of that skill has its own `SKILL.md`, at the path the
+skill's overlay gives the file (a plugin skill's `scripts/...` file lands under
+`<mirror>/<skill>/scripts/...`), so the pull keeps the evals in
 step and the repository's staleness test passes. Picks keep the manifest's mirrors, and
 the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the

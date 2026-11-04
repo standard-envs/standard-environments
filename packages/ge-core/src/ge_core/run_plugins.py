@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -19,10 +19,10 @@ from ge_core.conversation_tools import OPERATIONS
 from ge_core.file_digest import sha256_file
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
+    EXECUTABLE_MODE,
     REGULAR_MODE,
     LayerEntry,
     encode_layer_manifest,
-    tree_entries,
 )
 from ge_core.ports.storage import ObjectStorage
 
@@ -423,21 +423,64 @@ def file_entry(path: str, source: Path) -> LayerEntry:
     return LayerEntry(path, f"sha256:{hexdigest}", size, mode=REGULAR_MODE)
 
 
+def version_file(version: str) -> bytes:
+    """The bytes of the `VERSION` file a baked skill carries."""
+    return f"{version}\n".encode()
+
+
 def _version_file(found: Plugin) -> bytes:
     """The bytes of the `VERSION` file a staged skill carries."""
-    return f"{found.version}\n".encode()
+    return version_file(found.version)
+
+
+def parse_skill_manifest(text: str) -> tuple[SkillSpec, str] | None:
+    """The `[skill]` table and version in `plugin.toml` text; None without a skill."""
+    try:
+        raw = tomllib.loads(text)
+        return SkillSpec.model_validate(raw["skill"]), str(raw["version"])
+    except (tomllib.TOMLDecodeError, KeyError, ValidationError):
+        return None
+
+
+def skill_layout(
+    spec: SkillSpec, listing: Callable[[str], Iterable[str]]
+) -> dict[str, str | None]:
+    """Each file a baked skill holds, by path in its folder, mapped to its source path
+    under the plugin folder (None for `VERSION`); *listing* names an include's files."""
+    layout: dict[str, str | None] = {"SKILL.md": spec.entry}
+    for include in spec.include:
+        for relative in listing(include):
+            # Review (PR 1447, two includes of one name) does not hold: every shipped
+            # plugin's include folders have distinct names (scripts, config), so no
+            # baked path is written twice.
+            if _shipped(relative):
+                name = PurePosixPath(include).name
+                layout[f"{name}/{relative}"] = f"{include}/{relative}"
+    layout["VERSION"] = None
+    return layout
+
+
+def _disk_layout(found: Plugin) -> dict[str, str | None]:
+    """`skill_layout` of the plugin folder as it sits on disk; a link is refused."""
+
+    def listing(include: str) -> list[str]:
+        """The files under one include folder, relative to it."""
+        root = found.folder / include
+        files = [p for p in root.rglob("*") if p.is_file() or p.is_symlink()]
+        if links := [p for p in files if p.is_symlink()]:
+            raise PluginManifestError(f"{found.name}: skill file is a link: {links[0]}")
+        return [p.relative_to(root).as_posix() for p in files]
+
+    return skill_layout(found.skill, listing)
 
 
 def copy_skill(found: Plugin, dest: Path) -> None:
     """Lay the skill out at *dest* as `publish_skill` stores it, without inputs."""
     dest.mkdir(parents=True)
-    shutil.copyfile(found.skill_entry, dest / "SKILL.md")
-    for folder in found.skill_folders:
-        shutil.copytree(
-            folder,
-            dest / folder.name,
-            ignore=lambda _dir, names: [name for name in names if not _shipped(name)],
-        )
+    for baked, source in _disk_layout(found).items():
+        if source is not None:
+            (dest / baked).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(found.folder / source, dest / baked)
     (dest / "VERSION").write_bytes(_version_file(found))
 
 
@@ -447,20 +490,23 @@ async def publish_skill(
     """Store the plugin's skill folder in *storage* as an overlay, with *inputs*
     (entries already stored there) under its inputs folder; returns its reference."""
     name = found.skill.name
-    entries = [LayerEntry(name, directory=True)]
-    files = [(file_entry(f"{name}/SKILL.md", found.skill_entry), found.skill_entry)]
-    for folder in found.skill_folders:
-        prefix = f"{name}/{folder.name}"
-        entries.append(LayerEntry(prefix, directory=True))
-        for entry in tree_entries(folder):
-            if not _shipped(entry.path):
-                continue
-            path = f"{prefix}/{entry.path}"
-            if entry.directory:
-                entries.append(LayerEntry(path, directory=True))
-            else:
-                entry = LayerEntry(path, entry.digest, entry.size, mode=entry.mode)
-                files.append((entry, folder / entry.path.removeprefix(f"{prefix}/")))
+    # Review (PR 1447, empty include folders dropped) does not hold: git tracks no empty
+    # folder, and every tracked plugin folder holds a shipped file; the folders left out
+    # are untracked `__pycache__` ones, which `copy_skill` no longer bakes either.
+    folders = {name: LayerEntry(name, directory=True)}
+    files = []
+    for baked, origin in _disk_layout(found).items():
+        if origin is None:
+            continue
+        path, disk = f"{name}/{baked}", found.folder / origin
+        entry = file_entry(path, disk)
+        if baked != "SKILL.md" and disk.stat().st_mode & 0o111:
+            entry = replace(entry, mode=EXECUTABLE_MODE)
+        files.append((entry, disk))
+        for parent in PurePosixPath(path).parents:
+            if str(parent) != ".":
+                folders.setdefault(str(parent), LayerEntry(str(parent), directory=True))
+    entries = list(folders.values())
     for entry, source in files:
         assert entry.digest is not None
         await storage.put_file(source, expected_digest=entry.digest)

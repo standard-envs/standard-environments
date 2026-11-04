@@ -9,10 +9,12 @@ import {
 } from "./evidence-selection";
 import { GroupPicker } from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => catalog() }));
+vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: async () => catalog() }));
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
+let opening: "custom" | null = "custom";
+vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(), fetchModelGroupDefault: async () => opening }));
 vi.mock("@/data/task-qa-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/task-qa-client")>(), qaRequest: async () => inventory() }));
 const context: QaContext = {
   group_ids: [],
@@ -24,7 +26,7 @@ const context: QaContext = {
 const catalogData = { archived: false, groups: [{ group_id: "group", name: "Code review", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null as string[] | null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] };
 let catalog = async () => catalogData;
 let inventory: () => Promise<EvidenceChoices> = async () => data;
-beforeEach(() => { catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
+beforeEach(() => { opening = "custom"; catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
 afterEach(cleanup);
 
 const data: EvidenceChoices = {
@@ -308,33 +310,16 @@ it("clears prompt permissions only when the derived task scope changes", () => {
   expect(executionContext(same, data.executions, filter).editable_paths).toEqual(previous.editable_paths);
 });
 
-/** A single run cannot bypass the execution admission budget. */
-it("bounds identities within a single run before staging the selection", () => {
+/** A large run stages every job and trial; only the run count is bounded. */
+it("stages every identity of a large run", () => {
   const rows = Array.from({ length: 501 }, (_, index) => ({ ...data.executions[0], trial_id: `trial-${index}` }));
   const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
   const result = executionContext(context, rows, filter);
-  expect(result.group_ids).toEqual([]);
-  expect(result.selected_jobs).toEqual({});
-  expect(result.trial_ids).toEqual([]);
+  expect(result.group_ids).toEqual(["run-a"]);
+  expect(result.selected_jobs).toEqual({ "run-a": ["shared"] });
+  expect(result.trial_ids).toHaveLength(501);
 });
 
-
-/** Server limits remain visible while users narrow a group into an admissible scope. */
-it("uses the server identity budget and permits narrowing an oversized group", async () => {
-  data.max_selected_execution_identities = 2;
-  try {
-    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
-    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("2 jobs and trials combined");
-    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
-    fireEvent.click(screen.getByLabelText("Evidence model model-b"));
-    fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(JSON.parse(screen.getByTestId("selection").textContent!).selected_jobs).toEqual({ "run-a": ["shared"] });
-  } finally {
-    delete data.max_selected_execution_identities;
-  }
-});
 
 /** Global model/harness filters retain exact matching evidence in every run. */
 it("freezes matching jobs and trials across multiple runs", () => {
@@ -569,4 +554,45 @@ it("waits for a refreshing catalog before staging a newly selected edited group"
   current = { ...data, groups: data.groups.map((group) => group.id === "second" ? { ...group, choices: [2] } : group) };
   await act(async () => { finish({ ...catalogData, groups: [...catalogData.groups, { ...catalogData.groups[0], group_id: "second", run_group_ids: ["run-b"] }] }); });
   await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-b"]));
+});
+
+
+/** The Model groups entry as `evidence_choices` writes it: one part per saved model group. */
+const withModelGroups = (): EvidenceChoices => ({ ...data, groups: [...data.groups, {
+  id: "models", name: "Model groups", unavailable: false, choices: [0, 1],
+  parts: [{ id: "early", name: "Early window", choices: [0] }, { id: "late", name: "Late window", choices: [1] }],
+}] });
+
+it("lists the saved model groups as the Models choices and admits only the ticked ones", async () => {
+  inventory = async () => withModelGroups();
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "models" } });
+  expect(screen.getByText("1 run · 1 task · 2 trials")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Evidence model group Late window" }));
+  const selected = JSON.parse(screen.getByTestId("selection").textContent!);
+  expect(selected.evidence_filter.model_keys).toEqual(["early"]);
+  expect(selected.trial_ids).toEqual(["trial-a"]);
+});
+
+it("opens on Model groups when the viewer's grouping is Model groups", async () => {
+  localStorage.setItem("ge.leaderboard-grouping:owner:custom:benchmark", "models");
+  inventory = async () => withModelGroups();
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Use active group · Model groups" }));
+  expect(screen.getByLabelText("Evidence group")).toHaveValue("models");
+  expect(screen.getByRole("checkbox", { name: "Evidence model group Early window" })).toBeChecked();
+});
+
+it("keeps a stored model key filter valid on a group that lists model groups", () => {
+  const stored = { comparison_id: "models", model: "", harness: "", version: "", run_id: "", model_keys: ["canonical-a:high"], task_ids: null };
+  expect(filterExecutions(withModelGroups(), stored)).toEqual([]);
+  expect(filterExecutions(withModelGroups(), { ...stored, model_keys: ["late"] }).map((row) => row.trial_id)).toEqual(["trial-b"]);
+});
+
+it("opens on the Standard group when the setup opens on Standard and no grouping is remembered", async () => {
+  opening = null;
+  inventory = async () => withModelGroups();
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Use active group · Code review" }));
+  expect(screen.getByLabelText("Evidence group")).toHaveValue("group");
 });

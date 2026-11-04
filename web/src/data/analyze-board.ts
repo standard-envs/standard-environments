@@ -7,8 +7,8 @@ const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num 
 
 const configurationSchema = z.object({
   key: z.string(), id: z.string(), model: z.string(), provider: z.string().nullable(), harness: z.string(),
-  // A model group's saved name, on a model setup's board only.
-  name: z.string().optional(),
+  // A model group's saved name and id, on a model setup's board only; boards stored before the id hold the name alone.
+  name: z.string().optional(), group_id: z.string().optional(),
   harness_version: z.string().nullable(), effort: z.string().nullable(),
   complete: z.boolean(), compared: z.boolean().optional(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
@@ -26,7 +26,7 @@ const passSchema = z.object({
 });
 const configStatsSchema = z.object({
   n: z.number(), mean: num, se: num, k_min: z.number(), k_max: z.number(), boot_low: num.optional(), boot_high: num.optional(),
-  pass: z.record(z.string(), passSchema), cover: z.record(z.string(), num), stable_share: num, cvar20: num,
+  pass: z.record(z.string(), passSchema), cover: z.record(z.string(), num), stable_share: num, cvar20: num, cvar20_flat: z.boolean().optional(),
   run_sd: num.optional(), best_minus_mean: num.optional(), resource_consistency: num.optional(),
   action_consistency: num.optional(), icc: num.optional(), effective_attempts: num.optional(),
 });
@@ -39,7 +39,12 @@ const omnibusSchema = z.object({
   configs: z.number(), tasks: z.number(), friedman_chi2: num, friedman_df: z.number(), friedman_p: num, kendall_w: num,
   anova_f: num, anova_df: z.tuple([z.number(), z.number()]), anova_p: num, holm_family: z.number(),
 });
-const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points: z.array(z.tuple([num, num])) });
+// A board stored before the within-task statistic has `spearman` (pooled) and no `tasks`. Review finding
+// (PR 1437, model the two shapes as a union) left as is: one build of `length_bias` writes each board, so
+// the shapes never mix, and a union would refuse a whole board over a coefficient the card shows as a dash.
+const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.tuple([num, num])) });
+/** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
+const duplicateMarksSchema = z.object({ threshold: z.number(), groups: z.number(), pairs: z.number(), chance: num, marks: z.array(z.tuple([z.string(), z.string()])) });
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
@@ -75,9 +80,10 @@ export const boardSchema = z.object({
     omnibus: omnibusSchema.nullable(),
     ranks: z.record(z.string(), z.object({ point: z.number(), low: z.number(), high: z.number(), p_first: z.number() })),
     tiers: z.record(z.string(), z.number()),
-    tasks: z.array(z.object({ task: z.string(), field_mean: num, spread: num, discrimination: num, snr: num.optional(), saturated: z.boolean() })),
+    tasks: z.array(z.object({ task: z.string(), field_mean: num, spread: num, discrimination: num, discrimination_significant: z.boolean().optional(), snr: num.optional(), saturated: z.boolean() })),
     task_corr: z.array(z.object({ a: z.string(), b: z.string(), r: num })),
-    irt_ability: z.record(z.string(), z.object({ ability: num, se: num })),
+    task_corr_marks: duplicateMarksSchema.nullable().optional(),
+    irt_ability: z.record(z.string(), z.object({ ability: num, se: num, tasks: z.number().optional() })),
     irt_difficulty: z.record(z.string(), z.object({ difficulty: num, se: num })),
     length_bias: lengthBiasSchema.nullable(),
     pass_taus: z.array(z.number()),

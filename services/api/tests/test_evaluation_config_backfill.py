@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services import evaluation_config_backfill as backfill_service
+from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.results import ingest_trial_result
 from ge_core.models.credential import (
@@ -1148,6 +1149,186 @@ async def test_backfill_regrade_uses_durable_source_agent_quantization(
     assert trial.evaluation_config is not None
     assert trial.evaluation_config["model_quantization"] == "Q4_K_M"
     assert trial.evaluation_config["judge"]["model_quantization"] == "Q8_0"
+
+
+async def test_backfill_proves_an_api_key_judged_regrade_under_its_agents_sign_in(
+    session, users
+) -> None:
+    """Production regrade 9bc9cbb2 (2026-11-03) stored its judge's `byo_api_key`; the
+    backfill proves its config under the source job's `byo_oauth`, as ingest does."""
+    source_job_id, regrade_job_id, root_id = uuid4(), uuid4(), uuid4()
+    agent_credential = UserCredential(
+        user_id="dev-admin",
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"agent-{regrade_job_id}",
+        secret_ref=f"test:agent-{regrade_job_id}",
+        fingerprint=uuid4().hex,
+        hint="test agent credential",
+    )
+    judge_credential = UserCredential(
+        user_id="dev-admin",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label=f"judge-{regrade_job_id}",
+        secret_ref=f"test:judge-{regrade_job_id}",
+        fingerprint=uuid4().hex,
+        hint="test judge credential",
+    )
+    session.add_all([agent_credential, judge_credential])
+    session.add(
+        JobSubmission(
+            job_id=source_job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_OAUTH,
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=source_job_id, n_total_trials=1))
+    await session.flush()
+    root = _trial(
+        trial_id=root_id,
+        job_id=source_job_id,
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    session.add(root)
+    await session.flush()
+    regrade = JobSubmission(
+        job_id=regrade_job_id,
+        env=[],
+        credentials=[],
+        submitted_by="dev-admin",
+        status=RunStatus.SUCCEEDED,
+        environment="gcpbatch",
+        credential_source=CredentialSource.BYO_API_KEY,
+        retry_of_trial_id=root_id,
+        source_agent_job_id=source_job_id,
+        harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add_all(
+        [
+            JobCredential(
+                job_id=source_job_id,
+                role=CredentialRole.AGENT,
+                credential_id=agent_credential.credential_id,
+            ),
+            JobCredential(
+                job_id=regrade_job_id,
+                role=CredentialRole.JUDGE,
+                credential_id=judge_credential.credential_id,
+            ),
+            JobEnv(job_id=regrade_job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+            JobEnv(
+                job_id=regrade_job_id, name="REWARDKIT_MODEL", value="claude-haiku-5-5"
+            ),
+            Job(job_id=regrade_job_id, n_total_trials=1),
+        ]
+    )
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=regrade_job_id,
+        trial_name="regrade-antigravity",
+        task_name="dev-admin/lr_bsz_scaling_law-fork",
+        agent_name="antigravity-cli",
+        model_name="gemini-3.8-flash",
+        model_provider="antigravity",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_payload={
+            "agent_info": {
+                "name": "antigravity-cli",
+                "version": "1.1.28",
+                "model_info": {"provider": "antigravity", "name": "gemini-3.8-flash"},
+            },
+            "config": {
+                "agent": {
+                    "name": "antigravity-cli",
+                    "model_name": "antigravity/gemini-3.8-flash",
+                    "env": {
+                        "AGY_AUTH_JSON_PATH": "/wor****son",
+                        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+                    },
+                    "kwargs": {},
+                }
+            },
+        },
+    )
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    await session.refresh(trial)
+    assert trial.trial_id in report.projected_trial_ids
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_oauth"
+
+
+async def test_backfill_reproves_a_regrade_stamped_with_its_judges_source(
+    session, users
+) -> None:
+    """Nine production regrades (2026-11-03) state a sign-in judge's `byo_oauth` though
+    their agent ran otherwise; the backfill restates it and their digest holds."""
+    source_job_id, regrade_job_id, root_id = uuid4(), uuid4(), uuid4()
+    session.add(
+        JobSubmission(
+            job_id=source_job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_API_KEY,
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=source_job_id, n_total_trials=1))
+    await session.flush()
+    session.add(_trial(trial_id=root_id, job_id=source_job_id))
+    await session.flush()
+    session.add(
+        JobSubmission(
+            job_id=regrade_job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_OAUTH,
+            retry_of_trial_id=root_id,
+            source_agent_job_id=source_job_id,
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=regrade_job_id, credential_source=CredentialSource.BYO_OAUTH)
+    stale = evaluation_config(
+        trial.harbor_payload, credential_source=CredentialSource.BYO_OAUTH
+    )
+    assert stale is not None
+    trial.evaluation_config, trial.evaluation_config_digest = stale
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    await session.refresh(trial)
+    assert trial.trial_id in report.projected_trial_ids
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_api_key"
+    # The digest leaves credential_source out (ROUND_EXCLUDED_KEYS), so no round moves.
+    assert trial.evaluation_config_digest == stale[1]
 
 
 async def test_backfill_regrade_without_source_lineage_is_unresolved(

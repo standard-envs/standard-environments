@@ -9,6 +9,7 @@ import type { ManifestEntry, TaskRuns } from "@/data/dataset-client";
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
+import * as reviewsApi from "@/data/human-reviews-client";
 import * as download from "@/lib/download";
 import * as trialStream from "@/data/trial-stream";
 
@@ -422,11 +423,31 @@ describe("TaskRunsSection", () => {
 
   it("reads a reviewed run's preference when its grader wrote no reward", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
-      items: [{ ...runs().items[1], reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } }],
+      items: [{ ...runs().items[1], reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } }],
     });
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    expect(await screen.findByRole("link", { name: "Preferred 1 of 1" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" })).toBeInTheDocument();
+  });
+
+  it("opens a reviewed run's votes in a row under it, as the other run lists do", async () => {
+    const user = userEvent.setup();
+    const reviewed = { ...runs().items[1], humanPreference: { role: "execution_integrity" as const, reviewEnabled: true, preferred: 1, decided: 1, leading: true } };
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [reviewed] });
+    const picked = { trial_id: reviewed.trialId, agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
+    const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+      trial_id: reviewed.trialId, job_id: null,
+      human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1, leading: true },
+      decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true, saved_at: "2026-11-02T22:58:51Z", chosen_runs: [picked] }],
+      leaders: [{ ...picked, preferred_count: 1, decided_count: 1 }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    await user.click(await screen.findByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" }));
+    const votes = await screen.findByRole("table", { name: "Votes" });
+    expect(within(votes).getByText("Favorite")).toBeInTheDocument();
+    expect(within(votes).getByText("Winner so far")).toBeInTheDocument();
+    expect(read).toHaveBeenCalledWith(reviewed.trialId, expect.anything());
   });
 
   it("draws a void run as a dash rather than a failing zero", async () => {
@@ -454,11 +475,11 @@ describe("TaskRunsSection", () => {
 
   it("names no grader dimension beside a reviewed run's preference", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
-      items: [{ ...runs().items[1], reward: 1, rewardDimension: "output_integrity", humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1 } }],
+      items: [{ ...runs().items[1], reward: 1, rewardDimension: "output_integrity", humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } }],
     });
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    const cell = (await screen.findByRole("link", { name: "Preferred 1 of 1" })).closest("td")!;
+    const cell = (await screen.findByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" })).closest("td")!;
     expect(within(cell).queryByText("output_integrity")).toBeNull();
   });
 

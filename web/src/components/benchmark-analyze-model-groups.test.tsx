@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,6 +10,7 @@ import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 
 const SETUP = "22222222-2222-4222-8222-222222222222";
 const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effort: "high" };
@@ -23,8 +25,20 @@ function settings(overrides: Record<string, unknown> = {}) {
 /** Answer the opening view and settings reads for an owner with a saved model group; other reads as before. */
 function withSetup(answer: { audience?: "custom" | "public" | null; settings?: object } = {}) {
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: answer.audience === undefined ? "custom" : answer.audience }
-    : path.includes("/model-groups/settings") ? answer.settings ?? settings() : groupsResponse(path));
+    : path.includes("/model-groups/settings") ? answer.settings ?? settings() : /\/leaderboard\/model-groups\?/.test(path) ? modelPage() : groupsResponse(path));
 }
+
+const EARLY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", LATE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+/** The model page as `/leaderboard/model-groups` answers it (`LeaderboardModelRow`): the recorded rows as two saved groups. */
+function modelPage() {
+  const items = groupPage.items.map((row, i) => ({ ...row, model_group_id: i ? LATE : EARLY, model_group_name: i ? "Late window" : "Early window" }));
+  return { ...groupPage, group_id: null, partition_id: null, partitions: [], items, incomplete: [], total: items.length, revision: "sha256:models-revision" };
+}
+
+/** The Task QA handoff Analyze saved for this benchmark, or null. */
+const handoff = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
+/** The digest Task QA checks: the sorted trial ids of the rows' graded attempts. */
+const digestOf = (rows: typeof groupPage.items) => createHash("sha256").update(JSON.stringify([...new Set(rows.flatMap((row) => row.evidence.map((item) => item.trial_id)))].sort())).digest("hex");
 
 /** Every board source a status read named. */
 const statusSources = () => vi.mocked(fetchAnalyzeBoardStatus).mock.calls.map(([source]) => source);
@@ -79,6 +93,16 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
+});
+
+/** The fallback's Standard handoff records that Model groups was chosen, so Task QA keeps it under that grouping. */
+it("saves the Standard fallback handoff with the Model groups choice it was made under", async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup({ audience: null, settings: settings({ groups: [] }) });
+  mount("custom");
+  expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "standard", preference: "models" }));
 });
 
 it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", /** The fallback note on a dataset names the dataset. */ async () => {
@@ -136,16 +160,32 @@ it("reads the model setup again on Refresh after showing Standard for want of a 
   await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
 });
 
+/** GE Analyze follows the grouping too, so its Refresh reads the setup and the model rows again. */
+it("reads the model setup again on GE Analyze's Refresh after showing Standard for want of a group", async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup({ audience: null, settings: settings({ groups: [] }) });
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
+  withSetup({ audience: null });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText("Early window")).toBeInTheDocument();
+  expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument();
+});
+
 it("exports two groups of one model as two configurations", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const [first, other] = BOARD_READ.board.configurations;
   // Two saved groups of one model share its configuration id and identity; only the names differ.
-  const second = { ...first, key: other.key, name: "Later window", trial_ids: other.trial_ids, trial_runs: other.trial_runs };
+  const second = { ...first, key: other.key, name: "Late window", trial_ids: other.trial_ids, trial_runs: other.trial_runs };
   const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Early window" }, second] } };
   vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
   onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
-  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${first.key}&model_lineup=group:${other.key}`);
+  // The page names a lineup row by its saved group's id, which the board's rows are matched to by name.
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}&model_lineup=group:${LATE}`);
   withSetup();
   const user = userEvent.setup();
   mount("custom");
@@ -197,4 +237,116 @@ it("shows no Standard group notice above a model board", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(screen.getByText(/when this setup's scores last changed/)).toBeInTheDocument();
   expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
+});
+
+
+it("hands Task QA the model groups ticked in the lineup, with no baseline and no Standard group", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${LATE}`);
+  withSetup();
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], revision: "sha256:models-revision", analysis_ids: [] }));
+  expect(handoff()).not.toHaveProperty("baseline_id");
+  expect(handoff().group_id ?? null).toBeNull();
+  expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[1]]));
+});
+
+it("hands Task QA the first model group, shown in its panel, when the lineup is empty", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
+  expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[0]]));
+});
+
+it("hands Task QA the top model group with graded attempts when the page's first group has none yet", /** A saved group not run yet is a placeholder row with no evidence, which Task QA cannot use. */ async () => {
+  const page = modelPage();
+  const unrun = { ...page.items[0], mean_score: null, completed_rounds: 0, covered_tasks: 0, pass_at_k: {}, evidence: [] };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
+    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? { ...page, items: [unrun, page.items[1]] } : groupsResponse(path));
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`] }));
+  expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[1]]));
+});
+
+/** Serve a stored model board whose rows the setup's two saved groups name, as `modelPage` does. */
+function serveModelBoard() {
+  // The board names its rows by the saved groups' names, which the page maps to their ids.
+  const [first, other] = BOARD_READ.board.configurations;
+  const second = { ...first, key: other.key, name: "Late window", trial_ids: other.trial_ids, trial_runs: other.trial_runs };
+  const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Early window" }, second] } };
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
+}
+
+/** The lineup ticks the Early window group alone. */
+async function expectEarlyLineup() {
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Early window/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
+}
+
+it("waits for the model page before drawing a model board, and says when it fails", /** The board's rows need the page's group ids, so a failed page read shows its error instead of a board. */ async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
+    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? Promise.reject(new Error("Model page read failed")) : groupsResponse(path));
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  expect(await screen.findByText("Model page read failed")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+});
+
+it("shows the first model group in the board's lineup when that group is the one handed to Task QA", async () => {
+  serveModelBoard();
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
+  await expectEarlyLineup();
+});
+
+it("matches a renamed group to its board row by id while the stored board still shows the old name", /** A rename keeps the group's id, and the board is rebuilt later, so its rows are matched by id. */ async () => {
+  const [first, other] = BOARD_READ.board.configurations;
+  const second = { ...first, key: other.key, name: "Late window", group_id: LATE, trial_ids: other.trial_ids, trial_runs: other.trial_runs };
+  const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Earlier name", group_id: EARLY }, second] } };
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}`);
+  withSetup();
+  mount("custom");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Earlier name/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
+});
+
+it("shows the first model group in a dataset board's lineup, as on a benchmark", /** A dataset's model board reads its groups' rows too, so it opens with the first one ticked. */ async () => {
+  serveModelBoard();
+  remember("dataset", "models");
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
+  withSetup({ audience: "public" });
+  mount("dataset");
+  await expectEarlyLineup();
+});
+
+it("lists the model groups on the GE Analyze tab under Model groups, with the grouping switch", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  expect(await screen.findByText("Early window")).toBeInTheDocument();
+  expect(screen.getByText("Late window")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
+});
+
+it("keeps the Standard group's rows on the GE Analyze tab under Standard", async () => {
+  remember("custom", "standard");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  withSetup();
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  expect(await screen.findByRole("table", { name: "Model rows" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("Early window")).not.toBeInTheDocument();
 });

@@ -28,6 +28,8 @@ from ge_api.db.tables.human_reviews import (
 )
 from ge_api.schemas import (
     HumanPreferenceRead,
+    HumanReviewLeaderRead,
+    HumanReviewRunRead,
     TrialHumanReviewDecisionRead,
     TrialHumanReviewRead,
 )
@@ -244,7 +246,68 @@ class Tally(NamedTuple):
 _NONE_SAVED = Tally(0, 0, 0)
 
 
-def _preference(launch: Launch, counts: Tally) -> HumanPreferenceRead:
+async def _reviews(
+    session: AsyncSession, key: Any, keys: Collection[UUID]
+) -> list[set[UUID]]:
+    """Every key a task review shows, one set per review holding one of *keys*: a
+    review is one task's rounds in one benchmark or owner scope, all versions in it."""
+    if not keys:
+        return []
+    review = (
+        HumanReviewCollection.scope_key,
+        HumanReviewCollection.task_org,
+        HumanReviewCollection.task_name,
+    )
+    in_round = HumanReviewCollection.collection_id == HumanReviewSample.collection_id
+    held = (
+        sa.select(*review).join(HumanReviewSample, in_round).where(key.in_(list(keys)))
+    )
+    rows = await session.execute(
+        sa.select(key, *review)
+        .distinct()
+        .select_from(HumanReviewSample)
+        .join(HumanReviewCollection, in_round)
+        .where(sa.tuple_(*review).in_(held))
+    )
+    shown: dict[tuple[str, str, str], set[UUID]] = {}
+    for member, *scope in rows:
+        shown.setdefault((scope[0], scope[1], scope[2]), set()).add(member)
+    return list(shown.values())
+
+
+def _leaders(reviews: list[set[UUID]], counts: dict[UUID, Tally]) -> set[UUID]:
+    """The keys holding the most chosen votes in their review; tied leaders all lead,
+    and a review no decision has chosen from yet has no leader."""
+    # Review note: a job's tally is one review's, since a job runs one task
+    # (`job_submissions.task_id`) and its group membership records only that task;
+    # production held no job spanning two reviews on 2026-11-03 (0 of 6,696).
+    leading: set[UUID] = set()
+    for members in reviews:
+        votes = {
+            member: counts.get(member, _NONE_SAVED).preferred for member in members
+        }
+        top = max(votes.values(), default=0)
+        if top > 0:
+            leading.update(member for member, count in votes.items() if count == top)
+    return leading
+
+
+async def _standings(
+    session: AsyncSession, key: Any, keys: Collection[UUID]
+) -> tuple[dict[UUID, Tally], set[UUID]]:
+    """The tallies of *keys* and of every key they compete with in their reviews, and
+    the keys leading those reviews, in two queries."""
+    reviews = await _reviews(session, key, keys)
+    # Review note: standings count every output the reviewers compared, as
+    # `preferred_count` does; leaving out runs a reader cannot open would mark a losing
+    # run as leading. No hidden run is named: `leaders` lists only runs a reader opens.
+    counts = await _tallies(session, key, set(keys).union(*reviews))
+    return counts, _leaders(reviews, counts)
+
+
+def _preference(
+    launch: Launch, counts: Tally, leading: bool = False
+) -> HumanPreferenceRead:
     """The read a list row carries; a run no round can take still shows the decisions
     it got before it closed (a purge after review), and awaits none otherwise."""
     return HumanPreferenceRead(
@@ -252,22 +315,25 @@ def _preference(launch: Launch, counts: Tally) -> HumanPreferenceRead:
         review_enabled=launch.reviewed and (launch.open or counts.saved > 0),
         preferred_count=counts.preferred,
         decided_count=counts.decided,
+        leading=leading,
     )
 
 
 async def run_preferences(
     session: AsyncSession, principal: Principal | None, job_ids: Collection[UUID]
 ) -> dict[UUID, HumanPreferenceRead]:
-    """One page of runs' declared role and saved preference counts, in four queries; a
-    run no run group launched, and no regrade of one, has no entry."""
+    """One page of runs' declared role, saved preference counts and lead, in five
+    queries; a run no run group launched, and no regrade of one, has no entry."""
     graded = await graded_runs(session, principal, Trial.job_id, job_ids)
     run_of = {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
     roles = await machine_result_roles(
         session, {run for run in run_of.values() if run is not None}
     )
-    counts = await _tallies(session, HumanReviewSample.job_id, roles)
+    counts, leading = await _standings(session, HumanReviewSample.job_id, roles)
     return {
-        job_id: _preference(roles[run], counts.get(run, _NONE_SAVED))
+        job_id: _preference(
+            roles[run], counts.get(run, _NONE_SAVED), leading=run in leading
+        )
         for job_id, run in run_of.items()
         if run in roles
     }
@@ -282,16 +348,18 @@ async def trial_preferences(
     graded = await graded_runs(
         session, principal, Trial.trial_id, {t for t, _ in trials}
     )
-    return await _run_trial_preferences(
+    preferences, _ = await _run_trial_preferences(
         session,
         {trial_id: graded.get(trial_id, (trial_id, job)) for trial_id, job in trials},
     )
+    return preferences
 
 
 async def _run_trial_preferences(
     session: AsyncSession, run_of: dict[UUID, tuple[UUID, UUID | None]]
-) -> dict[UUID, HumanPreferenceRead]:
-    """Each trial's read from the `(run trial, run job)` it was resolved to."""
+) -> tuple[dict[UUID, HumanPreferenceRead], dict[UUID, Tally]]:
+    """Each trial's read from the `(run trial, run job)` it was resolved to, and the
+    tallies of the runs leading those runs' reviews."""
     roles = await machine_result_roles(
         session, {job for _, job in run_of.values() if job is not None}
     )
@@ -303,13 +371,16 @@ async def _run_trial_preferences(
         for trial_id, (run, job) in run_of.items()
         if job in roles
     }
-    counts = await _tallies(
+    counts, leading = await _standings(
         session, HumanReviewSample.trial_id, {run for run, _ in launched.values()}
     )
-    return {
-        trial_id: _preference(launch, counts.get(run, _NONE_SAVED))
+    preferences = {
+        trial_id: _preference(
+            launch, counts.get(run, _NONE_SAVED), leading=run in leading
+        )
         for trial_id, (run, launch) in launched.items()
     }
+    return preferences, {run: counts[run] for run in leading}
 
 
 async def trial_preference(
@@ -331,22 +402,51 @@ async def trial_review(
     regrade reads, and opens, the run it grades. The caller has authorized the trial."""
     graded = await graded_runs(session, principal, Trial.trial_id, [trial_id])
     run_trial, run_job = graded.get(trial_id, (trial_id, job_id))
-    preferences = await _run_trial_preferences(
+    preferences, leaders = await _run_trial_preferences(
         session, {trial_id: (run_trial, run_job)}
     )
+    runs = await _readable_runs(session, principal, leaders)
     return TrialHumanReviewRead(
         trial_id=trial_id,
         job_id=run_job,
         human_preference=preferences.get(trial_id),
-        decisions=await _decisions(session, run_trial),
+        decisions=await _decisions(session, principal, run_trial),
+        leaders=[
+            HumanReviewLeaderRead(
+                **runs[run].model_dump(),
+                preferred_count=counts.preferred,
+                decided_count=counts.decided,
+            )
+            for run, counts in sorted(leaders.items(), key=lambda item: str(item[0]))
+            if run in runs
+        ],
     )
 
 
+async def _readable_runs(
+    session: AsyncSession, principal: Principal, trial_ids: Collection[UUID]
+) -> dict[UUID, HumanReviewRunRead]:
+    """The runs among *trial_ids* the reader can open, named by harness and model."""
+    if not trial_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.trial_id, Trial.agent_name, Trial.agent_version, Trial.model_name
+        ).where(Trial.trial_id.in_(list(trial_ids)), trial_visible_to(principal))
+    )
+    return {
+        trial: HumanReviewRunRead(
+            trial_id=trial, agent=agent, agent_version=version, model=model
+        )
+        for trial, agent, version, model in rows
+    }
+
+
 async def _decisions(
-    session: AsyncSession, trial_id: UUID
+    session: AsyncSession, principal: Principal, trial_id: UUID
 ) -> list[TrialHumanReviewDecisionRead]:
     """Every reviewer's current decision on each round that shows *trial_id*'s output,
-    newest round first."""
+    newest round first, with the runs each chose that the reader can open."""
     decisions = (
         _saved_decisions(HumanReviewSample.trial_id, [trial_id])
         .add_columns(
@@ -354,6 +454,7 @@ async def _decisions(
             HumanReviewCollection.round_number,
             HumanReviewCandidate.label,
             HumanReviewDecision.created_at,
+            HumanReviewDecision.selected_candidate_ids,
         )
         .join(
             HumanReviewCollection,
@@ -363,12 +464,27 @@ async def _decisions(
     # Review note: uncapped on purpose; this repo adds a limit only for a measured
     # problem, and production holds one saved decision (2026-11-03). Each row is one
     # reviewer's current decision per round: reviewers times rounds, never per save.
-    rows = await session.execute(
-        decisions.order_by(
-            HumanReviewCollection.round_number.desc(),
-            HumanReviewDecision.created_at.desc(),
+    rows = (
+        await session.execute(
+            decisions.order_by(
+                HumanReviewCollection.round_number.desc(),
+                HumanReviewDecision.created_at.desc(),
+            )
         )
-    )
+    ).all()
+    selected = {c for row in rows for c in row.selected_candidate_ids}
+    trial_of: dict[UUID, UUID] = {}
+    if selected:
+        shown = await session.execute(
+            sa.select(HumanReviewCandidate.candidate_id, HumanReviewSample.trial_id)
+            .join(
+                HumanReviewSample,
+                HumanReviewSample.sample_id == HumanReviewCandidate.sample_id,
+            )
+            .where(HumanReviewCandidate.candidate_id.in_(list(selected)))
+        )
+        trial_of = {candidate: trial for candidate, trial in shown}
+    runs = await _readable_runs(session, principal, set(trial_of.values()))
     return [
         TrialHumanReviewDecisionRead(
             reviewer_id=row.reviewer_id,
@@ -377,6 +493,11 @@ async def _decisions(
             outcome=row.outcome,
             chosen=row.chosen,
             saved_at=row.created_at,
+            chosen_runs=[
+                runs[trial_of[candidate]]
+                for candidate in row.selected_candidate_ids
+                if trial_of.get(candidate) in runs
+            ],
         )
         for row in rows
     ]

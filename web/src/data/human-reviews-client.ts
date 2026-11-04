@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
-import { humanPreferenceWireSchema } from "@/lib/human-preference";
+import {
+  humanPreferenceWireSchema, humanReviewOutcomeSchema as outcomeSchema, type HumanReviewOutcome,
+} from "@/lib/human-preference";
 import { ApiRequestError, requestErrorDetail } from "./client";
 
-const outcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
 const decisionWireSchema = z.object({
   revision: z.number().int().nonnegative(), outcome: outcomeSchema,
   selected_candidate_ids: z.array(z.string().uuid()), notes: z.string(),
@@ -48,7 +49,7 @@ export function humanReviewFromWire(wire: z.infer<typeof humanReviewWireSchema>)
   };
 }
 export type HumanReview = ReturnType<typeof humanReviewFromWire>;
-export type HumanReviewOutcome = z.infer<typeof outcomeSchema>;
+export type { HumanReviewOutcome };
 export type HumanReviewExport = z.infer<typeof exportWireSchema>;
 export type HumanReviewDocument = "original" | "revised" | "redline";
 export interface HumanReviewSave {
@@ -90,13 +91,24 @@ export async function fetchRunHumanReview(jobId: string, signal?: AbortSignal): 
   return humanReviewFromWire(humanReviewWireSchema.parse(await request(`/runs/${encodeURIComponent(jobId)}/human-review`, { signal })));
 }
 
+const reviewedRunWireSchema = z.object({
+  trial_id: z.string().uuid(), agent: z.string(),
+  agent_version: z.string().nullable().default(null), model: z.string().nullable().default(null),
+});
+/** A run a vote chose or the winner names; distinct from the run menu's `ReviewedRun`. */
+export type VotedRun = z.infer<typeof reviewedRunWireSchema>;
+
 const trialDecisionsWireSchema = z.object({
   trial_id: z.string().uuid(), job_id: z.string().uuid().nullable(),
   human_preference: humanPreferenceWireSchema.nullable(),
   decisions: z.array(z.object({
     reviewer_id: z.string(), round_number: z.number().int().positive(), label: z.string(),
     outcome: outcomeSchema, chosen: z.boolean(), saved_at: z.string(),
+    chosen_runs: z.array(reviewedRunWireSchema).default([]),
   })),
+  leaders: z.array(reviewedRunWireSchema.extend({
+    preferred_count: z.number().int().nonnegative(), decided_count: z.number().int().nonnegative(),
+  })).default([]),
 });
 export type TrialHumanReview = z.infer<typeof trialDecisionsWireSchema>;
 

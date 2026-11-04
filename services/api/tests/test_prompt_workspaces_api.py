@@ -70,9 +70,10 @@ from ge_api.services.prompt_workspaces import (
     overlay_archive,
     template_files,
 )
+from ge_api.services.skill_refinement import overlay_from_entries
 from ge_api.testing import as_user
 from ge_core.github_app import TreeEntry
-from ge_core.layer_manifest import decode_layer_manifest
+from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
 from ge_core.repo_manifest import Prompts
 
 
@@ -561,6 +562,45 @@ async def test_an_unchanged_workspace_builds_the_same_overlays_again(
     assert await _digest(session, second["edited_overlay_id"]) == await _digest(
         session, first["edited_overlay_id"]
     )
+
+
+async def test_a_cached_committed_overlay_of_other_members_is_rebuilt(
+    client, session, bundle_storage, users, repo
+) -> None:
+    """A cached committed overlay with no members digest, as an older layout wrote it,
+    is rebuilt rather than served."""
+    benchmark_id, _ = await _linked(client, repo)
+    await _overlays(client, benchmark_id)
+    old = await bundle_storage.put_bytes(b"# Old\n")
+    stale = await overlay_from_entries(
+        session,
+        bundle_storage,
+        OWNER,
+        [
+            LayerEntry("review-security", directory=True),
+            LayerEntry("review-security/SKILL.md", old.digest, 6, mode=REGULAR_MODE),
+        ],
+        "an older layout",
+    )
+    await session.execute(
+        sa.update(PromptWorkspace)
+        .where(PromptWorkspace.benchmark_id == UUID(benchmark_id))
+        .values(committed_overlay_id=stale.overlay_id, committed_members=None)
+    )
+    await session.commit()
+
+    again = (await _overlays(client, benchmark_id)).json()
+
+    assert again["committed_overlay_id"] != str(stale.overlay_id)
+    files = await _overlay_files(bundle_storage, session, again["committed_overlay_id"])
+    assert set(files) == SKILL_PATHS
+    await _overlays(client, benchmark_id)
+    kept = await session.scalar(
+        sa.select(PromptWorkspace.committed_members)
+        .where(PromptWorkspace.benchmark_id == UUID(benchmark_id))
+        .execution_options(populate_existing=True)
+    )
+    assert kept
 
 
 async def test_without_a_skill_edit_both_arms_run_the_committed_skills(

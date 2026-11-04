@@ -1252,3 +1252,22 @@ it("keeps a saved run-level pick in the URL while Metrics shows its row, for GE 
   expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([run]);
 });
 
+
+it("hands Task QA the ticked Standard rows with their grouping and no baseline", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}&baseline=${LOW_ROW}`);
+  mount("custom");
+  const handed = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
+  await waitFor(() => expect(handed()).toMatchObject({ grouping: "standard", candidate_ids: [XHIGH_ROW, LOW_ROW] }));
+  expect(handed()).not.toHaveProperty("baseline_id");
+  expect(handed().group_id).toBe(groupsSummary.groups[0].group_id);
+});
+
+it("writes no baseline into a private benchmark's URL when a row is ticked", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  await user.click(screen.getByRole("checkbox", { name: labelFor(BOARD_READ.board.configurations[1]) }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(2));
+  expect(new URLSearchParams(window.location.search).has("baseline")).toBe(false);
+});

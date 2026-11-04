@@ -47,6 +47,33 @@ it.each([true, false])("starts benchmark conversations from the active group wit
   })));
 });
 
+/** Under Model groups a new chat starts from the saved model groups, the choice the picker and Analyze open on. */
+it("starts benchmark conversations from the model groups when Model groups is the grouping", async () => {
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
+  const inventory = { groups: [
+    { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
+    { id: "models", name: "Model groups", unavailable: false, choices: [1], parts: [{ id: "early", name: "Early window", choices: [1] }] },
+  ], executions: ["standard", "model"].map((id) => ({ run_id: `${id}-run`, job_id: `${id}-job`, task_id: `${id}-task`,
+    task_name: `${id} task`, trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-19" })) };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path === "/sessions" && method === "POST") {
+      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ group_ids: ["model-run"], trial_ids: ["model-trial"], evidence_filter: expect.objectContaining({ comparison_id: "models" }) }),
+  })));
+});
+
 /** Run evidence supplies task scope even when the benchmark-member fallback cannot load. */
 it.each(["pending", "failed", "changed", "removed", "refresh failed"])("rechecks run evidence before starting without benchmark members (%s)", async (state) => {
   let inventory = { groups: [
@@ -115,8 +142,8 @@ it("refuses an over-budget active group before creating a conversation", async (
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
 });
 
-/** An oversized real-shaped group stays staged until the user chooses exact evidence within capacity. */
-it.each(["models", "tasks"])("narrows an oversized active group before creating a conversation (narrow by %s)", async (narrowBy) => {
+/** A real-shaped group of 510 jobs and trials starts its conversation whole, with no narrowing step. */
+it("creates a conversation from a large active group without narrowing it", async () => {
   const group = "00000000-0000-0000-0000-000000000000";
   const preference = JSON.stringify([group, null]);
   localStorage.setItem("ge.leaderboard-group:admin:benchmark", preference);
@@ -130,7 +157,7 @@ it.each(["models", "tasks"])("narrows an oversized active group before creating 
       model, model_name: model, model_key: model, model_provider: "openai", reasoning_effort: "max",
       harness: "codex", version: "0.159.2", status: "succeeded", created_at: "2026-10-19T12:00:00Z" };
   });
-  const inventory = { max_selected_runs: 100, max_selected_execution_identities: 500,
+  const inventory = { max_selected_runs: 100,
     groups: [{ id: group, name: "Group 2", unavailable: false, choices: executions.map((_, index) => index) }], executions };
   const tasks = [...new Map(executions.map((execution) => [execution.task_id,
     { id: execution.task_id, title: execution.task_name }])).values(), { id: "00000000-0000-4000-a000-000000000010", title: "Task without run evidence" }];
@@ -148,42 +175,17 @@ it.each(["models", "tasks"])("narrows an oversized active group before creating 
   mount("benchmark", tasks);
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await user.click(screen.getByRole("button", { name: "Start conversation" }));
-  const selection = await screen.findByRole("region", { name: "Choose conversation evidence" });
-  expect(selection).toHaveTextContent("510 jobs and trials");
-  expect(within(selection).getByRole("button", { name: "Create conversation" })).toBeDisabled();
-  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
-  await user.click(await within(selection).findByText("Models (2/2)"));
-  expect(within(selection).queryByText(/Current group evidence differs/)).not.toBeInTheDocument();
-  expect(within(selection).getByRole("checkbox", { name: "Evidence model gpt-6-luna · max · openai" })).toBeChecked();
-  expect(within(selection).getByRole("checkbox", { name: "Evidence model gpt-6.1-sol · max · openai" })).toBeChecked();
-  await user.click(within(selection).getByRole("button", { name: "Clear models" }));
-  expect(within(selection).getByRole("button", { name: "Create conversation" })).toBeDisabled();
-  await user.click(within(selection).getByRole("checkbox", { name: "Evidence model gpt-6-luna · max · openai" }));
-  expect(selection).toHaveTextContent("255 jobs and trials");
-  if (narrowBy === "tasks") {
-    await user.click(within(selection).getByText("Tasks (10/10)"));
-    await user.click(within(selection).getByRole("button", { name: "Clear tasks" }));
-    expect(within(selection).getByRole("button", { name: "Create conversation" })).toBeDisabled();
-    await user.click(within(selection).getByRole("checkbox", { name: "Task 0" }));
-    expect(selection).toHaveTextContent("51 jobs and trials");
-    expect(selection).toHaveTextContent("1 run · 1 task");
-    await user.click(within(selection).getByRole("button", { name: "All tasks" }));
-    expect(selection).toHaveTextContent("255 jobs and trials");
-    expect(selection).toHaveTextContent("1 run · 11 tasks");
-    await user.click(within(selection).getByRole("button", { name: "Clear tasks" }));
-    await user.click(within(selection).getByRole("checkbox", { name: "Task 0" }));
-  }
-  await user.click(within(selection).getByRole("button", { name: "Create conversation" }));
-
-  const selected = executions.slice(0, narrowBy === "tasks" ? 50 : 250);
+  const runs = [...new Set(executions.map((execution) => execution.run_id))];
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
-    context: expect.objectContaining({ task_ids: narrowBy === "tasks" ? [executions[0].task_id] : tasks.map((task) => task.id), editable_paths: [],
-      group_ids: [executions[0].run_id], selected_jobs: { [executions[0].run_id]: [...new Set(selected.map((execution) => execution.job_id))] },
-      trial_ids: selected.map((execution) => execution.trial_id),
-      evidence_filter: expect.objectContaining({ comparison_id: group, model_keys: ["gpt-6-luna"] }) }),
+    context: expect.objectContaining({
+      group_ids: runs,
+      selected_jobs: Object.fromEntries(runs.map((run) => [run,
+        [...new Set(executions.filter((execution) => execution.run_id === run).map((execution) => execution.job_id))]])),
+      trial_ids: executions.map((execution) => execution.trial_id),
+      evidence_filter: expect.objectContaining({ comparison_id: group }) }),
   })));
+  expect(screen.queryByRole("region", { name: "Choose conversation evidence" })).not.toBeInTheDocument();
   expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path, method]) => path === "/sessions" && method === "POST")).toHaveLength(1);
-  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/messages"))).toBe(false);
   expect(localStorage.getItem("ge.leaderboard-group:admin:benchmark")).toBe(preference);
 });
 

@@ -7,11 +7,13 @@ export interface QaEvidenceFilter {
   task_ids?: string[] | null;
 }
 export interface QaAnalyzeSelection {
-  group_id: string;
+  /** Which row source the ids belong to; absent on selections frozen before Model groups. */
+  grouping?: "standard" | "models";
+  /** The saved Standard group; Model groups has one setup per benchmark and none. */
+  group_id: string | null;
   partition_id: string | null;
   revision: string;
   candidate_ids: string[];
-  baseline_id: string;
   evidence_digest: string;
   analysis_ids: string[];
 }
@@ -19,7 +21,7 @@ export interface QaContext {
   analyze_selection?: QaAnalyzeSelection | null;
   analyze_snapshot?: {
     group_name: string;
-    rows: { id: string; configuration: { model_name: string; model_provider: string; reasoning_effort: string | null; harness: string; harness_version: string | null }; run_ids: string[]; trial_ids: string[] }[];
+    rows: { id: string; model_group?: string; configuration: { model_name: string; model_provider: string; reasoning_effort: string | null; harness: string; harness_version: string | null }; run_ids: string[]; trial_ids: string[] }[];
   };
   selected_jobs?: Record<string, string[]> | null;
   trial_ids?: string[] | null;

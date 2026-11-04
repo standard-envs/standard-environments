@@ -134,9 +134,11 @@ export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
     and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
     selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
     page's flags, which a queued or failed refresh changes without a new calculation. */
-export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, actions, attention }: {
+export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
   source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
+  /** The selection id a row carries in the page's URL; the board's own unless the page names rows another way. */
+  rowIdOf?: (c: BoardConfiguration) => string;
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
   /** What the page shows over the lineup, drawn from the board this read holds. */
   attention?: (model: Model, computedAt: string) => ReactNode;
@@ -195,7 +197,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const stored = shown?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
   /** The selection id the page's URL carries for a row key. */
-  const rowId = useCallback((key: string) => boardRowId(m!.cfg[key]), [m]);
+  const rowId = useCallback((key: string) => rowIdOf(m!.cfg[key]), [m, rowIdOf]);
   // A restored or shared selection may name more rows than the limit; the first ones count.
   const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [m, selected, limit, rowId]);
   const v = useMemo<View | null>(() => (m && theme ? {

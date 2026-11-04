@@ -33,15 +33,17 @@ The comparison pins source analysis IDs and manifest digests. Access to each sou
 is checked again when staging and reading it.
 
 Private-benchmark Metrics and GE Analyze carry selected model/reasoning rows,
-individual run drilldowns and the baseline into new Task QA chats. The server
+individual run drilldowns into new Task QA chats, with no baseline (under Model groups,
+the selected saved model groups). The server
 checks canonical group membership and the exact eligible graded-attempt checksum;
 existing chats retain evidence until Update from Analyze. Unresolved off-page
 selections block handoff, and public dataset Analyze keeps its existing workflow.
 GE Analyze hands off the ready reports actually displayed for selected runs,
 including fallback reports when a URL pick belongs to another run. Metrics carries
-no saved reports. Task QA resolves the current default partition through the
-leaderboard reader and checks the first URL row as baseline when none is explicit;
-a mismatch blocks the preview until Analyze resolves the selection again.
+no saved reports. Under Standard, Task QA resolves the current default partition
+through the leaderboard reader; under Model groups it checks only the ticked groups
+in `model_lineup`. A group, partition or row mismatch blocks the preview until
+Analyze resolves the selection again.
 
 The dashboard reads immutable `metrics.json` files produced by run-analysis 0.4.
 It separates configurations, scored reward, execution failures, telemetry coverage
@@ -156,6 +158,12 @@ lists the measures: mean reward, `pass@0.5` read from the same rewards, and ever
 | `improved`, `regressed` | The paired 95% interval excludes zero and the Holm-adjusted p across siblings is under 0.05; the measure's direction names which |
 | `no_change` | Two or more shared tasks and either test not met |
 | `too_few` | Under two shared tasks; the row holds the count and no numbers |
+
+When every shared task moves by the same amount (a spread under 1e-9, float noise included), the
+paired t test is undefined, so the pair's p is the exact sign test's, 2 / 2**n (`family_p` in
+`analyze_statistics.py`, as the Analyze board's tiers use): three tasks give 0.25 and `no_change`,
+six give 0.031. Before 2026-11-03 such a pair stored p = 0 and was decided from two tasks; for a
+few days on the card-fixes branch it raised `TypeError` and failed the comparison's whole build.
 
 `follow_comparisons` runs in `drain` after `follow_queued_jobs`, each comparison in its own savepoint.
 `reconcile_comparisons` in the five-minute `campaign-reconcile` sweep measures any comparison with no

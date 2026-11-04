@@ -23,7 +23,7 @@ covers:
   - "packages/plugins/run-analysis/evals/generator/rubric/*.toml"
 ---
 
-`packages/plugins/run-analysis/evals` measures GE Analyze, the run-analysis plugin's analyze-runs skill. Each task gives the analyst the files the app stages for one recorded run, and judges grade its report on one rubric that does not depend on the benchmark. The repository's `packages/plugins/run-analysis/ge.toml` makes this an eval set of its own, imported beside the code-review evals (`repo-sources.md`). The Prompts tab edits the skill and the brief templates, and the tasks pick the edit up when they are generated again.
+`packages/plugins/run-analysis/evals` measures GE Analyze, the run-analysis plugin's analyze-runs skill. Each task gives the analyst the files the app stages for one recorded run, and judges grade its report on one rubric that does not depend on the benchmark. The repository's `packages/plugins/run-analysis/ge.toml` makes this an eval set of its own, imported beside the code-review evals (`repo-sources.md`). The Prompts tab edits the whole skill the image bakes (`SKILL.md`, scripts, config and the brief templates, laid out from `plugin.toml`; `prompt-workspaces.md`), a run of an edited overlay replaces `/opt/analysis-skills/analyze-runs` with exactly that, and `[prompts].mirrors` writes an edit into each task's baked copy.
 
 ## Cases and their inputs
 

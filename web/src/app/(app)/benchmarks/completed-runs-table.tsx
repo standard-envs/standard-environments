@@ -19,7 +19,8 @@ import {
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
-import { soleTrialId } from "@/lib/human-preference";
+import { PreferenceVotesRow } from "@/components/preference-votes";
+import { combinedPreference, soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 import { useRunTrialSummaries } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
@@ -240,6 +241,13 @@ export function CompletedRunsTable({
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [settingsShown, setSettingsShown] = useState<Set<string>>(() => new Set());
+  const [votesShown, setVotesShown] = useState<Set<string>>(() => new Set());
+  /** Open or close the votes row under one table row, keyed as that row is. */
+  const toggleVotes = (key: string) => setVotesShown((current) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
   const [passRateStart, setPassRateStart] = useState(0);
   const { identity } = useIdentity();
   const groups = completedRunGroups(runs, groupRounds);
@@ -325,9 +333,13 @@ export function CompletedRunsTable({
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
               inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
             };
-            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, humanPreference: undefined, trialIds,
+            // Votes sum only once every run of the configuration is loaded, never a page of them.
+            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined,
+              humanPreference: count === trialIds.length ? combinedPreference(members.map((member) => member.humanPreference)) : undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
+            // A configuration row sums its runs' votes; each run's own votes open on its row.
+            const voteTrialId = grouped ? null : soleTrialId(run.trialIds);
             const expandable = count > 1 || expanded.has(groupKey);
             // Review: keep the trial projection beside the single shared column renderer.
             // A one-use wrapper would add indirection without changing the tested column contract.
@@ -347,6 +359,9 @@ export function CompletedRunsTable({
             }) : [])];
             return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsState }, index) => {
               const child = trialId !== null;
+              // A trial row is its run's own row, so it opens that run's votes beneath it.
+              const votesKey = child ? `${groupKey}/${trialId}` : groupKey;
+              const votesTrial = child ? trialId : voteTrialId;
               // Review: missing best-trial evidence stays unknown; job totals cannot attribute usage to a trial.
               const usage = !child && (trialIds.length > 0 || bestId !== null) ? bestUsage : row;
               const grades = gradeCounts[child ? trialId : !grouped && trialIds.length === 1 ? trialIds[0] : ""];
@@ -354,7 +369,7 @@ export function CompletedRunsTable({
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
-              return <tr key={trialId ?? "summary"} data-trial-row={child ? trialId : undefined}
+              return <Fragment key={trialId ?? "summary"}><tr data-trial-row={child ? trialId : undefined}
                 className={`border-b border-border-soft align-top${child ? " bg-elev" : ""}`}>
                 <td className={`whitespace-nowrap py-2 pr-3 ${child ? "border-l-2 border-border pl-6" : "px-3"}`}>
                   {child ? <div className="text-faint">Trial {index}</div> : null}
@@ -395,7 +410,8 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={child ? trialId : soleTrialId(row.trialIds)} reward={row.reward}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={votesTrial} reward={row.reward}
+                  votes={votesTrial ? { shown: votesShown.has(votesKey), onToggle: () => toggleVotes(votesKey) } : undefined}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">
@@ -432,7 +448,7 @@ export function CompletedRunsTable({
                       {!grouped ? <RunDeleteMenu run={first} /> : null}
                     </div>}
                 </td>
-              </tr>;
+              </tr>{votesTrial && votesShown.has(votesKey) ? <PreferenceVotesRow trialId={votesTrial} colSpan={headings.length} /> : null}</Fragment>;
             })}</Fragment>;
           })}
         </tbody>

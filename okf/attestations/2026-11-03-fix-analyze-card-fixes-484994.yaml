@@ -1,0 +1,62 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analyze-card-fixes"
+  at: "2026-11-03T15:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md, which it depends on, changed; searched campaigns.md for discrimination, task_corr, length_bias, cvar20 and irt_ability, found none; did not read the rest"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T15:11:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up backfill paragraph against backfill_board_sections and STATS_FIELDS in analyze_stats.py on this branch; the rest of the note was read by the lane's own stamp."
+  details: "The start-up pass also rebuilds boards whose stored statistics predate task_corr_marks."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T15:32:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measured-verdicts section against comparison_verdicts._measure_rows and family_p, and the analyze-board statistics paragraph and card-rule bullets against _correlation_p, family_p, rasch's tasks and length_bias on this branch."
+  details: "Equal-gap pairs join Holm families with the sign test p; duplicate and discrimination tests count orderings exactly up to seven groups, else a tie-floored t test; Rasch stores task counts in place of too_few_tasks."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T15:32:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measured-verdicts section against comparison_verdicts._measure_rows and family_p, and the analyze-board statistics paragraph and card-rule bullets against _correlation_p, family_p, rasch's tasks and length_bias on this branch."
+  details: "Equal-gap pairs join Holm families with the sign test p; duplicate and discrimination tests count orderings exactly up to seven groups, else a tie-floored t test; Rasch stores task counts in place of too_few_tasks."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T15:54:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the length-bias sentence against length_bias's returned n, tasks and rho on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Length bias counts n over the tasks whose trials differ in length, as its tasks count does (gitar-bot finding on PR 1437)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:03:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the statistics paragraph against _tie_floor, _correlation_p (SAMPLED_ORDERINGS), length_bias's ranking and the gap entry in board-model.ts on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Codex round on PR 1437: two-sided tie floor, sampled chance count above seven groups, rewards ranked within each task for length bias, and the Gap explanation naming the sign test."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:11:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Failure signals sentence against withAttemptRate in board-cards.tsx and the counted CTE in analyze_queries.py on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Round 3 on PR 1437: the attempt-level agent-failure rate leaves out void and system failures, as the stored measure does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:26:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Where the time goes and task-discrimination sentences against the t-split caption in board-cards.tsx and taskQuality in board-charts.ts on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Round 4 on PR 1437: the time split names its denominator as the three phases, and a flat rest is named among the reasons a task has no discrimination."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:30:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the length-bias sentence against length_bias's ranked-trial minimum on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Round 5 on PR 1437: length bias's five-trial minimum counts ranked trials."

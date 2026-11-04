@@ -12,9 +12,17 @@ from leaderboard_groups_support import (
 )
 from test_custom_benchmark_rounds_api import OWNER, _slot_revision, _trial
 from test_leaderboard_groups import _save, _settings
+from test_leaderboard_model_lifetime import _setup
 from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
 
-from ge_api.services.task_qa_choices import evidence_choices
+from ge_api import leaderboard_budget
+from ge_api.db.tables import CustomBenchmark
+from ge_api.services.leaderboard_model_groups import (
+    ModelGroupOwner,
+    model_group_context,
+    model_group_page,
+)
+from ge_api.services.task_qa_choices import _model_group_choice, evidence_choices
 from ge_core.ports.identity import Principal, Role
 
 
@@ -481,7 +489,7 @@ async def test_unindexed_cancelled_job_is_selectable(
     )
     assert response.status_code == 200, response.text
     result = response.json()
-    assert result["max_selected_execution_identities"] == 500
+    assert "max_selected_execution_identities" not in result
     row = next(r for r in result["executions"] if r["job_id"] == str(job.job_id))
     assert row["model"] == "cancelled-model"
     assert row["status"] == "cancelled"
@@ -768,6 +776,21 @@ def test_context_rejects_excessive_run_selection_before_reads():
     assert error.value.status_code == 413
 
 
+def test_context_admits_a_model_group_of_any_size():
+    """A run's frozen jobs and trials are never refused for how many there are."""
+    from ge_api.services.task_qa import validate_selection_capacity
+
+    run = str(uuid4())
+    # The shape analyze_context freezes for one model group of 257 graded attempts.
+    validate_selection_capacity(
+        {
+            "group_ids": [run],
+            "selected_jobs": {run: [str(uuid4()) for _ in range(257)]},
+            "trial_ids": [str(uuid4()) for _ in range(257)],
+        }
+    )
+
+
 @pytest.mark.parametrize("mode", ["exact", "family", "unavailable"])
 async def test_legacy_choices_endpoint_preserves_source_matching(
     client, session, users, mode
@@ -1009,3 +1032,74 @@ async def test_execution_and_selection_reads_share_capacity(
     response = await client.get(path, headers=as_user("dev-admin"))
     assert response.status_code == 413, response.text
     assert "executions" not in response.json()
+
+
+async def test_model_groups_are_one_evidence_group_whose_parts_match_the_model_page(
+    session, users
+):
+    """Each saved model group lists the executions its leaderboard row counts."""
+    _, saved = await _setup(session, "benchmark", evidence=True)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    benchmark = await session.get(CustomBenchmark, saved.owner.owner_id)
+    context = await model_group_context(
+        session, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    )
+    result = await evidence_choices(session, principal, benchmark.benchmark_id)
+    models = next(group for group in result["groups"] if group["id"] == "models")
+    assert models["name"] == "Model groups"
+    page = await model_group_page(session, context, limit=50, include_usage=False)
+    rows = {str(row.model_group_id): row for row in [*page.items, *page.incomplete]}
+    assert [part["name"] for part in models["parts"]] == ["First model", "Second model"]
+    for part in models["parts"]:
+        trials = {
+            result["executions"][index]["trial_id"]
+            for index in part["choices"]
+            if result["executions"][index]["trial_id"]
+        }
+        assert trials == {str(item.trial_id) for item in rows[part["id"]].evidence}
+    assert set(models["choices"]) == {
+        index for part in models["parts"] for index in part["choices"]
+    }
+
+
+async def test_model_groups_are_listed_without_a_cell_cap_of_their_own(
+    session, users, monkeypatch
+):
+    """The Model groups choice adds no cell cap: none was measured for it (PR 1446)."""
+    _, saved = await _setup(session, "benchmark", evidence=True)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    benchmark = await session.get(CustomBenchmark, saved.owner.owner_id)
+    result = await evidence_choices(session, principal, benchmark.benchmark_id)
+    monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 1)
+    [models] = await _model_group_choice(
+        session, principal, benchmark, result["executions"]
+    )
+    assert [part["name"] for part in models["parts"]] == ["First model", "Second model"]
+
+
+async def test_a_benchmark_with_no_saved_model_group_lists_none(session, client, users):
+    """Standard groups and All are the whole list until a model group is saved."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert all(group["id"] != "models" for group in result["groups"])
+
+
+async def test_choices_skip_the_model_group_read_without_saved_groups(
+    session, client, users, monkeypatch
+):
+    """A benchmark with no saved model group pays no model-group context read."""
+    from ge_api.services import task_qa_choices
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+
+    async def unexpected(*_args, **_kwargs):
+        """Fail when the picker builds a model-group context it will discard."""
+        raise AssertionError("model_group_context read without saved groups")
+
+    monkeypatch.setattr(task_qa_choices, "model_group_context", unexpected)
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert all(group["id"] != "models" for group in result["groups"])

@@ -10,7 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 MAX_SELECTED_RUNS = 100
-MAX_SELECTED_EXECUTION_IDENTITIES = 500
+# Review (PR 1446, byte bound): a selection has no job, trial or byte cap; none
+# had a measured reason, and stored contexts peaked at 152 KB on 2026-11-03.
+# Packet byte limits still bound what a turn reads.
 #: The conversation title column's limit.
 QA_TITLE_CHARS = 160
 
@@ -43,6 +45,14 @@ class QaEvidenceExecution(QaModel):
     status: str
 
 
+class QaEvidencePart(QaModel):
+    """One saved model group within the Model groups choice."""
+
+    id: str
+    name: str
+    choices: list[int]
+
+
 class QaEvidenceGroup(QaModel):
     """A saved comparison and indices into the shared execution inventory."""
 
@@ -50,13 +60,14 @@ class QaEvidenceGroup(QaModel):
     name: str
     unavailable: bool
     choices: list[int]
+    #: Model groups lists each saved group here; Standard groups have none.
+    parts: list[QaEvidencePart] | None = None
 
 
 class QaEvidenceChoices(QaModel):
     """Typed comparison choices for the private benchmark evidence picker."""
 
     max_selected_runs: int = MAX_SELECTED_RUNS
-    max_selected_execution_identities: int = MAX_SELECTED_EXECUTION_IDENTITIES
     groups: list[QaEvidenceGroup]
     executions: list[QaEvidenceExecution]
 
@@ -76,16 +87,32 @@ class QaEvidenceFilter(QaModel):
 class QaAnalyzeSelection(QaModel):
     """Analyze selectors are resolved against canonical graded leaderboard evidence."""
 
-    group_id: UUID
+    grouping: Literal["standard", "models"] = "standard"
+    #: The saved Standard group; Model groups has one setup per benchmark and no group.
+    group_id: UUID | None = None
     partition_id: str | None = Field(default=None, max_length=160)
     revision: str = Field(
         max_length=160,
         description="Frozen handoff revision; retained chats do not track live groups.",
     )
     candidate_ids: list[str] = Field(min_length=1, max_length=100)
-    baseline_id: str = Field(max_length=200)
     evidence_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     analysis_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_baseline(cls, value: Any) -> Any:
+        """Chats frozen while the baseline existed keep that key, which is ignored."""
+        if isinstance(value, dict) and "baseline_id" in value:
+            return {k: v for k, v in value.items() if k != "baseline_id"}
+        return value
+
+    @model_validator(mode="after")
+    def standard_names_its_group(self) -> QaAnalyzeSelection:
+        """A Standard selection resolves one saved group."""
+        if self.grouping == "standard" and self.group_id is None:
+            raise ValueError("group_id is required for the standard grouping")
+        return self
 
 
 class QaContext(QaModel):

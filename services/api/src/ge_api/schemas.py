@@ -2624,6 +2624,25 @@ class HumanPreferenceRead(BaseModel):
     preferred_count: int = 0
     #: Current decisions on rounds showing this output; a skip judges nothing.
     decided_count: int = 0
+    #: Whether this output holds the most chosen votes so far across every round of
+    #: its task's review; tied leaders all lead, and no output leads before a vote.
+    leading: bool = False
+
+
+class HumanReviewRunRead(BaseModel):
+    """A run a review decision names, by the harness and model that produced it."""
+
+    trial_id: UUID
+    agent: str
+    agent_version: str | None = None
+    model: str | None = None
+
+
+class HumanReviewLeaderRead(HumanReviewRunRead):
+    """A run holding the most chosen votes in its task's review so far."""
+
+    preferred_count: int
+    decided_count: int
 
 
 class TrialHumanReviewDecisionRead(BaseModel):
@@ -2637,6 +2656,8 @@ class TrialHumanReviewDecisionRead(BaseModel):
     #: Whether the decision chose this output, as the favorite or in a tie.
     chosen: bool
     saved_at: datetime
+    #: The runs the decision chose, this one or others, among those the reader can open.
+    chosen_runs: list[HumanReviewRunRead] = Field(default_factory=list)
 
 
 class TrialHumanReviewRead(BaseModel):
@@ -2651,6 +2672,9 @@ class TrialHumanReviewRead(BaseModel):
     #: launched the trial's run.
     human_preference: HumanPreferenceRead | None = None
     decisions: list[TrialHumanReviewDecisionRead] = Field(default_factory=list)
+    #: The winner so far of this output's task review, among runs the reader can
+    #: open; several on a tie, none before any decision chooses an output.
+    leaders: list[HumanReviewLeaderRead] = Field(default_factory=list)
 
 
 class TrialRead(ORMModel):
