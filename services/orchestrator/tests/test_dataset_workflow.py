@@ -21,6 +21,7 @@ from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_orchestrator.dataset_activities import _pinned_definition, _publication_failure
 from ge_orchestrator.dataset_workflow import (
+    HEARTBEAT_TIMEOUT,
     ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
@@ -516,3 +517,35 @@ async def test_auto_image_publish_is_off_by_default() -> None:
     )
     assert result.status == "succeeded"
     assert activities.calls[-3:] == ["verify", "replay", "cleanup"]
+
+
+async def test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout() -> None:
+    """A dead attempt must be noticed in minutes, not at the 24 hour timeout."""
+    activities = SuccessfulActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        task_queue = f"dataset-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            activities=activities.all(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+    scheduled = {
+        event.activity_task_scheduled_event_attributes.activity_type.name: (
+            event.activity_task_scheduled_event_attributes.heartbeat_timeout.ToTimedelta()
+        )
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    }
+    assert set(scheduled) == {f"dataset_{call}" for call in activities.calls}
+    assert all(timeout == HEARTBEAT_TIMEOUT for timeout in scheduled.values())
+    assert timedelta(0) < HEARTBEAT_TIMEOUT <= timedelta(minutes=10)

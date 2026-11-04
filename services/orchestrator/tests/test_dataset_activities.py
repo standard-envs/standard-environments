@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import subprocess
+import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from ge_api.services.dataset_admission import (
@@ -2718,3 +2721,92 @@ async def test_context_refuses_a_dev_requester_when_identities_are_real(
 
     assert caught.value.type == "dataset_requester_not_owner"
     assert caught.value.non_retryable is True
+
+
+def _heartbeat_context(tmp_path: Path):
+    """A curate context over a valid catalog, plus its envelope paths."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+    return activities, context, final_root
+
+
+async def test_activity_heartbeats_while_blocking_thread_work_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Heartbeats keep flowing during `to_thread` work and stop with the activity."""
+    activities, context, _ = _heartbeat_context(tmp_path)
+    beats: list[int] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        del run_id, values
+
+    def slow_curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        time.sleep(0.3)
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset", slow_curate
+    )
+
+    await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
+
+    assert len(beats) >= 5
+    settled = len(beats)
+    await asyncio.sleep(0.1)
+    assert len(beats) == settled
+
+
+async def test_curate_rebuilds_after_a_killed_attempt_left_its_work_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A SIGKILLed attempt skips its `finally`; the retry rebuilds, not refuses."""
+    activities, context, final_root = _heartbeat_context(tmp_path)
+    curating = final_root.with_name(".run-id.curating")
+    (curating / "tasks").mkdir(parents=True)
+    (curating / "tasks" / "half-copied").write_bytes(b"x")
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        del run_id, values
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        assert not Path(out_root).exists()
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    request = _workflow_input(run_id="run-id", definition_id="d")
+
+    await activities.curate(request)
+
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    assert not curating.exists()

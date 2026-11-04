@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T19:18:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against dataset_workflow.HEARTBEAT_TIMEOUT and _activity, dataset_activities._heartbeating and _HEARTBEAT_INTERVAL; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout and test_activity_heartbeats_while_blocking_thread_work_runs failed before and pass after. The retry-safety clause was read against test_storage_timeout_inside_publish_propagates_as_a_retry_not_a_refusal in test_harbor_dataset_import.py (not re-run). The rest of the note was not re-read."
+  details: "Dataset publish activities heartbeat every 30 s under a five-minute heartbeat timeout; one paragraph added."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T19:19:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for heartbeat, dataset orchestrator and ge-dataset; the claims found, if any, were not changed by this PR. The rest of the note was not read."
+  details: "temporal-orchestration.md gained one paragraph on dataset publish heartbeats."

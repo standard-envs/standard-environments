@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import shutil
 import stat
 import tomllib
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -112,9 +114,37 @@ from .taxonomy_classification import (
     write_report,
 )
 
+#: Well inside the workflow's heartbeat timeout, so a live attempt never lapses.
+_HEARTBEAT_INTERVAL = timedelta(seconds=30)
+
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
+
+
+def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
+    """Heartbeat while the activity runs so a lost attempt is retried in minutes."""
+
+    async def beat() -> None:
+        """Heartbeat on the interval until cancelled."""
+        while True:
+            activity.heartbeat()
+            await asyncio.sleep(_HEARTBEAT_INTERVAL.total_seconds())
+
+    @functools.wraps(work)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        """Run the activity beside its heartbeat task."""
+        if not activity.in_activity():
+            return await work(*args, **kwargs)
+        beating = asyncio.create_task(beat())
+        try:
+            return await work(*args, **kwargs)
+        finally:
+            beating.cancel()
+            with suppress(asyncio.CancelledError):
+                await beating
+
+    return wrapper
 
 
 @dataclass(frozen=True, slots=True)
@@ -694,6 +724,7 @@ class DatasetActivities:
             raise ApplicationError(code, type=code, non_retryable=True)
 
     @activity.defn(name="dataset_prepare")
+    @_heartbeating
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
         # The one full-mode validation for this run (254-F), persisted below;
@@ -729,12 +760,14 @@ class DatasetActivities:
         return total
 
     @activity.defn(name="dataset_convert")
+    @_heartbeating
     async def convert(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
         await self._update(request.run_id, stage="convert")
         return context.definition.task_count
 
     @activity.defn(name="dataset_curate")
+    @_heartbeating
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
         admission_report = await self._load_admission_report(context, request.run_id)
@@ -816,6 +849,7 @@ class DatasetActivities:
         )
 
     @activity.defn(name="dataset_classify")
+    @_heartbeating
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
         context = await self._context(request)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
@@ -1109,6 +1143,7 @@ class DatasetActivities:
         return PublishResult(status=publication_status, dataset_id=str(dataset_id))
 
     @activity.defn(name="dataset_publish")
+    @_heartbeating
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
@@ -1119,6 +1154,7 @@ class DatasetActivities:
         return result
 
     @activity.defn(name="dataset_verify")
+    @_heartbeating
     async def verify(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
         async with session_scope(self._settings) as session:
@@ -1161,6 +1197,7 @@ class DatasetActivities:
         await self._update(request.run_id, stage="verify")
 
     @activity.defn(name="dataset_replay")
+    @_heartbeating
     async def replay(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
         replay = await self._publish_once(context, request.run_id)
@@ -1175,6 +1212,7 @@ class DatasetActivities:
         await self._update(request.run_id, stage="replay", replay_verified=True)
 
     @activity.defn(name="dataset_cleanup")
+    @_heartbeating
     async def cleanup(self, request: DatasetWorkflowInput) -> None:
         # Ticket 124 owns envelope reclamation. Retaining successful evidence is
         # safer than teaching this worker a recursive delete operation.
@@ -1186,6 +1224,7 @@ class DatasetActivities:
         )
 
     @activity.defn(name="dataset_mark_failed")
+    @_heartbeating
     async def mark_failed(self, request: DatasetFailureInput) -> None:
         await self._update(
             request.run_id,
