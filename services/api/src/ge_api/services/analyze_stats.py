@@ -408,7 +408,7 @@ TOTAL_TOKENS = "total_tokens"
 
 def tool_names(rows: Iterable[Any]) -> list[dict[str, Any]]:
     """Each configuration's tool names and MCP servers with mean calls per read trace,
-    and a tool's class under its harness (two harnesses: the busier one's)."""
+    and a tool's class under its harness, the busier one's where two use a name."""
     by: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in rows:
         entry = by.setdefault(
@@ -2226,7 +2226,7 @@ async def mark_family_boards(
 
 def _trim_hidden_sectors(board: dict[str, Any], hidden: set[str]) -> None:
     """Drop a thin sector's figures when one of its tasks is hidden from the viewer,
-    which a mean over under three tasks would reveal (sector plan Q5)."""
+    since a mean over fewer than three tasks would reveal it (sector plan Q5)."""
     for axis in (board.get("sectors") or {}).get("axes", []):
         gone = {
             t["key"]

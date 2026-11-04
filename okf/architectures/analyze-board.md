@@ -441,8 +441,8 @@ The board build adds three sections to the document, and the status read adds on
   trial's stored trace projection whose `trace_status` is `available`. It sums the per-name
   counts of `inner_tools` (a code-mode script's calls unpacked), else `tools`, and the
   `mcp_servers` map, per configuration. Each row gives calls, trials that made one, `traced`
-  (the configuration's read traces), `per_trial` (calls over `traced`) and, for a tool, the
-  class `trace_tool_metrics.tool_class` gives it under its trial's harness. Antigravity calls
+  (the configuration's read traces), `per_trial` (calls over `traced`) and, for a tool, its
+  class from `trace_tool_metrics.tool_class` under the trial's harness. Antigravity calls
   MCP tools through `call_mcp_tool`, so its servers come only from `mcp_servers`; Codex names
   `mcp__<server>__<tool>` in `inner_tools`, and its counts are call sites. The web's "Tools
   called" card shows the table.
@@ -450,28 +450,37 @@ The board build adds three sections to the document, and the status read adds on
   taxonomy labels of the task version each task's newest counted trial ran (`LABELS`, the
   registry's current version). A task counts once per axis, in its primary term; a task
   with no label is "unlabelled". Per axis (domain, capability, and environment only when
-  half the tasks carry one), it stores: terms with task counts, thin flags,
-  low-confidence and secondary counts; per configuration and term, the mean of task means
-  for `KEYS`, with a seeded bootstrap interval for reward; strong or weak marks against the
-  configuration's own other tasks, Benjamini-Hochberg over its non-thin terms, q below 0.10;
-  the compared configurations' order per term on the tasks they all ran, with Kendall tau
-  against the overall order; and the sector-balanced score. `cross` holds each
+  half the tasks carry one), it stores:
+  - terms with task counts, thin flags, and low-confidence and secondary counts;
+  - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
+    interval for reward;
+  - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
+    its non-thin terms, q below 0.10;
+  - the compared configurations' order per term on the tasks they all ran, with Kendall tau
+    against the overall order;
+  - the sector-balanced score.
+
+  `cross` holds each
   domain-by-capability pair of five or more tasks. Term names come from `TAXONOMY_REGISTRY`.
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
-  sector tables written as each trial scores; this PR computes the section in the board build,
-  as every other section is computed, and leaves those tables for the incremental board pass.
+  sector tables written as each trial scores; the board build computes the section instead, as
+  it computes every other section, and those tables wait for the incremental board pass.
 - **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
   trial with a scored criterion of a judge kind). Each point carries its configuration.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
   as `regrades` is. It reads every `trial_grades` row of the board's runs the viewer may read,
   counted and additional, and names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
-  `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`; none is "no
-  judge"). It reports each judge's grades and runs; for each judge pair, the runs both graded
-  (a run's grades by one judge averaged), mean difference, mean absolute difference, Pearson r
-  and Spearman rho; for each judge that graded a run more than once, the pooled within-run SD,
-  the share of exact repeats and first-against-second r; Fleiss' kappa over runs three or more
-  judges graded, a grade of 0.5 or more read as a pass; and the run groups holding runs
-  graded more than once (from `analyze_board_trials`). On production (read-only, 2026-11-04)
+  `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`); a job that names
+  no judge is labelled "no judge". It reports:
+  - each judge's grades and runs;
+  - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
+    difference, mean absolute difference, Pearson r and Spearman rho;
+  - for each judge that graded a run more than once, the pooled within-run SD, the share of
+    exact repeats and first-against-second r;
+  - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more read as a pass;
+  - the run groups holding runs graded more than once (from `analyze_board_trials`).
+
+  On production (read-only, 2026-11-04)
   it reads in 70 to 140 ms.
 
 Two extractors change with it. `setup_seconds` reads Harbor's `environment_setup` phase,

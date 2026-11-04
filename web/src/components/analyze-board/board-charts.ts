@@ -220,7 +220,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
 
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
     or more tasks; a value measured on fewer than every task prints how many beside it. */
-/** What a run group's figure lacks, said plainly: a measure recorded on fewer tasks than it ran
+/** What a run group's figure lacks: a measure recorded on fewer tasks than it ran
     (Grok's cost on 253 of 254, 2026-11-03), or a run group that ran only some tasks. */
 const shortOf = (v: View, id: string, n: number) => {
   const { tasks, task_count } = v.m.cfg[id];
