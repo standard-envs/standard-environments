@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Run pytest targets in small chunks on a few lanes, inside one memory and CPU cap.
 
-A lane runs one plain pytest process at a time under an xdist worker identity, so it
-gets the fresh per-worker database and suffix the suites already isolate by. Each
-lane imports its plugins from this folder, which holds nothing else.
+Each lane is one plain pytest process at a time under an xdist worker identity, so
+it gets the per-worker database; its plugins come from this folder, and only them.
 """
 
 from __future__ import annotations
@@ -192,10 +191,11 @@ def run(
     environment = os.environ | (environment or {})
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
-    pending = list(enumerate(planned))
-    running: dict[int, tuple[subprocess.Popen[bytes], int, int, Path]] = {}
+    pending = list(planned)
+    running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
     free = list(range(budget.lanes))
-    failed, fatal = False, 0
+    codes: set[int] = set()
+    fatal = started = 0
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
@@ -203,8 +203,9 @@ def run(
             stepping = lock is not None and not fatal and lock.queued()
             while pending and free and not fatal and not stepping:
                 lane = free.pop(0)
-                index, chunk = pending.pop(0)
-                log = Path(logs, f"chunk{index}.log")
+                chunk = pending.pop(0)
+                started += 1
+                log = Path(logs, f"chunk{started}.log")
                 process = subprocess.Popen(
                     [
                         *(python, "-m", "pytest", "-c", "pyproject.toml"),
@@ -216,7 +217,7 @@ def run(
                     env=environment
                     | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
                 )
-                running[process.pid] = (process, lane, index, log)
+                running[process.pid] = (process, lane, chunk, log)
             if not running:
                 if not (stepping and lock is not None):
                     break
@@ -225,16 +226,18 @@ def run(
             pid, status = os.wait()
             if pid not in running:
                 continue
-            process, lane, index, log = running.pop(pid)
+            process, lane, chunk, log = running.pop(pid)
             process.returncode = code = os.waitstatus_to_exitcode(status)
             free.append(lane)
-            print(
-                f"bounded-suite: chunk {index + 1}/{len(planned)} exited {code}: "
-                + " ".join(planned[index])
-            )
+            codes.add(code)
+            print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
             sys.stdout.write(log.read_text(errors="replace"))
             sys.stdout.flush()
-            failed |= code == 1
+            if code == OVER_BUDGET and len(chunk) > 1:
+                # A file at a time may fit the share the whole chunk outgrew.
+                print("bounded-suite: running its files one at a time", flush=True)
+                pending[:0] = [[file] for file in chunk]
+                continue
             if code not in CONTINUE and not fatal:
                 fatal = code if code > 0 else 128 - code
                 print(
@@ -245,7 +248,10 @@ def run(
                 )
                 for other, *_ in running.values():
                     other.terminate()
-    return fatal or int(failed)
+    if fatal:
+        return fatal
+    # As one pytest session would: 5 only when no chunk collected a test.
+    return 5 if codes == {5} else int(1 in codes)
 
 
 def main() -> int:

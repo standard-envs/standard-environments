@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Record and read the map from each source file to the test files that ran it.
 
-`record` (`make coverage-map`) runs every Python suite once on a commit, within the
-recording budget, and writes the map into the clone's git directory for every
-worktree's pre-push hook.
+`record` (`make coverage-map`) runs every suite on a commit within the recording
+budget and writes the map into the clone's git directory for every pre-push hook.
 """
 
 from __future__ import annotations

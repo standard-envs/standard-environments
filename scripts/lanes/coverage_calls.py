@@ -1,8 +1,7 @@
 """Pytest plugin that records which source files each test file's tests called.
 
-`scripts/coverage_map.py record` loads it into every chunk of a recording.
-`GE_COVERAGE_MAP_DATA` names the folder for each process's calls, and
-`GE_COVERAGE_MAP_FAILURES` the folder for its failed tests.
+A recording loads it into every chunk, writing each process's calls under
+`GE_COVERAGE_MAP_DATA` and its failed tests under `GE_COVERAGE_MAP_FAILURES`.
 """
 
 from __future__ import annotations

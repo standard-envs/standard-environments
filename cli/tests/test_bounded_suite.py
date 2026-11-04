@@ -170,6 +170,7 @@ class _Queue:
 def test_a_waiting_run_gets_the_lock_between_chunks(tmp_path: Path) -> None:
     """A recording hands the suite lock to a queued gate before its next chunk."""
     ran = "import pathlib\npathlib.Path({!r}, 'ran_{}').write_text('')\n"
+    ran += "\n\ndef test_ran():\n    pass\n"
     files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(2)}
     lock = _Queue(tmp_path)
     assert _run(tmp_path, files, lock=lock) == 0
@@ -213,3 +214,26 @@ def test_the_suite_lock_holder_sees_a_queued_run_and_lets_it_go_first(
     finally:
         waiter.kill()
         holder.close()
+
+
+def test_a_chunk_over_its_share_runs_again_a_file_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two files that each fit a lane's share but not together still run, rather than
+    ending a recording that one larger chunk outgrew."""
+    monkeypatch.setenv(bounded_suite.SHARE, "400")
+    hold = "HELD = b'x' * (250 * 1024 * 1024)\n\n\ndef test_held():\n    assert HELD\n"
+    _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n"})
+    _write(tmp_path, {"test_a.py": hold, "test_b.py": hold})
+    planned = [[str(tmp_path / "test_a.py"), str(tmp_path / "test_b.py")]]
+    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    assert bounded_suite.run(planned, budget, [], cwd=tmp_path) == 0
+
+
+def test_a_run_that_collects_nothing_says_so_as_pytest_does(tmp_path: Path) -> None:
+    """A chunk whose tests markers deselect is fine; a run where none collected one
+    exits 5, as the single session it replaces did."""
+    files = {"test_a.py": "import pytest\n\n\n@pytest.mark.skip\ndef test_a(): pass\n"}
+    empty = {"test_a.py": "X = 1\n", "test_b.py": "Y = 1\n"}
+    assert _run(tmp_path / "some", {**files, "test_b.py": "Y = 1\n"}) == 0
+    assert _run(tmp_path / "none", empty) == 5
