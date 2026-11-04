@@ -56,6 +56,9 @@ export const boardSchema = z.object({
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
   // Each run group's one-round usage with its retried attempts' spend beside it, and each pair's sums
   // over the tasks both ran; a board stored before them, or with retries inside its totals, has none until its rebuild.
+  // Per run group, each tool name and MCP server its read traces called; a board built before it has none.
+  tool_names: z.array(z.object({ config: z.string(), kind: z.enum(["tool", "server"]), name: z.string(), class: z.string().optional(),
+    calls: z.number(), trials: z.number(), traced: z.number(), per_trial: z.number() })).optional(),
   usage: z.object({
     rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number(),
       retried: z.number().optional(), retried_tasks: z.number().optional() })),

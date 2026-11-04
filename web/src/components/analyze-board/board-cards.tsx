@@ -5,7 +5,7 @@ import {
   pairName, rankChart, ranked, REBUILDING, rerun, retriedTotals, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { DuplicatePairs, TaskTable, WeakTasks } from "./board-tables";
+import { DuplicatePairs, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -280,6 +280,10 @@ export const CARDS: Card[] = [
     why: ["Stacked share.", "Parts of a whole; every bar is the same length, so the mix is what you compare."],
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: "share_read", unit: "fraction", infoKey: "tool_mix" }) },
+  { sector: "behaviour", id: "b-tools", wide: true, scope: true, info: "tool_mix", title: "Tools called",
+    sub: () => "Each tool and MCP server by mean calls per trial whose trace was read; calls inside a code-mode script count as the script's own calls (Codex counts call sites, so a call in a loop counts once). Hover a value for how many traces called it.",
+    why: ["Table.", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
+    table: (v, c) => <ToolTable v={v} ids={c.scope === "lineup" && v.lineup.length ? v.lineup : v.m.order} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
     sub: (v, k) => taskSub(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Table, or an interaction plot.", "Names the tasks that make an agent loop or explore."], build: (v, c) => linesByTask(v, c.metric) },

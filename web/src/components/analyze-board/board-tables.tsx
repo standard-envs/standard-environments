@@ -100,3 +100,31 @@ export function DuplicatePairs({ v }: { v: View }) {
       empty={`No task pair correlates at ${threshold} or more.`} />
   </div>;
 }
+
+/** Each tool name or MCP server the run groups *ids* called, as mean calls per read trace, busiest first. */
+export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
+  const [kind, setKind] = useState<"tool" | "server">("tool");
+  const all = v.m.d.tool_names ?? [];
+  const rows = useMemo(() => {
+    const by = new Map<string, Map<string, (typeof all)[number]>>();
+    for (const r of all) if (r.kind === kind && ids.includes(r.config)) by.set(r.name, (by.get(r.name) ?? new Map()).set(r.config, r));
+    return [...by].map(([name, per]): TaskRow => {
+      const peak = Math.max(...[...per.values()].map((r) => r.per_trial));
+      const cls = [...per.values()].find((r) => r.class)?.class;
+      return { key: name, search: name, sort: { peak, groups: per.size },
+        cells: [name, ...(kind === "tool" ? [cls ?? ""] : []), ...ids.map((id) => { const r = per.get(id);
+          return r ? <span key={id} title={`${r.trials} of ${r.traced} read traces called it, ${fmt("count", r.calls)} calls`}>{fmt("count", r.per_trial)}</span> : <span key={id}>–</span>; })] };
+    });
+  }, [all, kind, ids]);
+  if (!all.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
+  const traced = ids.map((id) => all.find((r) => r.config === id)?.traced ?? 0);
+  const headers: ReactNode[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? ["Class"] : []),
+    ...ids.map((id, i) => <span key={id} className="inline-flex items-center gap-1.5" title={`${traced[i]} read traces`}><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id) ?? "transparent" }} />{v.m.label[id]}</span>)];
+  return <div className="space-y-2">
+    <div role="group" aria-label="Kind" className="flex gap-1 text-xs">{(["tool", "server"] as const).map((k) =>
+      <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}
+        className={`rounded border px-2 py-0.5 ${kind === k ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
+    <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} empty={kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded."}
+      sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
+  </div>;
+}

@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { alone } from "./analyze-board";
 import { buildModel, fmt, signed } from "./board-model";
 import { timeTick, type View } from "./board-charts";
-import { DuplicatePairs, TaskTable, WeakTasks } from "./board-tables";
+import { DuplicatePairs, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import type { Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
@@ -79,4 +79,16 @@ it("lists task pairs at the duplicate line, strongest first", () => {
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getAllByRole("cell")[1].textContent).toBe("0.97");
   expect(within(rows[0]).getAllByRole("cell")[2].textContent).toBe("yes");
+});
+
+it("names each tool a run group called, busiest first, and its MCP servers apart", () => {
+  const v = view();
+  const [a, b] = v.m.order;
+  const row = (config: string, kind: "tool" | "server", name: string, per: number) => ({ config, kind, name, class: kind === "tool" ? "run" : undefined, calls: per * 10, trials: 5, traced: 10, per_trial: per });
+  const w = view({ tool_names: [row(a, "tool", "exec_command", 1.3), row(b, "tool", "exec_command", 4), row(a, "tool", "read_file", 2.7), row(a, "server", "enterprise_matter", 0.3)] });
+  render(<ToolTable v={w} ids={[a, b]} />);
+  const rows = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+  expect(rows).toEqual([["exec_command", "run", "1.3", "4.0"], ["read_file", "run", "2.7", "–"]]);
+  fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
+  expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(["enterprise_matter"]);
 });

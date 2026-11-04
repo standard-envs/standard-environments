@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialGrade,
     TrialMetricValue,
     TrialOutcome,
@@ -692,6 +693,55 @@ async def test_a_criterion_id_worded_differently_on_two_tasks_is_not_stored(
     judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
     assert judged == {"judge:rubric_01/known_issues"}
     assert "judge:rubric_01/r003" not in json.dumps(board)
+
+
+async def test_the_board_names_each_groups_tools_and_mcp_servers(session, users):
+    """Tool names come from each read trace, code-mode calls unpacked, with MCP servers
+    named where the harness reports them apart (Antigravity's `call_mcp_tool`)."""
+    benchmark, _, _ = await _scored(session)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.model_name == "model-a")
+            .order_by(Trial.finished_at)
+        )
+    )
+    # Shaped as production's version-7 projections of codex and agy (2026-11-04).
+    documents = (
+        {
+            "trace_status": "available",
+            "tools": {"exec": 19},
+            "inner_tools": {"exec_command": 13, "mcp__enterprise_matter__gmail_get": 3},
+            "mcp_servers": {"enterprise_matter": 3},
+        },
+        {
+            "trace_status": "available",
+            "tools": {"read_file": 27, "call_mcp_tool": 1},
+            "inner_tools": {"read_file": 27, "call_mcp_tool": 1},
+            "mcp_servers": {"filesystem_server": 1},
+        },
+    )
+    for trial, document in zip(trials, documents, strict=False):
+        session.add(
+            TrialMetricProjection(
+                trial_id=trial.trial_id,
+                source_revision="r",
+                extractor_version=7,
+                document=document,
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    named = {
+        (r["kind"], r["name"]): (r["calls"], r["trials"], r["traced"])
+        for r in board["tool_names"]
+    }
+    assert named[("tool", "exec_command")] == (13.0, 1, 2)
+    assert named[("tool", "read_file")] == (27.0, 1, 2)
+    assert named[("server", "enterprise_matter")] == (3.0, 1, 2)
+    assert named[("server", "filesystem_server")] == (1.0, 1, 2)
+    assert ("tool", "exec") not in named
 
 
 async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, users):

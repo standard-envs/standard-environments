@@ -130,6 +130,12 @@ def test_shell_reads_and_searches_count_by_program_for_every_harness():
         ("antigravity-cli", "grep_search", "search"),
         ("antigravity-cli", "replace_file_content", "edit"),
         ("antigravity-cli", "run_command", "run"),
+        # The 2026 agy file tools and grok-build's tool router, 2026-11-04.
+        ("antigravity-cli", "read_file", "read"),
+        ("antigravity-cli", "write_file", "edit"),
+        ("antigravity-cli", "edit_file", "edit"),
+        ("antigravity-cli", "call_mcp_tool", "other"),
+        ("grok-build", "get_command_or_subagent_output", "run"),
         ("claude-code", "bash", "run"),
         ("goose", "shell", "run"),
         ("goose", "edit", "edit"),

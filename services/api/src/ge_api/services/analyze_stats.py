@@ -118,6 +118,7 @@ from ge_api.services.metric_registry import (
     metric_row,
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
@@ -402,6 +403,35 @@ def _described(m: MetricRow) -> dict[str, Any]:
 TOTAL_TOKENS = "total_tokens"
 
 
+def tool_names(rows: Iterable[Any]) -> list[dict[str, Any]]:
+    """Each configuration's tool names and MCP servers with mean calls per read trace, a
+    tool's class under its trial's harness (a name two harnesses use takes the busier's)."""
+    by: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in rows:
+        entry = by.setdefault(
+            (row.config, row.kind, row.name),
+            {
+                "config": row.config,
+                "kind": row.kind,
+                "name": row.name,
+                "calls": 0.0,
+                "trials": 0,
+                "lead": -1.0,
+            },
+        )
+        calls = float(row.calls)
+        if row.kind == "tool" and calls > entry["lead"]:
+            entry |= {"lead": calls, "class": tool_class(row.harness, row.name)}
+        entry["calls"] += calls
+        entry["trials"] += row.trials
+        entry["traced"] = row.traced
+    return [
+        {k: v for k, v in e.items() if k != "lead"}
+        | {"per_trial": e["calls"] / e["traced"]}
+        for e in by.values()
+    ]
+
+
 def usage_totals(
     cells: Sequence[dict[str, Any]],
     ids: Sequence[str],
@@ -589,6 +619,9 @@ async def _document(
     ids = [c["key"] for c in chosen["meta"]]
     retried = await session.execute(
         sa.text(q.RETRIED), params | {"usage": list(USAGE_KEYS)}
+    )
+    document["tool_names"] = tool_names(
+        await session.execute(sa.text(q.TOOL_NAMES), params)
     )
     document["usage"] = usage_totals(
         document["cells"], ids, [dict(row._mapping) for row in retried]
@@ -1466,7 +1499,7 @@ async def mark_pages_missing_row_fields(
 
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
-BOARD_SECTIONS = ("usage", "compared")
+BOARD_SECTIONS = ("usage", "compared", "tool_names")
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
