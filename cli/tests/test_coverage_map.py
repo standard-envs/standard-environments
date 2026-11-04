@@ -234,15 +234,27 @@ def test_a_recording_runs_within_the_recording_budget(
     assert coverage_map.load(destination) is not None
 
 
+@pytest.mark.parametrize("status", [137, 5])
 def test_a_chunk_that_dies_leaves_the_last_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """A recording that cannot fit its budget, or collected nothing, writes no map."""
+    _no_tree(monkeypatch, tmp_path)
+    monkeypatch.setattr(coverage_map.bounded_suite, "run", lambda *a, **k: status)
+    destination = tmp_path / coverage_map.MAP_NAME
+    assert coverage_map._record_commit("a" * 40, destination) == status
+    assert not destination.exists()
+
+
+def test_a_recording_with_failing_tests_still_writes_its_map(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A recording that cannot fit its budget writes nothing rather than half a map."""
+    """A red test is a result, not a reason to keep the older map."""
     _no_tree(monkeypatch, tmp_path)
-    monkeypatch.setattr(coverage_map.bounded_suite, "run", lambda *a, **k: 137)
+    monkeypatch.setattr(coverage_map.bounded_suite, "run", lambda *a, **k: 1)
     destination = tmp_path / coverage_map.MAP_NAME
-    assert coverage_map._record_commit("a" * 40, destination) == 137
-    assert not destination.exists()
+    coverage_map._record_commit("a" * 40, destination)
+    assert coverage_map.load(destination) is not None
 
 
 def test_only_make_starts_a_recording() -> None:

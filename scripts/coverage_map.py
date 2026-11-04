@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Record and read the map from each source file to the test files that ran it.
-
-`record` (`make coverage-map`) runs every suite on a commit within the recording
-budget and writes the map into the clone's git directory for every pre-push hook.
-"""
+"""Record and read the map from each source file to the test files that ran it;
+`record` (`make coverage-map`) runs every suite within the recording budget."""
 
 from __future__ import annotations
 

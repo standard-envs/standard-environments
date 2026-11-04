@@ -437,6 +437,17 @@ def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
     return {name: tuple(paths) for name, paths in modules.items()}
 
 
+@functools.cache
+def _package_map(tree: str) -> dict[str, str]:
+    """Each tracked module file with its dotted name, for resolving relative imports."""
+    return {
+        path: name
+        for name, paths in _module_files(tree).items()
+        for path in paths
+        if "." in name
+    }
+
+
 def _imported(source: str, package: str) -> set[str]:
     """Dotted names *source* imports anywhere, a `from` naming its submodules and a
     literal `import_module` its module, relative ones resolved against *package*."""
@@ -541,9 +552,7 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     """Each test file that starts a child Python, with the first-party files its child
     imports; coverage in the test's own process cannot see that code run."""
     modules = _module_files(tree)
-    package = {
-        path: name for name, paths in modules.items() for path in paths if "." in name
-    }
+    package = _package_map(tree)
     reached: dict[str, frozenset[str]] = {}
     imports: dict[str, set[str]] = {}
 
@@ -667,10 +676,7 @@ def _import_names(tree: str) -> dict[str, frozenset[str]]:
         names = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
         return {}
-    modules = _module_files(tree)
-    package = {
-        path: name for name, paths in modules.items() for path in paths if "." in name
-    }
+    package = _package_map(tree)
     return {
         path: frozenset(_imported(_read(tree, path), _package(package, path)))
         for path in map(os.fsdecode, filter(None, names.split(b"\0")))
@@ -753,10 +759,7 @@ def _test_module_imports(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
 @functools.cache
 def _module_importers(tree: str) -> dict[str, tuple[str, ...]]:
     """Each dotted name with the first-party source files importing it."""
-    modules = _module_files(tree)
-    package = {
-        path: name for name, paths in modules.items() for path in paths if "." in name
-    }
+    package = _package_map(tree)
     importers: dict[str, list[str]] = {}
     for path in package:
         for name in _imported(_read(tree, path), _package(package, path)):
@@ -986,8 +989,8 @@ def coverage_map_note(paths: list[str]) -> str | None:
 
 
 def red_tests_note() -> str | None:
-    """The tests the last post-merge recording saw fail, naming the newly red ones,
-    since a test the narrow selection skips is caught there."""
+    """The tests the last recording saw fail, naming the newly red ones, since a test
+    the narrow selection skips is caught there."""
     try:
         failures = load_failures(map_path())
     except (OSError, subprocess.CalledProcessError):
