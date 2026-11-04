@@ -33,7 +33,7 @@ from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.plugin_runs import PluginRunRefused, load, parties_active
 from ge_api.services.run_group_membership import (
-    credited_job_ids,
+    credited_membership,
     group_job_membership,
 )
 from ge_api.services.run_groups import can_read_run_group, read_run_group
@@ -189,6 +189,11 @@ async def task_sources(
     found = group_job_membership(job_ids=job_ids)
     membership_rows = await db.execute(sa.select(found.c.job_id, found.c.group_id))
     memberships = {job_id: group_id for job_id, group_id in membership_rows}
+    # A selected regrade reads the run it regraded, so its slot and draft pins apply.
+    if unheld := job_ids - memberships.keys():
+        credited = credited_membership(list(unheld))
+        rows = await db.execute(sa.select(credited.c.job_id, credited.c.group_id))
+        memberships.update(dict(rows.tuples().all()))
     groups = set(memberships.values())
     slots = {
         (row.group_id, row.task_id): row
@@ -406,14 +411,14 @@ async def authorize_context(
         requested = (selected_jobs or {}).get(str(group_id))
         frozen = context.get("jobs_by_group", {}).get(str(group_id))
         probe = requested if requested is not None else frozen
-        # A regrade counts in the run it regraded, as Analyze evidence names it.
-        credited = credited_job_ids(group_job_membership(group_ids=[group_id]))
-        credited_jobs = credited.subquery("credited_jobs")
-        selected = sa.select(credited_jobs.c.job_id)
+        membership = group_job_membership(group_ids=[group_id])
+        selected = sa.select(membership.c.job_id)
         if probe is not None:
-            selected = selected.where(
-                credited_jobs.c.job_id.in_([UUID(value) for value in probe])
+            # A named regrade counts in the run it regraded, as Analyze names it.
+            named = credited_membership(
+                [UUID(value) for value in probe], group_ids=[group_id]
             )
+            selected = sa.select(named.c.job_id)
         job_ids = set(await db.scalars(selected))
         if requested is not None:
             requested_ids = {UUID(value) for value in requested}

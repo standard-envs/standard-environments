@@ -27,11 +27,21 @@ def group_job_membership(*, group_ids: Any = None, job_ids: Any = None) -> sa.Su
     )
 
 
-def credited_job_ids(membership: sa.Subquery) -> sa.CompoundSelect:
-    """*membership*'s jobs plus each regrade whose trial outcome roots in one of them,
-    since the leaderboard credits a regrade's evidence to the run it regraded."""
-    members = sa.select(membership.c.job_id)
-    regrades = sa.select(TrialOutcome.job_id).where(
-        TrialOutcome.root_agent_job_id.in_(members)
+def credited_membership(job_ids: Any, *, group_ids: Any = None) -> sa.Subquery:
+    """`(group_id, job_id)` for each of *job_ids* a run holds, or whose trial outcome
+    roots in a job it holds, the run the leaderboard credits a regrade's evidence to."""
+    members = group_job_membership(group_ids=group_ids, job_ids=job_ids)
+    regraded = (
+        sa.select(TrialOutcome.job_id, TrialOutcome.root_agent_job_id)
+        .where(TrialOutcome.job_id.in_(job_ids))
+        .subquery("regraded")
     )
-    return sa.union(members, regrades)
+    roots = group_job_membership(
+        group_ids=group_ids, job_ids=sa.select(regraded.c.root_agent_job_id)
+    )
+    return sa.union(
+        sa.select(members.c.group_id, members.c.job_id),
+        sa.select(roots.c.group_id, regraded.c.job_id).join(
+            regraded, regraded.c.root_agent_job_id == roots.c.job_id
+        ),
+    ).subquery("credited_membership")

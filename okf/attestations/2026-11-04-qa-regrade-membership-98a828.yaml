@@ -30,3 +30,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because task-qa.md or run_group_membership.py changed. Searched for group_job_membership, run_group_membership, credited, regrade membership and 'selected execution'; none of it describes the per-run execution check or the membership helper. The rest of the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:41:18Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Review round: read authorize_context's per-run check (members only without a probe; credited_membership over the probe) and task_sources (credited_membership only for jobs no run holds) against run_group_membership.credited_membership."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:41:19Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Review round: read the group_job_membership paragraph against run_group_membership.py's credited_membership and its two Task QA callers. The rest of the note was not re-read."

@@ -452,20 +452,17 @@ async def test_context_freezes_job_subset_and_rejects_foreign_trial(
     assert str(sibling_job.job_id) not in frozen["jobs_by_group"][gid]
 
 
-async def test_a_regrade_is_selectable_in_the_run_it_regraded(session, client, users):
-    """A regrade counts in the run its root agent job launched in, as the leaderboard
-    credits it; a regrade of another run's trial stays outside this one."""
+async def _regraded_run(session):
+    """A run whose graded trial has a regrade as `jobs.retry_grading_job` writes it, its
+    outcome projected by the real writer, and a regrade of another run's trial."""
     import sqlalchemy as sa
 
     from ge_api.db.tables import TrialOutcome
     from ge_api.services.score_projection import project_changes
-    from ge_api.services.task_qa import authorize_context
-    from ge_api.task_qa_schemas import QaContext
 
     benchmark, versions, runs = await seed_comparison_evidence(session)
-    task = versions[1][0]
+    task, other_task = versions[1][0], versions[2][0]
     job, graded = await _trial(session, runs[0], task)
-    other_task = versions[2][0]
     other_job, other_graded = await _trial(session, runs[1], other_task)
     regrade, regraded = await _trial(session, runs[0], task, member=False, reward=0.5)
     regrade.retry_of_trial_id, regrade.source_agent_job_id = graded.trial_id, job.job_id
@@ -478,32 +475,101 @@ async def test_a_regrade_is_selectable_in_the_run_it_regraded(session, client, u
         TrialOutcome.job_id == regrade.job_id
     )
     assert set(await session.scalars(root)) == {job.job_id}
-    gid = str(runs[0].group_id)
+    return SimpleNamespace(
+        benchmark=benchmark,
+        run=runs[0],
+        task=task,
+        job=job,
+        regrade=regrade,
+        regraded=regraded,
+        foreign=foreign,
+    )
+
+
+def _owner():
+    """The benchmark owner the comparison seed launches every run as."""
+    return Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+
+
+async def test_a_regrade_is_selectable_in_the_run_it_regraded(session, client, users):
+    """A regrade counts in the run its root agent job launched in, as the leaderboard
+    credits it; a regrade of another run's trial stays outside this one."""
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.task_qa_schemas import QaContext
+
+    seeded = await _regraded_run(session)
+    gid = str(seeded.run.group_id)
     context = QaContext(
-        group_ids=[runs[0].group_id],
-        selected_jobs={runs[0].group_id: [regrade.job_id]},
-        trial_ids=[regraded.trial_id],
+        group_ids=[seeded.run.group_id],
+        selected_jobs={seeded.run.group_id: [seeded.regrade.job_id]},
+        trial_ids=[seeded.regraded.trial_id],
     ).model_dump(mode="json")
     context["group_snapshots"] = {gid: {"group_id": gid}}
-    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    frozen = await authorize_context(
-        session, principal, benchmark.benchmark_id, context
-    )
-    assert frozen["jobs_by_group"] == {gid: [str(regrade.job_id)]}
-    assert (
-        await authorize_context(session, principal, benchmark.benchmark_id, frozen)
-    )["trial_ids"] == [str(regraded.trial_id)]
+    bench = seeded.benchmark.benchmark_id
+    frozen = await authorize_context(session, _owner(), bench, context)
+    assert frozen["jobs_by_group"] == {gid: [str(seeded.regrade.job_id)]}
+    assert (await authorize_context(session, _owner(), bench, frozen))["trial_ids"] == [
+        str(seeded.regraded.trial_id)
+    ]
     with pytest.raises(HTTPException, match="outside this run"):
         await authorize_context(
             session,
-            principal,
-            benchmark.benchmark_id,
+            _owner(),
+            bench,
             {
                 **context,
-                "selected_jobs": {gid: [str(foreign.job_id)]},
+                "selected_jobs": {gid: [str(seeded.foreign.job_id)]},
                 "trial_ids": None,
             },
         )
+
+
+async def test_a_whole_run_selection_takes_its_members_not_their_regrades(
+    session, client, users
+):
+    """A run selected without naming jobs keeps its own executions; a regrade counts
+    only when the selection names it, so none joins or blocks the run unasked."""
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.task_qa_schemas import QaContext
+
+    seeded = await _regraded_run(session)
+    gid = str(seeded.run.group_id)
+    context = QaContext(group_ids=[seeded.run.group_id]).model_dump(mode="json")
+    context["group_snapshots"] = {gid: {"group_id": gid}}
+    frozen = await authorize_context(
+        session, _owner(), seeded.benchmark.benchmark_id, context
+    )
+    assert str(seeded.job.job_id) in frozen["jobs_by_group"][gid]
+    assert str(seeded.regrade.job_id) not in frozen["jobs_by_group"][gid]
+
+
+async def test_a_selected_regrade_reads_the_slot_its_run_pinned(session, client, users):
+    """A selected regrade's task source names the run it regraded and reads that run's
+    pinned slot, as its root does, not the published task with no run."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import RunGroupTask
+    from ge_api.services.task_qa import task_sources
+
+    seeded = await _regraded_run(session)
+    gid = str(seeded.run.group_id)
+    slot = await session.scalar(
+        sa.select(RunGroupTask).where(
+            RunGroupTask.group_id == seeded.run.group_id,
+            RunGroupTask.task_id == seeded.task.task_id,
+        )
+    )
+    context = {
+        "task_ids": [str(seeded.task.task_id)],
+        "jobs_by_group": {gid: [str(seeded.regrade.job_id)]},
+    }
+    [source] = await task_sources(session, _owner(), context)
+    assert source["job_id"] == str(seeded.regrade.job_id)
+    assert source["group_id"] == gid
+    assert (source["manifest_digest"], source["task_digest"]) == (
+        slot.archive_digest,
+        slot.task_digest,
+    )
 
 
 @pytest.mark.parametrize("draft_override", [False, True])
