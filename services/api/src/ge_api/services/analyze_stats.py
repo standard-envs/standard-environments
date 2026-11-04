@@ -665,7 +665,7 @@ async def _store_board(
     stores nothing here: it hands a built board's inputs to the run that stores them."""
     if (follow := FOLLOW.get()) is not None:
         if inputs is not None and row.board_id is not None:
-            follow.found.append((row.board_id, inputs))
+            follow.found.append((type(row), row.board_id, row.computed_at, inputs))
         return
     row.trial_ids, row.run_group_ids = trials, runs
     row.computed_at = datetime.now(UTC)
@@ -1894,7 +1894,7 @@ async def _store_followed(
     each followed configuration's rows and cells in a commit of its own."""
     tasks = {f"{org}/{name}" for org, name in follow.families}
     found, follow.found = follow.found, []
-    for board, inputs in found:
+    for table, board, seen, inputs in found:
         async with sessions() as session:
             built = await session.scalar(
                 sa.select(sa.exists().where(AnalyzeBoardConfig.board_id == board))
@@ -1904,6 +1904,8 @@ async def _store_followed(
         if not built:
             continue
         async with sessions() as session, session.begin():
+            if not await _as_read(session, table, board, seen):
+                continue
             await prune_inputs(
                 session,
                 board,
@@ -1916,6 +1918,8 @@ async def _store_followed(
                 [config], [m for m in inputs.members if m[0] == config.key]
             )
             async with sessions() as session, session.begin():
+                if not await _as_read(session, table, board, seen):
+                    break
                 await store_inputs(
                     session,
                     board,
@@ -1925,6 +1929,15 @@ async def _store_followed(
                     follow=follow,
                     prune=False,
                 )
+
+
+async def _as_read(session: AsyncSession, table: Any, board: UUID, seen: Any) -> bool:
+    """Whether the board row is as the follow read it, locked until this commit: a
+    rebuild or delete since then stored newer inputs, or none, and wins."""
+    now = await session.scalar(
+        sa.select(table.computed_at).where(table.board_id == board).with_for_update()
+    )
+    return now is not None and now == seen
 
 
 async def follow_benchmark(

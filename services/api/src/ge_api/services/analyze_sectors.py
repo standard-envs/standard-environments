@@ -4,6 +4,7 @@ Sector names come from `TAXONOMY_REGISTRY` rows; no term is named in this module
 
 from __future__ import annotations
 
+import math
 import zlib
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -178,10 +179,8 @@ def _axis(
             )
     # Ranks on the tasks every compared group covers in a sector, against the overall.
     overall = {c: value(c, "reward", tasks) for c in compared}
-    ranked_all = sorted(
-        compared,
-        key=lambda c: -float(overall[c].mean()) if len(overall[c]) else 0.0,
-    )
+    totals = {c: float(overall[c].mean()) if len(overall[c]) else 0.0 for c in compared}
+    ranked_all = sorted(compared, key=lambda c: -totals[c])
     ranks: list[dict[str, Any]] = []
     balanced: dict[str, list[float]] = defaultdict(list)
     for term in terms:
@@ -196,9 +195,9 @@ def _axis(
         for c in compared:
             balanced[c].append(means[c])
         order_s = sorted(compared, key=lambda c: -means[c])
+        # On the values, not positions: tau-b counts a tie as a tie, not as an order.
         tau = scipy_stats.kendalltau(
-            [ranked_all.index(c) for c in compared],
-            [order_s.index(c) for c in compared],
+            [totals[c] for c in compared], [means[c] for c in compared]
         ).statistic
         ranks.append(
             {
@@ -206,7 +205,7 @@ def _axis(
                 "order": order_s,
                 "shared": len(shared),
                 "tau": None if np.isnan(tau) else float(tau),
-                "reversal": order_s[0] != ranked_all[0],
+                "reversal": _leaders(totals).isdisjoint(_leaders(means)),
             }
         )
     return {
@@ -312,3 +311,9 @@ def board_sectors(
         if len(ts) >= THIN
     ]
     return {"gate": gate | {"ok": True}, "axes": axes, "cross": cross}
+
+
+def _leaders(values: dict[str, float]) -> set[str]:
+    """The run groups that share the top value, so a tie for first is no reversal."""
+    top = max(values.values())
+    return {c for c, v in values.items() if math.isclose(v, top, abs_tol=1e-12)}

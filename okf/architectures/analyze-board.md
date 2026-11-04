@@ -456,8 +456,9 @@ The board build adds three sections to the document, and the status read adds on
     interval for reward;
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
     its non-thin terms, q below 0.10;
-  - the compared configurations' order per term on the tasks they all ran, with Kendall tau
-    against the overall order;
+  - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
+    over their reward values against their overall ones (a tie counts as a tie), and the
+    leader differs only when no overall leader shares the term's top value;
   - the sector-balanced score.
 
   `cross` holds each
@@ -475,11 +476,12 @@ The board build adds three sections to the document, and the status read adds on
   - each judge's grades and runs;
   - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
     difference, mean absolute difference, Pearson r and Spearman rho;
-  - for each judge that graded a run more than once, the pooled within-run SD, the share of
-    exact repeats and first-against-second r;
+  - for each judge that graded a run more than once, the pooled within-run SD (every run's
+    squared deviations over their total degrees of freedom), the share of exact repeats and
+    first-against-second r, grades read in `submitted_at` order;
   - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more read as a pass;
-  - the run groups holding runs graded more than once (from `analyze_board_trials`), each
-    named by the board's own key (`analyze_cells.config_keys` over the board's stored
+  - the run groups holding runs graded more than once (from `analyze_board_trials`; a run
+    two model groups hold counts in each), each named by the board's own key (`analyze_cells.config_keys` over the board's stored
     configurations), which the page labels.
 
   On production (read-only, 2026-11-04)
@@ -738,11 +740,14 @@ measures. `board_inputs.py` holds these as pure functions the projector and the 
 backfill (a few hundred rows a commit, no re-projection, no board marked) share. The
 backfill skips a row another writer stored after it read the row missing (a second
 start-up pass against the same database, or the live drain), so the pass goes on to its
-later start-up marks.
+later start-up marks, and sets a class only where it is still missing, so a class the live
+drain wrote after the backfill's read stands.
 
 A scored trial changes no board in its own transaction. The drain asks the owner's follow
 workflow (`AnalyzeBoardFollowWorkflow`, id `analyze-follow-{kind}-{owner}`, signal
-`changed` carrying (task org, name, digests) per family) once it commits; signals during a
+`changed` carrying (task org, name, digests) per family) once it commits; the digests are
+the new projection's and those of the outcomes it replaced, so a trial re-keyed to another
+digest (`completed_rounds._rekey_recent_trials`) leaves its old configuration; signals during a
 pass merge into the next, and the pass (`follow_owner`) runs each board's own builder
 narrowed to the configurations that hold a changed digest (`board_follow.narrowed` in
 `score_samples`, whole configurations, since a configuration's rounds need all its
@@ -754,7 +759,9 @@ is followed only when its saved `task_families` hold a changed family, as a grou
 only when it compares one; a setup saved without them is always followed.
 It then stores, one configuration per commit, that configuration's trials and the cells of
 the changed families and of any task a trial joined or left (a completed round brings a
-whole round of tasks in). A configuration that lost every sample is dropped. The rows may
+whole round of tasks in). Each of those commits first locks the board row and checks its
+`computed_at` is the one the narrowed build read: a rebuild or delete since then wins, and
+the follow stores nothing more for that board. A configuration that lost every sample is dropped. The rows may
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 

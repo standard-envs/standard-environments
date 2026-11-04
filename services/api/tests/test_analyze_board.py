@@ -1250,6 +1250,43 @@ async def test_a_regraded_run_counts_as_regraded(client, session, users):
     assert board["stats"]["regrades"] == {"regraded": 1, "graded": 1}
 
 
+async def test_the_judging_summary_reads_each_runs_grades_in_submission_order(
+    client, session, users, monkeypatch
+):
+    """First and second grade mean submitted first and second: the summary gets a run's
+    grades by `submitted_at`, whatever order the database holds them in."""
+    from ge_api.services import analyze_judging
+
+    benchmark, _final = await _regraded(session)
+    stored = list(
+        await session.execute(
+            sa.text("SELECT grade_trial_id FROM trial_grades ORDER BY ctid")
+        )
+    )
+    [first_held, second_held] = [row[0] for row in stored]
+    for grade, minutes in ((first_held, 60), (second_held, 0)):
+        await session.execute(
+            sa.update(TrialGrade)
+            .where(TrialGrade.grade_trial_id == grade)
+            .values(submitted_at=FINISHED + timedelta(minutes=minutes))
+        )
+    rewards = dict(
+        (g.grade_trial_id, g.reward)
+        for g in await session.scalars(sa.select(TrialGrade))
+    )
+    seen: list = []
+    summarize = analyze_judging.summarize
+
+    def capture(grades, configs):
+        """Keep the grades the summary was given."""
+        seen.extend(grades)
+        return summarize(grades, configs)
+
+    monkeypatch.setattr(analyze_judging, "summarize", capture)
+    await _read(client, benchmark)
+    assert [g[2] for g in seen] == [rewards[second_held], rewards[first_held]]
+
+
 async def test_the_board_compares_the_judges_that_graded_one_run(
     client, session, users
 ):

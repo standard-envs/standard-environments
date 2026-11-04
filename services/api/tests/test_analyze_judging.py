@@ -29,7 +29,7 @@ def test_two_judges_are_compared_on_the_runs_both_graded():
     grades = [(r, HAIKU, h) for r, h in zip(runs, haiku, strict=True)]
     grades += [(r, LUNA, x) for r, x in zip(runs, luna, strict=True)]
     grades.append((uuid4(), HAIKU, 1.0))
-    out = summarize(grades, {runs[0]: "cA", runs[1]: "cB"})
+    out = summarize(grades, {runs[0]: {"cA"}, runs[1]: {"cB"}})
     [pair] = out["pairs"]
     assert (pair["a"], pair["b"], pair["runs"]) == (HAIKU, LUNA, 4)
     assert pair["mean_diff"] == pytest.approx(-0.075)
@@ -51,6 +51,24 @@ def test_a_judge_that_graded_a_run_again_is_measured_against_itself():
     assert retest["r"] == pytest.approx(
         scipy_stats.pearsonr([0.5, 0.2, 0.9], [0.7, 0.2, 0.6]).statistic
     )
+
+
+def test_the_pooled_sd_weighs_each_run_by_its_degrees_of_freedom():
+    """A run graded five times weighs four times a run graded twice: squared deviations
+    over every run, divided by the total degrees of freedom."""
+    runs = [uuid4() for _ in range(2)]
+    repeats = [[0.4, 0.6], [0.2, 0.2, 0.2, 0.2, 0.7]]
+    grades = [(r, LUNA, x) for r, g in zip(runs, repeats, strict=True) for x in g]
+    [retest] = summarize(grades, {})["retest"]
+    squares = 0.02 + 4 * 0.1**2 + 0.4**2
+    assert retest["sd"] == pytest.approx((squares / (1 + 4)) ** 0.5)
+
+
+def test_a_run_two_groups_share_counts_in_each():
+    """Two model groups of one model may hold one run: it counts once in each."""
+    run = uuid4()
+    out = summarize([(run, HAIKU, 0.5), (run, LUNA, 0.7)], {run: {"cA", "cB"}})
+    assert out["groups"] == [{"config": "cA", "runs": 1}, {"config": "cB", "runs": 1}]
 
 
 def test_fleiss_kappa_reads_pass_fail_agreement_beyond_chance():

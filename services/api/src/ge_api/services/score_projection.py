@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -98,6 +98,8 @@ class FamilyProjection:
     jobs: dict[UUID, dict[str, Any]]
     #: Keyed by (trial_id, metric_key).
     metric_values: dict[tuple[UUID, str], dict[str, Any]]
+    #: The evaluation-config digests of the stored outcomes this projection replaced.
+    replaced: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -550,14 +552,17 @@ async def project_family(
         )
     )
     # By key too: a task renamed into this family may still hold rows under its old one.
-    await session.execute(
-        sa.delete(TrialOutcome).where(
+    replaced = await session.scalars(
+        sa.delete(TrialOutcome)
+        .where(
             sa.or_(
                 family,
                 TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
             )
         )
+        .returning(TrialOutcome.evaluation_config_digest)
     )
+    projection = replace(projection, replaced=frozenset(d for d in replaced if d))
     job_rows = sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name)
     if jobs is not None:
         job_rows = sa.and_(job_rows, JobOutcome.job_id == sa.any_(uuid_array(jobs)))
@@ -630,7 +635,8 @@ async def project_changes(
     for (org, name), jobs in sorted(families.items()):
         scope = None if jobs is None else await lineage_jobs(session, sorted(jobs))
         projection = await project_family(session, org, name, scope)
-        digests[(org, name)] = {
+        # A trial re-keyed to another digest leaves its old configuration: both follow.
+        digests[(org, name)] = set(projection.replaced) | {
             d
             for o in projection.outcomes.values()
             if (d := o["evaluation_config_digest"]) is not None

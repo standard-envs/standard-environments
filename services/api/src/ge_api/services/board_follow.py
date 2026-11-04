@@ -15,14 +15,14 @@ import sqlalchemy as sa
 @dataclass
 class Follow:
     """One follow run: the evaluation-config digests that changed, the families they
-    changed in, and what the run found, as (board id, inputs) pairs."""
+    changed in, and each board it found: table, board id, `computed_at` read, inputs."""
 
     digests: frozenset[str]
     families: frozenset[tuple[str, str]]
     #: The changed digests and every other digest of a stored configuration holding
     #: one, so a model group whose sample left one digest is rebuilt from the rest.
     narrowing: frozenset[str] = frozenset()
-    found: list[tuple[UUID, Any]] = field(default_factory=list)
+    found: list[tuple[Any, UUID, Any, Any]] = field(default_factory=list)
 
 
 FOLLOW: ContextVar[Follow | None] = ContextVar("analyze_follow", default=None)

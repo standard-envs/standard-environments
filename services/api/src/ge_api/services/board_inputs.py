@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import Insert, insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricValue, TrialOutcome
@@ -140,12 +141,18 @@ async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> 
                 ids = list(await session.scalars(pending.limit(OUTCOMES_PER_COMMIT)))
                 if not ids:
                     break
-                await session.execute(
+                # Checked again: the live drain may have re-projected a row since the
+                # select, and the class it wrote comes from the job's newer reason.
+                updated = await session.execute(
                     sa.update(TrialOutcome)
-                    .where(TrialOutcome.trial_id.in_(ids))
+                    .where(
+                        TrialOutcome.trial_id.in_(ids),
+                        TrialOutcome.outcome_class == "failed",
+                        TrialOutcome.failure_class.is_(None),
+                    )
                     .values(failure_class=klass)
                 )
-                written += len(ids)
+                written += cast(CursorResult[Any], updated).rowcount or 0
     written += await _backfill_failure_rows(sessions)
     written += await _backfill_retried(sessions)
     logger.info("backfilled stored board inputs rows=%d", written)

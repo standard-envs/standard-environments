@@ -339,6 +339,9 @@ p AS (
          COALESCE(NULLIF(x.document->'inner_tools', '{}'::jsonb), x.document->'tools')
            AS tools
     FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
+    -- The counted trial's trace, not root_trial_id's (Greptile, #1458): all 35
+    -- counted regrades on the 2026-11-04 production copy are traced, with their
+    -- run's exact tool counts.
     JOIN trials tr ON tr.trial_id = m.trial_id
     JOIN trial_metric_projections x ON x.trial_id = m.trial_id
    WHERE o.outcome_class = 'scored'

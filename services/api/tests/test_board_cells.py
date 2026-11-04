@@ -198,6 +198,34 @@ async def test_a_followed_trial_writes_only_its_configurations_new_cell(session,
     assert len(after) > len(before) - 1
 
 
+async def test_a_follow_writes_nothing_over_a_rebuild_that_landed_after_its_read(
+    session, users, monkeypatch
+):
+    """A rebuild that stores the board between a follow's read and its write wins: the
+    follow's older inputs do not bring back a counted trial the rebuild left out."""
+    from ge_api.services import analyze_stats
+
+    benchmark, tasks, group = await _scored(session, SAMPLED)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
+    write = analyze_stats._store_followed
+
+    async def rebuilt_meanwhile(sessions, follow):
+        """A rebuild stamps the board and stores members without the new trial."""
+        await session.execute(
+            sa.update(AnalyzeGroupStats)
+            .where(AnalyzeGroupStats.board_id == board)
+            .values(computed_at=sa.func.clock_timestamp())
+        )
+        await write(sessions, follow)
+
+    monkeypatch.setattr(analyze_stats, "_store_followed", rebuilt_meanwhile)
+    await _follow(session, benchmark, trial)
+    _, members, _ = await _stored(session, board)
+    assert all(trial.trial_id not in held for held in members.values())
+
+
 async def test_an_attempt_that_completes_no_round_changes_nothing(session, users):
     """A second attempt on one task is not yet in any complete round: membership and
     cells stay, as the leaderboard counts them."""
@@ -271,6 +299,32 @@ async def test_a_scoring_commit_signals_the_owners_follow_with_its_digests(
     changes = asked[("benchmark", benchmark.benchmark_id)]
     digest = await _digest(session, trial)
     assert any(digest in digests for _, _, digests in changes)
+
+
+async def test_a_trial_moved_to_another_digest_signals_both_digests(session, users):
+    """A re-keyed trial (the round sweep's `_rekey_recent_trials`) leaves its old
+    configuration: the follow is asked for the digest it left as well as its new one."""
+    from test_custom_benchmark_rounds_api import _digest as rekeyed
+
+    from ge_api.db.tables import Trial
+
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
+    old = await _digest(session, trial)
+    session.sync_session.info.pop(analyze_rebuild.FOLLOW_KEY, None)
+    new = rekeyed("config-model-a-rekeyed")
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trial.trial_id)
+        .values(evaluation_config_digest=new)
+    )
+    await drain_score_queue(session, rebuild=False)
+    asked = session.sync_session.info[analyze_rebuild.FOLLOW_KEY]
+    digests = set().union(
+        *(d for _, _, d in asked[("benchmark", benchmark.benchmark_id)])
+    )
+    assert {old, new} <= digests
 
 
 async def test_a_dataset_board_stores_and_follows_its_rows(session, users):

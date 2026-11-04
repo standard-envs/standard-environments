@@ -120,6 +120,24 @@ def test_a_sector_whose_winner_is_not_the_overall_winner_is_a_reversal():
     )
 
 
+def test_a_sector_where_the_groups_tie_is_no_reversal_and_has_no_tau():
+    """cB leads overall and ties cA in one sector (16 of 84 sector rows on the
+    2026-11-04 production copy tie): the tie is no reversal, and tau is undefined."""
+
+    def reward(config, d, j):
+        """Both 0.6 in the first sector, cB ahead in the other three."""
+        return 0.6 if d == 0 else (0.9 if config == "cB" else 0.5)
+
+    rows, cells, tasks = _board([10, 10, 10, 10], reward)
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"])
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    ranks = {r["term"]: r for r in domain["ranks"]}
+    assert domain["overall_order"] == ["cB", "cA"]
+    assert ranks[DOMAINS[0]]["reversal"] is False
+    assert ranks[DOMAINS[0]]["tau"] is None
+    assert ranks[DOMAINS[1]]["tau"] == pytest.approx(1.0)
+
+
 def test_the_sector_balanced_score_weighs_each_sector_once():
     """A large sector cA does well in lifts its task-weighted score above its
     sector-balanced one."""

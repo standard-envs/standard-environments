@@ -274,6 +274,43 @@ async def test_a_row_another_writer_stored_meanwhile_does_not_stop_the_backfill(
     assert raced and raced[0]["trial_id"] in await _values(session, "agent_failure")
 
 
+async def test_a_class_the_projector_wrote_meanwhile_is_not_overwritten(session, users):
+    """The live drain may re-project a failed outcome between the backfill's select and
+    its update; the backfill leaves the class that projection wrote."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    job, _ = await _failed(session, group, tasks[0], "agent_no_model_calls")
+    await drain_score_queue(session, rebuild=False)
+    await session.execute(sa.update(TrialOutcome).values(failure_class=None))
+    real = worker_sessions(session)
+
+    def sessions():
+        """Sessions whose class update runs after the job's reason moved and the
+        drain re-projected the outcome as a platform failure."""
+        s = real()
+        execute = s.execute
+
+        async def racing(statement, *args, **kwargs):
+            """Re-project as the drain would, then run the backfill's statement."""
+            table = getattr(getattr(statement, "table", None), "name", None)
+            if table == TrialOutcome.__tablename__:
+                await execute(
+                    sa.update(TrialOutcome)
+                    .where(TrialOutcome.outcome_class == "failed")
+                    .values(failure_class="system")
+                )
+            return await execute(statement, *args, **kwargs)
+
+        s.execute = racing
+        return s
+
+    await backfill_stored_inputs(sessions)
+    [outcome] = [
+        o for o in (await _outcomes(session)).values() if o.outcome_class == "failed"
+    ]
+    assert outcome.failure_class == "system"
+
+
 def test_agent_failure_value_truth_table():
     """The measure the board counted: 0 scored, 1 agent failure, none otherwise."""
     assert agent_failure_value("scored", None) == 0.0

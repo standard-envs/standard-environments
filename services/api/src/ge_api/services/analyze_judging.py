@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from itertools import combinations
 from typing import Any
 from uuid import UUID
@@ -79,9 +79,10 @@ def fleiss_kappa(verdicts: Sequence[Sequence[bool]]) -> float | None:
 
 
 def summarize(
-    grades: Sequence[tuple[UUID, str, float]], configs: dict[UUID, str]
+    grades: Sequence[tuple[UUID, str, float]], configs: Mapping[UUID, Collection[str]]
 ) -> dict[str, Any]:
-    """The judging summary of (run, judge, reward) grades, with each run's group."""
+    """The judging summary of (run, judge, reward) grades in submission order, with the
+    groups each run counts in."""
     by_run: dict[UUID, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for run, judge, reward in grades:
         by_run[run][judge].append(reward)
@@ -109,16 +110,15 @@ def summarize(
         again = [r[judge] for r in by_run.values() if len(r.get(judge, ())) > 1]
         if not again:
             continue
-        # Pooled within-run standard deviation: how far one judge's repeats spread.
-        spread = [
-            sum((x - sum(g) / len(g)) ** 2 for x in g) / (len(g) - 1) for g in again
-        ]
+        # Pooled within-run SD: every run's squared deviations over all their degrees of
+        # freedom, so a run graded five times weighs more than one graded twice.
+        squares = sum(sum((x - sum(g) / len(g)) ** 2 for x in g) for g in again)
         retest.append(
             {
                 "judge": judge,
                 "runs": len(again),
                 "grades": sum(len(g) for g in again),
-                "sd": math.sqrt(sum(spread) / len(spread)),
+                "sd": math.sqrt(squares / sum(len(g) - 1 for g in again)),
                 "same": sum(len(set(g)) == 1 for g in again) / len(again),
             }
             | _correlation([g[0] for g in again], [g[1] for g in again])
@@ -134,8 +134,9 @@ def summarize(
     studied: dict[str, int] = defaultdict(int)
     for run, judged in by_run.items():
         repeated = len(judged) > 1 or any(len(v) > 1 for v in judged.values())
-        if repeated and run in configs:
-            studied[configs[run]] += 1
+        if repeated:
+            for config in configs.get(run, ()):
+                studied[config] += 1
     return {
         "judges": [
             {
@@ -183,6 +184,10 @@ async def board_judging(
                 job_visible_to(principal),
                 trial_visible_to(principal),
             )
+            # A run's first and second grade are its first and second submitted.
+            .order_by(
+                TrialGrade.submitted_at.asc().nulls_last(), TrialGrade.grade_trial_id
+            )
         )
     ).all()
     selectors = await judge_selectors_for_jobs(
@@ -198,14 +203,14 @@ async def board_judging(
             )
         ).all()
     )
-    configs: dict[UUID, str] = {
-        run: keys.get(config, config)
-        for run, config in await session.execute(
-            sa.select(TrialOutcome.root_trial_id, AnalyzeBoardTrial.config_key)
-            .join(TrialOutcome, TrialOutcome.trial_id == AnalyzeBoardTrial.trial_id)
-            .where(AnalyzeBoardTrial.board_id == board_id)
-        )
-    }
+    # Two model groups of one model may hold one run, so a run maps to every group.
+    configs: dict[UUID, set[str]] = defaultdict(set)
+    for run, config in await session.execute(
+        sa.select(TrialOutcome.root_trial_id, AnalyzeBoardTrial.config_key)
+        .join(TrialOutcome, TrialOutcome.trial_id == AnalyzeBoardTrial.trial_id)
+        .where(AnalyzeBoardTrial.board_id == board_id)
+    ):
+        configs[run].add(keys.get(config, config))
     return summarize(
         [
             (r.run_trial_id, judge_label(selectors.get(r.grading_job_id)), r.reward)
