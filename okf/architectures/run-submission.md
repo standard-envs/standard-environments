@@ -782,7 +782,7 @@ still admits through its base. The launcher's judge effort shows only for the ag
 codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
 `AGY_MODEL_EFFORT`, or a suffixed slug with its own, in the selector, `job_env` and
 the `enforce_job_env_complete_mapping` trigger (migration `2c7d9e1f3a5b`). The local gate
-(`ge task validate`, `ge push --trust`) takes the same effort as `--judge-effort`, sent under
+(`se task validate`, `se push --trust`) takes the same effort as `--judge-effort`, sent under
 the judge's own selector (`effort_selector`) and checked by the same rule; a judge with no
 effort selector refuses it, and both commands list the registry's judges. Other rows enumerate
 with `enumeration_credential`'s pick. When the launching credential's
@@ -1639,7 +1639,12 @@ most 8, a regular file at the archive root, a member name that is not UTF-8 or h
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need, and each upload gets a reader as it starts, never a queued one. On 2026-10-29, with eight shared readers, four repository imports started 29 folders; the folders waiting for a reader kept GitHub read slots the folders being read needed, so every import stalled.
-`ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
+`se push` signs in with the key `se auth` stored in `~/.config/se/auth.json` (mode 0600), or
+under `SE_CONFIG_HOME` when that is set. The CLI is installed as `ge` too. While no newer
+login exists, it reads the one the older `ge auth` saved (`~/.config/ge/auth.json`, or under
+`GE_CONFIG_HOME` when only that is set), so nobody signs in again. `se auth` always writes
+the new place (`ge_cli/_push.py`, `login_path`).
+`se push` uploads through an upload session instead of `POST /bundles`, so no task byte
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
 executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
@@ -1647,7 +1652,7 @@ path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours,
 open per user. At the cap a further open replaces a session with no activity for ten
 minutes, longest idle first, so an interrupted push never locks its owner out; activity is
 the client reading targets or sending a file through the API (`last_active_at`). Bytes
-sent to a signed URL never reach the API, so between the chunks it reads `ge push` reads one target
+sent to a signed URL never reach the API, so between the chunks it reads `se push` reads one target
 (`limit=1`) once four minutes have passed without a request; a client that does not would
 count as idle after ten minutes on one file.
 A session whose row a request holds locked, as a finalize does while it reads files back,
@@ -1660,11 +1665,11 @@ The bridge holds the list to 1 MiB for every caller, a key or a browser session;
 request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
 caller's two upload slots (`deps.upload_slot`), as a finalize does.
 A user opens at most 1,000 sessions with a file to send in an hour, counted from their
-first such open (`MAX_OPENS_PER_HOUR`; 429 with the wait), whatever key or sign-in they use. `ge push` opens
+first such open (`MAX_OPENS_PER_HOUR`; 429 with the wait), whatever key or sign-in they use. `se push` opens
 one session for each task, so a folder of tasks counts each; an open that needs no file
 signs nothing and is not counted. The count is held in the API process, as the upload
 slots are, so a restart forgets it.
-`DELETE /uploads/{id}` ends the caller's open session, which `ge push` calls when a push
+`DELETE /uploads/{id}` ends the caller's open session, which `se push` calls when a push
 fails or is interrupted, and a finalize the platform refuses for its bytes (422) deletes the
 session with the refusal. A session cancelled, refused or replaced as idle has its staged
 files deleted at once (`clear_staged` on the names that start with the session's id). What
@@ -1688,7 +1693,7 @@ to storage. A signed URL lasts 15 minutes, so a file reached more than ten minut
 after its page was read gets its target read again (`start=<ordinal>&limit=1`). The CLI
 sends the file its own list holds at the target's ordinal and refuses a target naming
 another path or size, so the platform never chooses which local file is sent. That list is
-read from the packed bundle `ge push` scanned and ran its local gate on, not from disk again,
+read from the packed bundle `se push` scanned and ran its local gate on, not from disk again,
 so a file edited since fails finalize's digest check, and the packed route sends that same
 bundle. The pack writes a path that is a second hard link to a file already packed as the
 regular file it is, and the list refuses a member that is not a regular file, so no path
@@ -1712,7 +1717,7 @@ file streams by itself, and a group's publishes run together, so a task of many 
 does not pay a serial round trip per file. Every refusal at finalize ends the session, a 409
 for the task's org or an open draft included: a session is one push.
 
-The API runs `ge push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
+The API runs `se push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`
 and `POST /skill-overlays` take `allow` globs; repository imports and analyses (of a round, a run group or jobs) take
 none, so any finding refuses an imported folder or a report. The draft editor checks each
@@ -1752,7 +1757,7 @@ sensitive `task.toml` key. Only `${NAME}` and `${NAME:-}` name a
 secret without holding one; a nonempty default is a literal, used whenever NAME is unset. A
 `task.toml` past 256 KiB is refused unread, whatever `allow` says, so it never reaches the
 parse; a root `task.toml` (or `<folder>/task.toml`) whose declared size passes that is not
-scanned as it streams either, only flagged, and `ge push` refuses it the same way before uploading; so is one, once read, with more
+scanned as it streams either, only flagged, and `se push` refuses it the same way before uploading; so is one, once read, with more
 than 64 dots in a key or table header or arrays and inline tables nested past 64 deep
 (strings, comments and values are skipped). The draft editor applies the same bound before it
 parses a `task.toml` on a write, a settings save or a compile. A `task.toml` that is not UTF-8 or not valid
@@ -1764,8 +1769,8 @@ and counts every extended header against the unpacked-byte limit, never in the r
 
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
-with ge push or allow it"), which the glob `X!*` allows along with everything in X, so a task
-holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. A repository import, which reads the owner's own repository and passes only its `se.toml`'s `[scan] allow` globs, does not count an archive as a finding (`check_upload_secrets(archives=False)`, `repo-imports.md`). `ge push`
+with se push or allow it"), which the glob `X!*` allows along with everything in X, so a task
+holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. A repository import, which reads the owner's own repository and passes only its `se.toml`'s `[scan] allow` globs, does not count an archive as a finding (`check_upload_secrets(archives=False)`, `repo-imports.md`). `se push`
 opens nested archives on the author's machine, under one budget per shipped archive (512 MiB,
 100,000 members, 3 levels, 120 seconds, with skipped members, headers, zip directories and
 each archive opened charged) and parsing bounds: zip directories counted and capped at 64 MiB,
@@ -1773,7 +1778,7 @@ members only stored or deflate, compressed tars opened by their magic, xz held t
 nested hardlink or symlink is checked by its own name.
 
 An `allow` glob is matched against a finding's path, kept apart from its diagnostic. At most
-64 globs of at most 512 characters are accepted (`ge push` and `ge skills push` check that
+64 globs of at most 512 characters are accepted (`se push` and `se skills push` check that
 before packing, `POST /bundles` and `POST /skill-overlays` before reading the body), matched as one compiled pattern whose work past a budget refuses the push.
 Findings a glob names are kept apart from refused ones. Each kind is listed up to 1,000 or
 1 MiB of text, and the rest are counted in a separate field (`omitted`). Any refused finding
@@ -2390,7 +2395,7 @@ A contributed private, shared or collaborative version that passed the server's 
 check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its
 exact digest and only while it keeps one of those visibilities; the launch still checks its
 image sources against the approved bases. An author's trust receipt (`task_owner_trusts`,
-`POST /tasks/{task_id}/trust`, `ge push --trust`) only records their local nop and oracle scores. A draft revision builds the same way, alone or in a run-group slot
+`POST /tasks/{task_id}/trust`, `se push --trust`) only records their local nop and oracle scores. A draft revision builds the same way, alone or in a run-group slot
 (`sandbox._trusted_runtime`): both draft routes run a draft only for its own submitter, and a
 slot's draft may not change what decides its images. A comparison resolves each distinct set
 of slot drafts on its own, so a committed arm never shares a draft arm's admission.
@@ -3012,13 +3017,13 @@ before they are committed. `POST /skill-overlays` takes a `.tar.gz` whose top le
 skill folders, each holding a `SKILL.md` (Harbor injects only such a folder); a file at
 the top level, a hidden folder name and compiled Python are refused. It streams into
 the CAS through `store_streamed_bundle` with no entry file, passes the same credential check
-as `POST /bundles` (with its own `allow` globs, which `ge skills push --allow` sends; the
+as `POST /bundles` (with its own `allow` globs, which `se skills push --allow` sends; the
 Prompts step sends none), and a `skill_overlays` row
 (migration b4e8f2a61c09) records the owner, manifest digest and folder names. Only the
 owner or an admin reads or launches one; anyone else gets 404, and both reads are
 `private, no-store` with `Vary: X-Dev-User`. An overlay is capped at 64 MiB
-(`MAX_SKILL_OVERLAY_BYTES`), which `ge skills push` and the Prompts step also check
-before sending. `ge skills
+(`MAX_SKILL_OVERLAY_BYTES`), which `se skills push` and the Prompts step also check
+before sending. `se skills
 push DIR` and the launcher's Prompts step upload the same shape and refuse a folder name
 the server would refuse before uploading. A browser cannot read file modes, so the Prompts step archives a
 file that starts with `#!` as 0755 and every other file as 0644. While it streams, the upload holds one of its uploader's two upload slots

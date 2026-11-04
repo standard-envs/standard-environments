@@ -17,6 +17,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from ge_cli import COMMAND
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_core.harbor.task_instruction import has_required_instruction
 from ge_core.human_review import validate_human_review_metadata
@@ -119,7 +120,7 @@ def profile_block(
             '#     artifacts = [{ source = "/app/output.csv" }]',
             "# Do not add the key here. This block is appended after the last",
             "# table, so a key written at this point lands inside",
-            "# [verifier.environment], where neither harbor nor `ge task validate`",
+            "# [verifier.environment], where neither harbor nor `se task validate`",
             "# looks for it -- and the task grades an empty workspace anyway.",
             "",
         ]
@@ -129,7 +130,7 @@ def profile_block(
 def apply_profile(task_dir: Path, no_network: bool = False) -> bool:
     """Append the ge profile to a scaffolded task. Returns False if already present.
 
-    Idempotent, because `ge task init` may be re-run over a partially created
+    Idempotent, because `se task init` may be re-run over a partially created
     directory and appending the table twice produces invalid TOML.
     """
     path = task_dir / "task.toml"
@@ -312,7 +313,9 @@ def check_profile(task_dir: Path) -> list[Finding]:
     ge = config.get("ge")
     if ge is None:
         findings.append(
-            Finding("[ge] profile", False, "missing -- run `ge task init` or add it")
+            Finding(
+                "[ge] profile", False, f"missing -- run `{COMMAND} task init` or add it"
+            )
         )
         return findings
 

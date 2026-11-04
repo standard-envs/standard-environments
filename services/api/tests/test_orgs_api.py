@@ -151,7 +151,7 @@ async def test_linking_github_needs_the_owners_own_grant(
 async def test_a_push_into_another_authors_task_says_why(
     client, session, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """`ge push` shows the org refusal itself, not the generic identity conflict."""
+    """`se push` shows the org refusal itself, not the generic identity conflict."""
     await session.commit()
     root = write_bundle(tmp_path / "t", name="acme/widget")
     first = await client.post(

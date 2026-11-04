@@ -971,7 +971,7 @@ def _shown_judge(document: dict[str, Any]) -> dict[str, Any] | None:
 #: The refusal when every replayable source ran an overlay the caller lacks.
 _UNLOADED_OVERLAY = (
     "this round ran uploaded skills you have not uploaded; push the same "
-    "folder with `ge skills push` first"
+    "folder with `se skills push` first"
 )
 
 

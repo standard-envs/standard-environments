@@ -1,6 +1,6 @@
-# `ge` — the general-environments CLI
+# `se` — the Standard Environments CLI
 
-A **thin wrapper over `harbor`** (SPEC §4), not a replacement for it. `ge` owns
+A **thin wrapper over `harbor`** (SPEC §4), not a replacement for it. `se` owns
 four things — the ge task profile, the submission validity gate, our grading
 entry point, and platform I/O — and leaves task execution to Harbor.
 
@@ -13,25 +13,25 @@ stock `harbor run`.
 
 | Command | What it does | What it shells out to |
 | --- | --- | --- |
-| `ge task init <name>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
-| `ge task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
-| `ge run -t <task> -a <agent> -m <model>` | Run a task and write the `runs/` sidecar | `harbor run` |
-| `ge grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
-| `ge criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
-| `ge doctor` | Report which external tools are installed | — |
-| `ge auth --url <site>/api/ge` | Store a platform API key (`ge-sk-...`, issued by an admin), mode 0600 | — |
-| `ge push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
-| `ge push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
-| `ge push --trust <dir>...` | Also record each private version's clean local nop/oracle gate as a trust receipt; running does not need it | `harbor run -a nop`, `harbor run -a oracle` |
+| `se task init <name>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
+| `se task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
+| `se run -t <task> -a <agent> -m <model>` | Run a task and write the `runs/` sidecar | `harbor run` |
+| `se grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
+| `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
+| `se doctor` | Report which external tools are installed | — |
+| `se auth --url <site>/api/ge` | Store a platform API key (`ge-sk-...`, issued by an admin), mode 0600 | — |
+| `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
+| `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
+| `se push --trust <dir>...` | Also record each private version's clean local nop/oracle gate as a trust receipt; running does not need it | `harbor run -a nop`, `harbor run -a oracle` |
 
-`ge run` forwards unrecognised flags straight to `harbor run` except `--yes`.
+`se run` forwards unrecognised flags straight to `harbor run` except `--yes`.
 That flag grants task-controlled host-environment access, so use Harbor directly
 when interactive consent is intended; only the validity gate may auto-confirm
 through its sanitized launcher.
 
 ## The validity gate
 
-`ge task validate` enforces SPEC §3.4:
+`se task validate` enforces SPEC §3.4:
 
 1. **`nop` scores 0.0** — a task passable by doing nothing grades nothing.
 2. **`solution/solve.sh` scores 1.0** — the rubric is satisfiable.
@@ -51,7 +51,7 @@ ambient environment. Automated Harbor consent is intentionally unavailable to
 generic CLI callers; the validity gate owns the only `--yes` path and couples
 it to that sanitized launch boundary.
 
-## What `ge task init` writes
+## What `se task init` writes
 
 ```toml
 # task.toml
@@ -78,7 +78,7 @@ line, not the documented `uvx --with harbor-rewardkit rewardkit /tests`, because
 ge-rewardkit is already in the platform image and the install would be fatal under
 `no-network`.
 
-### Three things `ge task init` deliberately does not do
+### Three things `se task init` deliberately does not do
 
 These were all learned by running real tasks, not by reading the schema:
 
@@ -105,16 +105,16 @@ These were all learned by running real tasks, not by reading the schema:
    ```
 
    Omit it and the verifier grades an empty workspace: every criterion scores
-   0.0, which reads exactly like a hard task rather than a broken one. `ge task
+   0.0, which reads exactly like a hard task rather than a broken one. `se task
    validate` fails a separate-verifier task that declares none.
 
 ## Install
 
 ```bash
-uv sync                       # from the repo root; `ge` lands on PATH
-ge doctor                     # confirm harbor, ge-rewardkit, and docker are visible
+uv sync                       # from the repo root; `se` (and the older `ge`) land on PATH
+se doctor                     # confirm harbor, ge-rewardkit, and docker are visible
 ```
 
-`harbor` must be installed separately (`uv tool install harbor`). `ge grade`
+`harbor` must be installed separately (`uv tool install harbor`). `se grade`
 requires `ge-rewardkit` on PATH — the case inside the verifier image — and does
 not fall back to plain Rewardkit, whose judge failure boundary is unsafe.

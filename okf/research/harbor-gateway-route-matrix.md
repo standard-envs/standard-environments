@@ -110,7 +110,7 @@ Adapter changes belong in Harbor first. Since 2026-09-30 a Harbor pin bump keeps
 every retained proof: its recorded Harbor source and harness digest are provenance,
 and admission matches only the harness and its wire protocol (principal ruling).
 Run one trusted canary when a harness gains a route or its protocol changes,
-through `ge registry smoke-gateway --harness <name> --task <trusted-task> --model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
+through `se registry smoke-gateway --harness <name> --task <trusted-task> --model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
 platform gateway and a working Docker execution environment. Retain the resulting
 trial proof, refresh the registry, and verify `/agents` and launch admission agree.
 A smoke failure remains unavailable; do not manufacture a ledger entry or route a

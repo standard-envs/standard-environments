@@ -86,7 +86,7 @@ Harbor owns execution and grading. Standard Environments owns the browser produc
 | Execution | Local Docker and isolated cloud machines on GCP. Two AWS lanes were built and retired (2026-10-02 and 2026-10-05); none exists now | Built on GCP |
 | Fork and extend | Fork tasks or a whole benchmark into a private custom benchmark, edit, save versions, run | Built |
 | Authoring workbench | Draft, validate, run the validity gate, submit for review | Built |
-| Command-line tool | The `ge` CLI creates, validates, runs and grades a task on the user's own machine | Built |
+| Command-line tool | The `se` CLI creates, validates, runs and grades a task on the user's own machine | Built |
 | Harness comparison | Two to four launches side by side on the same tasks, with a pinned release per harness CLI | Built |
 | Diagnostics | Live trajectories, per-criterion grades, failure modes, hint ladder, fork comparison | Built |
 | Skill to task (skill2env) | Turn an existing agent skill into private Harbor tasks | In review |

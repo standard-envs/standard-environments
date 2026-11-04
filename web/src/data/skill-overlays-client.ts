@@ -65,7 +65,7 @@ export interface PickedFile {
 }
 
 /** The picked folder's skill folders (or the folder itself when it holds a SKILL.md),
- *  minus hidden files and compiled Python, as `ge skills push` packs them. */
+ *  minus hidden files and compiled Python, as `se skills push` packs them. */
 export function skillOverlayFiles(
   picked: readonly PickedFile[],
 ): readonly PickedFile[] {

@@ -14,7 +14,7 @@ docker build -t ge-minimal:0.1.0 -f images/minimal/Dockerfile images/minimal
 uv run python scripts/build_verifier_image.py
 uv run python -m ge_api.cli image compose \
     --spec services/api/tests/data/image_specs/two-mcp.toml --no-record
-uv run ge run --task cli/example/composed-two-mcp --agent oracle
+uv run se run --task cli/example/composed-two-mcp --agent oracle
 ```
 
 `compose` prints the tag it built. **`[environment].docker_image` below is that

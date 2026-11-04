@@ -67,7 +67,7 @@ publication or sharing. A contributed private, shared or collaborative version i
 way, with no receipt, once it passes the server schema check: admission binds the exact digest,
 the source approval and the isolated builder carry the safety, and it stops while the version holds
 any wider visibility. Anyone the version is visible to may run it through the isolated builder. A
-trust receipt (`POST /tasks/{task_id}/trust`, `ge push --trust`) only records the author's local
+trust receipt (`POST /tasks/{task_id}/trust`, `se push --trust`) only records the author's local
 gate scores (nop 0.0, oracle 1.0) and admits nothing more; when the task store cannot be reached
 as it reads the version's view, the route answers 503 "Can't reach task storage right now; retry in
 a moment." and records nothing. An admin benchmark import both publishes and accepts: `benchmark_reference`

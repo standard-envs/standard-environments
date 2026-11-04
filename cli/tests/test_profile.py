@@ -1,6 +1,6 @@
 """Tests for the ge profile and the validity-gate checks.
 
-These cover the logic `ge` owns. The harbor and rewardkit subprocess paths are
+These cover the logic `se` owns. The harbor and rewardkit subprocess paths are
 covered by running a real task end-to-end, not mocked here -- mocking a
 subprocess would only assert that we build the argv we think we build, which is
 exactly the assumption that was wrong three times while writing this.

@@ -787,7 +787,7 @@ async def test_a_folder_holding_a_credential_is_refused(
     client, session, users, repo
 ) -> None:
     """Imports get the check `POST /bundles` runs: a finding on a path no `[scan] allow`
-    names fails the folder, and the author can push it with `ge push --allow`."""
+    names fails the folder, and the author can push it with `se push --allow`."""
     (repo.folders["evals/tasks/beta"] / "environment" / ".env").write_text("A=1\n")
     repo.install()
     source_id = await _source(client)
@@ -802,7 +802,7 @@ async def test_a_folder_holding_a_credential_is_refused(
 async def test_a_path_the_manifest_allows_passes_the_credential_check(
     client, session, users, repo
 ) -> None:
-    """`[scan] allow` is `ge push --allow` for an import: here a catalog whose records
+    """`[scan] allow` is `se push --allow` for an import: here a catalog whose records
     hold a task name like `world227-sk-task06` right beside the next column's text."""
     beta = repo.folders["evals/tasks/beta"]
     (beta / "environment" / "catalog.sqlite").write_bytes(

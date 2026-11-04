@@ -119,7 +119,7 @@ class Pipeline(BaseModel):
 
 
 class Gate(BaseModel):
-    """The local gate result each task folder carries, in `ge push --trust`'s shape."""
+    """The local gate result each task folder carries, in `se push --trust`'s shape."""
 
     evidence: str = Field(
         default=DEFAULT_GATE_EVIDENCE, pattern=r"^[A-Za-z0-9_.-]{1,128}$"
@@ -158,7 +158,7 @@ class Prompts(BaseModel):
 
 
 class Scan(BaseModel):
-    """Paths the repository's owner checked: `ge push --allow` globs against a task
+    """Paths the repository's owner checked: `se push --allow` globs against a task
     folder's files, so a credential finding on one does not refuse its import."""
 
     allow: list[str] = Field(default_factory=list)
@@ -166,7 +166,7 @@ class Scan(BaseModel):
     @field_validator("allow")
     @classmethod
     def _within_the_push_limits(cls, value: list[str]) -> list[str]:
-        """The limits the server holds `ge push --allow` to."""
+        """The limits the server holds `se push --allow` to."""
         if refusal := allow_limits_refusal(value):
             raise ValueError(refusal)
         return value

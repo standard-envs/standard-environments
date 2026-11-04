@@ -254,14 +254,14 @@ and preserves streamed responses. The current-account OpenAPI contract documents
 401 authentication error payload and Bearer challenge header. It strips browser identity/cookie/admin headers,
 requires the configured Origin on mutations, refuses unexpected redirects and prevents
 caching. With no session the bridge answers 401 `Sign-in required`, except for a request that
-presents its own platform key as a bearer (`ge auth`/`ge push`). The bridge recognises the
+presents its own platform key as a bearer (`se auth`/`se push`). The bridge recognises the
 SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insensitive), so
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
 (`POST /bundles`, `/skill-overlays`, `/rounds/{id}/analyses` and `/analyses`, every
 `store_streamed_bundle` route, `POST /skill2env/sources/upload`, and `PUT /uploads/{id}/files/{n}`), and six in all (429 past
-either). `ge push` no longer sends task bytes through
+either). `se push` no longer sends task bytes through
 the bridge: only its upload session's file list, target pages and finalize pass here, and its
 files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those six paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
@@ -383,7 +383,7 @@ the shared initiate-login URL with one developer's localhost address.
    ```
    curl -H "Authorization: Bearer ge-sk-<prefix>.<secret>" http://localhost:8001/identity/current
    ```
-   or through the site's bridge, which is how `ge auth --url https://<site>/api/ge` reaches it.
+   or through the site's bridge, which is how `se auth --url https://<site>/api/ge` reaches it.
    Revoke it later with:
    ```
    ge-ingest users api-key revoke <prefix>

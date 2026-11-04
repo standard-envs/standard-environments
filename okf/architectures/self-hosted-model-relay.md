@@ -477,7 +477,7 @@ Harness canary (same box, later the same day, Docker Engine 29 + Harbor
 0.21.0). The command in current alias form:
 
 ```bash
-ge registry smoke-gateway --task <ace-diy>/tasks/4 --harness goose \
+se registry smoke-gateway --task <ace-diy>/tasks/4 --harness goose \
   --model sh-695e164a-qwen-qwen3.8-27b-401ffb2c \
   --judge sh-695e164a-qwen-qwen3.8-27b-401ffb2c
 ```

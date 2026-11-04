@@ -194,7 +194,7 @@ async def finalize_upload(
 async def cancel_upload(
     session_id: UUID, principal: Contributor, session: DbSession, storage: Storage
 ) -> Response:
-    """End the caller's open session and delete its staged files, which `ge push`
+    """End the caller's open session and delete its staged files, which `se push`
     does when a push fails; a finalized or unknown one reads as not found."""
     with _session_errors():
         await close_session(session, storage, principal, session_id)

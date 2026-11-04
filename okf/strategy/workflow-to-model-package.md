@@ -69,7 +69,7 @@ The package documents more than one training route (continued pretraining, super
 | Tasks from agent traces | trace-to-skill works as a plugin; skill2env is in review | Partly built |
 | Task generation from documents | A plugin package | To build |
 | Training recipes | Package content; training runs on the business's hardware with Unsloth, or on a partner's | To build |
-| Deploy check | The `ge` CLI runs and grades tasks on the user's machine; a pass or fail check for a deploy pipeline is not built | To build |
+| Deploy check | The `se` CLI runs and grades tasks on the user's machine; a pass or fail check for a deploy pipeline is not built | To build |
 
 ## Design notes
 

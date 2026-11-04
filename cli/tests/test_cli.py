@@ -6,15 +6,25 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _harbor
+from ge_cli import COMMAND, COMMAND_NAMES, _harbor
 from ge_cli.main import app
 
 runner = CliRunner()
+
+
+def test_every_command_name_runs_the_same_cli():
+    """`cli/pyproject.toml` installs `se` and the older `ge`, both running this app."""
+    pyproject = Path(__file__).parents[1] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text())["project"]["scripts"]
+    assert scripts == {name: "ge_cli.main:app" for name in COMMAND_NAMES}
+    assert COMMAND == COMMAND_NAMES[0] == "se"
+    assert app.info.name == COMMAND
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,7 @@ TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
 
 
 def _files(root: Path) -> list[dict]:
-    """The task's files as `ge push` lists them: path, sha256, size and mode."""
+    """The task's files as `se push` lists them: path, sha256, size and mode."""
     listed = []
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
         data = path.read_bytes()

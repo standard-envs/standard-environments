@@ -95,7 +95,7 @@ _SMALL_FILE_BYTES = STREAM_CHUNK_BYTES
 _READ_TOGETHER = 8
 #: The caller's newest versions of the pushed task whose files are skipped.
 SKIP_VERSIONS = 5
-#: Uploads with a file to send that one user may open in an hour. `ge push` opens one
+#: Uploads with a file to send that one user may open in an hour. `se push` opens one
 #: for each task, so a folder of tasks counts each; a push that sends nothing is free.
 MAX_OPENS_PER_HOUR = 1000
 _OPEN_WINDOW_SECONDS = 3600.0
@@ -445,7 +445,7 @@ async def finalize(
         return await _finalize(session, storage, principal, row, key_prefix)
     except (UploadRefused, BundleError, LegacyTarballBundle, TooLarge):
         # Reviewed: every refusal ends the session, also one a later change could clear
-        # (an org not yet joined, an open draft). A session is one push: `ge push`
+        # (an org not yet joined, an open draft). A session is one push: `se push`
         # cancels on any failure, and its next push skips what an indexed version holds.
         await session.rollback()
         await session.execute(

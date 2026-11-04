@@ -83,7 +83,7 @@ artifacts = [{ source = "/app/output.csv" }]
 exec ge-rewardkit /tests
 ```
 
-`ge task init` writes all three.
+`se task init` writes all three.
 
 ### Three ways to get this wrong
 
@@ -95,14 +95,14 @@ exec ge-rewardkit /tests
 2. **Forgetting `artifacts`.** A separate verifier sees only copied artifacts,
    never live container state (SPEC §5.2a/D9). Declare every file the criteria
    grade, or the verifier grades an empty workspace and everything scores 0.0 —
-   which reads exactly like a hard task rather than a broken one. `ge task
+   which reads exactly like a hard task rather than a broken one. `se task
    validate` checks for this.
 3. **Setting `network_mode = "no-network"` on a Mac.** Harbor probes the Docker
    *daemon's* kernel for the nftables support the policy needs and rejects the
    task up front when it is missing — which is the case on Docker Desktop for
    macOS (`ValueError: network_mode='no-network' is not supported by
    EnvironmentType.DOCKER environment`). Turn it on in Linux CI via
-   `ge task init --no-network`; leave it off locally. The zero-install property
+   `se task init --no-network`; leave it off locally. The zero-install property
    comes from the image regardless — this only enforces it.
 
 ## Version pinning
@@ -116,7 +116,7 @@ Two layers, both deliberate:
   with the platform in front of it. A verifier whose dependencies float is a
   verifier whose grades are not reproducible; a verifier with a *second* pin is
   worse, because it looks reproducible from either file.
-- **Outside**, the task pins the image tag in `tests/Dockerfile`. `ge task
+- **Outside**, the task pins the image tag in `tests/Dockerfile`. `se task
   validate` fails a task that bases on `:latest`.
 
 `/etc/ge-verifier.json` inside the image records the image version, the Python

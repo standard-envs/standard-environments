@@ -401,7 +401,7 @@ same draft saves again as the one after. A fork draft's lineage cannot change, s
 save answers 409 and the next version is edited from the saved task's own draft. Each live benchmark holding the old version that the saver owns or may edit
 moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
-A push of the owner's next version (`ge push`: an upload session's
+A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
 indexing, in the same transaction and so under ingest's identity lock, once the old version

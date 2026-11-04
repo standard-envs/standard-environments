@@ -99,7 +99,7 @@ callers compare that with the pin:
 - `source_identity._current_harbor_source_pairs()` gates direct-port agents
   (`begin_direct_port_source`). On an unproven install it raises, so direct
   ports inside the batch runner need the manifest.
-- `ge doctor` (`_harbor_commit_of` in `cli/src/ge_cli/main.py`) asks the harbor
+- `se doctor` (`_harbor_commit_of` in `cli/src/ge_cli/main.py`) asks the harbor
   binary's own interpreter through `installed_harbor_commit`. It falls back to
   `vcs_info` when that interpreter has no ge-core.
 

@@ -1,5 +1,5 @@
 """The credential check on a streamed upload, after its files are stored and before
-anything indexes them: `ge push`'s rules for files, with nested archives left to it."""
+anything indexes them: `se push`'s rules for files, with nested archives left to it."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ FILES_IN_FLIGHT = 8
 
 #: The server decodes no archive a task holds: each is one finding, which `X!*` allows.
 NESTED_NOT_SCANNED = (
-    "nested archive not scanned on the server; scan locally with ge push or allow it"
+    "nested archive not scanned on the server; scan locally with se push or allow it"
 )
 
 
@@ -87,7 +87,7 @@ def _reasons(
     allow: Sequence[str] = (),
     archives: bool = True,
 ) -> Findings:
-    """Every finding for the stored *entries* as `ge push` words them, *flagged* ones
+    """Every finding for the stored *entries* as `se push` words them, *flagged* ones
     holding credential-shaped bytes, sorted by *allow*; archives only if *archives*."""
     out = Findings(allow)
     for entry in entries:
@@ -136,7 +136,7 @@ async def check_upload_secrets(
     if reasons:
         raise SecretsRefused(
             "the upload looks like it holds credentials (allow a path you checked "
-            "with ge push --allow, or in the manifest's [scan] allow for an import: "
+            "with se push --allow, or in the manifest's [scan] allow for an import: "
             "se.toml, or the ge.toml a repository has not renamed yet; a ge "
             "from before the server check does not send --allow, so update it): "
             + refusal_summary(reasons)

@@ -467,7 +467,7 @@ async def test_completing_another_users_overlay_round_uses_the_callers_copy(
     )
     caller = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
 
-    with pytest.raises(RoundCompletionRefused, match="ge skills push"):
+    with pytest.raises(RoundCompletionRefused, match="se skills push"):
         await _replayed_launch(session, caller, source, progress.configuration)  # type: ignore[arg-type]
     mine = await _overlay(session)
     replayed = await _replayed_launch(session, caller, source, progress.configuration)  # type: ignore[arg-type]

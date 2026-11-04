@@ -1,4 +1,4 @@
-"""`ge auth` and `ge push`: stored key, discovery, refusals, upload flow."""
+"""`se auth` and `se push`: stored key, discovery, refusals, upload flow."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def make_task(root: Path, name: str = "acme/widget") -> Path:
 @pytest.fixture
 def login(tmp_path, monkeypatch) -> _push.Login:
     """A stored login in a private config home."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     login = _push.Login(url=URL, key=KEY)
     _push.save_login(login)
     return login
@@ -132,7 +132,7 @@ def mock_platform(monkeypatch, handler, user="dev-contributor") -> Seen:
 
 def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
     """The key is checked against the platform, then written 0600 and never echoed."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     seen = mock_platform(
         monkeypatch,
         lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
@@ -150,11 +150,63 @@ def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
 
 def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     """A key the platform refuses leaves no login behind."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     mock_platform(monkeypatch, lambda request: httpx.Response(401), user=None)
     result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
     assert result.exit_code == 1
     assert not _push.config_path().exists()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch) -> Path:
+    """A home folder with neither config-home setting, as on a contributor's machine."""
+    for name in ("SE_CONFIG_HOME", "GE_CONFIG_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
+
+
+def write_old_login(home: Path, key: str = KEY) -> Path:
+    """A login as the older `ge auth` saved it, under `~/.config/ge`."""
+    path = home / ".config" / "ge" / "auth.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"url": URL, "key": key}))
+    return path
+
+
+def test_auth_saves_under_the_se_folder(home):
+    """`se auth` writes `~/.config/se/auth.json`, never the older folder."""
+    path = _push.save_login(_push.Login(url=URL, key=KEY))
+    assert path == home / ".config" / "se" / "auth.json"
+    assert not (home / ".config" / "ge").exists()
+
+
+def test_a_ge_era_login_is_read_without_signing_in_again(home):
+    """A login only the older `ge auth` saved still signs the CLI in."""
+    write_old_login(home)
+    assert _push.load_login() == _push.Login(url=URL, key=KEY)
+
+
+def test_the_se_login_wins_over_a_ge_era_one(home):
+    """With a login in both folders, the one `se auth` wrote is read."""
+    write_old_login(home, key="ge-sk-old")
+    _push.save_login(_push.Login(url=URL, key=KEY))
+    assert _push.load_login().key == KEY
+
+
+def test_se_config_home_wins_over_ge_config_home(home, monkeypatch):
+    """`SE_CONFIG_HOME` names the login folder even when `GE_CONFIG_HOME` is set."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(home / "old"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(home / "new"))
+    assert _push.save_login(_push.Login(url=URL, key=KEY)) == home / "new" / "auth.json"
+    assert _push.load_login().key == KEY
+
+
+def test_ge_config_home_alone_still_moves_the_login(home, monkeypatch):
+    """A job that sets only the older `GE_CONFIG_HOME` keeps its login there."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(home / "old"))
+    assert _push.save_login(_push.Login(url=URL, key=KEY)) == home / "old" / "auth.json"
+    assert _push.load_login().key == KEY
 
 
 @pytest.mark.parametrize(
@@ -171,11 +223,11 @@ def test_auth_refuses_a_malformed_identity_and_saves_nothing(
     tmp_path, monkeypatch, response
 ):
     """Only an object with a non-empty string user id counts as a sign-in."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     mock_platform(monkeypatch, lambda request: response, user=None)
     result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
     assert result.exit_code == 1
-    assert "not a GE identity" in result.output
+    assert "not an SE identity" in result.output
     assert not _push.config_path().exists()
 
 
@@ -343,7 +395,9 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
     assert "https://ge.test/tasks/id-b" in result.output
 
 
-def test_push_follows_the_next_start_cursor_across_target_pages(tmp_path, monkeypatch):
+def test_push_follows_the_next_start_cursor_across_target_pages(
+    tmp_path, monkeypatch, login
+):
     """A task with more files than one target page holds is sent whole: the CLI asks
     for each later page from the cursor, sends every file once, and finalizes."""
     task = make_task(tmp_path / "set" / "a", "acme/a")
@@ -546,7 +600,7 @@ def test_a_password_fixture_ships_but_a_pypirc_password_does_not(tmp_path):
 
 def test_save_login_never_writes_the_key_under_a_wider_mode(tmp_path, monkeypatch):
     """An existing world-readable file is narrowed before the key goes in."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     path = _push.config_path()
     path.parent.mkdir(parents=True)
     path.write_text("{}")
@@ -566,11 +620,11 @@ def test_save_login_never_writes_the_key_under_a_wider_mode(tmp_path, monkeypatc
 
 def test_a_login_file_that_is_not_an_object_asks_for_ge_auth(tmp_path, monkeypatch):
     """Valid JSON of the wrong shape is a missing login, not a traceback."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     path = _push.config_path()
     path.parent.mkdir(parents=True)
     path.write_text("[]")
-    with pytest.raises(_push.PushRefused, match="run `ge auth`"):
+    with pytest.raises(_push.PushRefused, match="run `se auth`"):
         _push.load_login()
 
 
@@ -582,7 +636,7 @@ def test_auth_refuses_a_plaintext_or_odd_url_before_sending_the_key(
     tmp_path, monkeypatch, url
 ):
     """The key only ever goes over HTTPS, or plain HTTP to this machine."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     seen = mock_platform(
         monkeypatch, lambda request: httpx.Response(200, json={}), user=None
     )
@@ -598,7 +652,7 @@ def test_auth_refuses_a_plaintext_or_odd_url_before_sending_the_key(
 )
 def test_auth_allows_plain_http_to_loopback(tmp_path, monkeypatch, url):
     """Local development keeps working over HTTP on loopback."""
-    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     mock_platform(
         monkeypatch,
         lambda request: httpx.Response(200, json={"user_id": "dev"}),
@@ -1149,7 +1203,7 @@ def test_a_task_toml_past_the_toml_bound_is_refused_whatever_is_allowed(
     monkeypatch,
     login,  # noqa: F811
 ) -> None:
-    """The API refuses a task.toml past 256 KiB outright, so `ge push` does too, with
+    """The API refuses a task.toml past 256 KiB outright, so `se push` does too, with
     the same words, before any upload; no `--allow` glob changes that."""
     task = make_task(tmp_path / "task")
     toml = task / "task.toml"

@@ -1,4 +1,4 @@
-"""The server's own credential check on uploads (C1): what `ge push` refuses on the
+"""The server's own credential check on uploads (C1): what `se push` refuses on the
 author's machine is refused again on what the API stored, before anything indexes it."""
 
 from __future__ import annotations
@@ -110,7 +110,7 @@ async def test_a_credential_refuses_the_upload_unless_its_path_is_allowed(
     allow: str,
 ) -> None:
     """Names, contents, large streamed files, archive members and platform keys are
-    refused with `ge push`'s wording; an `allow` glob on that path lets it through."""
+    refused with `se push`'s wording; an `allow` glob on that path lets it through."""
     for path, data in files.items():
         (bundle_dir / path).write_bytes(data)
 
@@ -160,7 +160,7 @@ def _skills(root: Path, **extra: str) -> bytes:
 async def test_a_skill_overlay_holding_a_credential_is_refused_unless_allowed(
     client, session, users, tmp_path: Path
 ) -> None:
-    """Overlays go through the same check, as `ge skills push` does locally."""
+    """Overlays go through the same check, as `se skills push` does locally."""
     await session.commit()
     body = _skills(tmp_path / "skills", **{"review/fixtures/token.txt": TOKEN})
     headers = {**as_user(OWNER), "content-type": "application/gzip"}
@@ -342,7 +342,7 @@ async def test_an_upload_whose_many_findings_are_all_allowed_is_accepted(
 async def test_a_task_holding_a_repository_archive_pushes_with_its_glob(
     client, session, users, bundle_dir: Path
 ) -> None:
-    """The server opens no archive a task holds; `X!*`, the glob `ge push` users pass
+    """The server opens no archive a task holds; `X!*`, the glob `se push` users pass
     for everything in X, allows X itself, so such a task pushes unchanged."""
     (bundle_dir / "environment" / "repo.tar.gz").write_bytes(
         _tar_gz({"src/app.py": TOKEN.encode()})
