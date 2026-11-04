@@ -1639,11 +1639,11 @@ most 8, a regular file at the archive root, a member name that is not UTF-8 or h
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need, and each upload gets a reader as it starts, never a queued one. On 2026-10-29, with eight shared readers, four repository imports started 29 folders; the folders waiting for a reader kept GitHub read slots the folders being read needed, so every import stalled.
-`se push` signs in with the key `se auth` stored in `~/.config/se/auth.json` (mode 0600), or
-under `SE_CONFIG_HOME` when that is set. The CLI is installed as `ge` too. While no newer
-login exists, it reads the one the older `ge auth` saved (`~/.config/ge/auth.json`, or under
-`GE_CONFIG_HOME` when only that is set), so nobody signs in again. `se auth` always writes
-the new place (`ge_cli/_push.py`, `login_path`).
+`se push` signs in with the key `se auth` stored (mode 0600); the CLI is installed as `ge` too.
+With neither setting set, it reads `~/.config/se/auth.json`, else the older `ge auth`'s
+`~/.config/ge/auth.json`, so nobody signs in again, and `se auth` writes the first. A set
+`SE_CONFIG_HOME`, or `GE_CONFIG_HOME` when only it is set, is the one folder both read and
+write, with no fallback (`ge_cli/_push.py`, `_config_homes`).
 `se push` uploads through an upload session instead of `POST /bundles`, so no task byte
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
