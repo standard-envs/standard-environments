@@ -19,7 +19,9 @@ from temporalio.worker import Worker
 from ge_worker import analyze_rebuild
 from ge_worker.workflows.analyze_rebuild import (
     PASSES_PER_EXECUTION,
+    AnalyzeBoardFollowWorkflow,
     AnalyzeBoardRebuildWorkflow,
+    AnalyzeFollowInput,
     AnalyzeRebuildInput,
 )
 
@@ -212,3 +214,82 @@ async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
         AnalyzeRebuildInput("benchmark", str(uuid4())),
     )
     assert beats
+
+
+class FollowPasses:
+    """A stand-in `analyze_follow_pass` that records each burst it is given."""
+
+    def __init__(self, failures: int = 0) -> None:
+        """Break *failures* attempts, then answer."""
+        self.failures = failures
+        self.calls: list[list[list[object]]] = []
+        self.gate = asyncio.Event()
+        self.gate.set()
+
+    @activity.defn(name="analyze_follow_pass")
+    async def run(self, request: AnalyzeFollowInput) -> None:
+        """Record the pass's changes and wait for the gate."""
+        self.calls.append(request.changes)
+        await self.gate.wait()
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("the pass broke")
+
+
+async def _signal(client: Client, owner: str, changes: list[list[object]]):
+    """Signal the owner's follow exactly as the API's starter does."""
+    return await client.start_workflow(
+        "AnalyzeBoardFollowWorkflow",
+        {"kind": "benchmark", "owner_id": owner},
+        id=f"analyze-follow-benchmark-{owner}",
+        task_queue=QUEUE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        start_signal="changed",
+        start_signal_args=[changes],
+    )
+
+
+@asynccontextmanager
+async def _following(passes: FollowPasses) -> AsyncIterator[Client]:
+    """A time-skipping client with a worker serving the scripted follow pass."""
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        worker = Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[AnalyzeBoardFollowWorkflow],
+            activities=[passes.run],
+        )
+        async with worker:
+            yield env.client
+
+
+async def test_signals_during_a_follow_pass_run_one_more_pass_with_all_of_them() -> (
+    None
+):
+    """Many signals while a pass is open join one workflow; the next pass takes every
+    family and digest they named, merged, and nothing waits after it."""
+    passes = FollowPasses()
+    passes.gate.clear()
+    owner = str(uuid4())
+    async with _following(passes) as client:
+        handle = await _signal(client, owner, [["o", "a", ["d1"]]])
+        while not passes.calls:
+            await asyncio.sleep(0.01)
+        for digest in ("d2", "d3"):
+            await _signal(client, owner, [["o", "a", [digest]], ["o", "b", [digest]]])
+        passes.gate.set()
+        await handle.result()
+    assert passes.calls == [
+        [["o", "a", ["d1"]]],
+        [["o", "a", ["d2", "d3"]], ["o", "b", ["d2", "d3"]]],
+    ]
+
+
+async def test_a_follow_pass_that_fails_is_dropped_and_the_next_signal_runs() -> None:
+    """A pass that keeps failing ends nothing: the workflow goes on to what waits."""
+    passes = FollowPasses(failures=3)
+    owner = str(uuid4())
+    async with _following(passes) as client:
+        handle = await _signal(client, owner, [["o", "a", ["d1"]]])
+        await handle.result()
+    assert len(passes.calls) == 3

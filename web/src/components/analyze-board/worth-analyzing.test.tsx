@@ -107,7 +107,7 @@ it("says how much is new and offers to launch exactly the trials the reader may 
     ? { trial_ids: ["trial-0a", "trial-1a"], launch_job_ids: ["job-1"], launch_trial_ids: ["trial-1a"] }
     : url.includes("launch-options") ? OPTIONS : []);
   const card = await screen.findByRole("region", { name: "Worth analyzing" });
-  expect(card.textContent).toContain("2 of 4 trials have no analysis yet");
+  expect(card.textContent).toContain("2 of the 4 trials this board counts, attempts a retry replaced included, have no analysis yet");
   expect(await within(card).findByRole("button", { name: "Analyze what is new (1 trial)" })).toBeTruthy();
 });
 
@@ -176,7 +176,7 @@ it("offers no launch when none of the new trials are the reader's to send", asyn
     ? { trial_ids: ["trial-0a"], launch_job_ids: [], launch_trial_ids: [] }
     : url.includes("launch-options") ? OPTIONS : []);
   const card = await screen.findByRole("region", { name: "Worth analyzing" });
-  expect(card.textContent).toContain("1 of 4 trials");
+  expect(card.textContent).toContain("1 of the 4 trials");
   expect(within(card).queryByRole("button")).toBeNull();
 });
 

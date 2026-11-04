@@ -51,11 +51,26 @@ SHELL_TOOLS = {
 #: counts as "other" and `score-projection-check` lists it as a data gap.
 TOOL_CLASS_NAMES = ("read", "search", "edit", "run", "other")
 _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
+    # The file tools after `view_file` are the 2026 agy names: 768, 473 and 144 trials
+    # called them on production (2026-11-04), which had counted Argon's reads as other.
     "antigravity-cli": {
-        "read": ("view_file",),
+        "read": ("view_file", "read_file"),
         "search": ("grep_search", "list_dir", "find_by_name"),
-        "edit": ("write_to_file", "replace_file_content", "multi_replace_file_content"),
+        "edit": (
+            "write_to_file",
+            "replace_file_content",
+            "multi_replace_file_content",
+            "write_file",
+            "edit_file",
+        ),
         "run": ("run_command",),
+        "other": (
+            "manage_task",
+            "call_mcp_tool",
+            "search_web",
+            "schedule",
+            "invoke_subagent",
+        ),
     },
     "claude-code": {
         "read": ("Read",),
@@ -67,7 +82,7 @@ _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
     "codex": {
         "edit": ("apply_patch",),
         "run": ("exec_command", "shell", "local_shell", "exec"),
-        "other": ("update_plan", "view_image", "write_stdin"),
+        "other": ("update_plan", "view_image", "write_stdin", "web__run"),
     },
     "gemini-cli": {
         "read": ("read_file", "read_many_files"),
@@ -84,7 +99,12 @@ _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
         "read": ("read_file",),
         "search": ("grep", "list_dir"),
         "edit": ("write", "search_replace"),
-        "run": ("run_terminal_command",),
+        "run": (
+            "run_terminal_command",
+            "get_command_or_subagent_output",
+            "kill_command_or_subagent",
+        ),
+        "other": ("search_tool", "use_tool", "todo_write"),
     },
     "opencode": {
         "read": ("read",),

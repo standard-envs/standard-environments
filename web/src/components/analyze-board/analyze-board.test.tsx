@@ -57,6 +57,14 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   expect(screen.getByText(/One run group: every chart shows it on its own/)).toBeTruthy();
 });
 
+it("gives a card with nothing to explain no (i) button", async () => {
+  serve();
+  mount([row(A)]);
+  // The sector gate card names no info key and lists no measure, so it has no help text.
+  const heading = await screen.findByRole("heading", { name: /^Sectors/ });
+  expect(within(heading).queryByRole("button")).toBeNull();
+});
+
 it("reads a public dataset group's stored board from the dataset's own route", async () => {
   const fetchMock = serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -466,7 +474,7 @@ it("shows what retried attempts spent beside Per round once a run group retried 
   serve({ board: { ...stored, usage } });
   mount([]);
   const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
-  expect(card.textContent).toMatch(/what the attempts a retry replaced spent/);
+  expect(card.textContent).toMatch(/spent on attempts that a retry replaced/);
   const round = screen.getByRole("heading", { name: /^Per round/ }).closest("article")!;
   expect(round.textContent).toMatch(/counted attempts/);
 });

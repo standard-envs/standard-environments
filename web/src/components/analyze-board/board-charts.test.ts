@@ -92,6 +92,15 @@ it("says no task correlation is defined when every stored correlation is blank",
   expect(graphic?.style.text).toContain("no correlation is defined");
 });
 
+it("leaves room on a bar chart for the longest value and note it prints at a bar's end", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const note = "recorded on 252 of 254 tasks";
+  const built = ranked(v, [{ config: first, value: 54, note }, ...rest.map((config) => ({ config, value: 19 }))], "n_turns", { unit: "count" });
+  // 11 px monospace runs about 6.7 px a character; the label is "54 · recorded on 252 of 254 tasks".
+  expect((built.opt.grid as { right: number }).right).toBeGreaterThanOrEqual(Math.ceil(`54 · ${note}`.length * 6.7));
+});
+
 it("lets a negative fraction, such as an ICC below zero, reach past the axis origin", () => {
   const v = patched({});
   const [first, ...rest] = v.m.ids;
@@ -464,8 +473,8 @@ it("draws a lineup member's task-spread box heavier than the rest, which keep th
   expect(style("c0").borderColor).toBe(PALETTE[0]);
 });
 
-it("opens on cost and tokens, then time and speed, then outcome and quality", () => {
-  expect(SECTORS.map((s) => s.name)).toEqual(["Cost and tokens", "Time and speed", "Outcome and quality", "Consistency and reruns",
+it("opens on cost and tokens, then time and speed, then outcome and quality, then by sector", () => {
+  expect(SECTORS.map((s) => s.name)).toEqual(["Cost and tokens", "Time and speed", "Outcome and quality", "By sector", "Consistency and reruns",
     "Head to head and significance", "Behaviour", "Grader agreement", "Tasks"]);
 });
 
@@ -814,13 +823,13 @@ it("draws length bias on a log axis of output tokens and names the trials with n
   expect(built.note).toContain("1 trial with no output tokens");
 });
 
-it("prints a partial run group's measured task count beside its ranked value", () => {
-  const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 1, task_count: 3 })) });
+it("says beside its ranked value that a partial run group ran only some tasks", () => {
+  const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
   const rows = metricRows(v, "reward", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("3 tasks");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("ran 3 of 5 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· 3 tasks");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· ran 3 of 5 tasks");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
@@ -883,11 +892,11 @@ it("leaves a task off a one-run-group By task when neither the field nor that ru
   expect((linesByTask({ ...one, lineup: ["c0"] }, "reward").opt.xAxis as { data: string[] }).data).toEqual([t0, t1].map(one.m.taskShort));
 });
 
-it("prints a complete run group's task count where its measure covers fewer tasks than it ran", () => {
+it("says a complete run group's measure was recorded on fewer tasks than it ran", () => {
   // Production (2026-11-01): 368 stored rows of complete run groups cover fewer tasks than the run group ran.
   const v = patched({ configs: [...stored.configs.filter((r) => !(r.key === "cost_usd" && r.config === "c0")), configRow("cost_usd", "c0", 0.2, 2)] });
   const rows = metricRows(v, "cost_usd", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("2 tasks");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("recorded on 2 of 3 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
 });
 
@@ -1151,4 +1160,16 @@ it("counts every attempt in Trial outcomes and gives Failure signals the attempt
   const v = patched({ outcomes: [...stored.outcomes, { config: "c0", outcome_class: "failed", fclass: "agent_error", no_answer: false, trials: 1, tasks: 1 }] });
   expect(CARDS.find((c) => c.id === "r-outcomes")!.sub(v, "", "0.5")).toContain("including those a retry replaced");
   expect(tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.build!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, null).opt)).toContain("Attempt-level rate");
+});
+
+it("draws length bias one series per run group, in each group's colour", () => {
+  const v = view();
+  const [a, b] = v.m.ids;
+  const points: [number, number, string][] = [[100, 0.2, a], [300, 0.6, a], [200, 0.5, b]];
+  const d = { ...v.m.d, stats: { ...v.m.d.stats, length_bias: { rho: 0.4, p: 0.2, n: 3, tasks: 2, points } } };
+  const colours: Record<string, string> = { [a]: "#ff0000", [b]: "#00ff00" };
+  const built = lengthBias({ ...v, m: buildModel(d), colorOf: (id: string) => colours[id] });
+  const series = built.opt.series as { name: string; data: number[][]; itemStyle: { color: string } }[];
+  expect(series.map((s) => [s.name, s.data.length])).toEqual([[v.m.label[a], 2], [v.m.label[b], 1]]);
+  expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
 });

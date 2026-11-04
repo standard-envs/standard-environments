@@ -319,6 +319,22 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             start_signal="ask",
         )
 
+    async def start_analyze_follow(
+        self, kind: str, owner_id: UUID, changes: list[tuple[str, str, list[str]]]
+    ) -> None:
+        """Signal an owner's board follow on the control queue with what changed; the
+        signal joins a running follow, whose next pass takes it with the rest."""
+        client = await self._client()
+        await client.start_workflow(
+            "AnalyzeBoardFollowWorkflow",
+            {"kind": kind, "owner_id": str(owner_id)},
+            id=f"analyze-follow-{kind}-{owner_id}",
+            task_queue=self._settings.control_task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            start_signal="changed",
+            start_signal_args=[[list(change) for change in changes]],
+        )
+
     async def start_score_drain(self) -> None:
         """Start the score drain on its own queue; asking while one runs joins it, so
         any number of commits cost one drain."""

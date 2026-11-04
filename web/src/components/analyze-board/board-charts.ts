@@ -107,11 +107,13 @@ const groupNames = (v: View) => ({
   tooltip: { show: true, formatter: (p: { value: string }) => tip(v, v.m.byLabel[p.value], []) },
 });
 
-interface AxisOpts { log?: boolean; min?: number; max?: number; scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
+interface AxisOpts { log?: boolean; min?: number | ((e: { min: number; max: number }) => number); max?: number | ((e: { min: number; max: number }) => number); scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
 /** Units whose ticks print as plain numbers; the rest carry a sign or suffix (`$`, `s`, `k`, `×`). */
 const PLAIN_TICKS = new Set(["fraction", "count", "plain", "reward"]);
 /** An axis tick to three significant digits, so ticks at 0.010 and 0.015 no longer both print "0.01". */
 export const tick = (n: number) => String(Number(n.toPrecision(3)));
+/** A time tick in the unit a reader counts in: 1 min and 1 h, not 100 s printed as 1.7 min. */
+export const timeTick = (n: number) => (n >= 3600 ? `${Number((n / 3600).toPrecision(2))} h` : n >= 60 ? `${Number((n / 60).toPrecision(2))} min` : `${Number(n.toPrecision(2))} s`);
 /** A task axis's names cut at `NAME_WIDTH` as run group names are, each uncut on hover; RandomBench's
     longest task name left Task discrimination an 85 px plot (2026-11-02). */
 const taskNames = { triggerEvent: true, tooltip: { show: true }, axisLabel: { width: NAME_WIDTH, overflow: "truncate" } };
@@ -119,8 +121,10 @@ const taskNames = { triggerEvent: true, tooltip: { show: true }, axisLabel: { wi
 function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
   const u = x.unit ?? unit;
   return {
-    type: x.log ? "log" : "value", min: x.min, max: x.max, scale: x.scale,
-    axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true, formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : fmt(u, n)) },
+    // A log time axis steps by 60, so its ticks land on 1 s, 1 min and 1 h.
+    type: x.log ? "log" : "value", logBase: x.log && u === "seconds" ? 60 : undefined, min: x.min, max: x.max, scale: x.scale,
+    axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true,
+      formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : u === "seconds" ? timeTick(n) : fmt(u, n)) },
     splitLine: { lineStyle: { color: v.T.rule } }, axisLine: { show: false }, axisTick: { show: false }, splitNumber: x.splitNumber,
     name: x.name, nameLocation: x.nameEnd ? "end" : "middle", nameGap: x.nameEnd ? 10 : (x.nameGap ?? 28),
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
@@ -159,7 +163,7 @@ const median = (xs: number[]) => {
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
 /** One value per run group: bars on a linear scale, dots on a log scale or with intervals. */
-export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string } = {}): Built {
+export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
@@ -207,8 +211,9 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
   return { h: rowsHeight(ids.length), skipped, missing, opt: { ...base(v),
-    grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
-    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : unit === "fraction" ? 0 : undefined }),
+    // A bar's label sits past its end, outside what containLabel measures: 11 px mono is about 6.7 px a character.
+    grid: { left: 18, right: right ? 8 : Math.max(40, Math.ceil(Math.max(0, ...rows.map((r) => (fv(r.value) + (r.note ? ` · ${r.note}` : "")).length)) * 6.7) + 8), top: 8, bottom: 28, containLabel: true },
+    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex]) }),
     series } };
@@ -216,10 +221,16 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
 
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
     or more tasks; a value measured on fewer than every task prints how many beside it. */
+/** What a run group's figure lacks: a measure recorded on fewer tasks than it ran
+    (Grok's cost on 253 of 254, 2026-11-03), or a run group that ran only some tasks. */
+const shortOf = (v: View, id: string, n: number) => {
+  const { tasks, task_count } = v.m.cfg[id];
+  return n < tasks ? `recorded on ${n} of ${tasks} tasks` : tasks < task_count ? `ran ${tasks} of ${task_count} tasks` : undefined;
+};
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
-    note: v.m.cfg[id].complete && r.n >= v.m.cfg[id].task_count ? undefined : `${r.n} task${r.n === 1 ? "" : "s"}`,
+    note: shortOf(v, id, r.n),
     extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 
@@ -465,7 +476,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
   return { h: 440, skipped, missing, opt: { ...base(v),
     grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true },
-    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: "Mean reward", nameEnd: true }),
+    // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
+    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
+      max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
@@ -663,15 +676,18 @@ export function taskDifficulty(v: View): Built {
 
 /** Correlation of task scores across the compared run groups. */
 export function taskCorr(v: View): Built {
-  const s = v.m.d.stats, tasks = [...new Set(s.task_corr.map((r) => r.a))];
-  if (!tasks.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
+  const s = v.m.d.stats, every = [...new Set(s.task_corr.map((r) => r.a))];
+  if (!every.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   if (s.task_corr.every((r) => bad(r.r))) return empty(v, `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no correlation is defined`);
-  const ix = Object.fromEntries(tasks.map((t, i) => [t, i]));
-  const paged = tasks.length > TASK_WINDOW;
   // A pair at the duplicate line is marked dark when significant for the group count and grey when chance alone could give it.
   const marks = s.task_corr_marks, threshold = marks?.threshold ?? 0.9;
   const marked = new Set((marks?.marks ?? []).flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
   const high = s.task_corr.filter((r) => !bad(r.r) && r.a !== r.b && r.r! >= threshold);
+  // Only the tasks in a pair at the line are drawn: RandomBench's 253 x 253 matrix could not be read (2026-11-03).
+  const paired = new Set(high.flatMap((r) => [r.a, r.b]));
+  const tasks = paired.size ? every.filter((t) => paired.has(t)) : every;
+  const ix: Record<string, number> = Object.fromEntries(tasks.map((t, i) => [t, i]));
+  const paged = tasks.length > TASK_WINDOW;
   const note = marks ? `${high.length / 2} task pairs correlate at ${threshold} or more; ${marks.marks.length} are significant for ${marks.groups} run groups (grey dots are not). Chance alone would give about ${Math.round(marks.chance ?? 0)} among ${marks.pairs}.` : undefined;
   return { h: Math.max(320, Math.min(tasks.length, TASK_WINDOW) * 26 + 100), note, opt: { ...base(v),
     grid: { left: 18, right: paged ? 30 : 8, top: 8, bottom: paged ? 84 : 60, containLabel: true },
@@ -681,7 +697,7 @@ export function taskCorr(v: View): Built {
     visualMap: { min: -1, max: 1, dimension: 2, show: false, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#2d86bb"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y, r] = item(p).value;
       return `<span style="font-family:${v.T.mono}">${esc(v.m.taskName(tasks[y]))} · ${esc(v.m.taskName(tasks[x]))}</span><br>r = ${r.toFixed(2)} over ${s.omnibus?.configs ?? v.m.compared.length} ${esc(setName(v.m, "run groups"))}${x !== y && r >= threshold ? (marked.has(`${tasks[y]}|${tasks[x]}`) || !marks ? " · may duplicate" : " · not significant for this many run groups") : ""}` + tipNote(v, "task_corr"); } }),
-    series: [{ type: "heatmap", data: s.task_corr.filter((r) => !bad(r.r)).map((r) => ({ value: [ix[r.b], ix[r.a], r.r] })), itemStyle: { borderColor: v.T.panel, borderWidth: 1.5, borderRadius: 2 },
+    series: [{ type: "heatmap", data: s.task_corr.filter((r) => !bad(r.r) && r.a in ix && r.b in ix).map((r) => ({ value: [ix[r.b], ix[r.a], r.r] })), itemStyle: { borderColor: v.T.panel, borderWidth: 1.5, borderRadius: 2 },
       label: { show: tasks.length <= 14, fontFamily: v.T.mono, fontSize: 9.5, color: DARK_LABEL, formatter: (p: Params) => { const [x, y, r] = item(p).value; return x === y ? "" : r.toFixed(1); } } },
     { type: "scatter", name: "may duplicate", symbolSize: 6, z: 3, data: high.map((r) => ({ value: [ix[r.b], ix[r.a], r.r],
       itemStyle: { color: marked.has(`${r.a}|${r.b}`) || !marks ? v.T.ink : NOT_SIGNIFICANT, borderColor: v.T.panel, borderWidth: 1 } })) }] } };
@@ -752,7 +768,8 @@ export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
   /** A row's run group colour. */
   const colour = (c: (typeof rows)[number]) => v.colorOf(own(c));
   const names = rows.map((r) => v.m.label[own(r)]);
-  return { h: rowsHeight(rows.length), opt: { ...base(v),
+  const away = pair.configs.length - rows.length;
+  return { h: rowsHeight(rows.length), note: away ? `${rows.length} of the ${pair.configs.length} run groups both graders scored are on this board; the agreement figures count all ${pair.configs.length}.` : undefined, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [pair.a, pair.b], textStyle: { color: v.T.ink, fontSize: 12 } },
     xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
@@ -791,10 +808,17 @@ export function lengthBias(v: View): Built {
   // Review finding (the statistic counts trials the plot drops) does not hold: ranks need no log axis, so the statistic keeps
   // every trial and the note names those not drawn; no stored board has a 0-token point (10 boards, 2026-11-02).
   const points = lb.points.filter(([x]) => !bad(x) && x > 0), zero = lb.points.length - points.length;
+  // One series per run group, coloured as the lineup colours it; a board stored before points named their group draws one.
+  const byGroup = new Map<string, number[][]>();
+  // Review finding (#1458, the copy per point is quadratic) does not hold at real sizes: the largest stored
+  // length-bias chart has 436 points (10 boards, 2026-11-04 production copy).
+  for (const [x, y, c] of points) byGroup.set(c ?? "", [...(byGroup.get(c ?? "") ?? []), [x!, y!]]);
   return { h: 340, note: zero ? `Not on the log axis: ${zero} trial${zero === 1 ? "" : "s"} with no output tokens.` : undefined, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "tokens", { log: true, name: "Output tokens (log)", nameGap: 26 }),
     yAxis: valueAxis(v, "fraction", { scale: true, name: lb.tasks === undefined ? `Reward · Spearman, pooled over tasks ${fmt("fraction", lb.spearman)} (${pIs(lb.p)}, ${lb.n} trials)` : `Reward · rank correlation within each task ${fmt("fraction", lb.rho)} (${pIs(lb.p)}, ${lb.n} trials in ${lb.tasks} tasks)`, nameEnd: true }),
-    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
-    series: [{ type: "scatter", symbolSize: 6, itemStyle: { color: alpha("#3fa7d6", 0.55) }, data: points }] } };
+    legend: byGroup.size > 1 ? { type: "scroll", top: 0, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: v.T.ink, fontSize: 11 } } : undefined,
+    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${p.seriesName ? `<b>${esc(p.seriesName)}</b><br>` : ""}Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
+    series: [...byGroup].map(([c, data]) => ({ type: "scatter", name: c ? v.m.label[c] ?? c : "", symbolSize: 6,
+      itemStyle: { color: alpha((c && v.colorOf(c)) || "#3fa7d6", 0.6) }, data })) } };
 }

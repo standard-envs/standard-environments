@@ -96,7 +96,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     studio_control as studio_control_router,
 )
-from ge_api.services.analyze_rebuild import set_rebuild_starter
+from ge_api.services.analyze_rebuild import set_follow_starter, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
@@ -298,6 +298,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 core_settings.job_temporal
             ).start_analyze_rebuild
         )
+        set_follow_starter(
+            TemporalDatasetWorkflowClient(
+                core_settings.job_temporal
+            ).start_analyze_follow
+        )
         set_score_drain_starter(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).start_score_drain
         )
@@ -320,6 +325,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cpu_line.set()
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
+        set_follow_starter(None)
         set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
