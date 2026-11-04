@@ -48,7 +48,11 @@ from ge_orchestrator.dataset_activities import (
     _pinned_definition,
     _task_total,
 )
+from ge_orchestrator.dataset_activities import (
+    _HEARTBEAT_INTERVAL as _PRODUCTION_INTERVAL,
+)
 from ge_orchestrator.dataset_workflow import (
+    _HEARTBEAT_TIMEOUT,
     DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
@@ -2785,6 +2789,8 @@ async def test_activity_heartbeats_while_blocking_thread_work_runs(
     await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
 
     assert len(beats) >= 5
+    # The 20 ms above is test-only: the real interval must stay far inside the timeout.
+    assert 5 * _PRODUCTION_INTERVAL <= _HEARTBEAT_TIMEOUT
     settled = len(beats)
     await asyncio.sleep(0.1)
     assert len(beats) == settled
@@ -2799,6 +2805,8 @@ async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
     now = int(time.time())
     dead = final_root.with_name(f".run-id.curating-{now - 3 * 86400}-deadbeef")
     maybe_live = final_root.with_name(f".run-id.curating-{now - 60}-cafe0001")
+    other_run = final_root.with_name(f".other-run.revalidating-{now - 3 * 86400}-ab12")
+    other_run.mkdir()
     for leftover in (dead, maybe_live):
         (leftover / "tasks").mkdir(parents=True)
         (leftover / "tasks" / "half-copied").write_bytes(b"x")
@@ -2824,6 +2832,7 @@ async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
 
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
     assert not dead.exists()
+    assert not other_run.exists()
     assert maybe_live.joinpath("tasks", "half-copied").is_file()
 
 

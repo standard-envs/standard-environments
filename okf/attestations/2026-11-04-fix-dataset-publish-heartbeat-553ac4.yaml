@@ -75,3 +75,10 @@
   status: pass
   method: "Read the curate-row addition against _sweep_stale_attempts, _STALE_ATTEMPT_AGE, _ORPHAN_ATTEMPT_AGE and their three call sites; test_a_finished_envelope_reclaims_lost_attempts_work_dirs failed on the previous commit and passes now. The rest of the note was not re-read."
   details: "Curate row states when a lost attempt's work dir is swept."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:46:44Z"
+  kind: reread
+  status: pass
+  method: "Read both changed sentences against dataset_workflow._RETRY_POLICY/_FINALIZER_RETRY_POLICY and dataset_activities._sweep_stale_attempts/_sweep_finished_run; the scheduling test now asserts maximum_attempts 20, and the sweep test removes another run's 3-day-old dir. The rest of the note was not re-read."
+  details: "Stage 5 splits the finalizers' five-attempt policy from the twenty-attempt one; curation start sweeps the whole envelope root."

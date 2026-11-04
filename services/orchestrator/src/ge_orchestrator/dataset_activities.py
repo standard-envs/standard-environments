@@ -325,17 +325,27 @@ def _attempt_root(final_root: Path, kind: str) -> Path:
 
 
 def _sweep_stale_attempts(
-    final_root: Path, kind: str, max_age: timedelta = _STALE_ATTEMPT_AGE
+    parent: Path, pattern: str, max_age: timedelta = _STALE_ATTEMPT_AGE
 ) -> None:
-    """Remove this run's work dirs left by attempts older than `max_age`."""
+    """Remove work dirs under `parent` matching `pattern` older than `max_age`."""
     cutoff = _now() - max_age.total_seconds()
-    for stale in final_root.parent.glob(f".{final_root.name}.{kind}-*"):
+    for stale in parent.glob(pattern):
         try:
             started = int(stale.name.rsplit("-", 2)[-2])
         except ValueError:
             continue
         if started < cutoff and stale.is_dir() and not stale.is_symlink():
             shutil.rmtree(stale, ignore_errors=True)
+
+
+def _sweep_finished_run(final_root: Path) -> None:
+    """Reclaim this run's lost attempts once its envelope is finished."""
+    for kind in ("revalidating", "curating"):
+        _sweep_stale_attempts(
+            final_root.parent,
+            f".{final_root.name}.{kind}-*",
+            _ORPHAN_ATTEMPT_AGE,
+        )
 
 
 def _install_envelope(attempt_root: Path, final_root: Path) -> None:
@@ -433,8 +443,7 @@ def _expected_manifest_digest(
     limits: ImportLimits | None = None,
 ) -> str:
     attempt_root = _attempt_root(context.envelope_root, "revalidating")
-    for kind in ("revalidating", "curating"):
-        _sweep_stale_attempts(context.envelope_root, kind, _ORPHAN_ATTEMPT_AGE)
+    _sweep_finished_run(context.envelope_root)
     try:
         return _curate_candidate(
             context, admission_report, attempt_root, limits
@@ -456,7 +465,8 @@ def _curate_atomically(
     """Build in a work dir of its own so overlapping attempts never touch each other."""
     final_root = context.envelope_root
     attempt_root = _attempt_root(final_root, "curating")
-    _sweep_stale_attempts(final_root, "curating")
+    for kind in ("revalidating", "curating"):
+        _sweep_stale_attempts(final_root.parent, f".*.{kind}-*")
     cancelled = _ATTEMPT_CANCELLED.get()
     try:
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
@@ -465,7 +475,7 @@ def _curate_atomically(
         if cancelled is not None and cancelled.is_set():
             raise RuntimeError("curation attempt was cancelled")
         _install_envelope(attempt_root, final_root)
-        _sweep_stale_attempts(final_root, "curating", _ORPHAN_ATTEMPT_AGE)
+        _sweep_finished_run(final_root)
     finally:
         if (
             not attempt_root.is_symlink()

@@ -547,13 +547,17 @@ async def test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout() -
             )
             await handle.result()
             history = await handle.fetch_history()
-    scheduled = {
-        event.activity_task_scheduled_event_attributes.activity_type.name: (
-            event.activity_task_scheduled_event_attributes.heartbeat_timeout.ToTimedelta()
-        )
+    attributes = [
+        event.activity_task_scheduled_event_attributes
         for event in history.events
         if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+    scheduled = {
+        item.activity_type.name: item.heartbeat_timeout.ToTimedelta()
+        for item in attributes
     }
+    # Releases restart the worker mid-publish; the long activities ride out many.
+    assert {item.retry_policy.maximum_attempts for item in attributes} == {20}
     assert set(scheduled) == {f"dataset_{call}" for call in activities.calls}
     assert all(
         timeout == dataset_workflow._HEARTBEAT_TIMEOUT for timeout in scheduled.values()
