@@ -225,22 +225,27 @@ export function useLiveEvents(): LiveEvents | null {
   return useContext(LiveEventsContext);
 }
 
-/** Resolve once `done` holds for the query at `key`, or reject at the deadline. It waits
- *  on cache updates, which live events drive, and never re-reads on a timer. */
-export function waitForQuery(client: QueryClient, key: QueryKey, done: () => boolean, deadlineMs: number, timeout: () => Error): Promise<void> {
+/** Resolve once `done` holds for the query at `key`, or reject at the deadline or on abort.
+ *  It waits on cache updates, which live events drive, and never re-reads on a timer. */
+export function waitForQuery(client: QueryClient, key: QueryKey, done: () => boolean, deadlineMs: number, timeout: () => Error, signal?: AbortSignal): Promise<void> {
   if (done()) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
     const hash = hashKey(key);
-    const stop = client.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.query.queryHash !== hash || !done()) return;
+    /** Stop listening for the query, the deadline and the abort. */
+    const end = (settle: () => void): void => {
       clearTimeout(deadline);
       stop();
-      resolve();
+      signal?.removeEventListener("abort", aborted);
+      settle();
+    };
+    const aborted = (): void => end(() => reject(signal?.reason));
+    const stop = client.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.query.queryHash !== hash || !done()) return;
+      end(resolve);
     });
-    const deadline = setTimeout(() => {
-      stop();
-      reject(timeout());
-    }, deadlineMs);
+    const deadline = setTimeout(() => end(() => reject(timeout())), deadlineMs);
+    signal?.addEventListener("abort", aborted, { once: true });
   });
 }
 

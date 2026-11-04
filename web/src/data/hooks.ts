@@ -891,6 +891,14 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       }),
     [devUserId, queryClient],
   );
+  // Ends each relist's wait, and its live subscription, when the picker unmounts.
+  const relistWaits = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const waits = relistWaits.current;
+    return () => {
+      for (const wait of waits) wait.abort();
+    };
+  }, []);
   const relist = useCallback(
     // The card waits afresh from the re-read, so it listens again instead of
     // staying stalled on the wait that ran out.
@@ -926,10 +934,15 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       // A good list keeps serving until the new one lands: wait for its stored listing.
       const listings = liveSubject.listings(devUserId);
       const stop = listings ? live?.add([listings], queryKey) : undefined;
+      const wait = new AbortController();
+      relistWaits.current.add(wait);
       try {
         await waitForQuery(queryClient, queryKey, () => listedAt() !== before, LISTING_DEADLINE_MS,
-          () => new Error(listingStalledMessage(pick.harness)));
+          () => new Error(listingStalledMessage(pick.harness)), wait.signal);
+      } catch (error) {
+        if (!wait.signal.aborted) throw error;
       } finally {
+        relistWaits.current.delete(wait);
         stop?.();
       }
     },

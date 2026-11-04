@@ -105,6 +105,29 @@ it("re-reads REST once when the first stored row arrives after REST answered a p
   expect(invalidate.mock.calls).toEqual([[{ queryKey: ["rest", "page"], exact: true }]]);
 });
 
+it.each([
+  ["re-reads it once when that answer predates the row", 500, 1],
+  ["leaves it alone when that answer already carries the row's computation", 1000, 0],
+] as const)("for a first stored row that arrives while REST is still reading, %s", async (_name, restComputedAt, rereads) => {
+  const replica = pageReplica(() => undefined);
+  synced.zero = replica;
+  const client = new QueryClient();
+  let answer: (page: object) => void = () => undefined;
+  void client.fetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise<object>((resolve) => { answer = resolve; }) });
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  // The row's computation is stamped at 1000 (`pageRow`: calculation x 1000).
+  act(() => replica.publish((args) => pageRow(args, { calculation: 1 })));
+  expect(invalidate).not.toHaveBeenCalled();
+  await act(async () => { answer({ items: [], computed_at: new Date(restComputedAt).toISOString() }); });
+  expect(invalidate).toHaveBeenCalledTimes(rereads);
+});
+
 it("removes the page when its row leaves, reads fresh REST and never shows the old page again", () => {
   const replica = pageReplica((args) => pageRow(args));
   synced.zero = replica;

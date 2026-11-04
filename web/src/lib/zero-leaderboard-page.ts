@@ -190,11 +190,31 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined });
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
-    if (!changedAt) return;
-    // A first row matters only once REST has answered, since REST may predate its scores.
-    if (first && !client.getQueryState(JSON.parse(key) as QueryKey)?.dataUpdatedAt) return;
-    void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+    if (!changedAt) return undefined;
+    const queryKey = JSON.parse(key) as QueryKey;
+    if (!first) {
+      void client.invalidateQueries({ queryKey, exact: true });
+      return undefined;
+    }
+    // A first row matters only to a REST answer computed before it, one given or still in flight.
+    const settled = (): boolean => {
+      const state = client.getQueryState(queryKey);
+      if (state?.fetchStatus === "fetching") return false;
+      if (state?.dataUpdatedAt && !computedSince(state.data, changedAt)) void client.invalidateQueries({ queryKey, exact: true });
+      return true;
+    };
+    if (settled()) return undefined;
+    const stop = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash === key && settled()) stop();
+    });
+    return stop;
   }, [changedAt, first, key, client]);
+}
+
+/** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps). */
+function computedSince(page: unknown, rowComputedAt: number): boolean {
+  const at = Date.parse((page as { computed_at?: string | null } | undefined)?.computed_at ?? "");
+  return Number.isFinite(at) && at >= rowComputedAt;
 }
 
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */
