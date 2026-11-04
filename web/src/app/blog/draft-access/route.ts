@@ -10,7 +10,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 /** The public site whose drafts this hands off to; a local landing server overrides it. */
 function publicSiteOrigin(): string {
-  return new URL(process.env.GE_PUBLIC_SITE_ORIGIN ?? "https://general-environments.ai").origin;
+  return new URL(process.env.GE_PUBLIC_SITE_ORIGIN ?? "https://standardenvs.com").origin;
 }
 
 /** A /blog/drafts/ path on the public site, or the drafts list for anything else. */

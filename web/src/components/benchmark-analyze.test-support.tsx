@@ -115,7 +115,7 @@ beforeEach(() => {
   synced.zero = undefined;
   synced.boards.clear();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  // jsdom has no layout; viewing a GE Analyze report scrolls it into view.
+  // jsdom has no layout; viewing a SE Analyze report scrolls it into view.
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   localStorage.clear();
   vi.clearAllMocks();
@@ -125,9 +125,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
-/** Open GE Analyze, where a public benchmark picks its runs; its Metrics tab is the stored board. */
+/** Open SE Analyze, where a public benchmark picks its runs; its Metrics tab is the stored board. */
 export async function openAnalyze() {
-  await userEvent.setup().click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "SE Analyze" }));
 }
 
 /** Click the button named *name* once it is enabled, after the reports it needs have loaded. */

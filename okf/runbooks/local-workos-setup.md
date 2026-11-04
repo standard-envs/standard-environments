@@ -58,7 +58,7 @@ that explicit IPv4 API address. Public PKCE sign-in and refresh require no admin
 
 Ask the owner for repository access, your own WorkOS invitation, and the
 existing staging application's public client ID. Use the same application as
-`dev.general-environments.ai` so hosted and local login identify the same GE
+`dev.standardenvs.com` so hosted and local login identify the same GE
 account against the shared database. Developers' model API keys and OAuth
 tokens belong in **Settings → Credentials** after sign-in.
 Local OIDC users need the owner role to spend platform model keys. Developers

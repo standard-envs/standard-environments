@@ -61,6 +61,9 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
+#: The in-app analyst's name, as refusals tell the user to run it.
+ANALYZE_NAME = "SE Analyze"
+
 #: The file every analysis opens on, at the root of its tree.
 ENTRY_FILE = "SUMMARY.md"
 #: A report is prose and tables; an in-app run applies the same caps before upload.
@@ -877,13 +880,14 @@ async def require_comparison_metrics(
     """Only hosted extractor reports with supported metrics can feed a comparison."""
     if analysis.agent is None:
         raise AnalysisRefused(
-            "run GE Analyze for this source; uploaded reports are not verified metrics"
+            f"run {ANALYZE_NAME} for this source; "
+            "uploaded reports are not verified metrics"
         )
     if analysis.status != AnalysisStatus.READY:
         return
     if await find_analysis_file(session, storage, analysis, "metrics.json") is None:
         raise AnalysisRefused(
-            "run GE Analyze again for this source to extract comparison metrics"
+            f"run {ANALYZE_NAME} again for this source to extract comparison metrics"
         )
     try:
         content = (
@@ -900,7 +904,7 @@ async def require_comparison_metrics(
         supported = False
     if not supported:
         raise AnalysisRefused(
-            "run GE Analyze again; this source has unsupported comparison metrics"
+            f"run {ANALYZE_NAME} again; this source has unsupported comparison metrics"
         )
 
 

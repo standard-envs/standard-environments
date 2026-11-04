@@ -21,8 +21,8 @@ test("the landing page keeps its hero, the problem, how it works, early access a
   assert.match(html, /id="access"/);
   assert.match(html, /<input type="hidden" name="type" value="access"/, "the early-access form does not fix its request type");
   assert.doesNotMatch(html, /Coming soon/);
-  assert.match(html, /href="https:\/\/dev\.general-environments\.ai\/auth\/sign-in"/);
-  assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+  assert.match(html, /href="https:\/\/dev\.standardenvs\.com\/auth\/sign-in"/);
+  assert.match(html, /<meta property="og:image" content="https:\/\/standardenvs\.com\/assets\/og-image\.png"/);
 });
 
 test("the built page carries no count: the strip ships hidden with empty slots", () => {
@@ -98,7 +98,7 @@ test("no page of the site still says Coming soon", () => {
 test("the about page is built and is about the company", () => {
   const html = readBuilt(site.out, "about/index.html");
   assert.ok(html, "about/index.html was not built");
-  assert.match(html, /About General Environments/);
+  assert.match(html, /About Standard Environments/);
   assert.match(html, /href="\/contact\/"/);
 });
 

@@ -17,6 +17,7 @@ import {
 } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
 import { analysesQuery } from "@/data/analysis-queries";
+import { SITE_SHORT_NAME } from "@/lib/site";
 
 /** What to do about each refusal a launch can give, per its code. */
 const REPAIR: Record<string, string> = {
@@ -58,7 +59,7 @@ function LaunchError({ error }: { error: Error | null }) {
  *  click; tables use it per row, and *onLaunched* hears of the queued analysis. */
 export function AnalyzeButton({
   target,
-  label = "GE analyze",
+  label = `${SITE_SHORT_NAME} analyze`,
   disabled = false,
   onLaunched,
 }: {
@@ -119,7 +120,7 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, following
  *  its `analysis:` changes while it is queued or running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView, onLaunched, picked, onPick }: {
+export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, onView, onLaunched, picked, onPick }: {
   target: AnalysisTarget;
   label?: string;
   /** False hides only the launch button; earlier reports and a queued analysis's Cancel stay. */

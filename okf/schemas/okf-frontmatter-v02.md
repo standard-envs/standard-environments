@@ -1,7 +1,7 @@
 ---
 type: schema
 title: "Schema: OKF v0.2 YAML Frontmatter Specification"
-description: "Google OKF v0.2 interoperability fields plus the separate General Environments graph validation profile."
+description: "Google OKF v0.2 interoperability fields plus the separate Standard Environments graph validation profile."
 resource: "packages/ge-okf/src/ge_okf/models.py"
 tags:
   - schema
@@ -37,7 +37,7 @@ supersedes: []
 
 The Open Knowledge Format version 0.2 specifies UTF-8 Markdown concepts with
 YAML frontmatter. A non-empty, open-ended `type` string is the only universally
-required field. General Environments adds a separate graph quality profile; its
+required field. Standard Environments adds a separate graph quality profile; its
 extra requirements are not part of Google's portability contract.
 
 ## YAML Frontmatter Fields and Pydantic Schema

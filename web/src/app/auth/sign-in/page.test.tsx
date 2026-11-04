@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 it("says access is by invitation and continues to the WorkOS handoff with the return path", async () => {
   render(await SignIn({ searchParams: Promise.resolve({ returnTo: "/tasks/123?tab=history" }) }));
-  expect(screen.getByRole("heading", { name: "Sign in to general environments" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Sign in to standard environments" })).toBeInTheDocument();
   expect(screen.getByText(/Access is by invitation/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
     "href", `/auth/start?returnTo=${encodeURIComponent("/tasks/123?tab=history")}`,

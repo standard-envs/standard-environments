@@ -2,7 +2,7 @@
 """Score a Beast RewardKit wheel by executable capability, not provenance.
 
 The offline score executes the wheel in a child interpreter and answers the
-questions General Environments actually depends on: can RewardKit import, are
+questions Standard Environments actually depends on: can RewardKit import, are
 the supported judge backends registered, can an agent judge carry a reference,
 and does the AGY backend build and parse the measured command shapes?
 

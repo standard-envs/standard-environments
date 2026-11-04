@@ -15,8 +15,8 @@ const NOTE = "/blog/drafts/notes/harness-draft/";
 // Minted by ge_api.services.blog_reviews.link_token (mint_without_expiry) with this key.
 const LINK = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJwb3N0IjoiL2Jsb2cvZHJhZnRzL2V2YWx1YXRpb24tcmVmaW5lbWVudC1sb29wcy8iLCJzdWIiOiIzZjJiOWMxZS02YTdkLTRlMWYtOWIyYS0xYzNkNWU3ZjlhMGIiLCJhdWQiOiJnZS1ibG9nLXJldmlldyIsImlzcyI6ImdlLWFwaSIsImlhdCI6MTc5Mjk3Mjg2MSwianRpIjoiOTk4NWQzYTgtMDU1ZS00MjdhLWJhYWUtZDg2MjZhODVhNWE4In0.ZSzBhkF9MfSswEj7z4R0ule1R8PxP3vJn4B1WdnFrq0";
 const NOTE_LINK = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJwb3N0IjoiL2Jsb2cvZHJhZnRzL25vdGVzL2hhcm5lc3MtZHJhZnQvIiwic3ViIjoiOGQ0ZTJhNmMtMWIzZi00YTVkLThlN2MtOWYwYTFiMmMzZDRlIiwiYXVkIjoiZ2UtYmxvZy1yZXZpZXciLCJpc3MiOiJnZS1hcGkiLCJpYXQiOjE3OTI5NzI4NjEsImp0aSI6ImFlYmQ3MDMyLTQ5ZTYtNGZmNC1iYjgxLWNlMGVmNDMxZjQ2MiJ9.r3Ywj6ux7nWPv0WsZuXDsx1k0QqNAQ5v6DKPWCLEGyw";
-const SITE = "https://general-environments.ai";
-const APP = "https://dev.general-environments.ai";
+const SITE = "https://standardenvs.com";
+const APP = "https://dev.standardenvs.com";
 
 /** An env whose built pages are `pages`, and an API stub answering `status` and recording calls. */
 function setup({ pages = [POST, NOTE, "/blog/drafts/"], status = 200, down = false } = {}) {

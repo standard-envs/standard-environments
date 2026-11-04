@@ -1,5 +1,6 @@
 ---
-/** The public landing page for general-environments.ai. */
+import { SITE_NAME } from "../lib/brand";
+/** The public landing page at the site origin. */
 import ContactForm from "../components/ContactForm.astro";
 import Header from "../components/Header.astro";
 import HeroDiagram from "../components/HeroDiagram.astro";
@@ -18,9 +19,9 @@ const counts = [
 ];
 ---
 <Base
-  title="General Environments · Evaluate and refine agentic workflows"
+  title={`${SITE_NAME} · Evaluate and refine agentic workflows`}
   description="Evaluate and refine agentic workflows for any business outcome. Create evals of any complexity or fork open tasks, run them on every model and harness at once with the subscriptions or API keys you already have, and refine the harness."
-  ogTitle="General Environments"
+  ogTitle={SITE_NAME}
   ogDescription="Evaluate and refine agentic workflows for any business outcome. Every model and harness at once, with the subscriptions or API keys you already have."
 >
   <Header />
@@ -136,7 +137,7 @@ mirrors = [<span class="s">"evals/team-tasks/*/environment/skills"</span>]</pre>
   </script>
 
   <footer class="footer">
-    <span>© 2026 General Environments</span>
+    <span>© 2026 {SITE_NAME}</span>
     <nav aria-label="Footer">{hasBlog && <a href="/blog/">Blog</a>}<a href="/about/">About</a><a href="/contact/">Contact</a><a href={harbor}>Built on Harbor</a></nav>
   </footer>
 </Base>

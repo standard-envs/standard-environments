@@ -1,5 +1,5 @@
 {
-  "name": "ge-coming-soon",
+  "name": "se-landing",
   "compatibility_date": "2026-09-01",
   // /, /api/* and /blog/drafts reach the Worker script; every other path is served straight from dist/.
   "main": "worker/index.ts",
@@ -10,20 +10,23 @@
     "run_worker_first": ["/", "/api/*", "/blog/drafts", "/blog/drafts/*"]
   },
   "vars": {
+    // The company name and public origin; pages read them through src/lib/brand.ts.
+    "SITE_NAME": "Standard Environments",
+    "SITE_ORIGIN": "https://standardenvs.com",
     // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.
     "TURNSTILE_SITE_KEY": "0x4AAAAAAFp63TZgtk71yrLt",
     // The form mails CONTACT_TO by logging in to SMTP_USER's Gmail; SMTP_PASSWORD (a Worker secret) is its app password.
-    "CONTACT_FROM": "info@general-environments.ai",
-    "CONTACT_TO": "info@general-environments.ai",
+    "CONTACT_FROM": "info@standardenvs.com",
+    "CONTACT_TO": "info@standardenvs.com",
     "SMTP_HOST": "smtp.gmail.com",
     // The real mailbox: info@ is its alias, and Gmail refuses an alias's login (535). No test pins
     // this value, since only Google Workspace knows an alias from a mailbox.
-    "SMTP_USER": "dave@general-environments.ai",
+    "SMTP_USER": "dave@standardenvs.com",
     // Where draft readers sign in; BLOG_DRAFT_SECRET (a Worker secret) checks the token it issues.
-    "APP_ORIGIN": "https://dev.general-environments.ai"
+    "APP_ORIGIN": "https://dev.standardenvs.com"
   },
   // The landing's counts: the API rewrites the `site-counts` key when a count moves (worker/counts.ts).
   "kv_namespaces": [{ "binding": "COUNTS", "id": "22a17586ef10451ba5accba8a8155af6" }],
-  // The apex is this Worker's custom domain; dev.general-environments.ai stays on the tunnel.
-  "routes": [{ "pattern": "general-environments.ai", "custom_domain": true }]
+  // The apex is this Worker's custom domain; dev.standardenvs.com stays on the tunnel.
+  "routes": [{ "pattern": "standardenvs.com", "custom_domain": true }]
 }

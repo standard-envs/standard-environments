@@ -1,3 +1,5 @@
+import { SITE_SHORT_NAME } from "@/lib/site";
+
 /** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
@@ -115,7 +117,7 @@ async function forwardIdentifiedRequest(
     // A client that walked away is not an outage; only log when the upstream failed us.
     if (!request.signal.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
-    return error(502, loopback ? `GE API is unavailable at ${configuration.upstream}` : "GE API is unavailable");
+    return error(502, loopback ? `${SITE_SHORT_NAME} API is unavailable at ${configuration.upstream}` : `${SITE_SHORT_NAME} API is unavailable`);
   } finally {
     clearTimeout(headerTimer);
     clearTimeout(idleTimer);

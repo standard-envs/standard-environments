@@ -89,7 +89,7 @@ service/grader compatibility and registry admission remain later gates.
 from Archipelago revision `5782671c5bfefb154fd13210b21705feb29e38f0`,
 specifically `runner/agents/react_toolbelt_agent/tools.py`. It derives from
 that Apache-2.0 source; the redistributed license is
-`vendor/ARCHIPELAGO-LICENSE`. General Environments modified the policy to make
+`vendor/ARCHIPELAGO-LICENSE`. Standard Environments modified the policy to make
 it a pure Harbor-side helper with local dictionary types and bounded input
 validation.
 
@@ -226,7 +226,7 @@ from `runner/utils/mcp.py`. The request/usage behavior extracted into `model.py`
 also follows the relevant parts of `runner/utils/llm.py` and
 `runner/utils/usage.py`. Both modules derive from the pinned source revision
 under Apache-2.0; the redistributed license is `vendor/ARCHIPELAGO-LICENSE`.
-Both are modified by General Environments for the Harbor boundary.
+Both are modified by Standard Environments for the Harbor boundary.
 
 The Harbor import path is
 `ge_core.benchmark_agents.archipelago_loop:ArchipelagoLoopAgent`; its identity

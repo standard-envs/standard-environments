@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { ROLES, type Identity } from "@/contracts";
 import { authConfiguration, safeReturnPath, signInHref } from "@/lib/auth-config";
+import { SITE_NAME } from "@/lib/site";
 
 type WorkosSession = Pick<UserInfo, "user" | "accessToken">;
 
@@ -39,7 +40,7 @@ export async function verifiedIdentity(session: WorkosSession): Promise<Identity
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
   });
   if (response.status === 401) return null;
-  if (!response.ok) throw new Error("Your GE account could not be verified. Please try again.");
+  if (!response.ok) throw new Error(`Your ${SITE_NAME} account could not be verified. Please try again.`);
   const principal = principalSchema.parse(await response.json());
   return {
     userId: principal.user_id, role: principal.role,

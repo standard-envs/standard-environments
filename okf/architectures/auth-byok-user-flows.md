@@ -98,7 +98,7 @@ direction; the exact methods and recovery UX remain to be selected.
 1. In Settings → Credentials, choose a supported provider.
 2. Enter a recognizable label and an API key in a concealed input. Use a provider
    connection flow only when that route has been explicitly supported and approved.
-3. Explain before saving: “General Environments will store this credential so it can
+3. Explain before saving: “Standard Environments will store this credential so it can
    make authorized model calls for your runs. Provider charges use the account behind
    this credential.” Do not claim we can verify that billing account from the key.
 4. **Save credential** stores it and shows the result: ready, needs attention, or

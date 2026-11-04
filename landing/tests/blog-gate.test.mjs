@@ -40,7 +40,7 @@ describe("a blog with published posts and drafts", () => {
 
   test("keeps drafts out of the feed and the sitemap", () => {
     const feed = readBuilt(site.out, "blog/rss.xml");
-    assert.match(feed, /https:\/\/general-environments\.ai\/blog\/published-post\//);
+    assert.match(feed, /https:\/\/standardenvs\.com\/blog\/published-post\//);
     assert.doesNotMatch(feed, /draft-post|harness-draft/);
     const sitemap = readBuilt(site.out, "sitemap-0.xml");
     assert.match(sitemap, /\/blog\/published-post\//);

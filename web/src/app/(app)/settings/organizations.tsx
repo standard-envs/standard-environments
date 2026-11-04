@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { Org } from "@/data/orgs-client";
 import { useOrgChanges, useOrgs } from "@/data/orgs-hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { SITE_NAME } from "@/lib/site";
 
 /** The task identifier shape `OrgCreate` accepts; `..` is refused too. */
 const ORG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -59,7 +60,7 @@ export function Organizations() {
               <input
                 value={name}
                 maxLength={128}
-                placeholder="general-environments"
+                placeholder={SITE_NAME.toLowerCase().replaceAll(" ", "-")}
                 onChange={(event) => { setName(event.target.value); changes.create.reset(); }}
                 className="input w-56"
               />
@@ -69,7 +70,7 @@ export function Organizations() {
               <input
                 value={displayName}
                 maxLength={200}
-                placeholder="General Environments"
+                placeholder={SITE_NAME}
                 onChange={(event) => setDisplayName(event.target.value)}
                 className="input w-56"
               />

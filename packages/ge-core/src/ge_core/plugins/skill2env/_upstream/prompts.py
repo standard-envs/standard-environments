@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Modified by General Environments: align authoring with intake and grading rules.
+# Modified by Standard Environments: align authoring with intake and grading rules.
 
 """Prompts for the planner pass and the single task-creator invocation."""
 

@@ -419,7 +419,7 @@ describe("Repositories", () => {
 
     window.dispatchEvent(
       new MessageEvent("message", {
-        origin: "https://dev.general-environments.ai",
+        origin: "https://dev.standardenvs.com",
         data: installedWire,
         source: { postMessage: vi.fn() } as unknown as Window,
       }),
@@ -427,7 +427,7 @@ describe("Repositories", () => {
     expect(starts()).toBe(1);
     window.dispatchEvent(
       new MessageEvent("message", {
-        origin: "https://dev.general-environments.ai",
+        origin: "https://dev.standardenvs.com",
         data: installedWire,
         source: popup as unknown as Window,
       }),
@@ -439,7 +439,7 @@ describe("Repositories", () => {
     expect(starts()).toBe(2);
     expect(popup.postMessage).toHaveBeenCalledWith(
       { type: "ge-github-installed-ack" },
-      "https://dev.general-environments.ai",
+      "https://dev.standardenvs.com",
     );
   });
 

@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { handleComments } from "../worker/comments.ts";
 
 const KEY = "worker-test-key-that-is-at-least-32-bytes";
-const SITE = "https://general-environments.ai";
-const APP = "https://dev.general-environments.ai";
+const SITE = "https://standardenvs.com";
+const APP = "https://dev.standardenvs.com";
 // A published post's href as src/lib/posts.ts toPost writes it.
 const POST = "/blog/evaluation-refinement-loops/";
 

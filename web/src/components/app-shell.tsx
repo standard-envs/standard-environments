@@ -15,6 +15,7 @@ import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
+import { SITE_NAME } from "@/lib/site";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -29,7 +30,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">
             <Boxes size={16} strokeWidth={2.2} />
           </span>
-          <span className="hidden text-[15px] sm:block">general environments</span>
+          <span className="hidden text-[15px] sm:block">{SITE_NAME.toLowerCase()}</span>
         </Link>
 
         <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">

@@ -33,12 +33,12 @@ const token = { token: "header.claims.signature", expires_at: 1792646079 };
 function oidc() {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
   vi.stubEnv("GE_ENVIRONMENT_NAME", "production");
-  vi.stubEnv("GE_WEB_ORIGIN", "https://dev.general-environments.ai");
+  vi.stubEnv("GE_WEB_ORIGIN", "https://dev.standardenvs.com");
   vi.stubEnv("GE_API_INTERNAL_URL", "https://api.internal.example");
 }
 
 /** A GET to this route on the app, with `query` and from `origin`. */
-const at = (query: string, origin = "https://dev.general-environments.ai") => new NextRequest(`${origin}/blog/draft-access${query}`);
+const at = (query: string, origin = "https://dev.standardenvs.com") => new NextRequest(`${origin}/blog/draft-access${query}`);
 
 it("hands a signed-in admin or dev back to the public site's access link with the API's token", async () => {
   oidc();
@@ -47,13 +47,13 @@ it("hands a signed-in admin or dev back to the public site's access link with th
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F"));
   expect(res.status).toBe(307);
   expect(res.headers.get("location")).toBe(
-    "https://general-environments.ai/blog/drafts/_access?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F#t=header.claims.signature",
+    "https://standardenvs.com/blog/drafts/_access?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F#t=header.claims.signature",
   );
   expect(res.headers.get("cache-control")).toBe("no-store");
   const [call, path, , accessToken] = vi.mocked(forwardAuthenticatedRequest).mock.calls[0];
   expect([call.method, path, accessToken]).toEqual(["POST", ["blog", "draft-access"], "at"]);
   // The bridge refuses a POST whose Origin is not the app's; this one is the server's own.
-  expect(call.headers.get("origin")).toBe("https://dev.general-environments.ai");
+  expect(call.headers.get("origin")).toBe("https://dev.standardenvs.com");
 });
 
 it("sends a signed-out visitor to sign in, coming back to this handoff", async () => {
@@ -61,7 +61,7 @@ it("sends a signed-out visitor to sign in, coming back to this handoff", async (
   vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2F"));
   expect(res.headers.get("location")).toBe(
-    "https://dev.general-environments.ai/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F",
+    "https://dev.standardenvs.com/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F",
   );
   expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
 });
@@ -72,7 +72,7 @@ it("sends a session the API no longer accepts back through sign-in", async () =>
   vi.mocked(forwardAuthenticatedRequest).mockResolvedValue(Response.json({ detail: "Sign-in required" }, { status: 401 }));
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2F"));
   expect(res.headers.get("location")).toBe(
-    "https://dev.general-environments.ai/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F%26retry%3D1",
+    "https://dev.standardenvs.com/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F%26retry%3D1",
   );
 });
 

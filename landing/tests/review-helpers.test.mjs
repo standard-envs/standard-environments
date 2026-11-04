@@ -70,7 +70,7 @@ test("addresses parse one per line, named or bare, and a bad line is returned", 
 });
 
 test("the link keeps the token after the #, and exports name the filters", () => {
-  assert.equal(reviewLink("https://general-environments.ai", "a.b.c"), "https://general-environments.ai/blog/drafts/_review#t=a.b.c");
+  assert.equal(reviewLink("https://standardenvs.com", "a.b.c"), "https://standardenvs.com/blog/drafts/_review#t=a.b.c");
   assert.equal(exportHref({ post: "/blog/drafts/x/", reviewer: "", round: "r2" }, "csv"),
     "/blog/drafts/_api/reviews/comments?format=csv&post_path=%2Fblog%2Fdrafts%2Fx%2F&round_id=r2");
   assert.equal(reviewerLabel({ email: "ann@example.com", name: null }), "ann@example.com");

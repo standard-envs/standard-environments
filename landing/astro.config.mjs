@@ -1,10 +1,11 @@
-// Static build of general-environments.ai: the landing page and the blog.
+// Static build of the public site: the landing page and the blog.
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import mdx from "@astrojs/mdx";
 import sitemap from "@astrojs/sitemap";
 import { defineConfig } from "astro/config";
+import { SITE_ORIGIN } from "./src/lib/brand.ts";
 
 /** Writes the build's `/_astro/*` file list where the drafts gate keeps it private; the Worker
  *  copies those files when a draft is shared, so a reviewer's kept copy still loads after a deploy. */
@@ -22,7 +23,7 @@ const reviewAssets = {
 };
 
 export default defineConfig({
-  site: "https://general-environments.ai",
+  site: SITE_ORIGIN,
   output: "static",
   // Tests build each fixture case with its own cache so content stores never mix.
   cacheDir: process.env.GE_ASTRO_CACHE ?? "./node_modules/.astro",

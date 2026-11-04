@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { landingPage, readCounts } from "../worker/counts.ts";
 import worker from "../worker/index.ts";
 
-const SITE = "https://general-environments.ai";
+const SITE = "https://standardenvs.com";
 const PAGE = '<div class="counts" data-counts hidden><div><strong data-count="benchmarks"></strong></div>'
   + '<div><strong data-count="tasks"></strong></div><div><strong data-count="harnesses"></strong></div></div>'
   + '<p>fork tasks from <span data-count="benchmarks"></span> open benchmarks</p>';

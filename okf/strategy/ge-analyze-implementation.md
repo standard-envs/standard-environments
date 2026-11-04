@@ -1,6 +1,6 @@
 ---
 type: concept
-title: "GE Analyze implementation and real-run evidence"
+title: "SE Analyze implementation and real-run evidence"
 description: "Implemented comparison workflow, Harbor metric inventory, and remaining delivery work."
 status: draft
 tags: [observability, evaluation, benchmarks]
@@ -24,7 +24,7 @@ related:
 depends_on: []
 ---
 
-# GE Analyze implementation and real-run evidence
+# SE Analyze implementation and real-run evidence
 
 The feature branch `feat/ge-analyze-observability` adds a shared Analyze tab to
 private and standard benchmarks. Select run groups or registered rounds, choose a
@@ -32,13 +32,13 @@ baseline, and launch individual master analyses followed by a saved comparison.
 The comparison pins source analysis IDs and manifest digests. Access to each source
 is checked again when staging and reading it.
 
-Private-benchmark Metrics and GE Analyze carry selected model/reasoning rows,
+Private-benchmark Metrics and SE Analyze carry selected model/reasoning rows,
 individual run drilldowns into new Task QA chats, with no baseline (under Model groups,
 the selected saved model groups). The server
 checks canonical group membership and the exact eligible graded-attempt checksum;
 existing chats retain evidence until Update from Analyze. Unresolved off-page
 selections block handoff, and public dataset Analyze keeps its existing workflow.
-GE Analyze hands off the ready reports actually displayed for selected runs,
+SE Analyze hands off the ready reports actually displayed for selected runs,
 including fallback reports when a URL pick belongs to another run. Metrics carries
 no saved reports. Under Standard, Task QA resolves the current default partition
 through the leaderboard reader; under Model groups it checks only the ticked groups
@@ -135,7 +135,7 @@ report is not owner-only. Dismiss follows `may_cancel`: the raising analysis's l
 Deleting the raising analysis, its run group or its benchmark deletes the issue and its verdicts;
 deleting an analysis that only judged an issue deletes that verdict and leaves the state as it was.
 
-The panel sits on the GE Analyze workspace of `BenchmarkAnalyze` for custom benchmarks and public
+The panel sits on the SE Analyze workspace of `BenchmarkAnalyze` for custom benchmarks and public
 datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
 and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
 list. A report reads `ready` before the worker keeps its findings, so each change to the reports
@@ -266,7 +266,7 @@ Report controls, in-page results and standalone reports share analysis histories
 and details per user and target. Opening a report can reuse history for five seconds
 and detail for thirty seconds; a queued detail stays immediately refreshable.
 Queued histories re-read when the queued analysis changes (an `analysis:` live event,
-`okf/architectures/live-events.md`) and stop listening when it finishes. Refresh, relaunch and reopening GE Analyze recheck histories before report
+`okf/architectures/live-events.md`) and stop listening when it finishes. Refresh, relaunch and reopening SE Analyze recheck histories before report
 selection. An older ready report remains visible while a newer analysis is queued.
 Since 2026-10-21 the standalone report reads the analysis without its files and takes
 the files from the Zero replica when one is mounted and holds every page of a
@@ -433,11 +433,11 @@ Sub-cent formatting now preserves nonzero values and the source table exposes
 these limitations. Neither indexed totals nor trace estimates establish the provider invoice.
 
 
-## Metrics and GE Analyze are separate views
+## Metrics and SE Analyze are separate views
 
-The private benchmark Analyze tab now offers Metrics and GE Analyze. Metrics loads
-recorded observations automatically. GE Analyze has an explicit Run GE Analyze
-button for each selected run and a separate Compare GE Analyze reports action.
+The private benchmark Analyze tab now offers Metrics and SE Analyze. Metrics loads
+recorded observations automatically. SE Analyze has an explicit Run SE Analyze
+button for each selected run and a separate Compare SE Analyze reports action.
 For shared private runs, launch controls require target ownership or operator access.
 A mixed selection states how many runs are eligible and launches only that subset;
 all selected readable reports remain available for comparison.
@@ -456,7 +456,7 @@ analyze on that run's job (`{kind: "jobs", jobIds: [job_id]}`) through the share
 as above; anyone who can read the run sees its earlier reports, picks one when there
 are several, and View analysis opens `/benchmarks/analyses/{id}`.
 
-Which report GE Analyze shows (2026-10-15): each run shows its newest ready
+Which report SE Analyze shows (2026-10-15): each run shows its newest ready
 run-analysis report unless the URL's `analysis` parameter names another ready report
 of that run; a collapsed "All analyses of this run" list (date, plugin version, model,
 input tokens, status) picks one into the URL, opens it, or deletes it through the
@@ -486,14 +486,14 @@ retained report file (`results.csv`, a section or a task) opens that file there 
 of navigating (`useCitations`, resolved from the citing file's own path). Metrics cards and charts are `.paper` too: white in both themes, inside a mat
 one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
 (aqua, teal, light green, rose, peach, violet, amber), chosen to stay distinct under
-deuteranopia; green and red still mark pass and fail. A pick holds until GE Analyze is
+deuteranopia; green and red still mark pass and fail. A pick holds until SE Analyze is
 launched again, which clears it so the new report shows. Criterion performance and Tool activity scroll within a
 fixed height, like the run tables.
 
 Both views list only run groups with something to analyze. A group whose every slot
 was cancelled, with no completed trial and no retried slot (`hasAnalyzableSlots`; a task's status folds several targets into one, so a completed trial or a retried slot, whose earlier
 attempts stay in the lineage, keeps the group) is left out of the run list even when
-the URL names it (a baseline it named falls back to the first remaining run), and the Runs view offers no GE analyze button on it while still linking earlier reports and a queued analysis's Cancel, so a cancelled group
+the URL names it (a baseline it named falls back to the first remaining run), and the Runs view offers no SE analyze button on it while still linking earlier reports and a queued analysis's Cancel, so a cancelled group
 cannot produce an empty report with every task under "never ran". Partly cancelled
 groups stay and are analyzed over the slots that ran.
 
@@ -502,7 +502,7 @@ failure modes, strengths, weaknesses and task improvements; recommendations.json
 supplies proposed changes, expected outcomes and follow-up verdicts. The master
 Markdown appears in the same view, with a link to the complete report. All findings
 retain their source analysis ID, producer and date. The two selected Public Code
-Review runs have no completed GE Analyze reports; the UI says so rather than
+Review runs have no completed SE Analyze reports; the UI says so rather than
 presenting telemetry as completed analysis. The supplied reference report belongs
 to another benchmark and is not attached to these private runs.
 
@@ -737,7 +737,7 @@ preflights a 32 MiB aggregate source budget and uses two slots per worker.
 The Analyze selector, metrics workspace and report workspace render separately in
 the same module; query, mutation and URL state retain one owner. URL selection rewrites
 retain entry-specific group snapshots while Next refreshes search parameters, in
-Metrics and GE Analyze, through `replaceUrl` in `web/src/lib/url-view.ts`. A tab switch
+Metrics and SE Analyze, through `replaceUrl` in `web/src/lib/url-view.ts`. A tab switch
 writes `?view=` with the same helper before the tab mounts, so restoring a saved Analyze
 selection keeps `view=analyze` instead of the tab it left. The large-metrics
 publication regression checks the saved manifest entry, byte count and stored bytes,
@@ -784,7 +784,7 @@ Criterion charts group recorded dimension/criterion IDs and keep display names
 separate. Since Harbor 0.24, `ra_metrics.criterion_scores` walks RewardKit 0.2's
 `kind: group` components and keeps each criterion under its dimension. Both indexed and saved projections carry those identities; old scores
 without them remain readable but are excluded from aggregation with an availability
-count. GE Analyze chooses hosted run-analysis reports before newest/ready selection,
+count. SE Analyze chooses hosted run-analysis reports before newest/ready selection,
 so uploaded reports cannot replace its master or enable unsupported comparisons.
 Public rounds and private run groups now share the dashboard and automatic compact
 trace enrichment. A staging
@@ -799,7 +799,7 @@ labels. Missing task names appear as unavailable rather than UUID chart labels.
 Review accuracy, its comparison trends, Known bugs found and Failure patterns are
 removed from Metrics. Reward names such as `recall` and `findings` do not establish
 that an evaluation measures code review. Saved extraction fields remain compatible,
-and raw grading evidence remains accessible from each trial. GE Analyze owns
+and raw grading evidence remains accessible from each trial. SE Analyze owns
 qualitative failure interpretation.
 
 Criterion performance includes every recorded criterion under its task, dimension
@@ -1170,9 +1170,9 @@ partition and score source. A public dataset has drawn its community pool's boar
 2026-10-27, read once per dataset.
 Its lineup holds up to 20 run groups picked from the board, with no per-run metrics reads
 and no row checkboxes. The public per-run Metrics view and its eight-run cap were removed
-on 2026-10-27; a public dataset's runs and rounds are picked on GE Analyze, which has no
-cap, and on a custom benchmark GE Analyze rows have no selection at all.
-The public round picker and the custom GE Analyze rows show four rows and scroll the rest under a pinned header.
+on 2026-10-27; a public dataset's runs and rounds are picked on SE Analyze, which has no
+cap, and on a custom benchmark SE Analyze rows have no selection at all.
+The public round picker and the custom SE Analyze rows show four rows and scroll the rest under a pinned header.
 `/observability/{kind}/{id}`, with kind `run_group` or `round`, returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Public round readers receive
 the same public-safe quantization, sampling and parallelism as the run surface;
@@ -1186,7 +1186,7 @@ their configuration ahead of `requested`, so pooled harness versions stay one se
 A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes), and Analyze
 reads the leaderboard page once per comparison; no page reads it on a timer, and Zero's
 stored row is its live path.
-On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
+On the SE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
 The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
@@ -1216,7 +1216,7 @@ completion publishes the full result immediately, and cancellation clears queued
 Public rounds and private run groups omit copied job-wide gateway counters unless the
 full job has one trial; per-trial counters remain, and sibling trial IDs are not exposed.
 
-GE Analyze status reads report metadata without live snapshots or metric-file downloads;
+SE Analyze status reads report metadata without live snapshots or metric-file downloads;
 the Metrics fallback alone reads saved metric files after ordinary live-read failures.
 Charts derive differing configuration fields across the whole selected run set.
 Charts show model, harness/version, effort and submission time. Configuration rows
