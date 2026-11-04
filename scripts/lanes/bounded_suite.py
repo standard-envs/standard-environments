@@ -49,6 +49,8 @@ OVER_BUDGET = 75
 SKIPPED = frozenset(
     {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
 )
+#: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
+LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
 
@@ -194,7 +196,9 @@ def run(
     running: dict[int, tuple[subprocess.Popen[bytes], int, int, Path]] = {}
     free = list(range(budget.lanes))
     failed, fatal = False, 0
-    with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-") as logs:
+    scratch = Path(environment.get("TMPDIR") or LOGS)
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
         while pending or running:
             stepping = lock is not None and not fatal and lock.queued()
             while pending and free and not fatal and not stepping:
