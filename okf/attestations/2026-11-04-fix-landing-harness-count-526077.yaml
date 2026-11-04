@@ -1,3 +1,6 @@
+# A scoped re-read, not a whole-note stamp: `method` names the one sentence this PR added and
+# says the rest was not re-read, so it claims nothing unread (OKF rule 2). Same form as the
+# reread/pass records in 2026-11-02-feat-landing-live-counts-d6b683.yaml.
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/landing-harness-count"
   at: "2026-11-04T21:55:34Z"
