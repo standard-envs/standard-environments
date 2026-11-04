@@ -1241,7 +1241,7 @@ async def dataset_leaderboard(
     if result_rows and result_rows[0]["progress_config"] is not None:
         candidate = result_rows[0]
         nearest_incomplete_round = DatasetLeaderboardProgressRead(
-            configuration=_progress_configuration(
+            configuration=progress_configuration(
                 candidate["progress_config"],
                 candidate["progress_config_digest"],
                 candidate["progress_judges"],
@@ -1297,7 +1297,7 @@ def _contributors(
     ]
 
 
-def _progress_configuration(
+def progress_configuration(
     document: dict[str, Any],
     digest: str,
     judges: list[dict[str, Any]],
@@ -1323,11 +1323,7 @@ def _progress_configuration(
                 credential_sources[0] if len(credential_sources) == 1 else None
             ),
             "judges": [
-                {
-                    **public_judge(share["judge"]),
-                    **_judge_route(share["judge"]),
-                    "trial_count": share["trial_count"],
-                }
+                {**shown_judge(share["judge"]), "trial_count": share["trial_count"]}
                 for share in judges
             ],
         }
@@ -1346,6 +1342,11 @@ def _progress_configuration(
             }
         )
     return configuration
+
+
+def shown_judge(judge: dict[str, Any]) -> dict[str, Any]:
+    """A judge as a round's progress shows it, before its trial count."""
+    return {**public_judge(judge), **_judge_route(judge)}
 
 
 def _judge_route(judge: dict[str, Any]) -> dict[str, Any]:

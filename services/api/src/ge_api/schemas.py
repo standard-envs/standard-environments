@@ -4226,6 +4226,29 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
         default=None,
         description="When the stored page was calculated; absent for a live read.",
     )
+    #: Every row a live build scored and the task keys it scored over, for round
+    #: completion; empty on a stored page and never serialized. Review 1444: both
+    #: `_row_gap` callers read a live build, and a stored page's empty lists would only
+    #: refuse the round as no longer offered, never plan a wrong one.
+    _scored_rows: list[BenchmarkLeaderboardRow] = PrivateAttr(default_factory=list)
+    _task_keys: list[str] = PrivateAttr(default_factory=list)
+
+    def with_scored(
+        self, rows: list[BenchmarkLeaderboardRow], task_keys: list[str]
+    ) -> Self:
+        """Keep a live build's scored rows and task keys on this page."""
+        self._scored_rows, self._task_keys = rows, task_keys
+        return self
+
+    @property
+    def scored_rows(self) -> list[BenchmarkLeaderboardRow]:
+        """Every row a live build scored, ranked or not, before paging."""
+        return self._scored_rows
+
+    @property
+    def task_keys(self) -> list[str]:
+        """The task keys a live build scored its rows over."""
+        return self._task_keys
 
 
 class CompletedRoundMemberRead(BaseModel):
@@ -4303,6 +4326,13 @@ class RoundCompletionRead(BaseModel):
     progress: DatasetLeaderboardProgressRead
     requests: list[RunGroupSubmitRequest] = Field(default_factory=list)
     regrades: list[RoundRegradeRead] = Field(default_factory=list)
+    harness_versions: list[str] = Field(
+        default_factory=list,
+        description="CLI versions that fill this round, newest first.",
+    )
+    harness_version: str | None = Field(
+        default=None, description="The CLI version the requests pin."
+    )
 
     @model_validator(mode="after")
     def plans_some_work(self) -> RoundCompletionRead:

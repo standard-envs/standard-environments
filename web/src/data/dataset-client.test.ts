@@ -15,6 +15,8 @@ import {
   fetchDatasetFacets,
   fetchDatasetLeaderboard,
   fetchRoundCompletion,
+  fetchRoundGap,
+  type RoundTarget,
   fetchDatasets,
   fetchTaxonomyFacets,
   fetchTaskBundleUrl,
@@ -520,6 +522,11 @@ describe("fetchDataset", () => {
   });
 });
 
+/** The public panel's round at `offset`, as the page names it. */
+const DATASET_ROUND = (offset: number): RoundTarget => ({
+  kind: "dataset", datasetId: "ds-1", configDigest: "sha256:abc", incompleteOffset: offset,
+});
+
 describe("fetchRoundCompletion", () => {
   it("returns the server-built requests for the round at this panel position", async () => {
     const request = { idempotency_key: "complete-round:abc", run: { n_attempts: 1 } };
@@ -529,11 +536,13 @@ describe("fetchRoundCompletion", () => {
     }));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 2)).resolves.toEqual({
+    await expect(fetchRoundCompletion(DATASET_ROUND(2))).resolves.toEqual({
       kind: "ready",
       missingTaskCount: 4,
       requests: [request],
       regrades: [],
+      harnessVersions: [],
+      harnessVersion: null,
     });
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining("/datasets/ds-1/leaderboard/completion?config_digest=sha256%3Aabc&incomplete_offset=2"),
@@ -552,7 +561,7 @@ describe("fetchRoundCompletion", () => {
     }));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0, {
+    await expect(fetchRoundCompletion(DATASET_ROUND(0), {
       env: { REWARDKIT_JUDGE: "claude-code", REWARDKIT_MODEL: "claude-x-1m" },
       credentialId: "cred-1",
     })).resolves.toEqual({
@@ -560,6 +569,8 @@ describe("fetchRoundCompletion", () => {
       missingTaskCount: 1,
       requests: [],
       regrades: [{ taskId: task, trialId: trial }],
+      harnessVersions: [],
+      harnessVersion: null,
     });
     expect(fetch.mock.calls[0]?.[0]).toContain(
       "&judge=REWARDKIT_JUDGE%3Dclaude-code&judge=REWARDKIT_MODEL%3Dclaude-x-1m&judge_credential_id=cred-1",
@@ -571,7 +582,7 @@ describe("fetchRoundCompletion", () => {
       json({ detail: "codex 0.159.2 can no longer be launched: retired" }, 409),
     ));
 
-    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0)).resolves.toEqual({
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toEqual({
       kind: "refused",
       reason: "codex 0.159.2 can no longer be launched: retired",
       judgeReplaceable: false,
@@ -583,10 +594,59 @@ describe("fetchRoundCompletion", () => {
       detail: { reason: "needs your own judge credential", judge_replaceable: true },
     }, 409)));
 
-    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0)).resolves.toEqual({
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toEqual({
       kind: "refused",
       reason: "needs your own judge credential",
       judgeReplaceable: true,
+    });
+  });
+});
+
+describe("round completion targets", /** Each round target's routes and how a refusal reads. */ () => {
+  it("names a private Standard row's round, its saved group and the picked CLI version", /** The private route carries the row, its comparison group and the version pick. */ async () => {
+    const fetch = vi.fn().mockResolvedValue(json({
+      progress: { missing_task_total: 1 },
+      requests: [{ idempotency_key: "complete-round:private" }],
+      harness_versions: ["0.156.1", "0.155.0"],
+      harness_version: "0.156.1",
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    const plan = await fetchRoundCompletion({
+      kind: "standard", benchmarkId: "bm-1", configurationId: "sha256:abc", roundNumber: 2,
+      groupId: "group-1", partitionId: null,
+    }, null, "0.156.1");
+
+    expect(plan).toMatchObject({ kind: "ready", harnessVersions: ["0.156.1", "0.155.0"], harnessVersion: "0.156.1" });
+    expect(fetch.mock.calls[0]?.[0]).toContain(
+      "/custom-benchmarks/bm-1/leaderboard/completion?configuration_id=sha256%3Aabc&round_number=2&group_id=group-1&harness_version=0.156.1",
+    );
+  });
+
+  it("names a dataset model group by its audience", /** A dataset model group's route names its audience as `kind`. */ async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ progress: { missing_task_total: 3 }, requests: [{}] }));
+    vi.stubGlobal("fetch", fetch);
+
+    await fetchRoundCompletion({
+      kind: "modelGroup", ownerKind: "dataset", ownerId: "ds-1", audience: "public",
+      modelGroupId: "mg-1", roundNumber: 1,
+    });
+
+    expect(fetch.mock.calls[0]?.[0]).toContain(
+      "/datasets/ds-1/leaderboard/model-groups/completion?model_group_id=mg-1&round_number=1&kind=public",
+    );
+  });
+
+  it("answers a round no longer offered with its reason", /** A 409 comes back as the refusal the panel shows, not a thrown error. */ async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      json({ detail: "this round is complete or no longer offered; refresh the leaderboard" }, 409),
+    ));
+
+    await expect(fetchRoundGap({
+      kind: "modelGroup", ownerKind: "custom", ownerId: "bm-1", audience: "custom",
+      modelGroupId: "mg-1", roundNumber: 1,
+    }, 0)).resolves.toEqual({
+      refused: "this round is complete or no longer offered; refresh the leaderboard",
     });
   });
 });

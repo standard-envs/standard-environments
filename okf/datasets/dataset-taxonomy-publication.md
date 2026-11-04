@@ -22,6 +22,9 @@ sources:
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/components/round-completion.tsx"
+  - "services/api/src/ge_api/services/round_completion.py"
+  - "services/api/src/ge_api/routers/round_completion_http.py"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/subscription_taxonomy.py"
@@ -556,7 +559,8 @@ refreshes when its browser window regains focus, and clamps a selection whose
 round completed between refreshes so remaining incomplete rounds stay reachable.
 A completion leaves out tasks a starting or open campaign of the same round holds as claimed or
 running, matched on the campaign's digest once a task scored and on its locked harness,
-version, effort and model before that, so nobody pays for one task twice (since
+version, effort, provider and model before that (the provider since 2026-11-03), and for a
+pooled row on a version its group admits whose model list, if any, names the model, so nobody pays for one task twice (since
 2026-10-31, on every lane). When those tasks are all that is missing, the plan answers 409
 saying a campaign is running them; a returned task or an ended campaign's task is planned.
 Both views show a round's frozen model values after its model and variant
@@ -570,7 +574,11 @@ panel position still misses with its exact configuration
 (`services/round_completion.py`). `config_digest` is the digest the panel showed, and a
 mismatch is refused as a moved round. It replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
-env, gateway, lane), pins `harness_versions` to the round's observed CLI version, and
+env, gateway, lane); it prefers a job graded by a judge the round shows (when the caller keeps
+its judge) and run on the credential route the round shows (when all its trials used one),
+since the digest leaves both out (since 2026-11-03; only among jobs of the first funding tier
+below, so it never outranks a job the caller's key can fund, and otherwise the closest match,
+newest first). It pins `harness_versions` to the round's observed CLI version, and
 binds the caller's own usable credential with the source's provider and kind per role. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route), then
@@ -600,6 +608,10 @@ with the edited cap, to
 `POST /run-groups`, so admission, spend and the platform-funding rule apply as usual.
 On a gateway round the confirm also shows "Spend at most $N per task", pre-filled from
 the plan and blank for the Settings number; an edited amount is posted the same way.
+Since 2026-11-03 each field the caller has not typed in refreshes from every new plan (a
+judge or version re-plan, or a launch that finds the round changed), and a refusal another
+judge cannot fix drops the judge and version picks, so the next "Complete this round" asks
+with the round's own.
 Since 2026-10-08 the judge is not the round's identity: optional `judge=NAME=value`
 selectors and `judge_credential_id` replace the source's judge env and credential in the
 plan (and its idempotency key), and the response's `regrades` names each missing task
@@ -613,7 +625,22 @@ model locked, each task as a re-run or a regrade, and the round's judge or the
 launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
 the round's judge route causes (the caller holds no credential of its provider and kind)
 answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
-confirm opens with the model locked, that reason shown and "Choose another judge" picked.
+confirm opens with the model locked, that reason shown and "Choose another judge" picked. Since 2026-11-03 the route's admission, deadline, judge parsing and 409/503 shapes live
+in `routers/round_completion_http.py`, which the private and model-group completions share
+and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publishes in OpenAPI;
+the response adds `harness_versions` and `harness_version`: an exact round (this route's
+Standard rows) lists its one source version, while a pooled model-group round lists every CLI
+version the group admits for the model, newest first, and `harness_version` is the planned one.
+The panel moved to `web/src/components/round-completion.tsx` unchanged, except that its
+spend-limit setting is read when a gateway confirm opens rather than when the panel shows.
+A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
+way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
+is still running is left out only of a round that completion fills (an exact row's CLI, version,
+options and skill overlay, or a pooled row's model, effort and an admitted CLI version); before 2026-11-03 it
+was left out of every round on the dataset. A self-hosted completion targets its endpoint's
+`sh-` alias, so its model is read from the running job's gateway route (`self-hosted/...`,
+the name the round's identity carries). The replayed source also prefers, among its first
+funding tier, a run whose judge key the caller holds a usable key of the same kind for.
 
 The dataset Tasks view alone enables its task page, taxonomy facets and membership
 count queries. Runs and Analyze keep the dataset header read without those task reads.

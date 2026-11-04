@@ -227,9 +227,9 @@ async def test_a_round_replays_its_continuation_choice(session) -> None:
         session,
         None,
         job,
-        progress({"continue_until_budget": True}),  # type: ignore[arg-type]
+        progress({"continue_until_budget": True}).configuration,  # type: ignore[arg-type]
     )
-    single = await _replayed_launch(session, None, job, progress({}))  # type: ignore[arg-type]
+    single = await _replayed_launch(session, None, job, progress({}).configuration)  # type: ignore[arg-type]
 
     assert continued.continue_until_budget is True
     assert continued.agent_options == {"reasoning_effort": "medium"}

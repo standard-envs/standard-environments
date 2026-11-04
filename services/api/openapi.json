@@ -21847,6 +21847,26 @@
       "RoundCompletionRead": {
         "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The CLI version the requests pin.",
+            "title": "Harness Version"
+          },
+          "harness_versions": {
+            "description": "CLI versions that fill this round, newest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Harness Versions",
+            "type": "array"
+          },
           "progress": {
             "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
           },
@@ -36476,6 +36496,160 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/completion": {
+      "get": {
+        "description": "The row's round replayed on the caller's credentials with its model locked,\nunder another judge or admitted CLI version when given; 409 says why not.",
+        "operationId": "readPrivateRoundCompletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "configuration_id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Configuration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Round Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "harness_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Harness Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge Credential Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundCompletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
+          }
+        },
+        "summary": "Run-group requests that complete one private Standard row's round",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/leaderboard/groups": {
       "get": {
         "description": "Read owner-visible saved comparison groups and configuration choices.",
@@ -36781,6 +36955,128 @@
           }
         },
         "summary": "Write Group Watch",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/round-gap": {
+      "get": {
+        "description": "The row's round as the completion panel lists it; 409 when it is not offered.",
+        "operationId": "readPrivateRoundGap",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "configuration_id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Configuration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Round Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Missing Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Missing Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
+          }
+        },
+        "summary": "The tasks one private Standard row's next round still misses",
         "tags": [
           "custom-benchmarks"
         ]
@@ -38164,6 +38460,130 @@
         ]
       }
     },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/completion": {
+      "get": {
+        "description": "Run-group requests that complete a benchmark model group's next round.",
+        "operationId": "benchmarkRoundCompletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Model Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Round Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "harness_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Harness Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge Credential Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundCompletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
+          }
+        },
+        "summary": "Benchmark Round Completion",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/default": {
       "get": {
         "description": "Open on the benchmark's model groups once one is saved, else on Standard.",
@@ -38257,6 +38677,98 @@
           }
         },
         "summary": "Preview Benchmark",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/round-gap": {
+      "get": {
+        "description": "The tasks a benchmark model group's next round still misses.",
+        "operationId": "benchmarkRoundGap",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Model Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Round Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Missing Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Missing Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
+          }
+        },
+        "summary": "Benchmark Round Gap",
         "tags": [
           "leaderboard-model-groups"
         ]
@@ -39393,6 +39905,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -39402,6 +39917,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Run-group requests that complete one incomplete round exactly",
@@ -40101,6 +40619,144 @@
         ]
       }
     },
+    "/datasets/{owner_id}/leaderboard/model-groups/completion": {
+      "get": {
+        "description": "Run-group requests that complete a dataset model group's next round.",
+        "operationId": "datasetRoundCompletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Model Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Round Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "harness_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Harness Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge Credential Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundCompletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
+          }
+        },
+        "summary": "Dataset Round Completion",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
     "/datasets/{owner_id}/leaderboard/model-groups/default": {
       "get": {
         "description": "Open on the viewer's own model groups, then the public ones, else on Standard.",
@@ -40208,6 +40864,112 @@
           }
         },
         "summary": "Preview Dataset",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups/round-gap": {
+      "get": {
+        "description": "The tasks a dataset audience's model group still misses in its next round.",
+        "operationId": "datasetRoundGap",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Model Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Round Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Missing Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Missing Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The round is complete, moved or refused (judge refusal: object)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
+          }
+        },
+        "summary": "Dataset Round Gap",
         "tags": [
           "leaderboard-model-groups"
         ]

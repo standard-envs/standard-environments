@@ -12,7 +12,10 @@ const capabilities = vi.hoisted(() => ({ isAdmin: true, canWrite: true }));
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "admin" }, capabilities }),
 }));
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: vi.fn() }));
+vi.mock("@/data/custom-benchmark-leaderboard", /** The real module with only the summary read mocked, so the schemas other modules import stay defined. */ async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(),
+  fetchLeaderboardGroupsSummary: vi.fn(),
+}));
 vi.mock("@/data/task-qa-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/task-qa-client")>(),
   qaRequest: vi.fn(),

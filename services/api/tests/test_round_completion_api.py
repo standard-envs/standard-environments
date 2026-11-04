@@ -110,8 +110,9 @@ async def _score(
     *,
     harness_version: str,
     credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
+    digest: str = ROUND_DIGEST,
 ) -> None:
-    """Score `job` as the production ingest does, under ROUND_DIGEST."""
+    """Score `job` as the production ingest does, under `digest`."""
     job.status = RunStatus.SUCCEEDED
     session.add(
         Job(
@@ -147,7 +148,7 @@ async def _score(
                 "effort": "provider_default",
             },
         },
-        evaluation_config_digest=ROUND_DIGEST,
+        evaluation_config_digest=digest,
         submitted_by=job.submitted_by,
         credential_source=credential_source,
         harbor_payload={"_ge_evidence_authority": "batch_attested"},
@@ -1810,6 +1811,7 @@ async def _held_by_campaign(
     state: str = "claimed",
     model: str = "gpt-5.4-mini",
     effort: str | None = "high",
+    provider: str = "openai",
 ) -> None:
     """A campaign on this benchmark holding `task_id` in `state`."""
     campaign = Campaign(
@@ -1819,7 +1821,7 @@ async def _held_by_campaign(
         setup={},
         harness="codex",
         harness_version="0.155.0",
-        provider="openai",
+        provider=provider,
         model=model,
         reasoning_effort=effort,
         task_total=2,
@@ -1880,11 +1882,33 @@ async def test_a_campaign_with_no_score_yet_matches_on_its_setup(
     assert "a campaign holds these tasks" in preview.text
 
 
+async def test_an_unscored_campaign_through_another_provider_holds_nothing(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a campaign stores the identity's provider, so one through another
+    provider could never fill this round and holds none of its tasks."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    await _held_by_campaign(
+        session, dataset_id, children[1].task_id, digest=None, provider="openrouter"
+    )
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(children[1].task_id)]
+
+
 async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
     client, session, users, fake_catalogs
 ) -> None:
     """A launch with no effort locks null, and its round's document says the default."""
-    from ge_api.services.round_completion import _tasks_in_campaigns
+    from ge_api.services.round_completion import (
+        RoundGap,
+        TaskSource,
+        _tasks_in_campaigns,
+    )
 
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _held_by_campaign(
@@ -1895,12 +1919,48 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
         harness="codex",
         harness_version="0.155.0",
         reasoning_effort="provider_default",
+        model_provider="openai",
         model_name="gpt-5.4-mini",
     )
 
-    held = await _tasks_in_campaigns(session, dataset_id, configuration)
+    gap = RoundGap(TaskSource(dataset_id), None, [], frozenset({ROUND_DIGEST}))  # type: ignore[arg-type]
+
+    held = await _tasks_in_campaigns(session, dataset_id, configuration, gap)
 
     assert held == {children[1].task_id}
+
+
+async def test_a_pooled_campaign_holds_nothing_its_version_list_leaves_out(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a comparison group's model list for the campaign's version decides
+    whether its result could count, as it does for a running completion."""
+    from ge_api.services.round_completion import (
+        RoundGap,
+        TaskSource,
+        _tasks_in_campaigns,
+    )
+
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _held_by_campaign(session, dataset_id, children[1].task_id, digest=None)
+    configuration = SimpleNamespace(
+        stored_digest=ROUND_DIGEST,
+        harness="codex",
+        harness_version="0.155.0",
+        reasoning_effort="high",
+        model_provider="openai",
+        model_name="gpt-5.4-mini",
+    )
+    gap = RoundGap(  # type: ignore[arg-type]
+        TaskSource(dataset_id),
+        None,
+        [],
+        frozenset({ROUND_DIGEST}),
+        admitted={"codex": ["0.155.0"]},
+        admitted_models={"codex": {"0.155.0": [("openai", "gpt-5.5")]}},
+    )
+
+    assert await _tasks_in_campaigns(session, dataset_id, configuration, gap) == set()
 
 
 @pytest.mark.parametrize(

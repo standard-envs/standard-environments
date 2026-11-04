@@ -501,4 +501,4 @@ async def benchmark_leaderboard(
         source_unavailable=source_unavailable and revision is None,
         scores_updating=updating,
         scores_stale=stale,
-    )
+    ).with_scored([*ranked, *progress], list(members))

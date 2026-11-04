@@ -68,7 +68,7 @@ async def test_completing_an_agy_round_replays_its_pin_without_the_digests(
         )
     )
 
-    request = await _replayed_launch(session, None, job, progress)  # type: ignore[arg-type]
+    request = await _replayed_launch(session, None, job, progress.configuration)  # type: ignore[arg-type]
 
     assert request.harness_versions == {"antigravity-cli": "1.1.28"}
     assert request.agent_options == {"max_turns": 12}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,8 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.deps import get_session
 from ge_api.services.endpoints import EndpointRefused
-from ge_api.testing import as_user
+from ge_api.testing import SuiteSession, as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
@@ -36,7 +37,7 @@ FIXTURES = (
     / "studio_control"
 )
 
-UNSLOTH_STUDIO_STATUS_IDLE = {
+UNSLOTH_STUDIO_STATUS_IDLE: dict[str, Any] = {
     "active_model": None,
     "model_identifier": None,
     "loaded": [],
@@ -197,6 +198,26 @@ def _fake_ca(tmp_path: Path) -> Path:
     return ca
 
 
+class _FlushOnlyRequestSession(SuiteSession):
+    """The suite session with its commit replaced by a flush, so a route's commit
+    cannot release a savepoint that a background load holds on the shared connection."""
+
+    async def commit(self) -> None:
+        """Write the pending rows without ending the test transaction."""
+        await self._session.flush()
+
+
+def _no_commit_session(override):
+    """Wrap the suite's request override so each request's session flushes on commit."""
+
+    async def _override() -> AsyncIterator[Any]:
+        """Yield the wrapped session with its commit replaced by a flush."""
+        async for suite in override():
+            yield _FlushOnlyRequestSession(suite)
+
+    return _override
+
+
 @pytest.fixture(autouse=True)
 async def relay_services(api_app, tmp_path, session: AsyncSession):
     """A temp secret store, a mocked LiteLLM control plane, and a
@@ -243,6 +264,12 @@ async def relay_services(api_app, tmp_path, session: AsyncSession):
         expire_on_commit=False,
         autoflush=SESSION_AUTOFLUSH,
         join_transaction_mode="create_savepoint",
+    )
+    # Review (#1448): the unload 409 test passes with its route's commit deleted,
+    # wrapper or not: the suite override never rolls back a failed request and
+    # flushes before the next, so a flush-only commit hides nothing it could catch.
+    api_app.dependency_overrides[get_session] = _no_commit_session(
+        api_app.dependency_overrides[get_session]
     )
     yield
     api_app.state.endpoint_transport = None
@@ -462,7 +489,7 @@ async def test_the_follower_stores_a_running_loads_progress_and_the_read_serves_
     body = await _refresh(client, headers, endpoint_id)
     (model,) = body["models"]
     alias = model["gateway_alias"]
-    progress = {
+    progress: dict[str, Any] = {
         "phase": "loading_weights",
         "bytes_loaded": 50,
         "bytes_total": 100,
@@ -2382,6 +2409,7 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
     assert progress.json()["state"] == "failed"
     assert "requested 128000, actual 4096" in progress.json()["error"]
     status = routes[("GET", "/v1/status")][1]
+    assert isinstance(status, dict)
     status["context_length"] = 128000
     progress = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",

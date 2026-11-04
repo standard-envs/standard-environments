@@ -739,7 +739,11 @@ the spend limit in the confirm, so this route's checks apply unchanged. Since 20
 the confirm may choose another judge, which the server writes into the replayed `env`
 and judge credential, and a missing task whose caller-owned trial recorded an agent
 result is regraded through `POST /trials/{trial_id}/retry-grading` with that judge
-instead of re-run.
+instead of re-run. Since 2026-11-03 the same plan also completes a private benchmark's
+Standard or Model groups round and a dataset model group's round: the body names
+`custom_benchmark_id` for a private benchmark, and a pooled row pins the CLI version the
+caller picked from those its group admits (`okf/datasets/custom-benchmarks.md`, "Complete
+this round").
 
 ## Launch options (2026-09-14, layer 2)
 

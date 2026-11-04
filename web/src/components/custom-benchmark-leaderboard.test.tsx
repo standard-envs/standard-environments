@@ -33,11 +33,11 @@ function page(overrides: Record<string, unknown> = {}) {
 }
 
 /** Mount a live query against the supplied response handler. */
-function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = () => page()) {
+function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = () => page(), canEdit = true) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(await handler(String(url), init))));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit={canEdit} /></QueryClientProvider>);
   return Object.assign(fetch, { client });
 }
 
@@ -68,6 +68,23 @@ it("shows fractional mean, separate pass@k, settings and contributing evidence",
   expect(screen.getAllByRole("link", { name: "Run" })[0]).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
 });
 
+it("offers Complete this round for a partly covered round on the current revision only", /** A new run joins the current revision, so a historical one offers no round. */ async () => {
+  mount();
+  const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+  // The ranked row has one task into its third round.
+  expect(round).toHaveTextContent("1/10 tasks complete · 9 remaining");
+  expect(within(round).getByRole("button", { name: "Complete this round (9 tasks)" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument());
+});
+
+it("shows a reader who cannot run the benchmark its round without Complete this round", /** Review 1444: a view-only share or an archived benchmark cannot launch it. */ async () => {
+  mount(undefined, false);
+  const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+  expect(round).toHaveTextContent("1/10 tasks complete · 9 remaining");
+  expect(within(round).queryByRole("button", { name: /^Complete this round/ })).not.toBeInTheDocument();
+});
+
 it("keeps a configuration's task grades in a four-row scroll region", async () => {
   mount();
   fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
@@ -79,7 +96,7 @@ it("keeps a configuration's task grades in a four-row scroll region", async () =
 it("shows unranked coverage and excluded historical runs", async () => {
   mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: {} })], unresolved_group_ids: [ID] }));
   expect(await screen.findByText("In progress · unranked")).toBeInTheDocument();
-  expect(screen.getByText(/9\/10 tasks/)).toBeInTheDocument();
+  expect(screen.getByText(/· 9\/10 tasks/)).toBeInTheDocument();
   expect(screen.getByText(/historical runs have no verifiable/)).toBeInTheDocument();
   expect(screen.queryByText("pass@2")).not.toBeInTheDocument();
 });
@@ -91,7 +108,7 @@ it("shows an unfinished configuration's mean and usage so far in the lighter fon
     total_tokens: 350, total_tokens_covered_attempts: 9, cost_usd: 0.4, cost_covered_attempts: 9, cost_complete_attempts: 8, cost_is_estimated: false,
     average_agent_seconds: null, agent_duration_covered_attempts: 0, total_completion_seconds: 30, average_completion_seconds: 3.3, completion_duration_covered_attempts: 9 };
   mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: 0.684, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: {}, unfinished: true, usage })] }));
-  const line = (await screen.findByText(/9\/10 tasks/)).closest("p")!;
+  const line = (await screen.findByText(/· 9\/10 tasks/)).closest("p")!;
   expect(line).toHaveClass("text-muted");
   expect(line).toHaveTextContent("mean 0.6840");
   const spent = line.nextElementSibling!;
@@ -102,7 +119,7 @@ it("shows an unfinished configuration's mean and usage so far in the lighter fon
 
 it("shows an unfinished configuration's pass@1 so far when its row carries one", /** pass@1 joins the mean on the unfinished line when the row has it. */ async () => {
   mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: 0.5, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: { "1": 1 / 3 }, unfinished: true })] }));
-  const line = (await screen.findByText(/9\/10 tasks/)).closest("p")!;
+  const line = (await screen.findByText(/· 9\/10 tasks/)).closest("p")!;
   expect(line).toHaveTextContent("mean 0.5000 · pass@1 33.33%");
 });
 
@@ -537,7 +554,7 @@ it("describes model and reasoning aggregation and labels mixed execution setting
   expect(screen.queryByText(/Model, reasoning and other frozen settings remain distinct/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText(/Execution settings vary across contributing runs/)).toBeVisible();
-  expect(screen.getByText(/max_steps="Mixed"/)).toBeVisible();
+  expect(within(screen.getByRole("table", { name: "Ranked configurations" })).getByText(/max_steps="Mixed"/)).toBeVisible();
   expect(screen.getByText("Original configurations (2)")).toBeVisible();
   expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("Mixed (q4, q8)");
 });

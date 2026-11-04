@@ -788,7 +788,7 @@ async def model_group_page(
         ignore_task_versions=True,
         scores_updating=updating,
         scores_stale=stale,
-    )
+    ).with_scored(aggregated, task_keys)
 
 
 async def refresh_model_group_settings(
