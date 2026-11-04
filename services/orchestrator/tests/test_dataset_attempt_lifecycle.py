@@ -243,7 +243,8 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    assert flags[0].is_set()
+    # The flag is raised on a detached thread, so wait for it with a bound.
+    assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
 
 
 def _attempt_dir(
@@ -490,11 +491,7 @@ def test_cancelling_does_not_block_the_event_loop_during_an_install(
             outcome.append(not flags[0].is_set())
         finally:
             flags[0].install_guard.release()
-        for _ in range(100):
-            if flags[0].is_set():
-                break
-            await asyncio.sleep(0.01)
-        outcome.append(flags[0].is_set())
+        outcome.append(await asyncio.to_thread(flags[0].wait, 5))
 
     # A blocked loop never returns, so the scenario runs where it can be abandoned.
     runner = threading.Thread(target=lambda: asyncio.run(scenario()), daemon=True)
