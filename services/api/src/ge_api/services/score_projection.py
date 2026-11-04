@@ -761,6 +761,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         request_rebuilds(session, asked)
                     # A scored trial only signals: the stored cells follow after the
                     # commit, off the scoring transaction, and may lag it.
+                    # Review finding (#1458, bound the fan-out) does not hold: one signal
+                    # per owner this commit already marked, merged per pass, and no family
+                    # sits in two built benchmarks on the 2026-11-04 production copy.
                     request_follows(session, owners, digests)
                     await _dequeue(session, ids)
                 error = None
