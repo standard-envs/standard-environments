@@ -174,7 +174,7 @@ function BenchmarkPromptsWorkspace({
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-muted")}>
         <span className="min-w-0 flex-1">
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}
-          {data.picked ? "you picked" : "from ge.toml"}. A skill edit reaches every task in
+          {data.picked ? "you picked" : "from se.toml"}. A skill edit reaches every task in
           the run; a picked file outside a skill folder only goes into the pull request.
           {readOnly ? " This benchmark is read-only here, so its prompts can be read only." : null}
           {viewSaver.failure ? (
@@ -853,7 +853,7 @@ function PromptPicker({
     <section aria-label="Pick prompts" className={PANEL}>
       <p className="mb-2 text-faint">
         Tick a skill folder (one holding SKILL.md, or a folder of them) or a file. Your picks
-        replace ge.toml for this benchmark.
+        replace se.toml for this benchmark.
       </p>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <input
@@ -874,7 +874,7 @@ function PromptPicker({
         </button>
         {listing.picked ? (
           <button type="button" className={BUTTON} disabled={busy} onClick={() => reset.mutate()}>
-            Use ge.toml
+            Use se.toml
           </button>
         ) : null}
         <button type="button" className={BUTTON} onClick={onClose}>

@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/se-toml-manifest"
+  at: "2026-11-04T15:26:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing article, page and test edits (ge.toml to se.toml, screenshot and diagram swap). Searched the note for ge.toml, se.toml, evaluation-refinement, landing content paths, screenshot, diagram and figure; its one article passage covers the publish route and next-deploy timing, which this change leaves as is. The rest of the note was not read."
+  details: "No change: the article's text and images change, not how it is published or deployed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/se-toml-manifest"
+  at: "2026-11-04T15:26:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for a one-word comment change (ge.toml to se.toml) in web/src/modules/verifier-panel/module.tsx and, for skill2env-authoring, a docstring in services/api/tests/test_migrations.py. Searched both notes for ge.toml, se.toml, manifest_path, repo_manifest, result role, repo_import_trees and the JSONB-table test; neither names the manifest file. Bodies not read."
+  details: "No change: only comments naming the manifest file moved to se.toml."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/se-toml-manifest"
+  at: "2026-11-04T15:26:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for a one-word comment change (ge.toml to se.toml) in web/src/modules/verifier-panel/module.tsx and, for skill2env-authoring, a docstring in services/api/tests/test_migrations.py. Searched both notes for ge.toml, se.toml, manifest_path, repo_manifest, result role, repo_import_trees and the JSONB-table test; neither names the manifest file. Bodies not read."
+  details: "No change: only comments naming the manifest file moved to se.toml."

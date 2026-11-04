@@ -130,7 +130,7 @@ async def test_a_benchmark_imported_before_eval_sets_still_lists_its_prompts(
         .where(RepoImport.source_id == UUID(source_id))
         .execution_options(populate_existing=True)
     )
-    assert named == "ge.toml"
+    assert named == "se.toml"
 
 
 async def test_opening_an_older_import_names_that_import_alone(
@@ -178,7 +178,7 @@ async def test_opening_an_older_import_names_that_import_alone(
         .where(RepoImport.source_id == UUID(source_id))
         .execution_options(populate_existing=True)
     )
-    assert dict(rows.all()) == {opened.import_id: "ge.toml", other.import_id: None}
+    assert dict(rows.all()) == {opened.import_id: "se.toml", other.import_id: None}
     link = await session.scalar(
         sa.select(RepoBenchmark.manifest_path)
         .where(RepoBenchmark.benchmark_id == UUID(benchmark_id))
@@ -236,7 +236,7 @@ async def test_without_a_prompts_table_only_the_instructions_are_listed(
 async def test_a_listing_without_a_root_manifest_reads_the_tree_once(
     client, session, users, repo
 ) -> None:
-    """Review (PR 893): the tree discovery read for a ge.toml is the one listed."""
+    """Review (PR 893): the tree discovery read for a se.toml is the one listed."""
     benchmark_id, _ = await _linked(client, repo, manifest=None)
     reads = repo.tree_reads
 

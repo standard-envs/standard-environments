@@ -2647,7 +2647,7 @@ def test_okf_requires_the_code_review_plugins_code_but_not_its_prompts() -> None
     assert ours == {
         ".github/workflows/code-review*.yml",
         f"{plugin}/action.yml",
-        f"{plugin}/ge.toml",
+        f"{plugin}/se.toml",
         f"{plugin}/generator/*.py",
         f"{plugin}/generator/*.toml",
         f"{plugin}/generator/exclude.txt",

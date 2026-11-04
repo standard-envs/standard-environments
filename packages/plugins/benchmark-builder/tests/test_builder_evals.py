@@ -124,7 +124,7 @@ def test_the_pipeline_digest_ignores_the_local_catalog(tmp_path: Path) -> None:
     (root / "src").mkdir(parents=True)
     (root / "evals/generator/snapshot").mkdir(parents=True)
     (root / "evals/generator/snapshot.cas.toml").write_text("pointer")
-    command = tomllib.loads((PACKAGE / "ge.toml").read_text())["pipeline"]["digest_command"]
+    command = tomllib.loads((PACKAGE / "se.toml").read_text())["pipeline"]["digest_command"]
     digest = subprocess.run(command, cwd=tmp_path, capture_output=True, check=True).stdout
 
     (root / "evals/generator/snapshot/catalog.sqlite").write_text("local copy")

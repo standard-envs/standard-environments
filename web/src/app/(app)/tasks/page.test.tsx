@@ -43,16 +43,16 @@ const REPO_SOURCE: repoSourcesApi.RepoSource = {
   github_repo_id: 747019986,
   full_name: "davidbzyk/code_review",
   default_branch: "main",
-  manifest_path: "ge.toml",
+  manifest_path: "se.toml",
   created_at: "2026-10-09T18:00:00Z",
   benchmarks: [],
 };
-/** The repository's one eval set, its root `ge.toml`, as `GET .../manifest` reads it. */
+/** The repository's one eval set, its root `se.toml`, as `GET .../manifest` reads it. */
 const ONE_SET: repoSourcesApi.RepoManifestStatus = {
   status: "found",
   commit: "1a49895",
   reason: null,
-  sets: [{ path: "ge.toml", status: "found", reason: null }],
+  sets: [{ path: "se.toml", status: "found", reason: null }],
   full_name: "davidbzyk/code_review",
   default_branch: "main",
 };
@@ -630,7 +630,7 @@ describe("TasksPage", () => {
     const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
       benchmark_id: BENCHMARK_ID,
       source_id: REPO_SOURCE.source_id,
-      manifest_path: "ge.toml",
+      manifest_path: "se.toml",
       import_id: null,
     });
     const started = {
@@ -642,15 +642,15 @@ describe("TasksPage", () => {
     const seed = vi.spyOn(lastClient, "setQueryData");
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
-    expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID, "ge.toml");
-    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id, "ge.toml");
+    expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID, "se.toml");
+    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id, "se.toml");
     await vi.waitFor(() =>
       expect(routerPush).toHaveBeenCalledWith(`/benchmarks/custom/${BENCHMARK_ID}`),
     );
     // The benchmark page sees the import running, so its finish rereads the members.
     const [key, update] = seed.mock.calls.find(([queryKey]) => queryKey.includes("imports"))!;
     expect(key).toContain(REPO_SOURCE.source_id);
-    expect(key.at(-1)).toBe("ge.toml");
+    expect(key.at(-1)).toBe("se.toml");
     expect((update as (earlier: undefined) => unknown)(undefined)).toEqual([started]);
   });
 
@@ -658,8 +658,8 @@ describe("TasksPage", () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();
     const [kept, free] = [
-      "packages/plugins/code-review/ge.toml",
-      "packages/plugins/run-analysis/ge.toml",
+      "packages/plugins/code-review/se.toml",
+      "packages/plugins/run-analysis/se.toml",
     ];
     vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
     vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
@@ -712,7 +712,7 @@ describe("TasksPage", () => {
     vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
       benchmark_id: BENCHMARK_ID,
       source_id: REPO_SOURCE.source_id,
-      manifest_path: "ge.toml",
+      manifest_path: "se.toml",
       import_id: null,
     });
     vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(
@@ -784,7 +784,7 @@ describe("TasksPage", () => {
     const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
       benchmark_id: BENCHMARK_ID,
       source_id: REPO_SOURCE.source_id,
-      manifest_path: "ge.toml",
+      manifest_path: "se.toml",
       import_id: null,
     });
     vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(new Error("down"));
@@ -793,7 +793,7 @@ describe("TasksPage", () => {
       {
         ...REPO_SOURCE,
         benchmarks: [
-          { manifest_path: "ge.toml", benchmark_id: BENCHMARK_ID, current_import_id: null },
+          { manifest_path: "se.toml", benchmark_id: BENCHMARK_ID, current_import_id: null },
         ],
       },
     ]);

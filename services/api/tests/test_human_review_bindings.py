@@ -37,7 +37,7 @@ def _import(role: str, commit: str) -> RepoImport:
         import_id=uuid4(),
         source_id=uuid4(),
         commit_sha=commit * 40,
-        manifest_path="ge.toml",
+        manifest_path="se.toml",
         manifest_digest="sha256:" + commit * 64,
         review_settings={
             "version": 1,
@@ -141,7 +141,7 @@ async def test_repository_explicit_enablement_validates_captured_defaults(
     ]
     repo.install(
         {
-            f"GET {repository_fixtures.REPO}/contents/ge.toml": (
+            f"GET {repository_fixtures.REPO}/contents/se.toml": (
                 200,
                 repository_fixtures._manifest_at(
                     "evals/tasks", "\n".join(lines).encode()
@@ -198,7 +198,7 @@ async def test_dropping_defaults_a_reused_task_needs_fails_only_its_folders(
         "[review.defaults]",
         *(f"{key} = {json.dumps(value)}" for key, value in DESCRIPTOR.items()),
     ]
-    route = f"GET {repository_fixtures.REPO}/contents/ge.toml"
+    route = f"GET {repository_fixtures.REPO}/contents/se.toml"
     repo.install(
         {
             route: (
@@ -253,7 +253,7 @@ async def test_manifest_only_reimport_reuses_tasks_and_freezes_each_contract(
             "evals/tasks", "\n".join(lines).encode()
         )
 
-    route = f"GET {repository_fixtures.REPO}/contents/ge.toml"
+    route = f"GET {repository_fixtures.REPO}/contents/se.toml"
     repo.install({route: (200, manifest("execution_integrity"))})
     source_id = await repository_fixtures._source(client)
     response = await repository_fixtures._import(client, source_id)
@@ -319,7 +319,7 @@ async def test_manifest_only_reimport_reuses_tasks_and_freezes_each_contract(
     await session.flush()
     principal = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
     await link_benchmark(
-        session, principal, UUID(source_id), benchmark.benchmark_id, "ge.toml"
+        session, principal, UUID(source_id), benchmark.benchmark_id, "se.toml"
     )
     tasks = list(
         await session.scalars(

@@ -136,7 +136,8 @@ async def check_upload_secrets(
     if reasons:
         raise SecretsRefused(
             "the upload looks like it holds credentials (allow a path you checked "
-            "with ge push --allow, or in ge.toml's [scan] allow for an import; a ge "
+            "with ge push --allow, or in the manifest's [scan] allow for an import: "
+            "se.toml, or the ge.toml a repository has not renamed yet; a ge "
             "from before the server check does not send --allow, so update it): "
             + refusal_summary(reasons)
         )

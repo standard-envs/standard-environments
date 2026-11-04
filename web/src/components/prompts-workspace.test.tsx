@@ -135,7 +135,7 @@ it("refreshes mounted refinement targets after prompt picks are saved or reset",
   expect(await screen.findByText("Refinement targets 2")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Pick prompts" }));
-  await user.click(await screen.findByRole("button", { name: "Use ge.toml" }));
+  await user.click(await screen.findByRole("button", { name: "Use se.toml" }));
   expect(await screen.findByText("Refinement targets 3")).toBeInTheDocument();
   expect(calls).toEqual([1, 2, 3]);
 });
@@ -1158,7 +1158,7 @@ it("uses API permission when a retained instruction editor loses recovery eligib
   expect(calls.some(({ method, url }) => ["PUT", "DELETE"].includes(method) && url.endsWith(`/prompts/files/${path}`))).toBe(false);
 });
 
-it("holds both Save picks and Use ge.toml while either is in flight", async () => {
+it("holds both Save picks and Use se.toml while either is in flight", async () => {
   const user = userEvent.setup();
   const answer = vi.mocked(fetch).getMockImplementation();
   vi.mocked(fetch).mockImplementation(async (input, init) =>
@@ -1172,7 +1172,7 @@ it("holds both Save picks and Use ge.toml while either is in flight", async () =
   await waitFor(() => expect(within(picker).getByRole("button", { name: "Save picks" })).toBeEnabled());
   await user.click(within(picker).getByRole("button", { name: "Save picks" }));
 
-  expect(within(picker).getByRole("button", { name: "Use ge.toml" })).toBeDisabled();
+  expect(within(picker).getByRole("button", { name: "Use se.toml" })).toBeDisabled();
 });
 
 it("leaves an excluded task out of both arms", async () => {

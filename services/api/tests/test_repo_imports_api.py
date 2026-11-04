@@ -164,13 +164,13 @@ class FakeRepo:
 
 
 def listing_manifests(routes: dict) -> dict:
-    """*routes* with every `ge.toml` a contents route serves also in the commit tree,
+    """*routes* with every `se.toml` a contents route serves also in the commit tree,
     as GitHub lists each committed file."""
     prefix = f"GET {REPO}/contents/"
     served = [
         key.removeprefix(prefix)
         for key, (status, _) in routes.items()
-        if key.startswith(prefix) and key.endswith("ge.toml") and status == 200
+        if key.startswith(prefix) and key.endswith("se.toml") and status == 200
     ]
     tree = f"GET {REPO}/git/trees/{COMMIT}"
     status, body = routes[tree]
@@ -251,8 +251,8 @@ async def _import(
 
 
 #: Two eval sets in one repository, as general-environments holds one per plugin.
-SET_A = "packages/plugins/alpha/ge.toml"
-SET_B = "packages/plugins/beta/ge.toml"
+SET_A = "packages/plugins/alpha/se.toml"
+SET_B = "packages/plugins/beta/se.toml"
 
 
 def _manifest_at(output: str, extra: bytes = b"") -> bytes:
@@ -1341,7 +1341,7 @@ async def test_a_manifest_names_where_the_tasks_are(
     )
     github = github_app(
         listing_manifests(
-            {**fake.routes(), f"GET {REPO}/contents/ge.toml": (200, VALID_MANIFEST)}
+            {**fake.routes(), f"GET {REPO}/contents/se.toml": (200, VALID_MANIFEST)}
         )
     )
     api_app.state.github_app = github
@@ -1355,8 +1355,8 @@ async def test_a_manifest_names_where_the_tasks_are(
 async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
     client, session, users, api_app, bundle_storage, tmp_path
 ) -> None:
-    """A plugin's `ge.toml` away from the root is found, and its output is imported."""
-    nested = "packages/plugins/review/ge.toml"
+    """A plugin's `se.toml` away from the root is found, and its output is imported."""
+    nested = "packages/plugins/review/se.toml"
     fake = FakeRepo(
         {
             "packages/plugins/review/evals/alpha": task_folder(
@@ -1399,19 +1399,19 @@ async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
 async def test_an_import_on_a_repository_with_several_sets_must_name_one(
     client, session, users, repo
 ) -> None:
-    """Each ge.toml is an eval set: an import names one, a 409 lists them when it does
+    """Each se.toml is an eval set: an import names one, a 409 lists them when it does
     not, and only the named set's folders are read."""
     two_sets(repo)
     source_id = await _source(client)
 
     unnamed = await _import(client, source_id)
-    unknown = await _import(client, source_id, manifest_path="nowhere/ge.toml")
+    unknown = await _import(client, source_id, manifest_path="nowhere/se.toml")
     named = await _import(client, source_id, manifest_path=SET_A)
 
     assert unnamed.status_code == 409
     assert unnamed.json()["detail"].endswith(f"name one: {SET_A}, {SET_B}")
     assert unknown.status_code == 409
-    assert unknown.json()["detail"].startswith("no eval set at nowhere/ge.toml")
+    assert unknown.json()["detail"].startswith("no eval set at nowhere/se.toml")
     assert named.status_code == 202, named.text
     [done] = await _imports(client, source_id)
     assert done["manifest_path"] == SET_A
@@ -1432,7 +1432,7 @@ async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
     manifest = VALID_MANIFEST.replace(b'output = "build/tasks"', b'output = "evals"')
     repo.install(
         {
-            f"GET {REPO}/contents/ge.toml": (
+            f"GET {REPO}/contents/se.toml": (
                 200,
                 manifest + b'[gate]\nevidence = "gate-next.json"\n',
             )

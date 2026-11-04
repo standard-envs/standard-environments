@@ -15,6 +15,8 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
+
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
@@ -50,7 +52,7 @@ class SourceFiles(dict[str, bytes]):
 
 
 class HarnessManifest(BaseModel):
-    """The execution metadata carried in a project's ge.toml [harness] section."""
+    """The execution metadata carried in a project's se.toml [harness] section."""
 
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
@@ -211,15 +213,19 @@ def pack(files: dict[str, bytes]) -> bytes:
 
 def manifest(files: dict[str, bytes]) -> HarnessManifest:
     """Validate files and exact dependency pins without executing setup code."""
-    configuration = files.get("ge.toml", b"")
+    name = next(
+        (n for n in manifest_candidates(DEFAULT_MANIFEST_PATH) if n in files),
+        DEFAULT_MANIFEST_PATH,
+    )
+    configuration = files.get(name, b"")
     if len(configuration) > MAX_MANIFEST_BYTES:
-        raise ValueError("ge.toml exceeds the configuration size limit")
+        raise ValueError(f"{name} exceeds the configuration size limit")
     try:
         document = tomllib.loads(configuration.decode("utf-8"))
         parsed = HarnessManifest.model_validate(document.get("harness", {}))
     except (UnicodeError, tomllib.TOMLDecodeError, ValidationError):
         raise ValueError(
-            "Invalid ge.toml; check UTF-8 TOML and the [harness] fields"
+            f"Invalid {name}; check UTF-8 TOML and the [harness] fields"
         ) from None
     if parsed.entrypoint and entrypoint_path(files, parsed.entrypoint) is None:
         raise ValueError("Harness entrypoint module is absent from the package")

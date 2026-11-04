@@ -1,8 +1,9 @@
-"""`ge.toml`: what a connected repository declares so the platform can build its evals,
+"""`se.toml`: what a connected repository declares so the platform can build its evals,
 read the same way by the API and by a lane's regeneration job."""
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
@@ -19,8 +20,14 @@ from ge_core.bundle import REQUIRED_TASK_FILES
 from ge_core.human_review import ReviewSettings
 from ge_core.secret_scan import allow_limits_refusal
 
+#: The manifest's name prefixes, newest first: a set is keyed by the first and read
+#: under any, so a repository still on an older name keeps importing.
+MANIFEST_PREFIXES = ("se", "ge")
 #: Where a repository keeps its manifest unless its source names another path.
-DEFAULT_MANIFEST_PATH = "ge.toml"
+DEFAULT_MANIFEST_PATH = f"{MANIFEST_PREFIXES[0]}.toml"
+#: The default manifest under each name a repository may use, newest first.
+MANIFEST_NAMES = tuple(f"{prefix}.toml" for prefix in MANIFEST_PREFIXES)
+_PREFIXED_NAME = re.compile(rf"^(?:{'|'.join(MANIFEST_PREFIXES)})((?:\.[^/]+)?\.toml)$")
 #: Where committed tasks are looked for when a repository has no manifest.
 DEFAULT_TASKS_ROOT = "evals"
 #: A task folder's local gate result file, unless `[gate]` names another.
@@ -47,6 +54,27 @@ def relative_repo_path(value: str) -> str:
     ):
         raise ValueError("must be a relative path inside the repository")
     return value
+
+
+def manifest_candidates(path: str) -> tuple[str, ...]:
+    """The files the manifest at *path* may be read from, newest name first; any path
+    not named `se.toml`, `se.<name>.toml` or an older prefix's form is read as given."""
+    folder, _, name = path.rpartition("/")
+    match = _PREFIXED_NAME.match(name)
+    if match is None:
+        return (path,)
+    head = f"{folder}/" if folder else ""
+    return tuple(f"{head}{prefix}{match.group(1)}" for prefix in MANIFEST_PREFIXES)
+
+
+def canonical_manifest_path(path: str) -> str:
+    """The path an eval set is keyed by: its manifest under the newest name."""
+    return manifest_candidates(path)[0]
+
+
+def manifest_path(value: str) -> str:
+    """A requested manifest path: relative to the repository, under the newest name."""
+    return canonical_manifest_path(relative_repo_path(value))
 
 
 def nameable_manifest_path(value: str) -> bool:
@@ -145,7 +173,7 @@ class Scan(BaseModel):
 
 
 class RepoManifest(BaseModel):
-    """`ge.toml` v1. Keys this version does not name are ignored, so a newer manifest
+    """`se.toml` v1. Keys this version does not name are ignored, so a newer manifest
     still reads on an older platform."""
 
     schema_version: Literal[1] = Field(alias="schema")

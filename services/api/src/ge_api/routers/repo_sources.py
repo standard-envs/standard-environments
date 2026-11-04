@@ -1,5 +1,5 @@
 """Connect GitHub repositories through the platform's GitHub App and read their
-`ge.toml`; stage 1 of repositories as task sources."""
+`se.toml`; stage 1 of repositories as task sources."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ from ge_core.github_app import (
     install_state,
     install_url,
 )
-from ge_core.repo_manifest import RepoManifest
+from ge_core.repo_manifest import RepoManifest, canonical_manifest_path
 
 router = APIRouter(prefix="/repo-sources", tags=["repo-sources"])
 
@@ -276,7 +276,7 @@ async def remove_source(
 @router.get(
     "/{source_id}/manifest",
     response_model=RepoManifestRead,
-    summary="The repository's eval sets, each a ge.toml, at a commit",
+    summary="The repository's eval sets, each a se.toml, at a commit",
 )
 async def read_source_manifest(
     principal: CurrentUser,
@@ -392,7 +392,11 @@ async def read_imports(
     # and an older commit comes back by reverting it on GitHub and importing again.
     try:
         imports = await list_imports(
-            session, principal, source_id, limit, manifest_path
+            session,
+            principal,
+            source_id,
+            limit,
+            None if manifest_path is None else canonical_manifest_path(manifest_path),
         )
     except RepoSourceNotFound as exc:
         raise _not_found(exc) from exc

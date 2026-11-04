@@ -48,12 +48,10 @@ import appLeaderboard from "./app-leaderboard-group1.png";
 import appGroupEditor from "./app-group-editor.png";
 import appGeD02 from "./app-ge-d02-runs.png";
 import appImports from "./app-task-imports.png";
-import diagramLoop from "./diagram-ge-toml-loop.png";
+import diagramLoop from "./diagram-se-toml-loop.png";
 
 {/* Draft images build to hashed /_astro/ names no public page links to, so they are not gated by the draft token;
    landing/README.md (Share images and syndication) records this. Only screenshots meant for the published post go here. */}
-
-*General Environments is now Standard Environments. The screenshots below were taken on Oct 22 and still show the old name.*
 
 <Aside title="TL;DR" collapsed>
   Standard Environments (SE) helps individuals and teams evaluate and refine AI agents and workflows for the outcomes they want. This article is one case study: the code review agents I built for SE itself, the tests that grade them, and what running those tests on ten models taught me.
@@ -253,10 +251,10 @@ An eval suite built once goes stale the first time the tool changes. The tasks s
 - **A generator.** It rebuilds every task from the current skills, gates it, and writes it back. Run it twice and nothing changes.
 - **A staleness test.** A test regenerates the tasks and compares them with the committed ones. If someone edits a prompt and forgets to regenerate, the push fails.
 
-In SE all of this lives in `packages/plugins/code-review/`: `src/` for the plugin, `evals/` for the cases and `generator/` for the code that builds them. A small `ge.toml` file tells Standard Environments where the skills are, how to regenerate and where the tasks land. That is what lets the app take over: import the repository, and the platform knows how to run the benchmark.
+In SE all of this lives in `packages/plugins/code-review/`: `src/` for the plugin, `evals/` for the cases and `generator/` for the code that builds them. A small `se.toml` file tells Standard Environments where the skills are, how to regenerate and where the tasks land. That is what lets the app take over: import the repository, and the platform knows how to run the benchmark.
 
-<Figure caption="The benchmark's import history. Each import reads the tasks that packages/plugins/code-review/ge.toml points at on one commit of main, and the current import stays in use while a newer one is read." source="Standard Environments, SE Code Review benchmark">
-  <a href={appImports.src}><img src={appImports.src} width={appImports.width} height={appImports.height} alt="Repository panel for davidbzyk/general-environments, branch main, file packages/plugins/code-review/ge.toml, with an Importing button. Rows by commit: cf16d78 imported 2 minutes ago, importing, 10 of 20 read; a227f12 marked current, 6 days ago, 20 of 20 read; two imports of cc81ce4, 7 days ago, 20 of 20 read, each with a Make current button." loading="lazy" decoding="async" /></a>
+<Figure caption="The benchmark's import history. Each import reads the tasks that packages/plugins/code-review/se.toml points at on one commit of main, and the current import stays in use while a newer one is read." source="Standard Environments, SE Code Review benchmark">
+  <a href={appImports.src}><img src={appImports.src} width={appImports.width} height={appImports.height} alt="Repository panel for davidbzyk/standard-environments, branch main, file packages/plugins/code-review/se.toml, with an Import newest commit button. Rows by commit: f94a559 marked current, imported 5 days ago, 20 of 20 read; 8bc46de and bde1338, 6 days ago, 20 of 20 read, each with a Make current button; 724e04c, 6 days ago, 4 of 20 read and 16 of 20 task folders failed, with 16 folders to look at." loading="lazy" decoding="async" /></a>
 </Figure>
 
 ## Part 1: by hand
@@ -328,10 +326,10 @@ The `-llm-judge` versions of the six ran on 2026-10-13, one trial each, with the
 
 ## Part 2: on the platform
 
-Part 2 moved the evaluations onto Standard Environments, compared more models, and used cases from SE's own pull requests. Any eval suite gets onto the platform the same way, as long as its evals are Harbor tasks. Each task is a folder of its own files: a `task.toml`, an instruction, an environment and its tests. A `ge.toml` file in the repository then tells SE where those tasks are and how to rebuild them, even when they share the repository with the code they test. These share the Standard Environments monorepo. SE imports each `ge.toml` as a benchmark of its own and runs it across models. A prompt changed in the Prompts tab goes back to the repository as a pull request, and merging it starts the next round.
+Part 2 moved the evaluations onto Standard Environments, compared more models, and used cases from SE's own pull requests. Any eval suite gets onto the platform the same way, as long as its evals are Harbor tasks. Each task is a folder of its own files: a `task.toml`, an instruction, an environment and its tests. A `se.toml` file in the repository then tells SE where those tasks are and how to rebuild them, even when they share the repository with the code they test. These share the Standard Environments monorepo. SE imports each `se.toml` as a benchmark of its own and runs it across models. A prompt changed in the Prompts tab goes back to the repository as a pull request, and merging it starts the next round.
 
-<Figure caption="How an eval suite joins SE and keeps improving. The ge.toml shown is the code-review plugin's, shortened." source="Standard Environments, packages/plugins/code-review/ge.toml">
-  <a href={diagramLoop.src}><img src={diagramLoop.src} width={diagramLoop.width} height={diagramLoop.height} alt="Hand-drawn diagram titled Bring your own Harbor evals: one file connects them. On the left, your repo: packages/plugins/code-review/ with src/plugin/skills/ (prompts), generator/, evals/team-tasks/ (Harbor tasks) and ge.toml, marked connects them to SE. The ge.toml shown has schema = 1, a [generate] command and output, a [pipeline] digest_command, and [prompts] skills and mirrors. Arrows run in a loop: connect to Import evals (every ge.toml becomes a benchmark of its own), launch to Run groups (Luna, Sol, Haiku, Sonnet, Grok, Gemini, Nemotron), trials to SE Analyze (reads every trial and names the trends), what to try next to the Prompts tab (edit a skill in the app, run it against the committed one), and a pull request back to the repo. In the middle: merge it, and the loop starts over." loading="lazy" decoding="async" /></a>
+<Figure caption="How an eval suite joins SE and keeps improving. The se.toml shown is the code-review plugin's, shortened." source="Standard Environments, packages/plugins/code-review/se.toml">
+  <a href={diagramLoop.src}><img src={diagramLoop.src} width={diagramLoop.width} height={diagramLoop.height} alt="Hand-drawn diagram titled Bring your own Harbor evals: one file connects them. On the left, your repo: packages/plugins/code-review/ with src/plugin/skills/ (prompts), generator/, evals/team-tasks/ (Harbor tasks) and se.toml, marked connects them to SE. The se.toml shown has schema = 1, a [generate] command and output, a [pipeline] digest_command, and [prompts] skills and mirrors. Arrows run in a loop: connect to Import evals (every se.toml becomes a benchmark of its own), launch to Run groups (Luna, Sol, Haiku, Sonnet, Grok, Gemini, Nemotron), trials to SE Analyze (reads every trial and names the trends), what to try next to the Prompts tab (edit a skill in the app, run it against the committed one), and a pull request back to the repo. In the middle: merge it, and the loop starts over." loading="lazy" decoding="async" /></a>
 </Figure>
 
 Two of the most useful results came from setups that went wrong.
@@ -793,7 +791,7 @@ The rest of Opus's report is five habits for the reviewers. Each recurred on at 
 - **Name the cause in the title.** Put the root cause and its trigger in the title and first sentence, so the finding cannot be mistaken for a different problem on the same lines.
 - **Walk every state.** For anything stateful, long-running or split across processes, list the states each side can be in and trace the code through each one.
 
-The habits belong in the seven specialist skills, the files `ge.toml` lists as the benchmark's prompts. The app offers two ways to make the edit.
+The habits belong in the seven specialist skills, the files `se.toml` lists as the benchmark's prompts. The app offers two ways to make the edit.
 
 **With Task QA.** Open Task QA on the benchmark and attach the Opus report as evidence, with the run group it read. Choose Refine skills, tick the seven specialist skills, and give the five habits as the objective. Task QA prepares a proposal: a diff for each file it changes, written by the `trace-to-skill` plugin from the report and the runs behind it. Open each diff, write your review, and Apply to Prompts saves the candidates as drafts.
 
