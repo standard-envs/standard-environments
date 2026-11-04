@@ -30,6 +30,8 @@ export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
   const [drill, setDrill] = useState(false);
   if (!axis) return <SectorGate v={v} />;
+  // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
+  // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
   // Bars scale to the largest sector, so a 3% sector still reads as a bar beside a 38% one.
   const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));

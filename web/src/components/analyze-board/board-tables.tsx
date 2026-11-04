@@ -50,8 +50,10 @@ function PagedTable({ v, noun, headers, rows, sorts, empty }: {
 export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: readonly string[] }) {
   const { unit, direction } = meta(v.m, metric);
   const tasks = v.m.tasks.filter((t) => ids.some((id) => !bad(v.m.cell(metric, id, t)?.mean)));
-  // A measure spanning ten times or more compares by ratio, so a 14-hour trial does not hide a 2-minute gap.
-  const ratio = logScale(v, metric, tasks.flatMap((t) => ids.map((id) => v.m.cell(metric, id, t)?.mean)));
+  // A measure spanning ten times or more compares by ratio, so a 14-hour trial does not hide a 2-minute gap;
+  // a zero (a $0 run) has no ratio, so a table holding one compares by difference.
+  const shown = tasks.flatMap((t) => ids.map((id) => v.m.cell(metric, id, t)?.mean));
+  const ratio = logScale(v, metric, shown) && shown.every((x) => bad(x) || x! > 0);
   const rows = tasks.map((t): TaskRow => {
     const values = ids.map((id) => v.m.cell(metric, id, t)?.mean);
     const got = values.filter((x): x is number => !bad(x));

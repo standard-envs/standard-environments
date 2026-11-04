@@ -53,6 +53,19 @@ it("opens a task table on the task where the run groups differ most", () => {
   expect(within(first).getAllByRole("cell")[0].getAttribute("title")).toBe(v.m.taskName(widest));
 });
 
+it("ranks a task where one run group spent nothing by the difference, not a missing ratio", () => {
+  // 13 cost cells on the 2026-11-04 production copy are $0: a ratio to zero would drop the task.
+  const base = view();
+  const target = "dev-contributor/t-af76ff";
+  const cells = base.m.d.cells.map((c) => c.key === "cost_usd" && c.task === target ? { ...c, mean: c.config === "c0" ? 0 : 2 } : c);
+  const v = view({ cells });
+  render(<TaskTable v={v} metric="cost_usd" ids={v.m.order} />);
+  const [, first] = screen.getAllByRole("row");
+  const tds = within(first).getAllByRole("cell");
+  expect(tds[0].getAttribute("title")).toBe(v.m.taskName(target));
+  expect(tds[tds.length - 1].textContent).not.toBe("–");
+});
+
 it("falls back to the opening order when a new measure lacks the picked one", () => {
   const v = view();
   const { rerender } = render(<TaskTable v={v} metric="reward" ids={v.m.order} />);
