@@ -7,6 +7,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import threading
@@ -369,10 +370,9 @@ def _sweep_stale_attempts(parent: Path, pattern: str) -> None:
             idle = _now() - _marker(stale).stat().st_mtime
             limit = _STALE_MARKER_AGE
         except FileNotFoundError:
-            try:
-                idle = _now() - int(stale.name.rsplit("-", 2)[-2])
-            except ValueError:
-                continue
+            named = re.search(r"-(\d{10})-[0-9a-f]{8}$", stale.name)
+            # An older release's unsuffixed dir has no start stamp in its name.
+            idle = _now() - (int(named[1]) if named else stale.stat().st_mtime)
             limit = _STALE_ATTEMPT_AGE
         if idle > limit.total_seconds():
             shutil.rmtree(stale, ignore_errors=True)
@@ -499,6 +499,7 @@ def _curate_atomically(
     attempt_root = _attempt_root(final_root, "curating")
     for kind in ("revalidating", "curating"):
         _sweep_stale_attempts(final_root.parent, f".*.{kind}-*")
+        _sweep_stale_attempts(final_root.parent, f".*.{kind}")
     cancelled = _ATTEMPT_CANCELLED.get()
     try:
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)

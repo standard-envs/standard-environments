@@ -2807,8 +2807,15 @@ async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
     now = int(time.time())
     dead = final_root.with_name(f".run-id.curating-{now - 3 * 86400}-deadbeef")
     maybe_live = final_root.with_name(f".run-id.curating-{now - 60}-cafe0001")
-    other_run = final_root.with_name(f".other-run.revalidating-{now - 3 * 86400}-ab12")
+    other_run = final_root.with_name(
+        f".other-run.revalidating-{now - 3 * 86400}-ab12cd34"
+    )
     other_run.mkdir()
+    legacy_dead = final_root.with_name(".legacy-run.curating")
+    legacy_recent = final_root.with_name(".legacy-run.revalidating")
+    for legacy in (legacy_dead, legacy_recent):
+        legacy.mkdir()
+    os.utime(legacy_dead, (now - 3 * 86400, now - 3 * 86400))
     for leftover in (dead, maybe_live):
         (leftover / "tasks").mkdir(parents=True)
         (leftover / "tasks" / "half-copied").write_bytes(b"x")
@@ -2835,6 +2842,8 @@ async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
     assert not dead.exists()
     assert not other_run.exists()
+    assert not legacy_dead.exists()
+    assert legacy_recent.exists()
     assert maybe_live.joinpath("tasks", "half-copied").is_file()
 
 

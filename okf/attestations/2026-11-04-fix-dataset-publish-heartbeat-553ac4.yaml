@@ -89,3 +89,10 @@
   status: pass
   method: "Read the curate-row sentence against _attempt_root, _sweep_stale_attempts, _STALE_MARKER_AGE and the _heartbeating loop; test_a_finished_envelope_reclaims_only_attempts_that_stopped_beating and test_the_heartbeat_keeps_an_attempts_marker_fresh failed on the previous code and pass now. The rest of the note was not re-read."
   details: "Curate row describes the liveness marker rule for sweeping work dirs."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T21:01:38Z"
+  kind: reread
+  status: pass
+  method: "Read the changed clause against _sweep_stale_attempts and its legacy-pattern call; test_curate_sweeps_only_work_dirs_too_old_to_be_running now removes a 3-day-old unsuffixed dir and failed without the legacy sweep. The rest of the note was not re-read."
+  details: "Curate row says unsuffixed legacy work dirs are swept after 25 hours."
