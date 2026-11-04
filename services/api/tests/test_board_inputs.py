@@ -341,23 +341,31 @@ def test_retry_spend_sums_each_earlier_receipt_once_and_skips_unreadable_ones():
 async def test_the_start_up_pass_backfills_stored_inputs_before_projecting(
     session, users, monkeypatch
 ):
-    """A queued family's projection may start a rebuild or a follow, which reads the
-    stored inputs; the backfill runs first, so that read finds them."""
+    """Each start-up step that commits queue rows projects them in its commit, which
+    may start a rebuild or a follow that reads the stored inputs: backfill first."""
     from ge_api.services import score_projection
 
     calls: list[str] = []
 
-    async def backfill(sessions):
-        """Record the backfill."""
-        calls.append("backfill")
-        return 0
+    def recorded(name):
+        """A stand-in for one start-up step that records its turn."""
 
-    async def project(sessions, **kwargs):
-        """Record the projection of queued families."""
-        calls.append("project")
-        return 0
+        async def step(sessions, **kwargs):
+            """Record this step."""
+            calls.append(name)
+            return 0
 
-    monkeypatch.setattr(score_projection, "backfill_stored_inputs", backfill)
-    monkeypatch.setattr(score_projection, "_project_families", project)
+        return step
+
+    steps = (
+        "queue_stale_sentinels",
+        "queue_unstarted_receipts",
+        "queue_lineage_retained",
+        "backfill_stored_inputs",
+        "_project_families",
+    )
+    for name in steps:
+        monkeypatch.setattr(score_projection, name, recorded(name))
     await score_projection.project_queued(worker_sessions(session))
-    assert calls == ["backfill", "project"]
+    assert calls[0] == "backfill_stored_inputs"
+    assert sorted(calls) == sorted(steps)
