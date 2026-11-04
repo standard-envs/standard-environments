@@ -35,3 +35,10 @@
   status: pass
   method: "Read the changed paragraphs against scripts/lanes/bounded_suite.py (probe, nice 10, thread pools, serial_options) and the Linux timer command; ran the new bounded-suite tests; did not run a scheduled timer."
   details: "Uncapped-host CPU handling, PYTEST_ADDOPTS worker counts dropped, scheduled recording fetches origin/main first."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T18:54:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against scripts/lanes/rss_budget.py watch/sample and its tests; did not run on macOS."
+  details: "RSS fallback watchdog described."

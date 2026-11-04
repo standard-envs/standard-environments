@@ -123,7 +123,8 @@ in five-file chunks on two lanes inside the recording budget of 2 GB and two cor
 on Linux a `systemd-run --user` scope with `MemoryMax=2048M`, `MemorySwapMax=0` and
 `CPUQuota=200%` at `nice 19` and `ionice` idle; on macOS `nice 19` and
 `taskpolicy -b`, with `scripts/lanes/rss_budget.py` ending any lane whose process
-and its largest finished child together pass 1 GB. A chunk over its share runs
+tree, sampled each second by a watchdog thread through `ps` while a test runs, passes 1 GB,
+and after each test its peak with its largest finished child. A chunk over its share runs
 again a file at a time; one the cap kills, or a single file over its share, ends
 the recording and leaves the last map. On beast
 on 2026-11-04 a full recording ran 24,323 tests in 2 h 4 m and peaked at 1.62 GB. It
