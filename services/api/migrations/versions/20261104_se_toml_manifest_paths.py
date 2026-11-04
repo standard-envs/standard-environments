@@ -24,6 +24,10 @@ def _rename(old: str, new: str) -> None:
         """SQL for *value* with its manifest prefix replaced."""
         return f"regexp_replace({value}, '{pattern}', '\\1{new}\\2')"
 
+    # Review note (PR 1453): a ge/se alias pair on a source aborts this on one_per_set.
+    # Production held none on 2026-11-04 (no se-named path in any table); only a
+    # deliberate re-add before rollout makes one, the migration then fails whole, and
+    # that duplicate link is removed by hand rather than merged here.
     for table in TABLES:
         op.execute(
             f"UPDATE {table} SET manifest_path = {swapped('manifest_path')} "
