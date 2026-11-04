@@ -437,10 +437,12 @@ def _curate_candidate(
     limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
     metadata = admission_report.product_metadata
+    cancelled = _ATTEMPT_CANCELLED.get()
     envelope = curate_dataset(
         context.source_root,
         attempt_root,
         limits=limits,
+        should_stop=cancelled.is_set if cancelled is not None else None,
         source_tasks_path=context.source_tasks_path,
         source_upstream=source_upstream_url(context.definition.source_id),
         source_published_at=_approved_source_published_at(

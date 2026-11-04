@@ -96,3 +96,10 @@
   status: pass
   method: "Read the changed clause against _sweep_stale_attempts and its legacy-pattern call; test_curate_sweeps_only_work_dirs_too_old_to_be_running now removes a 3-day-old unsuffixed dir and failed without the legacy sweep. The rest of the note was not re-read."
   details: "Curate row says unsuffixed legacy work dirs are swept after 25 hours."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T22:39:48Z"
+  kind: reread
+  status: pass
+  method: "Read the changed clause against curate_dataset's should_stop poll and _curate_candidate; test_a_stop_request_ends_curation_between_members failed without the poll and passes with it. The rest of the note was not re-read."
+  details: "Curate row says a cancelled attempt stops between members."

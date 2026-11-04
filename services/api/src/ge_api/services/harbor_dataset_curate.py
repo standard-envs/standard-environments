@@ -50,7 +50,7 @@ import stat
 import time
 import tomllib
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -1388,8 +1388,12 @@ def curate_dataset(
     source_published_at: datetime | None = None,
     product_metadata: Mapping[str, str | None] | None = None,
     license_evidence: Mapping[str, str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> CuratedEnvelope:
-    """Turn a strict Harbor dataset tree into a deterministic V1 envelope."""
+    """Turn a strict Harbor dataset tree into a deterministic V1 envelope.
+
+    `should_stop` is polled between members; true refuses with `cancelled`.
+    """
     limits = limits or ImportLimits()
     if source_tasks_path.is_absolute() or any(
         part in {"", ".", ".."} for part in source_tasks_path.parts
@@ -1451,6 +1455,8 @@ def curate_dataset(
             failures: list[ConversionFailure] = []
             entries: dict[str, tuple[LayerEntry, ...]] = {}
             for member in members:
+                if should_stop is not None and should_stop():
+                    raise CurationRefused("cancelled", "curation attempt was cancelled")
                 try:
                     # `len(tasks)` rather than the loop index: `_validate_manifest`
                     # requires `task.ordinal == index`, so a failed member has to

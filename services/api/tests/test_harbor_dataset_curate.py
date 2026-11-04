@@ -1522,6 +1522,20 @@ def test_limit_takes_the_first_n_members_in_descriptor_order(tmp_path: Path) -> 
     assert [task.ordinal for task in envelope.manifest.tasks] == [0, 1]
 
 
+def test_a_stop_request_ends_curation_between_members(tmp_path: Path) -> None:
+    """A cancelled attempt must not keep copying a large dataset to the end."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("zulu", "alpha", "mike"), shared_payload=b"w\n"
+    )
+    polls = iter([False, True])
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, tmp_path / "envelope", should_stop=lambda: next(polls))
+
+    assert caught.value.code == "cancelled"
+
+
 # --- Round 2: origin, the gates' end-to-end tests, and app records -----------
 
 

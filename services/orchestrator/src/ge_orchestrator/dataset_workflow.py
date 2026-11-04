@@ -98,6 +98,7 @@ async def _activity(
     result_type: type,
     retry_policy: RetryPolicy = _RETRY_POLICY,
 ):
+    """Run one pipeline activity under the 24 h deadline, heartbeat and retry policy."""
     return await workflow.execute_activity(
         name,
         request,
