@@ -404,15 +404,8 @@ def configure_test_database_url(url: str) -> None:
 
 @pytest.fixture(scope="session")
 def database_url() -> str:
-    """The database this session owns, created if it is not there yet.
-
-    Session-scoped, and xdist gives every worker its own session, so each
-    worker recreates its own database exactly once, and a suite that never asks
-    for this fixture never needs a database.
-    `PYTEST_XDIST_WORKER` is read from the environment rather than through
-    xdist's `worker_id` fixture, so this works identically whether or not
-    xdist is installed or active.
-    """
+    """The database this session owns, recreated once per worker (read from
+    `PYTEST_XDIST_WORKER`, so it works without xdist) when a suite asks for it."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     url = worker_database_url(test_database_url(), worker)
     if worker and worker != "master":
@@ -439,9 +432,8 @@ def migrated_database(database_url: str) -> str:
 
 @pytest.fixture(autouse=True)
 def forget_fastapi_callables() -> Iterator[None]:
-    """Empty FastAPI's per-callable caches after each test, then collect: they hold
-    every override a test's app classified, and the collection runs its finalizers
-    here, not midway through the next test's use of the shared session."""
+    """Empty FastAPI's per-callable caches after each test and collect, so finalizers
+    run in the test that made them, not during the next one."""
     yield
     from fastapi.dependencies import models
 

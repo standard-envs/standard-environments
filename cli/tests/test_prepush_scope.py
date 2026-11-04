@@ -300,6 +300,27 @@ def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
     assert "make coverage-map" in (gate.coverage_map_note([VISIBLE]) or "")
 
 
+def test_without_a_map_a_relative_dynamic_import_is_resolved_against_its_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`import_module(".visibility", "ge_api")` imports `ge_api.visibility`."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    relative = (
+        'import importlib\n\nM = importlib.import_module(".visibility", "ge_api")\n'
+    )
+    _commit(
+        tmp_path,
+        {
+            VISIBLE: VISIBILITY,
+            "services/worker/tests/test_relative.py": relative,
+            "services/worker/tests/test_other.py": "import json\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    assert "services/worker/tests/test_relative.py" in gate.import_readers(VISIBLE)
+    assert "services/worker/tests/test_other.py" not in gate.import_readers(VISIBLE)
+
+
 def test_without_a_map_a_computed_loader_test_stays_in_the_owning_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

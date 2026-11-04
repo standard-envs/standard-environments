@@ -83,6 +83,7 @@ def test_a_test_s_garbage_is_collected_in_its_own_teardown() -> None:
         """An object that references itself, so only the collector frees it."""
 
         def __init__(self) -> None:
+            """Point at itself."""
             self.me = self
 
     gc.disable()

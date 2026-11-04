@@ -7,6 +7,7 @@ import argparse
 import ast
 import contextlib
 import functools
+import importlib.util
 import json
 import os
 import re
@@ -468,8 +469,25 @@ def _imported(source: str, package: str) -> set[str]:
         elif isinstance(node, ast.Call) and _loads_by_name(node.func):
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                names.add(first.value)
+                names.add(_absolute(first.value, node))
     return names
+
+
+def _absolute(name: str, call: ast.Call) -> str:
+    """*name* as a loader finds it: a relative one resolved against the literal
+    package argument, left as written when there is none."""
+    anchor = call.args[1] if len(call.args) > 1 else None
+    anchor = anchor or next(
+        (k.value for k in call.keywords if k.arg == "package"), None
+    )
+    if name.startswith(".") and isinstance(anchor, ast.Constant):
+        if not isinstance(anchor.value, str):
+            return name
+        try:
+            return importlib.util.resolve_name(name, anchor.value)
+        except (ImportError, TypeError, ValueError):
+            return name
+    return name
 
 
 #: Calls that load or find a module by its dotted name, as tests of plugins do.

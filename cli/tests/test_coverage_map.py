@@ -191,6 +191,7 @@ def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     adds holds one CLI test."""
 
     def git(*args: str, cwd: Path | None = None) -> str:
+        """Answer every git call with a commit, adding the worktree's one CLI test."""
         if args[:2] == ("worktree", "add"):
             test = Path(args[-2]) / "cli/tests/test_x.py"
             test.parent.mkdir(parents=True)
@@ -215,6 +216,7 @@ def test_a_recording_runs_within_the_recording_budget(
     calls: list[dict[str, Any]] = []
 
     def run(planned, budget, pytest_args, **kwargs):
+        """Record the call the recording makes to the bounded runner."""
         calls.append({"planned": planned, "budget": budget, "args": pytest_args})
         calls[-1] |= kwargs
         return 0

@@ -76,7 +76,7 @@ def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A `systemd-run` that never answers falls back to the per-lane share."""
-    (tmp_path / "systemd-run").write_text("#!/bin/sh\nsleep 30\n")
+    (tmp_path / "systemd-run").write_text("#!/bin/sh\nexec sleep 30\n")
     (tmp_path / "systemd-run").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
@@ -183,10 +183,10 @@ def test_the_guard_kills_the_tree_of_a_lane_past_its_share_and_only_that_lane(
     table = "10 1 102400\n11 10 204800\n20 1 102400\n"
     over: set[int] = set()
     stop = threading.Event()
-    stop = threading.Event()
     reads: list[int] = []
 
     def read_once() -> str:
+        """The table, ending the guard on its second read."""
         reads.append(1)
         if len(reads) == 2:
             stop.set()
@@ -207,6 +207,7 @@ def test_the_guard_keeps_reading_after_the_table_cannot_be_read(
     stop = threading.Event()
 
     def read() -> str:
+        """Fail twice, then show a lane at 300 MB."""
         calls.append(1)
         if len(calls) < 3:
             raise OSError("ps stalled")
@@ -283,6 +284,32 @@ def test_a_suite_that_never_needed_a_database_runs_on_a_lane_without_one(
         timeout=300,
     )
     assert done.returncode == 0, done.stdout[-2000:]
+
+
+def test_ending_a_lane_takes_its_children_and_leaves_the_reaping_to_the_runner() -> (
+    None
+):
+    """A child a test started must not outlive the run, and `os.wait` must still see
+    the lane: `Popen.terminate` would reap it first."""
+    lane = subprocess.Popen(
+        ["sh", "-c", "sleep 60 & echo $!; wait"],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    assert lane.stdout is not None
+    child = int(lane.stdout.readline())
+    bounded_suite.end_lanes([lane.pid])
+    pid, _ = os.wait()
+    assert pid == lane.pid and lane.returncode is None
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail("the lane's child is still running")
 
 
 def test_a_reused_process_id_does_not_inherit_an_earlier_over_budget_mark() -> None:

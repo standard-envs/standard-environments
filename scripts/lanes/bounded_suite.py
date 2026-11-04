@@ -234,6 +234,14 @@ def guard(
                         os.kill(pid, signal.SIGKILL)
 
 
+def end_lanes(pids: Collection[int]) -> None:
+    """Send SIGTERM to each lane's whole session, so a child a test started goes too;
+    never `Popen.terminate`, whose poll would reap a lane `os.wait` must report."""
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+
+
 def exit_code(pid: int, status: int, over: set[int]) -> int:
     """A reaped lane's exit code, over-budget if the guard killed it; the mark ends
     here, so a later process given the same id exits as it did."""
@@ -341,56 +349,59 @@ def run(
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
-        while pending or running:
-            stepping = lock is not None and not fatal and lock.queued()
-            while pending and free and not fatal and not stepping:
-                lane = free.pop(0)
-                chunk = pending.pop(0)
-                started += 1
-                log = Path(logs, f"chunk{started}.log")
-                process = subprocess.Popen(
-                    [
-                        *(python, "-m", "pytest", "-c", "pyproject.toml"),
-                        *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
-                    ],
-                    cwd=cwd,
-                    stdout=log.open("wb"),
-                    stderr=subprocess.STDOUT,
-                    env=environment
-                    | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
-                )
-                running[process.pid] = (process, lane, chunk, log)
-            if not running:
-                if not (stepping and lock is not None):
-                    break
-                lock.step_aside()
-                continue
-            pid, status = os.wait()
-            if pid not in running:
-                continue
-            process, lane, chunk, log = running.pop(pid)
-            process.returncode = code = exit_code(pid, status, over)
-            free.append(lane)
-            codes.add(code)
-            print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
-            sys.stdout.write(log.read_text(errors="replace"))
-            sys.stdout.flush()
-            if code == OVER_BUDGET and len(chunk) > 1:
-                # A file at a time may fit the share the whole chunk outgrew.
-                print("bounded-suite: running its files one at a time", flush=True)
-                pending[:0] = [[file] for file in chunk]
-                continue
-            if code not in CONTINUE and not fatal:
-                fatal = code if code > 0 else 128 - code
-                print(
-                    f"bounded-suite: a chunk exited {code} ({_meaning(code)}); "
-                    "stopping the run",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                for other, *_ in running.values():
-                    other.terminate()
-    stop.set()
+        try:
+            while pending or running:
+                stepping = lock is not None and not fatal and lock.queued()
+                while pending and free and not fatal and not stepping:
+                    lane = free.pop(0)
+                    chunk = pending.pop(0)
+                    started += 1
+                    log = Path(logs, f"chunk{started}.log")
+                    process = subprocess.Popen(
+                        [
+                            *(python, "-m", "pytest", "-c", "pyproject.toml"),
+                            *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                        ],
+                        cwd=cwd,
+                        stdout=log.open("wb"),
+                        stderr=subprocess.STDOUT,
+                        env=environment
+                        | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                    )
+                    running[process.pid] = (process, lane, chunk, log)
+                if not running:
+                    if not (stepping and lock is not None):
+                        break
+                    lock.step_aside()
+                    continue
+                pid, status = os.wait()
+                if pid not in running:
+                    continue
+                process, lane, chunk, log = running.pop(pid)
+                process.returncode = code = exit_code(pid, status, over)
+                free.append(lane)
+                codes.add(code)
+                print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
+                sys.stdout.write(log.read_text(errors="replace"))
+                sys.stdout.flush()
+                if code == OVER_BUDGET and len(chunk) > 1:
+                    # A file at a time may fit the share the whole chunk outgrew.
+                    print("bounded-suite: running its files one at a time", flush=True)
+                    pending[:0] = [[file] for file in chunk]
+                    continue
+                if code not in CONTINUE and not fatal:
+                    fatal = code if code > 0 else 128 - code
+                    print(
+                        f"bounded-suite: a chunk exited {code} ({_meaning(code)}); "
+                        "stopping the run",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    for other, *_ in running.values():
+                        other.terminate()
+        finally:
+            stop.set()
+            end_lanes(list(running))
     if fatal:
         return fatal
     # As one pytest session would: 5 only when no chunk collected a test.
