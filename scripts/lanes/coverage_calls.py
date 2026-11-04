@@ -25,6 +25,8 @@ _label = ""
 #: The label the disabled events were last re-armed for.
 _armed = ""
 _calls: dict[str, set[str]] = {}
+#: This process's name for its files: a PID alone repeats once the OS reuses it.
+PROCESS = f"{os.getpid()}.{os.urandom(4).hex()}"
 
 
 def _started(code: CodeType, offset: int) -> object:
@@ -80,7 +82,7 @@ def pytest_runtest_logreport(report: Any) -> None:
     """Append a failed test's node id to this process's list of failures."""
     folder = os.environ.get("GE_COVERAGE_MAP_FAILURES")
     if folder and report.failed:
-        with Path(folder, f"failed.{os.getpid()}").open("a", encoding="utf-8") as out:
+        with Path(folder, f"failed.{PROCESS}").open("a", encoding="utf-8") as out:
             out.write(f"{report.nodeid}\n")
 
 
@@ -92,4 +94,4 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     sys.monitoring.set_events(TOOL, 0)
     sys.monitoring.free_tool_id(TOOL)
     calls = {test: sorted(files) for test, files in _calls.items()}
-    Path(folder, f"calls.{os.getpid()}.json").write_text(json.dumps(calls))
+    Path(folder, f"calls.{PROCESS}.json").write_text(json.dumps(calls))

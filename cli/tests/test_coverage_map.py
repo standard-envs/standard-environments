@@ -16,8 +16,12 @@ from scripts.lanes import bounded_suite
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _record(tmp_path: Path, tests: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run *tests* beside two small source modules in one process under the plugin."""
+def _record(
+    tmp_path: Path, tests: dict[str, str], data: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run *tests* beside two small source modules in one process under the plugin,
+    its listing written to *data* (`tmp_path/data` by default)."""
+    data = data or tmp_path / "data"
     files = {
         "pyproject.toml": "[tool.pytest.ini_options]\n",
         "src/calc.py": "def add(a, b):\n    return a + b\n",
@@ -31,14 +35,14 @@ def _record(tmp_path: Path, tests: dict[str, str]) -> subprocess.CompletedProces
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
-    (tmp_path / "data").mkdir()
+    data.mkdir(exist_ok=True)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-s", "-p", "coverage_calls"],
         cwd=tmp_path,
         env=os.environ
         | {
             "PYTHONPATH": str(REPO / "scripts/lanes"),
-            "GE_COVERAGE_MAP_DATA": str(tmp_path / "data"),
+            "GE_COVERAGE_MAP_DATA": str(data),
         },
         check=True,
         capture_output=True,
@@ -62,6 +66,21 @@ def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) ->
     assert _recorded_map(tmp_path, {"tests/test_add.py": test_add}) == {
         "src/calc.py": ["tests/test_add.py"]
     }
+
+
+def test_a_reused_process_id_keeps_every_listing(tmp_path: Path) -> None:
+    """macOS hands out PIDs again past 99,999, so a later chunk with an earlier
+    chunk's PID must not overwrite that chunk's listing."""
+    reuse = "import os\n\nos.getpid = lambda: 4242\n"
+    test_add = (
+        "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
+        "    import calc\n    assert calc.add(1, 2) == 3\n"
+    )
+    for chunk in ("one", "two"):
+        tests = {"conftest.py": reuse, "tests/test_add.py": test_add}
+        _record(tmp_path / chunk, tests, tmp_path / "data")
+    mapped = coverage_map.build(tmp_path / "data", tmp_path)
+    assert sorted(mapped) == ["one/src/calc.py", "two/src/calc.py"]
 
 
 def test_a_function_run_while_collecting_is_credited_to_the_collecting_file(

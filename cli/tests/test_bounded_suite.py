@@ -70,6 +70,24 @@ def test_a_capped_machine_runs_inside_a_scope_without_swap(
     assert "nice" not in gate
 
 
+def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `systemd-run` that never answers falls back to the per-lane share."""
+    (tmp_path / "systemd-run").write_text("#!/bin/sh\nsleep 30\n")
+    (tmp_path / "systemd-run").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(bounded_suite, "PROBE_SECONDS", 0.5)
+    bounded_suite.capped.cache_clear()
+    started = time.monotonic()
+    try:
+        assert not bounded_suite.capped()
+    finally:
+        bounded_suite.capped.cache_clear()
+    assert time.monotonic() - started < 10
+
+
 def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

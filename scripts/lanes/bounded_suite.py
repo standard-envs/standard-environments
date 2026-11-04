@@ -50,6 +50,8 @@ SKIPPED = frozenset(
 )
 #: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
 LOGS = Path.home() / ".cache" / "ge-bounded-suite"
+#: How long the scope probe may wait on a user bus before the run goes uncapped.
+PROBE_SECONDS = 30
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
 
@@ -72,7 +74,11 @@ def capped() -> bool:
     if platform.system() != "Linux" or shutil.which("systemd-run") is None:
         return False
     probe = ["systemd-run", "--user", "--scope", "--quiet", "true"]
-    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
+    try:
+        done = subprocess.run(probe, capture_output=True, timeout=PROBE_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
 
 
 def wrapper(budget: Budget) -> list[str]:

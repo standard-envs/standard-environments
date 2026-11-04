@@ -17,15 +17,18 @@ from ge_api.testing import as_user
 
 
 async def test_first(client, users):
-    await client.get("/runs", headers=as_user("dev-contributor"))
+    response = await client.get("/runs", headers=as_user("dev-contributor"))
+    assert response.status_code == 200
 
 
 async def test_second(client, users):
-    await client.get("/runs", headers=as_user("dev-contributor"))
+    response = await client.get("/runs", headers=as_user("dev-contributor"))
+    assert response.status_code == 200
 
 
 async def test_third(client, users):
-    await client.get("/runs", headers=as_user("dev-contributor"))
+    response = await client.get("/runs", headers=as_user("dev-contributor"))
+    assert response.status_code == 200
 """
 
 COUNTER = """
@@ -52,8 +55,9 @@ def test_three_requests_leave_no_engine_alive(tmp_path: Path) -> None:
     (tmp_path / "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\n")
     base = sa.engine.make_url(testing.test_database_url())
     database = base.set(database=f"{base.database}_engines")
+    inherited = {"PYTEST_XDIST_WORKER", "PYTEST_ADDOPTS"}
     environment = {
-        key: value for key, value in os.environ.items() if key != "PYTEST_XDIST_WORKER"
+        key: value for key, value in os.environ.items() if key not in inherited
     } | {
         "GE_API_TEST_DATABASE_URL": database.render_as_string(hide_password=False),
         "PYTHONPATH": str(tmp_path),
