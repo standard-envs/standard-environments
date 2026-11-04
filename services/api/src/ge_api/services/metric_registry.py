@@ -25,6 +25,20 @@ Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
 #: Prefix of the metric key of each scored reward dimension a trial recorded.
 REWARD_PREFIX = "reward:"
+#: Stored beside the registry's keys, not in it: a failed-or-scored trial's 1/0, and on
+#: a run's root trial what its earlier, retried attempts spent (`retried:<usage key>`)
+#: and how many there were. The board's value feed skips all three; cells read them.
+AGENT_FAILURE = "agent_failure"
+RETRIED_PREFIX = "retried:"
+RETRIED_ATTEMPTS = "retried_attempts"
+#: The usage measures a board sums per round, and the retried spend stores per key.
+USAGE_KEYS = (
+    "cost_usd",
+    "input_tokens",
+    "cached_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+)
 #: Stop reasons meaning a turn hit its output or context limit (Anthropic, OpenAI).
 TRUNCATED_STOP_REASONS = frozenset(
     {"max_tokens", "model_context_window_exceeded", "length"}

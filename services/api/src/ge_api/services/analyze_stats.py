@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    AnalyzeBoardConfig,
     AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetModelStats,
@@ -50,6 +51,12 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_cells import (
+    BoardInputs,
+    board_inputs,
+    prune_inputs,
+    store_inputs,
+)
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -73,6 +80,7 @@ from ge_api.services.analyze_statistics import (
     judge_agreement,
     mean_interval,
 )
+from ge_api.services.board_follow import FOLLOW, Follow
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_groups import readable_group, score_saved_group
@@ -105,6 +113,7 @@ from ge_api.services.metric_registry import (
     GRADER_PREFIXES,
     REWARD_PREFIX,
     STORED_METRICS,
+    USAGE_KEYS,
     MetricRow,
     metric_row,
 )
@@ -124,7 +133,6 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.harbor.reward_errors import JUDGE_KINDS
-from ge_core.metering.payer import failure_class
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
 
@@ -243,6 +251,7 @@ def _selection(
     """The configurations and trials leaderboard rows count, under short keys: a
     complete row's included attempts, and every attempt of an incomplete one."""
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
+    row_ids: dict[str, str] = {}
     runs: set[UUID] = set()
     digests: dict[str, list[str]] = {}
     tasks: set[UUID] = set()
@@ -254,6 +263,7 @@ def _selection(
     keys = _config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
         key, cfg = keys[_row_id(row)], row.configuration
+        row_ids[key] = _row_id(row)
         # `compared_set` takes a model board's groups with attempts as its complete set,
         # and a Standard board's complete rows.
         # Review finding (PR 1383, a group with only failed attempts drops out of the
@@ -319,6 +329,7 @@ def _selection(
         "runs": sorted(runs),
         "complete": complete,
         "meta": meta,
+        "row_ids": row_ids,
         "digests": digests,
         "tasks": tasks,
         "versions": {
@@ -388,13 +399,6 @@ def _described(m: MetricRow) -> dict[str, Any]:
 
 #: The measures a round's usage is summed over, as the leaderboard reports them; input
 #: counts cached input, output counts reasoning, and total tokens is input plus output.
-USAGE_KEYS = (
-    "cost_usd",
-    "input_tokens",
-    "cached_tokens",
-    "output_tokens",
-    "reasoning_tokens",
-)
 TOTAL_TOKENS = "total_tokens"
 
 
@@ -495,16 +499,21 @@ async def _document(
     incomplete: Sequence[BenchmarkLeaderboardRow],
     group: dict[str, Any],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
-) -> tuple[list[UUID], list[UUID], dict[str, Any]]:
+) -> tuple[list[UUID], list[UUID], dict[str, Any], BoardInputs]:
     """One board's counted trials and runs, and its document from the stored rows its
-    leaderboard rows count and their configurations' errored attempts."""
+    leaderboard rows count and their configurations' errored attempts, with the stored
+    inputs that choice makes. A follow stops there: inputs only, no document."""
     chosen = _selection(items, incomplete, windows)
+    samples = len(chosen["trials"])
     # The leaderboard samples only graded attempts; the outcome tables count failures.
     for key, trial, pool in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
         chosen["trial_runs"].append(pool)
     trials = chosen["trials"]
+    inputs = board_inputs(chosen, samples)
+    if FOLLOW.get() is not None:
+        return [UUID(t) for t in trials], chosen["runs"], {"group": group}, inputs
     counted = list(zip(chosen["configs"], trials, chosen["trial_runs"], strict=True))
     # What Export writes for a run group: its trials, and on custom each one's run, job.
     for meta in chosen["meta"]:
@@ -512,18 +521,9 @@ async def _document(
         meta["trial_ids"] = [trial for trial, _ in mine]
         if source.runs:
             meta["trial_runs"] = dict(mine)
-    # Only failed trials are classed, so a scored sibling in a failed job has none; one
-    # with no job reason is the agent's (`failure_class`), as the failure rate counts.
-    classes = {
-        str(trial): failure_class(reason) if outcome == "failed" else None
-        for trial, reason, outcome in await session.execute(
-            sa.text(q.REASONS), {"trials": trials}
-        )
-    }
     params = {
         "configs": chosen["configs"],
         "trials": trials,
-        "fclasses": [classes.get(t) for t in trials],
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
@@ -599,7 +599,7 @@ async def _document(
     stats = await asyncio.to_thread(group_statistics, values, ids, params["compared"])
     document["stats"] = stats
     runs = chosen["runs"] if source.runs else []
-    return [UUID(t) for t in trials], runs, clean(document)
+    return [UUID(t) for t in trials], runs, clean(document), inputs
 
 
 #: The benchmark columns that define the legacy group: the settings it compares.
@@ -616,14 +616,22 @@ async def _store_board(
     trials: list[UUID],
     runs: list[UUID],
     document: dict[str, Any],
+    inputs: BoardInputs | None = None,
 ) -> None:
     """Store one board row's covered ids and its document as parts; a row kept from the
-    last refresh keeps its `board_id`, so only its changed parts are rewritten."""
+    last refresh keeps its `board_id`, so only its changed parts are rewritten. A follow
+    stores nothing here: it hands a built board's inputs to the run that stores them."""
+    if (follow := FOLLOW.get()) is not None:
+        if inputs is not None and row.board_id is not None:
+            follow.found.append((row.board_id, inputs))
+        return
     row.trial_ids, row.run_group_ids = trials, runs
     row.computed_at = datetime.now(UTC)
     session.add(row)
     await session.flush()
     await store_parts(session, row.board_id, document)
+    if inputs is not None:
+        await store_inputs(session, row.board_id, inputs, whole=True)
 
 
 async def _refresh_group(
@@ -709,7 +717,7 @@ async def _refresh_group(
     )
     for current in pages:
         partition = current.partition_id or ""
-        trials, runs, document = await _document(
+        trials, runs, document, inputs = await _document(
             session,
             source,
             current.items,
@@ -770,7 +778,7 @@ async def _refresh_group(
         marked = stored_row.board_id and await marks_of(session, [stored_row.board_id])
         stored_row.scores_updating = updating or bool(marked)
         stored_row.group_summary = group_entry(summary, group.group_id)
-        await _store_board(session, stored_row, trials, run_ids, document)
+        await _store_board(session, stored_row, trials, run_ids, document, inputs)
     # A partition the group no longer has, or every one of an unavailable group; the
     # rows' delete trigger removes their parts.
     for stored_row in kept.values():
@@ -1074,7 +1082,7 @@ async def _refresh_dataset_group(
         if viewer is None
         else creator_scope(dataset_id, viewer.user_id)
     )
-    trials, runs, document = await _document(
+    trials, runs, document, inputs = await _document(
         session,
         BoardSource(scope, runs=False),
         page.items,
@@ -1091,7 +1099,7 @@ async def _refresh_dataset_group(
     # A group has one partition, so the kept row is the one to rewrite.
     row = kept or AnalyzeDatasetStats(dataset_id=dataset_id, group_id=group.group_id)
     row.partition_id, row.revision = page.partition_id or "", revision
-    await _store_board(session, row, trials, runs, document)
+    await _store_board(session, row, trials, runs, document, inputs)
 
 
 async def store_model_setup(
@@ -1142,7 +1150,7 @@ async def store_model_setup(
             )
         )
     }
-    trials, runs, document = await _document(
+    trials, runs, document, inputs = await _document(
         session,
         source,
         ranked,
@@ -1172,7 +1180,9 @@ async def store_model_setup(
     updating, row.scores_stale = await scores_state(session, tasks)
     marked = row.board_id and await marks_of(session, [row.board_id])
     row.scores_updating = updating or bool(marked)
-    await _store_board(session, row, trials, runs if source.runs else [], document)
+    await _store_board(
+        session, row, trials, runs if source.runs else [], document, inputs
+    )
 
 
 async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
@@ -1488,6 +1498,10 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unstated),
+            # A board built before its configurations, trials and cells were stored.
+            ~sa.exists().where(
+                AnalyzeBoardConfig.board_id == AnalyzeBoardPart.board_id
+            ),
         ),
     )
     async with sessions() as session, session.begin():
@@ -1684,6 +1698,20 @@ async def _rebuild_marked(
         )
 
 
+async def _refresh_benchmark_group(
+    benchmark_id: UUID, group: Any, session: AsyncSession
+) -> None:
+    """Rebuild one group as the benchmark's owner; with no owner the step fails, so the
+    board keeps its mark."""
+    current = await session.get(CustomBenchmark, benchmark_id)
+    if current is None:
+        return
+    owner = await DatabasePrincipalRepository.read_principal(session, current.owner_id)
+    if owner is None:
+        raise AnalyzeStatsUnavailable("the benchmark's owner is gone")
+    await _refresh_group(session, current, owner, group)
+
+
 async def rebuild_benchmark(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
 ) -> bool:
@@ -1698,18 +1726,7 @@ async def rebuild_benchmark(
         stored = await benchmark_owner(benchmark).definitions(session)
         return sorted(saved_groups(stored), key=lambda g: g.group_id)
 
-    async def refresh_group(group: Any, session: AsyncSession) -> None:
-        """Rebuild one group as the benchmark's owner; with no owner the step fails, so
-        the board keeps its mark."""
-        current = await session.get(CustomBenchmark, benchmark_id)
-        if current is None:
-            return
-        owner = await DatabasePrincipalRepository.read_principal(
-            session, current.owner_id
-        )
-        if owner is None:
-            raise AnalyzeStatsUnavailable("the benchmark's owner is gone")
-        await _refresh_group(session, current, owner, group)
+    refresh_group = partial(_refresh_benchmark_group, benchmark_id)
 
     async def refresh_judge(session: AsyncSession) -> None:
         """Re-pair the benchmark's graders, if it is still there."""
@@ -1738,6 +1755,22 @@ async def rebuild_benchmark(
     return remarked or model_remarked
 
 
+async def _refresh_dataset_group_locked(
+    dataset_id: UUID, group: Any, session: AsyncSession
+) -> None:
+    """Rebuild one group as the lock leaves it: a save holding it has committed, so its
+    definition and version are read after it, as a custom group's are."""
+    await _lock_dataset(session, dataset_id)
+    if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        return
+    saved = {g.group_id: g for g in await _dataset_groups(session, dataset_id)}
+    publication = await session.get(CanonicalDatasetPublication, dataset_id)
+    if group.group_id in saved and publication is not None:
+        await _refresh_dataset_group(
+            session, dataset_id, saved[group.group_id], publication.version
+        )
+
+
 async def rebuild_dataset(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> bool:
@@ -1750,16 +1783,7 @@ async def rebuild_dataset(
             return []
         return await _dataset_groups(session, dataset_id)
 
-    async def refresh_group(group: Any, session: AsyncSession) -> None:
-        """Rebuild one group as the lock leaves it: a save holding it has committed, so
-        its definition and version are read after it, as a custom group's are."""
-        await _lock_dataset(session, dataset_id)
-        saved = {g.group_id: g for g in await read_saved(session)}
-        publication = await session.get(CanonicalDatasetPublication, dataset_id)
-        if group.group_id in saved and publication is not None:
-            await _refresh_dataset_group(
-                session, dataset_id, saved[group.group_id], publication.version
-            )
+    refresh_group = partial(_refresh_dataset_group_locked, dataset_id)
 
     async def refresh_judge(session: AsyncSession) -> None:
         """Drop unsaved groups' boards and, while published, re-pair the judge, reading
@@ -1795,6 +1819,139 @@ async def rebuild_dataset(
     return remarked or model_remarked
 
 
+async def _follow_step(
+    sessions: async_sessionmaker[AsyncSession],
+    follow: Follow,
+    refresh: Callable[[AsyncSession], Awaitable[None]],
+) -> None:
+    """Run one board's builder narrowed to the followed configurations, in a session
+    that is rolled back: it writes nothing, and hands its inputs to *follow*. A
+    failure is logged; the board's stored rows stay as they were until the next
+    change."""
+    token = FOLLOW.set(follow)
+    try:
+        async with sessions() as session:
+            # Nothing the builder touches on the board's rows may reach the database.
+            session.sync_session.autoflush = False
+            try:
+                await refresh(session)
+            finally:
+                await session.rollback()
+    except Exception as exc:
+        logger.warning(
+            "analyze board follow failed type=%s error=%s", type(exc).__name__, exc
+        )
+    finally:
+        FOLLOW.reset(token)
+
+
+async def _store_followed(
+    sessions: async_sessionmaker[AsyncSession], follow: Follow
+) -> None:
+    """Store what a follow found: a board's vanished configurations in one commit, then
+    each followed configuration's rows and cells in a commit of its own."""
+    tasks = {f"{org}/{name}" for org, name in follow.families}
+    found, follow.found = follow.found, []
+    for board, inputs in found:
+        async with sessions() as session:
+            built = await session.scalar(
+                sa.select(sa.exists().where(AnalyzeBoardConfig.board_id == board))
+            )
+        # A board no build has stored inputs for waits for its start-up rebuild, which
+        # writes all of them; a follow would leave it half stored and never marked.
+        if not built:
+            continue
+        async with sessions() as session, session.begin():
+            await prune_inputs(
+                session,
+                board,
+                {c.key for c in inputs.configs},
+                whole=False,
+                follow=follow,
+            )
+        for config in inputs.configs:
+            one = BoardInputs(
+                [config], [m for m in inputs.members if m[0] == config.key]
+            )
+            async with sessions() as session, session.begin():
+                await store_inputs(
+                    session,
+                    board,
+                    one,
+                    whole=False,
+                    tasks=tasks,
+                    follow=follow,
+                    prune=False,
+                )
+
+
+async def follow_benchmark(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID, follow: Follow
+) -> None:
+    """Follow a change through a custom benchmark's group boards and model setups."""
+    async with sessions() as session:
+        benchmark = await session.get(CustomBenchmark, benchmark_id)
+        if benchmark is None:
+            return
+        stored = await benchmark_owner(benchmark).definitions(session)
+        groups = []
+        for group in saved_groups(stored):
+            compared = await _group_families(session, stored, group)
+            if compared is None or compared & follow.families:
+                groups.append(group)
+    for group in groups:
+        step = partial(_refresh_benchmark_group, benchmark_id, group)
+        await _follow_step(sessions, follow, step)
+    await _follow_model_setups(sessions, "benchmark", benchmark_id, follow)
+    await _store_followed(sessions, follow)
+
+
+async def follow_dataset(
+    sessions: async_sessionmaker[AsyncSession], dataset_id: UUID, follow: Follow
+) -> None:
+    """Follow a change through a public dataset's group boards and model setups."""
+    async with sessions() as session:
+        if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+            return
+        groups = [
+            g
+            for g in await _dataset_groups(session, dataset_id)
+            if _compared_families(g) & follow.families
+        ]
+    for group in groups:
+        step = partial(_refresh_dataset_group_locked, dataset_id, group)
+        await _follow_step(sessions, follow, step)
+    await _follow_model_setups(sessions, "dataset", dataset_id, follow)
+    await _store_followed(sessions, follow)
+
+
+async def _follow_model_setups(
+    sessions: async_sessionmaker[AsyncSession],
+    kind: str,
+    owner_id: UUID,
+    follow: Follow,
+) -> None:
+    """Follow a change through the owner's model setups."""
+    from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
+
+    column = SETUP_KINDS[kind].settings_column
+    async with sessions() as session:
+        setups = list(
+            await session.scalars(
+                sa.select(LeaderboardModelSettings.id).where(column == owner_id)
+            )
+        )
+
+    async def refresh(setup: UUID, session: AsyncSession) -> None:
+        """Build one setup's page and board narrowed to the follow."""
+        settings = await session.get(LeaderboardModelSettings, setup)
+        if settings is not None:
+            await refresh_model_group_settings(session, settings)
+
+    for setup in setups:
+        await _follow_step(sessions, follow, partial(refresh, setup))
+
+
 @dataclass(frozen=True, slots=True)
 class BoardOwner:
     """One kind of stored board (custom benchmarks or public datasets): who holds a task
@@ -1809,6 +1966,8 @@ class BoardOwner:
     #: Rebuild the owner's marked boards, each in its own commit; True when a mark
     #: arrived meanwhile.
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
+    #: Recalculate the stored inputs of the owner's boards a change touched.
+    follow: Callable[[async_sessionmaker[AsyncSession], UUID, Follow], Awaitable[None]]
     tables: tuple[Any, ...]
     owner_column: str
     #: The owner's column on `LeaderboardGroup`, which a saved group's watch reads.
@@ -1916,6 +2075,7 @@ BOARD_OWNERS = (
         _holdings,
         _benchmark_boards,
         rebuild_benchmark,
+        follow_benchmark,
         (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats),
         "benchmark_id",
         "custom_benchmark_id",
@@ -1925,6 +2085,7 @@ BOARD_OWNERS = (
         _dataset_holdings,
         _dataset_boards,
         rebuild_dataset,
+        follow_dataset,
         (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats, AnalyzeDatasetModelStats),
         "dataset_id",
         "dataset_id",
@@ -2588,3 +2749,23 @@ async def _served(
         "board": board,
         "judge": _relabel(judged, names) if judged is not None else None,
     }
+
+
+async def follow_owner(
+    sessions: async_sessionmaker[AsyncSession],
+    kind: str,
+    owner_id: UUID,
+    changes: Iterable[tuple[str, str, Iterable[str]]],
+) -> None:
+    """Recalculate the stored inputs a burst of scored trials touched on an owner's
+    boards: per (family, digests) of *changes*, only the configurations holding a digest
+    and only the cells of the families."""
+    listed = list(changes)
+    follow = Follow(
+        digests=frozenset(d for _, _, digests in listed for d in digests),
+        families=frozenset((org, name) for org, name, _ in listed),
+    )
+    if not follow.digests:
+        return
+    [owner] = [row for row in BOARD_OWNERS if row.kind == kind]
+    await owner.follow(sessions, owner_id, follow)

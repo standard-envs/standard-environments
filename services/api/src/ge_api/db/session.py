@@ -169,15 +169,28 @@ def _start_rebuilds_after_commit(session: Session) -> None:
         start_rebuilds(owners)
 
 
+@event.listens_for(Session, "after_commit")
+def _start_follows_after_commit(session: Session) -> None:
+    """Signal the boards' follows this transaction asked for, once it has committed."""
+    from ge_api.services.analyze_rebuild import FOLLOW_KEY, start_follows
+
+    if session.get_nested_transaction() is not None:
+        return
+    follows = session.info.pop(FOLLOW_KEY, None)
+    if follows:
+        start_follows(follows)
+
+
 @event.listens_for(Session, "after_rollback")
 def _forget_rebuilds(session: Session) -> None:
     """A rolled-back transaction marked nothing, so it starts nothing."""
-    from ge_api.services.analyze_rebuild import REBUILD_KEY
+    from ge_api.services.analyze_rebuild import FOLLOW_KEY, REBUILD_KEY
 
     # A rolled-back savepoint also fires after_rollback: the outer asks still stand.
     if session.get_nested_transaction() is not None:
         return
     session.info.pop(REBUILD_KEY, None)
+    session.info.pop(FOLLOW_KEY, None)
 
 
 @event.listens_for(Session, "after_commit")

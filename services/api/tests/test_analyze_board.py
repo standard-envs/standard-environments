@@ -81,7 +81,6 @@ from ge_api.testing import (
 )
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.reward_errors import JUDGE_KINDS
-from ge_core.metering.payer import failure_class
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal, Role
@@ -975,11 +974,9 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
     platform_job.failure_reason = "runner_image_stale"
     await session.flush()
     await drain_score_queue(session)
-    reasons = [None, None, "runner_image_stale"]
     params = {
         "configs": ["c0"] * 3,
         "trials": [str(t.trial_id) for t in (scored, agent, platform)],
-        "fclasses": [failure_class(r) if r else None for r in reasons],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),

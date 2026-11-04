@@ -155,3 +155,57 @@ class AnalyzeBoardPart(Base):
     digest: Mapped[str] = mapped_column(sa.Text)
     # Column `value`: Zero's bootstrap refuses publishing a column named content.
     content: Mapped[Any] = mapped_column("value", JSONB)
+
+
+class AnalyzeBoardConfig(Base):
+    """One configuration (or model group) of a stored board: the digests it admits and
+    its own round state. Rows go with the board row, by the trigger that drops parts."""
+
+    __tablename__ = "analyze_board_configs"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: The row's stable id: its configuration id, or `group:<hex>` for a model group.
+    config_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    digests: Mapped[list[str]] = mapped_column(ARRAY(sa.Text))
+    complete: Mapped[bool] = mapped_column(sa.Boolean)
+    compared: Mapped[bool] = mapped_column(sa.Boolean)
+    covered_tasks: Mapped[int] = mapped_column(sa.Integer)
+    task_count: Mapped[int] = mapped_column(sa.Integer)
+    computed_at: Mapped[datetime] = created_at()
+
+
+class AnalyzeBoardTrial(Base):
+    """A trial a board counts for one configuration: a leaderboard sample, or an errored
+    attempt the outcome tables count (`attempt`), with the run and job it came from."""
+
+    __tablename__ = "analyze_board_trials"
+    __table_args__ = (
+        sa.Index("ix_analyze_board_trials_task", "board_id", "task_org", "task_name"),
+        sa.Index("ix_analyze_board_trials_trial", "trial_id"),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    config_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    task_org: Mapped[str] = mapped_column(sa.Text)
+    task_name: Mapped[str] = mapped_column(sa.Text)
+    run_group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    attempt: Mapped[bool] = mapped_column(sa.Boolean)
+
+
+class AnalyzeBoardCell(Base):
+    """One configuration's figures on one task for one measure, over its counted trials,
+    before the board's grader-key rule; the columns the board's cells carry."""
+
+    __tablename__ = "analyze_board_cells"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    config_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: `org/name`, as the board's cells name a task.
+    task: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    n: Mapped[int] = mapped_column(sa.Integer)
+    mean: Mapped[float | None] = mapped_column(sa.Float)
+    sd: Mapped[float | None] = mapped_column(sa.Float)
+    lo: Mapped[float | None] = mapped_column(sa.Float)
+    hi: Mapped[float | None] = mapped_column(sa.Float)

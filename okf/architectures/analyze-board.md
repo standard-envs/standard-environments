@@ -25,6 +25,13 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/src/ge_api/services/watched_groups.py"
+  - "services/api/src/ge_api/services/analyze_cells.py"
+  - "services/api/src/ge_api/services/board_follow.py"
+  - "services/api/src/ge_api/services/board_inputs.py"
+  - "services/api/migrations/versions/20261103_trial_failure_class.py"
+  - "services/api/migrations/versions/20261103_analyze_board_cells.py"
+  - "services/api/tests/test_board_cells.py"
+  - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
   - "services/api/tests/test_watched_groups.py"
   - "web/src/components/leaderboard-group-watch.tsx"
@@ -630,6 +637,43 @@ Rules this sets for users, custom benchmarks and public datasets alike: a trial 
 until a report this reader may read has read it, so two readers of one board can see
 different counts. A reader who is not an admin and submitted none of the new trials sees the
 count and no button.
+
+## Stored inputs, and following a scored trial
+
+Beside its parts a board keeps what it counted, as rows keyed by its `board_id` (dropped
+with the board row by the trigger that drops its parts): `analyze_board_configs` (one row
+per configuration, or per model group as `group:<hex>`, with the evaluation-config digests
+it admits and its complete, compared, covered and task counts), `analyze_board_trials`
+(each counted trial of a configuration with its task, run group and job, and whether it
+is an errored attempt the outcome tables add), and `analyze_board_cells` (a
+configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-key rule,
+which stays board-wide, so a read applies it). Every whole build writes them after the
+parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset and model
+boards alike, and a built board that has none is marked once at start-up, like a board
+missing a section. The page still reads the document: nothing reads these rows yet.
+
+Three inputs the board used to derive from raw rows are projected with each trial:
+`trial_outcomes.failure_class` (`system` or `agent`, of a failed trial only, from its job's
+failure reason; the reason is a watched column of the score trigger), an `agent_failure`
+row in `trial_metric_values` (1 for an agent failure, 0 for a scored trial, none for a
+void, unscored or system-failed one) and, on a run's root trial, `retried:<usage key>` and
+`retried_attempts` (what its earlier attempts spent and how many there were, so a task
+whose retry recorded no usage still counts as retried). `BASE` skips the last two as
+measures. `board_inputs.py` holds these as pure functions the projector and the start-up
+backfill (a few hundred rows a commit, no re-projection, no board marked) share.
+
+A scored trial changes no board in its own transaction. The drain asks the owner's follow
+workflow (`AnalyzeBoardFollowWorkflow`, id `analyze-follow-{kind}-{owner}`, signal
+`changed` carrying (task org, name, digests) per family) once it commits; signals during a
+pass merge into the next, and the pass (`follow_owner`) runs each board's own builder
+narrowed to the configurations that hold a changed digest (`board_follow.narrowed` in
+`score_samples`, whole configurations, since a configuration's rounds need all its
+samples), in a session rolled back so nothing it touches on the page reaches the database.
+It then stores, one configuration per commit, that configuration's trials and the cells of
+the changed families and of any task a trial joined or left (a completed round brings a
+whole round of tasks in). A configuration that lost every sample is dropped. The rows may
+lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
+new configuration is found by the same narrowed build, so nothing marks the board for it.
 
 ## Marks and the lazy rebuild
 

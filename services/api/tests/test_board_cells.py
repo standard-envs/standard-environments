@@ -1,0 +1,384 @@
+"""A stored board's configurations, counted trials and cells: written by every build,
+and recalculated after a scored trial only for what it touched."""
+
+from datetime import timedelta
+
+import pytest
+import sqlalchemy as sa
+from test_analyze_board import REWARDS, SAMPLED, _boards, _scored
+from test_custom_benchmark_rounds_api import FINISHED, _trial
+
+from ge_api.db.tables import (
+    AnalyzeBoardCell,
+    AnalyzeBoardConfig,
+    AnalyzeBoardTrial,
+    AnalyzeGroupStats,
+    TrialOutcome,
+)
+from ge_api.services import analyze_rebuild
+from ge_api.services.analyze_stats import follow_owner
+from ge_api.testing import drain_score_queue, worker_sessions
+
+SENTINEL = 999.0
+
+
+async def _stored(session, board_id):
+    """Configurations, trial ids and cells of one board, by config key."""
+    configs = {
+        c.config_key: c
+        for c in await session.scalars(
+            sa.select(AnalyzeBoardConfig)
+            .where(AnalyzeBoardConfig.board_id == board_id)
+            .execution_options(populate_existing=True)
+        )
+    }
+    members: dict[str, set] = {}
+    for m in await session.scalars(
+        sa.select(AnalyzeBoardTrial)
+        .where(AnalyzeBoardTrial.board_id == board_id)
+        .execution_options(populate_existing=True)
+    ):
+        members.setdefault(m.config_key, set()).add(m.trial_id)
+    cells = {
+        (c.config_key, c.task, c.key): c
+        for c in await session.scalars(
+            sa.select(AnalyzeBoardCell)
+            .where(AnalyzeBoardCell.board_id == board_id)
+            .execution_options(populate_existing=True)
+        )
+    }
+    return configs, members, cells
+
+
+async def _board_id(session, benchmark):
+    """The one stored group board of the benchmark."""
+    [board] = await session.scalars(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    return board
+
+
+async def _digest(session, trial):
+    """The evaluation-config digest the projector stored for this trial."""
+    return await session.scalar(
+        sa.select(TrialOutcome.evaluation_config_digest).where(
+            TrialOutcome.trial_id == trial.trial_id
+        )
+    )
+
+
+async def _follow(session, benchmark, trial):
+    """Project the queued change and follow it as the signal's pass does."""
+    outcome = await session.scalar(
+        sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
+    )
+    await follow_owner(
+        worker_sessions(session),
+        "benchmark",
+        benchmark.benchmark_id,
+        [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
+    )
+
+
+async def _follow_kind(session, kind, owner, trial):
+    """Follow one trial's change through an owner of this kind."""
+    outcome = await session.scalar(
+        sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
+    )
+    await follow_owner(
+        worker_sessions(session),
+        kind,
+        owner,
+        [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
+    )
+
+
+async def _first(session, tasks, group, model, task, reward, minute):
+    """One more scored attempt of *model* on *task*, projected but not followed."""
+    job, trial = await _trial(
+        session,
+        group,
+        task,
+        model=model,
+        reward=reward,
+        cost=0.25,
+        tokens=(1000, 400, 200),
+        finished_at=FINISHED + timedelta(minutes=minute),
+    )
+    await drain_score_queue(session, rebuild=False)
+    return trial
+
+
+async def test_a_built_board_stores_what_its_document_counts(session, users):
+    """A build stores each configuration, its counted trials and its cells; the cells
+    equal the document's, the trials the document's `trial_ids`."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    configs, members, cells = await _stored(session, stored.board_id)
+    document = stored.document
+    assert len(configs) == len(document["configurations"]) == len(REWARDS)
+    assert all(c.complete and c.compared for c in configs.values())
+    expected = {
+        c["key"]: {t for t in c["trial_ids"]} for c in document["configurations"]
+    }
+    assert sorted(len(v) for v in members.values()) == sorted(
+        len(v) for v in expected.values()
+    )
+    assert {str(t) for v in members.values() for t in v} == set().union(
+        *expected.values()
+    )
+    stored_cells = {
+        (config, task, key): (c.mean, c.n) for (config, task, key), c in cells.items()
+    }
+    shown = {
+        (c["config"], c["task"], c["key"]): (c["mean"], c["n"])
+        for c in document["cells"]
+    }
+    assert len(stored_cells) == len(shown)
+    assert sorted(v[1] for v in stored_cells.values()) == sorted(
+        v[1] for v in shown.values()
+    )
+    assert sorted(round(v[0], 9) for v in stored_cells.values()) == pytest.approx(
+        sorted(round(v[0], 9) for v in shown.values())
+    )
+
+
+async def test_a_followed_trial_writes_only_its_configurations_new_cell(session, users):
+    """A first attempt on a task a configuration had not run joins its trials and
+    writes its cells there; every other configuration's rows stay as they were."""
+    benchmark, tasks, group = await _scored(session, SAMPLED)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    _, members, before = await _stored(session, board)
+    await session.execute(
+        sa.update(AnalyzeBoardCell)
+        .values(mean=SENTINEL)
+        .where(AnalyzeBoardCell.board_id == board)
+    )
+    # model-a never ran the last task: its first attempt there completes its row.
+    trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
+    await _follow(session, benchmark, trial)
+    configs, after_members, after = await _stored(session, board)
+    digest = await _digest(session, trial)
+    [mine] = [k for k, c in configs.items() if digest in c.digests]
+    assert trial.trial_id in after_members[mine]
+    assert configs[mine].complete
+    new = f"{tasks[3].org}/{tasks[3].name}"
+    assert after[(mine, new, "reward")].mean == pytest.approx(0.5)
+    untouched = {k: c for k, c in after.items() if k[0] != mine}
+    assert untouched and all(c.mean == SENTINEL for c in untouched.values())
+    own = {k: c for k, c in after.items() if k[0] == mine and k[1] != new}
+    assert own and all(c.mean == SENTINEL for c in own.values())
+    assert set(after_members) == set(members)
+    assert len(after) > len(before) - 1
+
+
+async def test_an_attempt_that_completes_no_round_changes_nothing(session, users):
+    """A second attempt on one task is not yet in any complete round: membership and
+    cells stay, as the leaderboard counts them."""
+    benchmark, tasks, group = await _scored(session, REWARDS)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    _, members, before = await _stored(session, board)
+    trial = await _first(session, tasks, group, "model-a", tasks[0], 0.0, 90)
+    await _follow(session, benchmark, trial)
+    _, after_members, after = await _stored(session, board)
+    assert after_members == members
+    assert {k: (c.mean, c.n) for k, c in after.items()} == {
+        k: (c.mean, c.n) for k, c in before.items()
+    }
+
+
+async def test_a_completed_round_rewrites_that_configurations_cells_only(
+    session, users
+):
+    """The last task's second attempt completes model-a's second round: every one of
+    its cells now holds two trials, and model-b's rows are untouched."""
+    benchmark, tasks, group = await _scored(session, REWARDS)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    await session.execute(
+        sa.update(AnalyzeBoardCell)
+        .values(mean=SENTINEL)
+        .where(AnalyzeBoardCell.board_id == board)
+    )
+    second = (0.0, 0.2, 0.4)
+    last = None
+    for index, (task, reward) in enumerate(zip(tasks, second, strict=True)):
+        last = await _first(session, tasks, group, "model-a", task, reward, 90 + index)
+        await _follow(session, benchmark, last)
+    configs, members, cells = await _stored(session, board)
+    digest = await _digest(session, last)
+    [mine] = [k for k, c in configs.items() if digest in c.digests]
+    assert len(members[mine]) == 6
+    rewards = {k[1]: c for k, c in cells.items() if k[0] == mine and k[2] == "reward"}
+    assert {c.n for c in rewards.values()} == {2}
+    first = REWARDS["model-a"]
+    for index, task in enumerate(tasks):
+        got = rewards[f"{task.org}/{task.name}"].mean
+        assert got == pytest.approx((first[index] + second[index]) / 2)
+    others = [c for k, c in cells.items() if k[0] != mine]
+    assert others and all(c.mean == SENTINEL for c in others)
+
+
+async def test_deleting_a_board_deletes_its_stored_rows(session, users):
+    """A board row's delete takes its configurations, trials and cells with it."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.board_id == board)
+    )
+    configs, members, cells = await _stored(session, board)
+    assert not configs and not members and not cells
+
+
+async def test_a_scoring_commit_signals_the_owners_follow_with_its_digests(
+    session, users
+):
+    """The projection only signals: it asks the owner's follow, naming the family and
+    the digests it rewrote, once its outermost commit succeeds."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    session.sync_session.info.pop(analyze_rebuild.FOLLOW_KEY, None)
+    trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
+    asked = session.sync_session.info[analyze_rebuild.FOLLOW_KEY]
+    changes = asked[("benchmark", benchmark.benchmark_id)]
+    digest = await _digest(session, trial)
+    assert any(digest in digests for _, _, digests in changes)
+
+
+async def test_a_dataset_board_stores_and_follows_its_rows(session, users):
+    """A public dataset's group board stores its configuration's trials and cells, and a
+    later round followed from one trial's digest adds its cells, as a custom's does."""
+    from test_analyze_board_public import _dataset, _group, _round
+
+    from ge_api.db.tables import AnalyzeDatasetStats
+
+    dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeDatasetStats.board_id).where(
+            AnalyzeDatasetStats.dataset_id == dataset,
+            AnalyzeDatasetStats.group_id == group,
+        )
+    )
+    configs, members_before, cells = await _stored(session, board)
+    assert len(configs) == 1 and len(next(iter(members_before.values()))) == 2
+    assert {k[2] for k in cells} >= {"reward", "agent_failure"}
+    await session.execute(
+        sa.update(AnalyzeBoardCell)
+        .values(mean=SENTINEL)
+        .where(AnalyzeBoardCell.board_id == board)
+    )
+    # A second round completes round 2 only once every task has a second attempt.
+    ids = await _round(session, members, start=10, rewards=(0.5, 0.5))
+    await drain_score_queue(session, rebuild=False)
+    outcomes = list(
+        await session.scalars(
+            sa.select(TrialOutcome).where(
+                TrialOutcome.trial_id.in_([trial for trial, _ in ids])
+            )
+        )
+    )
+    await follow_owner(
+        worker_sessions(session),
+        "dataset",
+        dataset,
+        [(o.task_org, o.task_name, [o.evaluation_config_digest]) for o in outcomes],
+    )
+    _, members_after, after = await _stored(session, board)
+    assert len(next(iter(members_after.values()))) == 4
+    reward = [c for k, c in after.items() if k[2] == "reward"]
+    assert {c.n for c in reward} == {2} and all(c.mean != SENTINEL for c in reward)
+    assert families
+
+
+async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
+    session, users
+):
+    """A model setup's board keys its rows by model group, and a trial followed from its
+    digest changes only its group's rows."""
+    from uuid import uuid4
+
+    from test_analyze_board import THREE
+    from test_custom_benchmark_rounds_api import OWNER
+
+    from ge_api.leaderboard_model_schemas import (
+        LeaderboardModelGroupDefinition,
+        LeaderboardModelSettingsWrite,
+    )
+    from ge_api.services import leaderboard_model_groups as groups
+    from ge_api.testing import stored_setup
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, run = await _scored(session, THREE)
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    names = ("model-a", "model-b", "model-c")
+    ids = {name: uuid4() for name in names}
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=ids[name],
+                    name=name,
+                    model_name=name,
+                    model_provider="openai",
+                    reasoning_effort="high",
+                    task_version_from=1,
+                    task_version_to=1,
+                    harness_versions={"codex": ["1.0.0"]},
+                )
+                for name in names
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    board = (await stored_setup(session, context.row)).board_id
+    configs, members, cells = await _stored(session, board)
+    assert set(configs) == {f"group:{ids[n].hex}" for n in names}
+    assert all(len(v) == 3 for v in members.values())
+    await session.execute(
+        sa.update(AnalyzeBoardCell)
+        .values(mean=SENTINEL)
+        .where(AnalyzeBoardCell.board_id == board)
+    )
+    trial = await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
+    await _follow_kind(session, "benchmark", benchmark.benchmark_id, trial)
+    configs, members, after = await _stored(session, board)
+    assert all(len(v) == 3 for v in members.values())
+    mine = f"group:{ids['model-a'].hex}"
+    own_task = f"{tasks[0].org}/{tasks[0].name}"
+    # Its own group's cells on the followed task are recalculated; none else is.
+    rewritten = {k for k, c in after.items() if c.mean != SENTINEL}
+    assert rewritten and all(k[0] == mine and k[1] == own_task for k in rewritten)
+
+
+async def test_a_board_with_no_stored_inputs_is_left_for_its_rebuild(session, users):
+    """A follow stores nothing for a board built before these rows existed, so it is
+    never left half stored; its start-up rebuild writes every configuration."""
+    benchmark, tasks, group = await _scored(session, SAMPLED)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    for model in (AnalyzeBoardCell, AnalyzeBoardTrial, AnalyzeBoardConfig):
+        await session.execute(sa.delete(model).where(model.board_id == board))
+    trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
+    await _follow(session, benchmark, trial)
+    configs, members, cells = await _stored(session, board)
+    assert not configs and not members and not cells
