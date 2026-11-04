@@ -1,0 +1,30 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
