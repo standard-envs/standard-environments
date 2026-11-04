@@ -68,7 +68,10 @@ def sample() -> dict[int, int]:
     if sys.platform.startswith("linux"):
         return tree_pids(proc_rows(), os.getpid())
     ps = _RUN(
-        ["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True
+        ["ps", "-A", "-o", "pid=,ppid=,rss="],
+        capture_output=True,
+        text=True,
+        timeout=INTERVAL * 5,
     ).stdout
     return tree_pids(ps, os.getpid())
 
@@ -81,8 +84,18 @@ def watch(
 ) -> None:
     """Every interval, end the lane loudly when its process tree passes *share* MB."""
     stop = stop or threading.Event()
+    failed = False
     while not stop.wait(INTERVAL):
-        tree = read()
+        try:
+            tree = read()
+        except Exception as error:  # noqa: BLE001 - one bad sample must not end the watch
+            if not failed:
+                print(
+                    f"rss-budget: sampling failed ({error!r}); retrying",
+                    file=sys.stderr,
+                )
+                failed = True
+            continue
         if sum(tree.values()) / 1024 > share:
             print(
                 f"rss-budget: process tree at {sum(tree.values()) / 1024:.0f} MB "

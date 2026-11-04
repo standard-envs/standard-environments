@@ -295,8 +295,31 @@ def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
         "services/api/tests/test_direct.py",
         "services/api/tests/test_helped.py",
         "services/api/tests/test_loaded.py",
+        "services/api/tests",
     ]
     assert "make coverage-map" in (gate.coverage_map_note([VISIBLE]) or "")
+
+
+def test_without_a_map_a_computed_loader_test_stays_in_the_owning_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test loading the module by a computed name is seen by no import scan, so the
+    owning suite runs whole, as it did before the scan."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _commit(
+        tmp_path,
+        {
+            VISIBLE: VISIBILITY,
+            "services/api/tests/test_direct.py": "from ge_api import visibility\n",
+            "services/api/tests/test_computed.py": (
+                "import importlib\n\nNAME = 'ge_api.' + 'visibility'\n"
+                "MODULE = importlib.import_module(NAME)\n"
+            ),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
+    assert "services/api/tests" in roots
 
 
 def test_without_a_map_a_deleted_module_selects_the_tests_that_imported_it(
@@ -379,32 +402,20 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
-    # Three guards read worker sources, this file names the path as data, and the two
-    # worker tests start `python -m ge_worker.main` (dropped inside their suite).
-    assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
-        [
-            "packages/ge-core/tests/test_control_plane_stores_nothing.py",
-            "services/api/tests/test_r4b_trust_ingest_boundary.py",
-            "services/api/tests/test_row_lock_strength.py",
-            "cli/tests/test_prepush_scope.py",
-            "services/worker/tests/test_restart.py",
-            "services/worker/tests/test_schema_gate.py",
-            # Without a map, the tests whose imports reach it, not the whole suite.
-            "services/worker/tests/test_control_lease.py",
-            "services/worker/tests/test_display_preparation_lifecycle.py",
-            "services/worker/tests/test_instance_lock.py",
-            "services/worker/tests/test_job_row_lock_strength.py",
-            "services/worker/tests/test_job_workflow.py",
-            "services/worker/tests/test_runner_policy_checkpoints.py",
-            "services/worker/tests/test_runner_policy_configuration.py",
-            "services/worker/tests/test_runner_selected_policy.py",
-            "services/worker/tests/test_score_drain_workflow.py",
-            "services/worker/tests/test_workflow_restart_policy.py",
-            "services/worker/tests/test_workflow_sandbox.py",
-        ],
-        False,
-        [],
+    # Three guards read worker sources, this file names the path as data, and with no
+    # map the owning suite runs whole beside the tests whose imports reach it.
+    roots, web, unknown = gate.touched_surfaces(
+        ["services/worker/src/ge_worker/main.py"]
     )
+    assert roots[:4] == [
+        "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+        "services/api/tests/test_r4b_trust_ingest_boundary.py",
+        "services/api/tests/test_row_lock_strength.py",
+        "cli/tests/test_prepush_scope.py",
+    ]
+    assert "services/worker/tests/test_control_lease.py" in roots
+    assert roots[-1] == "services/worker/tests"
+    assert (web, unknown) == (False, [])
 
 
 @pytest.mark.parametrize(

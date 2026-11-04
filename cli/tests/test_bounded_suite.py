@@ -214,6 +214,25 @@ def test_the_sampler_still_reads_the_tree_when_a_test_patches_subprocess(
     assert os.getpid() in rss_budget.sample()
 
 
+def test_the_watchdog_keeps_sampling_after_a_sample_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One failed sample is logged once and the next still ends an over-share lane."""
+    monkeypatch.setattr(rss_budget, "INTERVAL", 0.01)
+    monkeypatch.setattr(rss_budget.os, "kill", lambda pid, sig: None)
+    calls: list[int] = []
+    ended: list[int] = []
+
+    def read() -> dict[int, int]:
+        calls.append(1)
+        if len(calls) < 3:
+            raise OSError("ps stalled")
+        return {os.getpid(): 300 * 1024}
+
+    rss_budget.watch(250, read, end=ended.append)
+    assert len(calls) == 3 and ended == [bounded_suite.OVER_BUDGET]
+
+
 def test_a_tree_is_the_process_and_its_descendants() -> None:
     """Siblings and unrelated processes do not count."""
     ps = "10 1 100\n11 10 200\n12 11 300\n13 1 400\n"

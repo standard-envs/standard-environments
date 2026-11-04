@@ -86,10 +86,11 @@ recorded calling each changed source file, and the tests whose child Python proc
 import it, and its printed selection, including the map's commit and age, is the
 record. A source file no recorded test called selects the tests naming or importing
 it and the recorded readers of the source files importing it. With no map, or one
-from a commit this clone lacks, a source file selects every test whose imports reach
+from a commit this clone lacks, a source file selects its owning suite and every test whose imports reach
 it through any chain of first-party modules and helpers (a literal
 `importlib.import_module` counts as an import), a reached `conftest.py` selecting
-its folder, and its owning suite only when nothing imports it. On ten
+its folder, and always its owning suite, since a computed loader
+is invisible to the scan. On ten
 merged PRs that import graph missed none of the map's tests but picked about 600
 test files a PR against the map's 190 (2026-11-04), so the map stays. The hook also
 prints how many tests the last recording found red and which are newly red, so a

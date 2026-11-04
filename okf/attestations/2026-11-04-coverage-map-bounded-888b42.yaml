@@ -42,3 +42,10 @@
   status: pass
   method: "Read the changed sentence against scripts/lanes/rss_budget.py watch/sample and its tests; did not run on macOS."
   details: "RSS fallback watchdog described."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T19:14:25Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map paragraph against run_touched_tests.touched_surfaces and its tests; ran test_prepush_scope."
+  details: "No-map fallback always keeps the owning suite."

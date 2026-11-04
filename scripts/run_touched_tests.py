@@ -949,8 +949,9 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(launchers_reading(path))
             mapped = mapped_readers(path)
             if mapped is None:
-                # With no map to narrow by, every test whose imports reach the file.
-                mapped = [*import_readers(path), *recorded_readers(path)] or [root]
+                # With no map, the owning suite and every test whose imports reach the
+                # file run; a computed loader no import scan sees stays in the suite.
+                mapped = [*import_readers(path), *recorded_readers(path), root]
             python_roots.extend(mapped)
         else:
             unknown.append(path)
@@ -973,7 +974,7 @@ def coverage_map_note(paths: list[str]) -> str | None:
     if current is None:
         return (
             "no coverage map recorded (`make coverage-map` records one); source "
-            "files select every test whose imports reach them"
+            "files select their owning suite and every test whose imports reach them"
         )
     note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
     with contextlib.suppress(ValueError):

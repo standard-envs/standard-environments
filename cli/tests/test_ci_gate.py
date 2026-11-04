@@ -247,10 +247,8 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
 
 @pytest.mark.parametrize(
     ("paths", "surfaces", "web"),
-    # This file names these paths as data, so its own `tools` shard reads them; the
-    # control-plane storage guard in `core` reads the API and worker sources, and the
-    # `api` guards that parse every production module read the rest. With no map,
-    # the tests importing a file run too: the worker conftest imports the API app.
+    # This file names these paths as data, so its `tools` shard reads them; `core`'s
+    # storage guard reads API and worker sources, and with no map the importers run too.
     [
         (
             ["services/api/src/ge_api/main.py"],
