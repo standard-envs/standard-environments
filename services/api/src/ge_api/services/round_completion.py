@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -390,7 +391,6 @@ async def _launch_configuration(
             )
         return configuration, [configuration.harness_version]
     harness = document["harness"]
-    listed = gap.admitted_models.get(harness, {})
     model = (document["model_provider"], document["model_name"])
     choices = await _newest_first(
         session,
@@ -398,7 +398,9 @@ async def _launch_configuration(
         [
             version
             for version in gap.admitted.get(harness, [])
-            if version not in listed or model in map(tuple, listed[version])
+            if _admits_version(
+                gap.admitted, gap.admitted_models, harness, version, model
+            )
         ],
     )
     chosen = harness_version or document["harness_version"]
@@ -467,7 +469,7 @@ async def _regradable(
         .where(
             Trial.task_digest == Task.digest,
             Trial.evaluation_config_digest.in_(config_digests),
-            Trial.task_id.in_(tasks),
+            Trial.task_id == sa.any_(uuid_array(tasks)),
             Trial.submitted_by == principal.user_id,
             # Harbor records a multi-step trial's agent results per step.
             sa.or_(
@@ -828,7 +830,10 @@ async def _current_tasks(
     keyed = {
         str(task.task_id): task
         for task in await session.scalars(
-            sa.select(Task).where(Task.task_id.in_([UUID(key) for key in keys]))
+            # One array bind: a benchmark may hold more tasks than asyncpg binds.
+            sa.select(Task).where(
+                Task.task_id == sa.any_(uuid_array(UUID(key) for key in keys))
+            )
         )
     }
     families = {(task.org, task.name) for task in keyed.values()}
@@ -855,10 +860,13 @@ async def _current_tasks(
             # 1444: a public model-group audience needs no `public_task_clause` here, as
             # every dataset member is an imported public task (0 of 182,309 are not).
             members.where(
-                sa.tuple_(Task.org, Task.name).in_(families), visible_to(principal)
+                Task.org == sa.any_(text_array({org for org, _ in families})),
+                Task.name == sa.any_(text_array({name for _, name in families})),
+                visible_to(principal),
             )
         )
     ).all()
+    rows = [row for row in rows if (row[0].org, row[0].name) in families]
     # A benchmark may hold several versions of one family; the group's range picks.
     by_family: dict[tuple[str, str], list[tuple[Task, str]]] = {}
     for task, name in sorted(rows, key=lambda row: row[0].version, reverse=True):
@@ -905,7 +913,7 @@ async def _round_trials(session: AsyncSession, trial_ids: list[UUID]) -> _RoundT
                 User.display_name,
             )
             .outerjoin(User, User.user_id == Trial.submitted_by)
-            .where(Trial.trial_id.in_(trial_ids))
+            .where(Trial.trial_id == sa.any_(uuid_array(trial_ids)))
             .order_by(finished.desc().nulls_last(), Trial.trial_id)
         )
     ).all()
@@ -1405,7 +1413,7 @@ async def _held_by_family(
     rows = (
         await session.execute(
             sa.select(Task.task_id, Task.org, Task.name, Task.version).where(
-                Task.task_id.in_([*missing, *in_flight])
+                Task.task_id == sa.any_(uuid_array([*missing, *in_flight]))
             )
         )
     ).all()
@@ -1420,6 +1428,21 @@ async def _held_by_family(
         **in_flight,
         **{task: held[family[task]] for task in missing if family.get(task) in held},
     }
+
+
+def _admits_version(
+    admitted: dict[str, list[str]],
+    models: HarnessModels,
+    harness: str,
+    version: str,
+    model: tuple[str, str],
+) -> bool:
+    """Whether a pooled row admits `model` at this CLI `version`: the version is listed,
+    and its model list, when it has one, names the model (`schemas.HarnessModels`)."""
+    listed = models.get(harness, {}).get(version)
+    return version in admitted.get(harness, ()) and (
+        not listed or model in map(tuple, listed)
+    )
 
 
 def _launches_round_model(
@@ -1466,12 +1489,20 @@ def _launches_round_model(
             # Review 1444: not the default; 1,420 production trials from such launches
             # recorded xhigh, high or on (2026-11-03). A false hold only waits.
             effort = options.get(reasoning_effort_kwarg(harness))
-            listed = (admitted_models or {}).get(harness, {}).get(pinned or "")
+            # A launch pinning no CLI version holds whatever the version's model list.
             return (
                 harness in admitted
-                and (pinned is None or pinned in admitted[harness])
+                and (
+                    pinned is None
+                    or _admits_version(
+                        admitted,
+                        admitted_models or {},
+                        harness,
+                        pinned,
+                        (provider, name),
+                    )
+                )
                 and (effort is None or str(effort) == configuration.reasoning_effort)
-                and (not listed or (provider, name) in map(tuple, listed))
             )
         # Review 1444: compaction is not compared; production (2026-11-03) has no model
         # and CLI version scored both with and without `compact_at`, and a false match
@@ -1528,10 +1559,9 @@ async def _tasks_in_campaigns(
                 configuration.harness,
                 configuration.harness_version,
             )
-        listed = gap.admitted_models.get(harness, {}).get(version)
         round_model = (configuration.model_provider, configuration.model_name)
-        return version in gap.admitted.get(harness, ()) and (
-            not listed or round_model in map(tuple, listed)
+        return _admits_version(
+            gap.admitted, gap.admitted_models, harness, version, round_model
         )
 
     return {

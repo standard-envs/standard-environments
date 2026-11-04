@@ -1174,23 +1174,50 @@ async def test_a_member_the_reader_cannot_see_never_fills_their_round(
     assert seen[key].task_id == newer.task_id
 
 
+async def test_a_round_gap_over_more_tasks_than_asyncpg_binds_still_plans(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 1444: a benchmark may hold 100,000 members, past asyncpg's 32,767 bind
+    parameters, so the member lookup binds one array instead of an id per task."""
+    from ge_api.services.round_completion import TaskSource, _current_tasks
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    keys = [str(tasks[1].task_id), *(str(uuid4()) for _ in range(40_000))]
+
+    current, names = await _current_tasks(
+        session,
+        TaskSource(custom_benchmark_id=benchmark.benchmark_id),
+        keys,
+        principal=Principal(user_id=USER, role=Role.CONTRIBUTOR),
+    )
+
+    assert current[keys[0]].task_id == tasks[1].task_id
+    assert set(names) == {keys[0]}
+
+
 async def test_every_round_completion_route_publishes_its_refusal_and_outage(
     client,
 ) -> None:
     """Review 1444: the shared handler answers a refusal with 409 and a timeout or
     unreadable bundle with 503, so every completion and round-gap route says so."""
     paths = (await client.get("/openapi.json")).json()["paths"]
-    routes = {
-        path: operation["get"]["responses"]
-        for path, operation in paths.items()
-        if path.endswith(("/completion", "/round-gap")) and "/leaderboard/" in path
+    expected = {
+        "/datasets/{dataset_id}/leaderboard/completion",
+        "/custom-benchmarks/{benchmark_id}/leaderboard/completion",
+        "/custom-benchmarks/{benchmark_id}/leaderboard/round-gap",
+        *(
+            f"{owner}/leaderboard/model-groups/{route}"
+            for owner in ("/datasets/{owner_id}", "/custom-benchmarks/{owner_id}")
+            for route in ("completion", "round-gap")
+        ),
     }
 
-    assert len(routes) >= 5, sorted(routes)
+    assert expected <= set(paths)
     assert {
-        path: sorted({"409", "503"} - set(responses))
-        for path, responses in routes.items()
-        if not {"409", "503"} <= set(responses)
+        path: sorted({"409", "503"} - set(paths[path]["get"]["responses"]))
+        for path in expected
+        if not {"409", "503"} <= set(paths[path]["get"]["responses"])
     } == {}
 
 

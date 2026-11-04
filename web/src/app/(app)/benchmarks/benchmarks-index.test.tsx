@@ -1087,8 +1087,7 @@ describe("BenchmarksPage", () => {
       expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
     });
 
-    it("drops a chosen judge the server refuses at launch, so a retry asks anew", async () => {
-      // Review 1444: a judge key revoked in another tab refused every retry with the picker hidden.
+    it("drops a chosen judge the server refuses at launch, so a retry asks anew", /** Review 1444: a judge key revoked in another tab refused every retry with the picker hidden. */ async () => {
       const user = userEvent.setup();
       stubJudgePicker();
       let revoked = false;
