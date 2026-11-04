@@ -44,6 +44,7 @@ from ge_api.db.tables import (
     AnalyzeJudgeStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    JobEnv,
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
@@ -1221,6 +1222,41 @@ async def test_a_regraded_run_counts_as_regraded(client, session, users):
     benchmark, _final = await _regraded(session)
     board = (await _read(client, benchmark)).json()["board"]
     assert board["stats"]["regrades"] == {"regraded": 1, "graded": 1}
+
+
+async def test_the_board_compares_the_judges_that_graded_one_run(
+    client, session, users
+):
+    """A run graded by its own job's judge and regraded by another names both judges and
+    their pair on the board, from each grading job's `REWARDKIT_*` selectors."""
+    benchmark, final = await _regraded(session)
+    grades = list(await session.scalars(sa.select(TrialGrade)))
+    [run] = [g for g in grades if g.grade_trial_id == g.run_trial_id]
+    [regrade] = [g for g in grades if g is not run]
+    for grade, judge, model in (
+        (run, "claude-code", "claude-haiku-5-5"),
+        (regrade, "codex", "gpt-6-luna"),
+    ):
+        session.add(
+            JobEnv(job_id=grade.grading_job_id, name="REWARDKIT_JUDGE", value=judge)
+        )
+        session.add(
+            JobEnv(job_id=grade.grading_job_id, name="REWARDKIT_MODEL", value=model)
+        )
+    await session.flush()
+    judging = (await _read(client, benchmark)).json()["board"]["stats"]["judging"]
+    assert {j["judge"] for j in judging["judges"]} == {
+        "claude-code claude-haiku-5-5",
+        "codex gpt-6-luna",
+    }
+    [pair] = judging["pairs"]
+    assert pair["runs"] == 1
+    # The pair reads b minus a, judges by name: the regrade's 0.8 less the run's 0.5.
+    assert (pair["a"], pair["b"]) == (
+        "claude-code claude-haiku-5-5",
+        "codex gpt-6-luna",
+    )
+    assert pair["mean_diff"] == pytest.approx(0.3)
 
 
 async def test_the_board_counts_only_grades_the_viewer_can_read(client, session, users):

@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { logScale, type View } from "./board-charts";
-import { bad, fmt, meta, say, setName } from "./board-model";
+import { bad, fmt, meta, say, setName, signed } from "./board-model";
 
 /** Rows a task table shows before "Show all": RandomBench's 254 tasks drew charts nobody could read (2026-11-03). */
 const FIRST = 15;
@@ -126,5 +126,38 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
         className={`rounded border px-2 py-0.5 ${kind === k ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
     <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} empty={kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded."}
       sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
+  </div>;
+}
+
+/** A small plain table: a header row and its rows of cells. */
+function Plain({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+  return <div className="overflow-x-auto"><table className="w-full text-sm">
+    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={h} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map((r, k) => <tr key={k} className="border-b border-border-soft">{r.map((c, i) => <td key={i} className={i ? TD : "px-2 py-1.5"}>{c}</td>)}</tr>)}</tbody>
+  </table></div>;
+}
+
+/** Every judge that graded the board's runs, how two agree on the runs both graded, a judge against
+    itself where it graded a run more than once, and which run groups carry those runs. */
+export function JudgesCompared({ v }: { v: View }) {
+  const j = v.m.d.stats.judging;
+  if (!j?.judges.length) return <p className="text-sm text-muted">No grade of these runs is readable here.</p>;
+  const r2 = (x: number | null | undefined) => (bad(x) ? "–" : x.toFixed(2));
+  const groups = j.groups.map((g) => `${v.m.label[g.config] ?? g.config} (${g.runs})`);
+  return <div className="space-y-4 text-sm">
+    <Plain head={["Judge", "Grades", "Runs graded"]} rows={j.judges.map((x) => [x.judge, x.grades, x.runs])} />
+    {j.pairs.length ? <div className="space-y-1"><h4 className="font-medium">Two judges on the same runs</h4>
+      <p className="text-muted">Each run&apos;s grades by one judge are averaged first. Difference is the second judge less the first.</p>
+      <Plain head={["Judges", "Runs", "Mean difference", "Mean absolute difference", "Pearson r", "Spearman ρ"]}
+        rows={j.pairs.map((p) => [`${p.a} · ${p.b}`, p.runs, signed(p.mean_diff), r2(p.mae), r2(p.r), r2(p.rho)])} /></div>
+      : <p className="text-muted">No run here was graded by two judges.</p>}
+    {j.retest.length ? <div className="space-y-1"><h4 className="font-medium">A judge against itself</h4>
+      <p className="text-muted">Runs one judge graded more than once: how far its repeat grades spread, how often they matched exactly, and its first grade against its second.</p>
+      <Plain head={["Judge", "Runs", "Grades", "Within-run SD", "Exact repeats", "First vs second r"]}
+        rows={j.retest.map((x) => [x.judge, x.runs, x.grades, r2(x.sd), `${Math.round(x.same * 100)}%`, r2(x.r)])} /></div>
+      : <p className="text-muted">No judge graded a run here twice.</p>}
+    <p>{j.fleiss ? `Fleiss' κ over ${j.fleiss.runs} runs with ${j.fleiss.judges} judges each, a grade of ${j.fleiss.line} or more read as a pass: ${r2(j.fleiss.kappa)}.`
+      : <span className="text-muted">Fleiss&apos; κ needs three or more judges on one run; no run here has three.</span>}</p>
+    {groups.length ? <p className="text-muted">{say(v.m, `Run groups holding runs graded more than once: ${groups.join(", ")}. A lineup without them shows none of this.`)}</p> : null}
   </div>;
 }

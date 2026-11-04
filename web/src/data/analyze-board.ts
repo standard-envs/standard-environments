@@ -44,6 +44,14 @@ const omnibusSchema = z.object({
 // the shapes never mix, and a union would refuse a whole board over a coefficient the card shows as a dash.
 const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.tuple([num, num])) });
 /** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
+/** Every grade of a board's runs its viewer may read, by judge, as `analyze_judging` summarizes it. */
+const judgingSchema = z.object({
+  judges: z.array(z.object({ judge: z.string(), grades: z.number(), runs: z.number() })),
+  pairs: z.array(z.object({ a: z.string(), b: z.string(), runs: z.number(), mean_diff: z.number(), mae: z.number(), r: num, rho: num })),
+  retest: z.array(z.object({ judge: z.string(), runs: z.number(), grades: z.number(), sd: z.number(), same: z.number(), r: num, rho: num })),
+  fleiss: z.object({ runs: z.number(), judges: z.number(), kappa: num, line: z.number() }).nullable(),
+  groups: z.array(z.object({ config: z.string(), runs: z.number() })),
+});
 const duplicateMarksSchema = z.object({ threshold: z.number(), groups: z.number(), pairs: z.number(), chance: num, marks: z.array(z.tuple([z.string(), z.string()])) });
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
@@ -91,6 +99,7 @@ export const boardSchema = z.object({
     length_bias: lengthBiasSchema.nullable(),
     pass_taus: z.array(z.number()),
     regrades: z.object({ regraded: z.number(), graded: z.number() }),
+    judging: judgingSchema.nullable().optional(),
   }),
 });
 
@@ -112,12 +121,13 @@ export const judgeSchema = z.object({
 const statusSchema = z.object({
   board_id: z.string(), judge_board_id: z.string().nullable(), computed_at: z.string(),
   scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),
+  judging: judgingSchema.nullable().optional(),
   // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
   replicated: z.boolean(),
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
 });
-const responseSchema = statusSchema.omit({ regrades: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
+const responseSchema = statusSchema.omit({ regrades: true, judging: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
 export type BoardJudge = z.infer<typeof judgeSchema>;
@@ -212,7 +222,7 @@ export function boardFromParts(status: BoardStatus, board: readonly BoardPart[],
   const document = assembleBoard(board);
   return responseSchema.parse({
     ...status,
-    board: { ...document, stats: { ...(document.stats as object), regrades: status.regrades } },
+    board: { ...document, stats: { ...(document.stats as object), regrades: status.regrades, judging: status.judging } },
     judge: judge ? assembleBoard(judge) : null,
   });
 }

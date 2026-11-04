@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { alone } from "./analyze-board";
 import { buildModel, fmt, signed } from "./board-model";
 import { timeTick, type View } from "./board-charts";
-import { DuplicatePairs, TaskTable, ToolTable, WeakTasks } from "./board-tables";
+import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import type { Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
@@ -91,4 +91,17 @@ it("names each tool a run group called, busiest first, and its MCP servers apart
   expect(rows).toEqual([["exec_command", "run", "1.3", "4.0"], ["read_file", "run", "2.7", "–"]]);
   fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
   expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(["enterprise_matter"]);
+});
+
+it("compares two judges and a judge against itself, and names the run groups that carry them", () => {
+  const v = view();
+  const [a] = v.m.order;
+  const judging = { judges: [{ judge: "claude-code claude-haiku-5-5", grades: 200, runs: 200 }, { judge: "codex gpt-6-luna", grades: 175, runs: 39 }],
+    pairs: [{ a: "claude-code claude-haiku-5-5", b: "codex gpt-6-luna", runs: 39, mean_diff: -0.0888, mae: 0.116, r: 0.656, rho: 0.566 }],
+    retest: [{ judge: "codex gpt-6-luna", runs: 34, grades: 170, sd: 0.118, same: 0, r: 0.581, rho: 0.602 }], fleiss: null, groups: [{ config: a, runs: 9 }] };
+  render(<JudgesCompared v={view({ stats: { ...v.m.d.stats, judging } })} />);
+  const cells = screen.getAllByRole("row").map((r) => within(r).queryAllByRole("cell").map((c) => c.textContent));
+  expect(cells).toContainEqual(["claude-code claude-haiku-5-5 · codex gpt-6-luna", "39", "-0.09", "0.12", "0.66", "0.57"]);
+  expect(cells).toContainEqual(["codex gpt-6-luna", "34", "170", "0.12", "0%", "0.58"]);
+  expect(screen.getByText(new RegExp(`${v.m.label[a]} \\(9\\)`))).toBeTruthy();
 });

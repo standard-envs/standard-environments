@@ -57,6 +57,7 @@ from ge_api.services.analyze_cells import (
     prune_inputs,
     store_inputs,
 )
+from ge_api.services.analyze_judging import board_judging
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -2744,6 +2745,9 @@ async def _status(
         "building": await _building(session, stored, pending),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": await _regrades(session, principal, stored.trial_ids),
+        "judging": await board_judging(
+            session, principal, stored.board_id, stored.trial_ids
+        ),
     }
 
 
@@ -2776,9 +2780,14 @@ async def _served(
             task["name"], task["org"] = task["task"], None
         task["case"] = cases.get(task["case"], task["case"])
     board.setdefault("stats", {})["regrades"] = status["regrades"]
+    board["stats"]["judging"] = status["judging"]
     judged = documents.get(judge.board_id) if judge else None
     return {
-        **{k: v for k, v in status.items() if k not in ("regrades", "building")},
+        **{
+            k: v
+            for k, v in status.items()
+            if k not in ("regrades", "judging", "building")
+        },
         "board": board,
         "judge": _relabel(judged, names) if judged is not None else None,
     }

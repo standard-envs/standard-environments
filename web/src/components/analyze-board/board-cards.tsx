@@ -5,7 +5,7 @@ import {
   pairName, rankChart, ranked, REBUILDING, rerun, retriedTotals, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { DuplicatePairs, TaskTable, ToolTable, WeakTasks } from "./board-tables";
+import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -299,6 +299,10 @@ export const CARDS: Card[] = [
     why: ["Scatter with the identity line.", "Points above the line are where the second grader is more generous than the first."], build: (v, c, j) => judgeCases(v, j!, c.metric) },
   { sector: "judge", id: "j-length", info: "length_bias", title: "Length bias", sub: () => "Reward against each trial's output tokens, in this group.",
     why: ["Scatter with its within-task rank correlation.", "Compares runs of the same task, so a hard task's long, low-scoring runs do not read as length being punished."], build: (v) => lengthBias(v) },
+  { sector: "judge", id: "j-judges", wide: true, info: "judge_stats", title: "Judges compared", show: (v) => !!v.m.d.stats.judging?.judges.length,
+    sub: () => "Every grade of these runs, counted and additional, by the judge its grading job named.",
+    why: ["Tables.", "Shows whether a score depends on which judge graded it, and how steady one judge is when it grades the same run again."],
+    table: (v) => <JudgesCompared v={v} /> },
   { sector: "judge", id: "j-missing", wide: true, info: "judge_stats", title: "Not measurable yet", sub: () => "What the remaining judge checks need.",
     why: ["List.", "Stated, not hidden."], table: (v) => <Missing v={v} /> },
 
@@ -448,9 +452,10 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
 
 /** Judge checks this board cannot run yet, with what each needs. */
 function Missing({ v }: { v: View }) {
-  const r = v.m.d.stats.regrades;
+  const r = v.m.d.stats.regrades, j = v.m.d.stats.judging;
   return <ul className="space-y-1.5 text-sm">
-    <li>Judge test-retest and Fleiss&apos; κ <span className="text-muted">· needs trials graded more than once ({r.regraded} of {r.graded} regraded here) or three or more judges per trial.</span></li>
+    {!j?.retest.length ? <li>Judge test-retest <span className="text-muted">· needs a judge to grade a run more than once; {r.regraded} of {r.graded} counted runs here have two or more grades, none twice by one judge.</span></li> : null}
+    {!j?.fleiss ? <li>Fleiss&apos; κ <span className="text-muted">· needs three or more judges on one run.</span></li> : null}
     <li>Prediction-powered inference <span className="text-muted">· corrects a judge&apos;s mean with gold labels on a subset of its trials.</span></li>
     <li>Judge calibration (ECE, Brier) <span className="text-muted">· needs the judge to report a confidence per verdict; not recorded.</span></li>
     <li>Position bias and pairwise transitivity <span className="text-muted">· need a pairwise judge that compares two reviews in both orders.</span></li>
