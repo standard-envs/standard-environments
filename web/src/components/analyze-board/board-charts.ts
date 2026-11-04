@@ -761,7 +761,8 @@ export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
   /** A row's run group colour. */
   const colour = (c: (typeof rows)[number]) => v.colorOf(own(c));
   const names = rows.map((r) => v.m.label[own(r)]);
-  return { h: rowsHeight(rows.length), opt: { ...base(v),
+  const away = pair.configs.length - rows.length;
+  return { h: rowsHeight(rows.length), note: away ? `${rows.length} of the ${pair.configs.length} run groups both graders scored are on this board; the agreement figures count all ${pair.configs.length}.` : undefined, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [pair.a, pair.b], textStyle: { color: v.T.ink, fontSize: 12 } },
     xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
@@ -800,10 +801,15 @@ export function lengthBias(v: View): Built {
   // Review finding (the statistic counts trials the plot drops) does not hold: ranks need no log axis, so the statistic keeps
   // every trial and the note names those not drawn; no stored board has a 0-token point (10 boards, 2026-11-02).
   const points = lb.points.filter(([x]) => !bad(x) && x > 0), zero = lb.points.length - points.length;
+  // One series per run group, coloured as the lineup colours it; a board stored before points named their group draws one.
+  const byGroup = new Map<string, number[][]>();
+  for (const [x, y, c] of points) byGroup.set(c ?? "", [...(byGroup.get(c ?? "") ?? []), [x!, y!]]);
   return { h: 340, note: zero ? `Not on the log axis: ${zero} trial${zero === 1 ? "" : "s"} with no output tokens.` : undefined, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "tokens", { log: true, name: "Output tokens (log)", nameGap: 26 }),
     yAxis: valueAxis(v, "fraction", { scale: true, name: lb.tasks === undefined ? `Reward · Spearman, pooled over tasks ${fmt("fraction", lb.spearman)} (${pIs(lb.p)}, ${lb.n} trials)` : `Reward · rank correlation within each task ${fmt("fraction", lb.rho)} (${pIs(lb.p)}, ${lb.n} trials in ${lb.tasks} tasks)`, nameEnd: true }),
-    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
-    series: [{ type: "scatter", symbolSize: 6, itemStyle: { color: alpha("#3fa7d6", 0.55) }, data: points }] } };
+    legend: byGroup.size > 1 ? { type: "scroll", top: 0, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: v.T.ink, fontSize: 11 } } : undefined,
+    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${p.seriesName ? `<b>${esc(p.seriesName)}</b><br>` : ""}Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
+    series: [...byGroup].map(([c, data]) => ({ type: "scatter", name: c ? v.m.label[c] ?? c : "", symbolSize: 6,
+      itemStyle: { color: alpha((c && v.colorOf(c)) || "#3fa7d6", 0.6) }, data })) } };
 }

@@ -1152,3 +1152,15 @@ it("counts every attempt in Trial outcomes and gives Failure signals the attempt
   expect(CARDS.find((c) => c.id === "r-outcomes")!.sub(v, "", "0.5")).toContain("including those a retry replaced");
   expect(tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.build!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, null).opt)).toContain("Attempt-level rate");
 });
+
+it("draws length bias one series per run group, in each group's colour", () => {
+  const v = view();
+  const [a, b] = v.m.ids;
+  const points: [number, number, string][] = [[100, 0.2, a], [300, 0.6, a], [200, 0.5, b]];
+  const d = { ...v.m.d, stats: { ...v.m.d.stats, length_bias: { rho: 0.4, p: 0.2, n: 3, tasks: 2, points } } };
+  const colours: Record<string, string> = { [a]: "#ff0000", [b]: "#00ff00" };
+  const built = lengthBias({ ...v, m: buildModel(d), colorOf: (id: string) => colours[id] });
+  const series = built.opt.series as { name: string; data: number[][]; itemStyle: { color: string } }[];
+  expect(series.map((s) => [s.name, s.data.length])).toEqual([[v.m.label[a], 2], [v.m.label[b], 1]]);
+  expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
+});

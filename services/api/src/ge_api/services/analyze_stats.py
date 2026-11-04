@@ -630,7 +630,10 @@ async def _document(
     # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
     # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
-    stats = await asyncio.to_thread(group_statistics, values, ids, params["compared"])
+    judged = set(await session.scalars(sa.text(q.JUDGED), params))
+    stats = await asyncio.to_thread(
+        group_statistics, values, ids, params["compared"], judged
+    )
     document["stats"] = stats
     runs = chosen["runs"] if source.runs else []
     return [UUID(t) for t in trials], runs, clean(document), inputs

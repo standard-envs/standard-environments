@@ -321,6 +321,13 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
  GROUP BY 1, 2, 3 ORDER BY 1
 """
 
+#: The trials a judge graded: one judge criterion scored, as the board's `judge:` keys.
+JUDGED = """
+SELECT DISTINCT trial_id::text FROM trial_criterion_results
+ WHERE trial_id = ANY(CAST(:trials AS uuid[]))
+   AND kind = ANY(CAST(:judge_kinds AS text[])) AND status = 'scored'
+"""
+
 #: Configuration × harness × tool name, and × MCP server: calls over the scored trials
 #: whose trace was read (a code-mode script's calls unpacked, `inner_tools`), how many
 #: trials made one, and `traced`, the configuration's count of read traces.

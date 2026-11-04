@@ -289,7 +289,7 @@ export const CARDS: Card[] = [
     why: ["Table, or an interaction plot.", "Names the tasks that make an agent loop or explore."], build: (v, c) => linesByTask(v, c.metric) },
 
   { sector: "judge", id: "j-dumbbell", wide: true, info: "judge_dumbbell", title: "Two graders, side by side", list: pairs, show: (_v, j) => !!j?.pairs.length,
-    sub: () => "Blue and green: the two graders' mean reward per run group, on the cases both graded; a short line means agreement.",
+    sub: () => "Blue dot: the first grader, green dot: the second, each run group's mean reward on the cases both graded; the line between takes the run group's colour, and a short one means agreement.",
     why: ["Dumbbell.", "Two measures of one quantity per run group; the line length is the disagreement."], build: (v, c, j) => judgeDumbbell(v, j!, c.metric) },
   { sector: "judge", id: "j-stats", wide: true, info: "judge_stats", title: "Agreement", show: (_v, j) => !!j?.pairs.length,
     sub: () => "Correlations across run groups and across individual cases, for every two graders of a case.",
@@ -297,7 +297,7 @@ export const CARDS: Card[] = [
   { sector: "judge", id: "j-cases", info: "judge_cases", title: "Case by case", list: pairs, show: (_v, j) => !!j?.pairs.length,
     sub: () => "Each point is one run group on one case. Dashed: perfect agreement.",
     why: ["Scatter with the identity line.", "Points above the line are where the second grader is more generous than the first."], build: (v, c, j) => judgeCases(v, j!, c.metric) },
-  { sector: "judge", id: "j-length", info: "length_bias", title: "Length bias", sub: () => "Reward against each trial's output tokens, in this group.",
+  { sector: "judge", id: "j-length", info: "length_bias", title: "Length bias", sub: () => "Reward against output tokens over the trials a judge graded (a deterministic grader's trials are left out), one colour per run group.",
     why: ["Scatter with its within-task rank correlation.", "Compares runs of the same task, so a hard task's long, low-scoring runs do not read as length being punished."], build: (v) => lengthBias(v) },
   { sector: "judge", id: "j-judges", wide: true, info: "judge_stats", title: "Judges compared", show: (v) => !!v.m.d.stats.judging?.judges.length,
     sub: () => "Every grade of these runs, counted and additional, by the judge its grading job named.",

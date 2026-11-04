@@ -42,8 +42,7 @@ const omnibusSchema = z.object({
 // A board stored before the within-task statistic has `spearman` (pooled) and no `tasks`. Review finding
 // (PR 1437, model the two shapes as a union) left as is: one build of `length_bias` writes each board, so
 // the shapes never mix, and a union would refuse a whole board over a coefficient the card shows as a dash.
-const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.tuple([num, num])) });
-/** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
+const lengthBiasSchema = z.object({ rho: num.optional(), spearman: num.optional(), p: num, n: z.number(), tasks: z.number().optional(), points: z.array(z.union([z.tuple([num, num]), z.tuple([num, num, z.string()])])) });
 /** Every grade of a board's runs its viewer may read, by judge, as `analyze_judging` summarizes it. */
 const judgingSchema = z.object({
   judges: z.array(z.object({ judge: z.string(), grades: z.number(), runs: z.number() })),
@@ -52,6 +51,7 @@ const judgingSchema = z.object({
   fleiss: z.object({ runs: z.number(), judges: z.number(), kappa: num, line: z.number() }).nullable(),
   groups: z.array(z.object({ config: z.string(), runs: z.number() })),
 });
+/** The task pairs called possible duplicates and what chance alone would give; a board stored before it has none. */
 const duplicateMarksSchema = z.object({ threshold: z.number(), groups: z.number(), pairs: z.number(), chance: num, marks: z.array(z.tuple([z.string(), z.string()])) });
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
