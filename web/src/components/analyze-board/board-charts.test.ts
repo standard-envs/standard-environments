@@ -464,8 +464,8 @@ it("draws a lineup member's task-spread box heavier than the rest, which keep th
   expect(style("c0").borderColor).toBe(PALETTE[0]);
 });
 
-it("opens on cost and tokens, then time and speed, then outcome and quality", () => {
-  expect(SECTORS.map((s) => s.name)).toEqual(["Cost and tokens", "Time and speed", "Outcome and quality", "Consistency and reruns",
+it("opens on cost and tokens, then time and speed, then outcome and quality, then by sector", () => {
+  expect(SECTORS.map((s) => s.name)).toEqual(["Cost and tokens", "Time and speed", "Outcome and quality", "By sector", "Consistency and reruns",
     "Head to head and significance", "Behaviour", "Grader agreement", "Tasks"]);
 });
 
