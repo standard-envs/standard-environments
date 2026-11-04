@@ -16,11 +16,22 @@ from scripts.lanes import bounded_suite
 REPO = Path(__file__).resolve().parents[2]
 
 
+#: Starts pytest in a process whose id is 4242, before any plugin reads it.
+SAME_PID = (
+    "import os, sys; os.getpid = lambda: 4242; "
+    "import pytest; sys.exit(pytest.main(sys.argv[1:]))"
+)
+
+
 def _record(
-    tmp_path: Path, tests: dict[str, str], data: Path | None = None
+    tmp_path: Path,
+    tests: dict[str, str],
+    data: Path | None = None,
+    *,
+    same_pid: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run *tests* beside two small source modules in one process under the plugin,
-    its listing written to *data* (`tmp_path/data` by default)."""
+    its listing written to *data* (`tmp_path/data` by default), as pid 4242 if asked."""
     data = data or tmp_path / "data"
     files = {
         "pyproject.toml": "[tool.pytest.ini_options]\n",
@@ -37,7 +48,10 @@ def _record(
         (tmp_path / name).write_text(text)
     data.mkdir(exist_ok=True)
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-s", "-p", "coverage_calls"],
+        [
+            *(sys.executable, *(["-c", SAME_PID] if same_pid else ["-m", "pytest"])),
+            *("-q", "-s", "-p", "coverage_calls"),
+        ],
         cwd=tmp_path,
         env=os.environ
         | {
@@ -71,14 +85,17 @@ def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) ->
 def test_a_reused_process_id_keeps_every_listing(tmp_path: Path) -> None:
     """macOS hands out PIDs again past 99,999, so a later chunk with an earlier
     chunk's PID must not overwrite that chunk's listing."""
-    reuse = "import os\n\nos.getpid = lambda: 4242\n"
     test_add = (
         "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
         "    import calc\n    assert calc.add(1, 2) == 3\n"
     )
     for chunk in ("one", "two"):
-        tests = {"conftest.py": reuse, "tests/test_add.py": test_add}
-        _record(tmp_path / chunk, tests, tmp_path / "data")
+        _record(
+            tmp_path / chunk,
+            {"tests/test_add.py": test_add},
+            tmp_path / "data",
+            same_pid=True,
+        )
     mapped = coverage_map.build(tmp_path / "data", tmp_path)
     assert sorted(mapped) == ["one/src/calc.py", "two/src/calc.py"]
 

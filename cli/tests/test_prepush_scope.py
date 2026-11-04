@@ -78,16 +78,19 @@ def test_a_test_added_since_the_map_in_another_suite_runs_if_it_imports_the_file
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A map is recorded only on request, so a test added after it in a suite the map
-    never linked to the file still runs when it imports the file."""
+    never linked to the file runs when it, or a conftest above it, imports the file."""
     _mapped_repo(tmp_path, monkeypatch)
     newer = {
         "services/worker/tests/test_new_reader.py": "from ge_api import visibility\n",
         "services/worker/tests/test_unrelated.py": "import json\n",
+        "services/worker/tests/flows/conftest.py": "from ge_api import visibility\n",
+        "services/worker/tests/flows/test_flow.py": "def test_flow(): pass\n",
     }
     _commit(tmp_path, newer)
     roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert roots == [
         "services/api/tests/test_rounds.py",
+        "services/worker/tests/flows/test_flow.py",
         "services/worker/tests/test_new_reader.py",
     ]
 
@@ -294,6 +297,25 @@ def test_without_a_map_the_tests_whose_imports_reach_a_file_run(
         "services/api/tests/test_loaded.py",
     ]
     assert "make coverage-map" in (gate.coverage_map_note([VISIBLE]) or "")
+
+
+def test_without_a_map_a_deleted_module_selects_the_tests_that_imported_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deleted file is not in the pushed tree, so its readers come from its name."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _commit(
+        tmp_path,
+        {
+            "services/worker/tests/test_reader.py": "from ge_api import visibility\n",
+            "services/worker/tests/test_other.py": "import json\n",
+            "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
+    assert "services/worker/tests/test_reader.py" in roots
+    assert "services/worker/tests/test_other.py" not in roots
 
 
 def test_the_gate_prints_how_old_its_map_is(

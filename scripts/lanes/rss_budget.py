@@ -1,8 +1,5 @@
-"""Pytest plugin that ends a process whose memory outgrew its share of a budget.
-
-`bounded_suite.py` beside it loads it into every lane; it acts only when the budget
-has no OS cap behind it (`GE_TEST_RSS_BUDGET_MB` set).
-"""
+"""Pytest plugin ending a process whose memory outgrew its share of a budget; it acts
+only when `bounded_suite.py` found no OS cap (`GE_TEST_RSS_BUDGET_MB` set)."""
 
 from __future__ import annotations
 

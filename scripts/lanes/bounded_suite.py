@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Run pytest targets in small chunks on a few lanes, inside one memory and CPU cap.
-
-Each lane is one plain pytest process at a time under an xdist worker identity, so
-it gets the per-worker database; its plugins come from this folder, and only them.
-"""
+"""Run pytest targets in small chunks on a few lanes inside one memory and CPU cap,
+each lane under an xdist worker identity, which gives it the per-worker database."""
 
 from __future__ import annotations
 
 import functools
 import os
 import platform
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -30,14 +29,17 @@ class Budget:
     background: bool
 
 
-#: Measured 2026-11-04: a five-file chunk peaked at 0.9 GB, so four lanes fit 4 GB
-#: and two fit 2 GB, the most a recording may take beside its owner's work.
+#: A five-file chunk peaked at 0.9 GB, so four lanes fit 4 GB and two fit 2 GB, the
+#: most a recording may take beside its owner's work.
 BUDGETS = {
     "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
     "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
 }
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
+#: Thread pools that size themselves by core count, held to a lane's cores where
+#: no cgroup holds the tree to its cores.
+POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 #: Set on a process already inside its budget, naming that budget.
 INSIDE = "GE_BOUNDED_SUITE"
 #: A lane's share of the budget in MB, which `rss_budget` holds where no cap does.
@@ -52,6 +54,17 @@ SKIPPED = frozenset(
 LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 #: How long the scope probe may wait on a user bus before the run goes uncapped.
 PROBE_SECONDS = 30
+#: The limits the probe scope asks for, and its cgroup's files once they hold.
+PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
+PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
+#: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
+PROBE_READ = (
+    "import pathlib\n"
+    "line = next(l for l in open('/proc/self/cgroup') if l.startswith('0::'))\n"
+    "path = pathlib.Path('/sys/fs/cgroup' + line[3:].strip())\n"
+    "names = ('memory.max', 'cpu.max', 'memory.swap.max')\n"
+    "print(*((path / name).read_text().strip() for name in names))\n"
+)
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
 
@@ -70,26 +83,21 @@ class Lock(Protocol):
 
 @functools.cache
 def capped() -> bool:
-    """Whether this machine can put a command in a memory-capped user scope."""
+    """Whether a user scope here holds its memory, swap and CPU limits: one asked for
+    them must show them in its own cgroup, or the run takes the per-lane share."""
     if platform.system() != "Linux" or shutil.which("systemd-run") is None:
         return False
-    probe = ["systemd-run", "--user", "--scope", "--quiet", "true"]
+    probe = [
+        *("systemd-run", "--user", "--scope", "--quiet", *PROBE_LIMITS, "--"),
+        *(sys.executable, "-c", PROBE_READ),
+    ]
     try:
-        done = subprocess.run(probe, capture_output=True, timeout=PROBE_SECONDS)
+        done = subprocess.run(
+            probe, capture_output=True, text=True, timeout=PROBE_SECONDS
+        )
     except subprocess.TimeoutExpired:
         return False
-    return done.returncode == 0 and {"memory", "cpu"} <= delegated()
-
-
-def delegated() -> set[str]:
-    """The cgroup controllers this user's systemd manager holds, without which a
-    scope accepts `MemoryMax` and `CPUQuota` but enforces neither."""
-    uid = os.getuid()
-    manager = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"
-    try:
-        return set(Path(manager, "cgroup.controllers").read_text().split())
-    except OSError:
-        return set()
+    return done.returncode == 0 and done.stdout.split() == PROBE_SHOWS
 
 
 def wrapper(budget: Budget) -> list[str]:
@@ -108,6 +116,8 @@ def wrapper(budget: Budget) -> list[str]:
             prefix += ["taskpolicy", "-b"]
         elif shutil.which("ionice"):
             prefix += ["ionice", "-c3"]
+    elif not capped():
+        prefix += ["nice", "-n", "10"]
     return prefix
 
 
@@ -119,9 +129,23 @@ def enter(budget: Budget) -> None:
     os.environ[INSIDE] = budget.name
     if not capped():
         os.environ[SHARE] = str(budget.memory_mb // budget.lanes)
+        for pool in POOLS:
+            os.environ[pool] = str(max(1, budget.cpus // budget.lanes))
     if prefix := wrapper(budget):
         sys.stdout.flush()
         os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
+
+
+def serial_options(options: str) -> str:
+    """*options* without an xdist worker count, which would start a pool per lane."""
+    kept: list[str] = []
+    words = iter(shlex.split(options))
+    for word in words:
+        if word in {"-n", "--numprocesses"}:
+            next(words, None)
+        elif not re.fullmatch(r"-n\w+|--numprocesses=.*", word):
+            kept.append(word)
+    return shlex.join(kept)
 
 
 def test_files(target: str) -> list[str]:
@@ -206,6 +230,8 @@ def run(
     """Run *planned* chunks on *budget*'s lanes with *python* in *cwd*, printing each
     as it ends; 1 when a test failed, and any other ending stops the run."""
     environment = dict(os.environ if environment is None else environment)
+    if "PYTEST_ADDOPTS" in environment:
+        environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)

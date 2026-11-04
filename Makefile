@@ -70,13 +70,11 @@ test: test-py test-web
 
 lint: lint-py type-py lint-web
 
-# Each suite runs through scripts/lanes/bounded_suite.py on the gate's budget: four lanes of
-# five-file pytest processes within 4 GB and four cores, each lane on its own
-# xdist-style database (`ge_api.testing.worker_database_url`), never `-n auto`.
+# Suites run through scripts/lanes/bounded_suite.py: four lanes of five-file pytest
+# processes within 4 GB and four cores, each on its own database, never `-n auto`.
 #
-# suite_lock stays. It serializes whole suites across worktrees so two agents
-# cannot run the destructive migration tests at once; it has nothing to say
-# about lanes inside one suite, which are isolated by database instead.
+# suite_lock serializes whole suites across worktrees (destructive migration tests);
+# lanes inside one suite are isolated by database instead.
 test-py:
 	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate packages services cli -- -m "not docker and not apex and not gcs and not live"
 
@@ -105,7 +103,7 @@ test-okf-live:
 	uv run pytest packages/ge-okf/tests/test_e2e_suite.py -q -m live
 
 # Records the pre-push gate's coverage map from origin/main on the recording budget
-# (2 GB, two cores; 2 h 4 m on 2026-11-04); nothing else starts a recording.
+# (2 GB, two cores); nothing else starts a recording.
 coverage-map:
 	uv run python scripts/coverage_map.py record
 

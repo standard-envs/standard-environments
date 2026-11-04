@@ -105,8 +105,11 @@ holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
 share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once. The `make test-*` suites run the
-same way. A test not marked
+over its share, stops it at once. Where no cgroup scope holds (the probe checks the
+scope's own `memory.max`, `memory.swap.max` and `cpu.max`), the lane count is the CPU
+bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
+cores, and an xdist worker count in `PYTEST_ADDOPTS` is dropped from every lane.
+The `make test-*` suites run the same way. A test not marked
 `docker` (or another live marker) runs with a `DOCKER_HOST` that reaches no daemon, so a
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
@@ -131,7 +134,9 @@ its collection included, so a function run while a test file is collected counts
 that file as a reader.
 
 A machine that should refresh its map on a schedule installs a timer itself. On
-Linux, a user service running `make -C <clone> coverage-map` and a timer with
+Linux, a user service running `sh -c 'git -C <clone> fetch origin main && make -C <clone>
+coverage-map'` (the recording reads `origin/main`, which only a fetch moves, and a
+failed fetch skips the run) and a timer with
 `OnCalendar=*-*-* 03:00` and `Persistent=true`, enabled with
 `systemctl --user enable --now <name>.timer`; on macOS, a LaunchAgent with
 `StartCalendarInterval` running the same command, loaded with `launchctl bootstrap

@@ -549,6 +549,42 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
     )
 
 
+@pytest.mark.parametrize(
+    ("target", "suite"),
+    (
+        ("test-cli", 'cli -- -m "not docker"'),
+        ("test-criteria", 'packages/ge-criteria -- -m "not docker"'),
+        (
+            "test-adapter-apex",
+            'packages/ge-adapter-apex -- -m "not docker and not apex"',
+        ),
+    ),
+)
+def test_unlocked_suites_and_the_full_suite_run_on_the_bounded_runner(
+    target: str, suite: str
+) -> None:
+    """Each runs the gate's budget through the runner, not a bare `pytest`."""
+    repo = Path(__file__).parents[2]
+    command = subprocess.check_output(
+        ["make", "--no-print-directory", "-n", target], cwd=repo, text=True
+    )
+    assert (
+        command.strip() == f"uv run python scripts/lanes/bounded_suite.py gate {suite}"
+    )
+
+
+def test_the_full_suite_runs_on_the_bounded_runner_under_the_lock() -> None:
+    """`make test-py` holds the suite lock around the runner on every package."""
+    repo = Path(__file__).parents[2]
+    command = subprocess.check_output(
+        ["make", "--no-print-directory", "-n", "test-py"], cwd=repo, text=True
+    )
+    assert command.startswith(
+        "uv run python scripts/suite_lock.py -- "
+        "uv run python scripts/lanes/bounded_suite.py gate packages services cli -- "
+    )
+
+
 def test_no_make_target_runs_pytest_on_a_worker_per_core() -> None:
     """`-n auto` gave the full suite one worker per core, 32 on beast."""
     makefile = (Path(__file__).parents[2] / "Makefile").read_text()

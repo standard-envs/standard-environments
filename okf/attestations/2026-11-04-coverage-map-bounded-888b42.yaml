@@ -28,3 +28,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T18:28:34Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against scripts/lanes/bounded_suite.py (probe, nice 10, thread pools, serial_options) and the Linux timer command; ran the new bounded-suite tests; did not run a scheduled timer."
+  details: "Uncapped-host CPU handling, PYTEST_ADDOPTS worker counts dropped, scheduled recording fetches origin/main first."

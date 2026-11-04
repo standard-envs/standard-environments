@@ -88,22 +88,22 @@ def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
     assert time.monotonic() - started < 10
 
 
-def test_a_user_manager_without_the_memory_controller_is_not_a_cap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("shows", "holds"),
+    [("67108864 50000 100000 0", True), ("max 50000 100000 0", False), ("", False)],
+)
+def test_a_scope_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shows: str, holds: bool
 ) -> None:
-    """A scope starts without the memory controller delegated but cannot hold its
-    limit, so the run takes the per-lane share instead."""
-    (tmp_path / "systemd-run").write_text("#!/bin/sh\nexit 0\n")
+    """A user manager without the memory controller still starts a scope asked for
+    `MemoryMax`, so only the scope's own cgroup files say the limit holds."""
+    (tmp_path / "systemd-run").write_text(f"#!/bin/sh\necho '{shows}'\n")
     (tmp_path / "systemd-run").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     bounded_suite.capped.cache_clear()
     try:
-        monkeypatch.setattr(bounded_suite, "delegated", lambda: {"pids"})
-        assert not bounded_suite.capped()
-        bounded_suite.capped.cache_clear()
-        monkeypatch.setattr(bounded_suite, "delegated", lambda: {"cpu", "memory"})
-        assert bounded_suite.capped()
+        assert bounded_suite.capped() is holds
     finally:
         bounded_suite.capped.cache_clear()
 
@@ -125,6 +125,47 @@ def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
     assert started[0][:6] == ["nice", "-n", "19", "taskpolicy", "-b", sys.executable]
     bounded_suite.enter(budget)
     assert len(started) == 1
+
+
+def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a cgroup nothing bounds the tree's cores, so the gate takes `nice 10`
+    and its thread pools take one lane's share of them."""
+    monkeypatch.setattr(bounded_suite, "capped", lambda: False)
+    monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
+    assert bounded_suite.wrapper(GATE) == ["nice", "-n", "10"]
+    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: None)
+    monkeypatch.delenv(bounded_suite.INSIDE, raising=False)
+    for pool in bounded_suite.POOLS:
+        monkeypatch.delenv(pool, raising=False)
+    bounded_suite.enter(GATE)
+    assert {os.environ[pool] for pool in bounded_suite.POOLS} == {"1"}
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("-n auto -x", "-x"),
+        ("-nauto --dist worksteal", "--dist worksteal"),
+        ("--numprocesses=4 -q", "-q"),
+        ("--numprocesses 4 -k 'a b'", "-k 'a b'"),
+        ("-x -p no:cacheprovider", "-x -p no:cacheprovider"),
+    ],
+)
+def test_serial_options_drops_only_the_worker_count(given: str, kept: str) -> None:
+    """A lane is one process, so a pool of workers in `PYTEST_ADDOPTS` is removed."""
+    assert bounded_suite.serial_options(given) == kept
+
+
+def test_a_worker_pool_in_the_callers_options_never_reaches_a_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`PYTEST_ADDOPTS="-n auto"` would start a pool in each lane."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto -x")
+    check = "import os\n\n\ndef test_options():\n"
+    check += "    assert os.environ['PYTEST_ADDOPTS'] == '-x'\n"
+    assert _run(tmp_path, {"test_a.py": check}) == 0
 
 
 def _run(

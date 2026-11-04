@@ -1,8 +1,5 @@
-"""Pytest plugin that records which source files each test file's tests called.
-
-A recording loads it into every chunk, writing each process's calls under
-`GE_COVERAGE_MAP_DATA` and its failed tests under `GE_COVERAGE_MAP_FAILURES`.
-"""
+"""Pytest plugin recording which source files each test file's tests called, into
+`GE_COVERAGE_MAP_DATA`, and its failed tests into `GE_COVERAGE_MAP_FAILURES`."""
 
 from __future__ import annotations
 

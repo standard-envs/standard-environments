@@ -407,6 +407,21 @@ def _suites_naming(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _dotted_names(path: str) -> list[str]:
+    """The names *path* is imported by: its dotted name under `src/`, and a `scripts/`
+    file also by its bare name; none for a file that is neither."""
+    parts = Path(path).with_suffix("").parts
+    script = len(parts) >= 2 and parts[-2] == "scripts"
+    if "src" in parts[:-1]:
+        dotted = parts[parts.index("src") + 1 :]
+    elif script:
+        dotted = parts[-2:]
+    else:
+        return []
+    dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
+    return [*([parts[-1]] if script else []), *([".".join(dotted)] if dotted else [])]
+
+
 @functools.cache
 def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
     """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
@@ -417,20 +432,7 @@ def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
         return {}
     modules: dict[str, list[str]] = {}
     for path in map(os.fsdecode, filter(None, listed.split(b"\0"))):
-        parts = Path(path).with_suffix("").parts
-        script = len(parts) >= 2 and parts[-2] == "scripts"
-        if "src" in parts[:-1]:
-            dotted = parts[parts.index("src") + 1 :]
-        elif script:
-            dotted = parts[-2:]
-        else:
-            continue
-        dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-        names = [
-            *([parts[-1]] if script else []),
-            *([".".join(dotted)] if dotted else []),
-        ]
-        for name in names:
+        for name in _dotted_names(path):
             modules.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in modules.items()}
 
@@ -658,30 +660,38 @@ def recorded_readers(path: str) -> list[str]:
 
 
 @functools.cache
-def _importers(tree: str) -> dict[str, frozenset[str]]:
-    """Each tracked Python file with the files importing it: importing `a.b.c` runs
-    `a` and `a.b` too, and a test helper is imported by its bare name."""
+def _import_names(tree: str) -> dict[str, frozenset[str]]:
+    """Each tracked Python file under the test roots and `scripts/` with the dotted
+    names it imports; a file not in the pushed tree is not there."""
     try:
         names = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
         return {}
-    tracked = [
-        path
-        for path in map(os.fsdecode, filter(None, names.split(b"\0")))
-        if path.startswith((*PYTHON_TEST_ROOTS, "scripts/"))
-    ]
     modules = _module_files(tree)
     package = {
         path: name for name, paths in modules.items() for path in paths if "." in name
     }
+    return {
+        path: frozenset(_imported(_read(tree, path), _package(package, path)))
+        for path in map(os.fsdecode, filter(None, names.split(b"\0")))
+        if path.startswith((*PYTHON_TEST_ROOTS, "scripts/"))
+    }
+
+
+@functools.cache
+def _importers(tree: str) -> dict[str, frozenset[str]]:
+    """Each tracked Python file with the files importing it: importing `a.b.c` runs
+    `a` and `a.b` too, and a test helper is imported by its bare name."""
+    imports = _import_names(tree)
+    modules = _module_files(tree)
     helpers = {
         (python_test_root(path), Path(path).stem): path
-        for path in tracked
+        for path in imports
         if "/tests/" in path
     }
     importers: dict[str, set[str]] = {}
-    for path in tracked:
-        for name in _imported(_read(tree, path), _package(package, path)):
+    for path, imported in imports.items():
+        for name in imported:
             parts = name.split(".")
             targets = {
                 target
@@ -695,11 +705,27 @@ def _importers(tree: str) -> dict[str, frozenset[str]]:
     return {path: frozenset(found) for path, found in importers.items()}
 
 
+def _importers_of_deleted(tree: str, path: str) -> set[str]:
+    """The files still importing a module *path* deleted, by the name it had."""
+    gone = _dotted_names(path)
+    return {
+        file
+        for file, imported in _import_names(tree).items()
+        for name in imported
+        if any(name == old or name.startswith(f"{old}.") for old in gone)
+    }
+
+
 def import_readers(path: str) -> list[str]:
     """Every test whose imports reach *path* through any chain of first-party files,
     a reached conftest selecting its folder; what selects tests without a map."""
-    importers = _importers(str(Path.cwd()))
-    reached, pending = {path}, [path]
+    tree = str(Path.cwd())
+    importers = _importers(tree)
+    reached = {path}
+    pending = [path]
+    if not Path(path).exists():
+        pending = sorted(_importers_of_deleted(tree, path))
+        reached |= set(pending)
     while pending:
         for importer in importers.get(pending.pop(), ()):
             if importer not in reached:
@@ -787,7 +813,12 @@ def mapped_readers(path: str) -> list[str] | None:
     # The map is only as new as its last recording, so a newer test elsewhere that
     # imports the file runs too.
     if elsewhere := {test for test in changed if test not in newer}:
-        newer += [test for test in import_readers(path) if test in elsewhere]
+        reached = import_readers(path)
+        newer += [
+            test
+            for test in sorted(elsewhere)
+            if any(Path(test).is_relative_to(reader) for reader in reached)
+        ]
     return list(dict.fromkeys([*readers, *newer]))
 
 
