@@ -45,16 +45,16 @@ def tree_pids(ps: str, root: int) -> dict[int, int]:
 _RUN = subprocess.run
 
 
-def proc_rows() -> str:
-    """Linux's processes as `pid ppid rss_kb` lines, read from `/proc`."""
+def proc_rows(root: str = "/proc") -> str:
+    """Linux's processes as `pid ppid rss_kb` lines, read from *root* (`/proc`)."""
     page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
     rows = []
-    for entry in os.listdir("/proc"):
+    for entry in os.listdir(root):
         if not entry.isdigit():
             continue
         try:
-            stat = Path("/proc", entry, "stat").read_text()
-            pages = Path("/proc", entry, "statm").read_text().split()[1]
+            stat = Path(root, entry, "stat").read_bytes().decode(errors="replace")
+            pages = Path(root, entry, "statm").read_bytes().split()[1]
         except (OSError, IndexError):
             continue
         parent = stat[stat.rindex(")") + 2 :].split()[1]

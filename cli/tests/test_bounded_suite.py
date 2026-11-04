@@ -204,7 +204,16 @@ def test_the_watchdog_leaves_a_lane_inside_its_share_alone(
     assert ended == [] and len(reads) == 3
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize(
+    "platform",
+    [
+        pytest.param(
+            "linux",
+            marks=pytest.mark.skipif(sys.platform != "linux", reason="reads /proc"),
+        ),
+        "darwin",
+    ],
+)
 def test_the_sampler_still_reads_the_tree_when_a_test_patches_subprocess(
     monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
@@ -231,6 +240,17 @@ def test_the_watchdog_keeps_sampling_after_a_sample_raises(
 
     rss_budget.watch(250, read, end=ended.append)
     assert len(calls) == 3 and ended == [bounded_suite.OVER_BUDGET]
+
+
+def test_a_process_name_that_is_not_utf8_cannot_crash_the_scan(tmp_path: Path) -> None:
+    """A truncated multibyte `comm` in any process is read with replacement."""
+    entry = tmp_path / "123"
+    entry.mkdir()
+    (entry / "stat").write_bytes(b"123 (caf\xc3) S 1 0 0\n")
+    (entry / "statm").write_bytes(b"10 20 5\n")
+    (tmp_path / "self").mkdir()
+    page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+    assert rss_budget.proc_rows(str(tmp_path)) == f"123 1 {20 * page_kb}"
 
 
 def test_a_tree_is_the_process_and_its_descendants() -> None:
