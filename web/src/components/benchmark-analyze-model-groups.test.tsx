@@ -304,6 +304,7 @@ it("reads a widened board-key lineup as every group it names and keeps the URL's
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
     : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? page : groupsResponse(path));
   serveModelBoard();
+  /** The nine-character board key `_config_keys` writes for *id* once two group ids share eight characters. */
   const key = (id: string) => `group:c${id.replaceAll("-", "").slice(0, 9)}`;
   window.history.replaceState(null, "", `/?view=analyze&model_lineup=${key(EARLY)}&model_lineup=${key(twin)}#reports`);
   mount("custom");
