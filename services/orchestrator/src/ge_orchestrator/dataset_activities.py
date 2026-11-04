@@ -362,6 +362,14 @@ def _sweep_stale_attempts(parent: Path, pattern: str) -> None:
 
     A dir with no marker, from an older release, goes after the 24-hour deadline.
     """
+    for marker in parent.glob(f"{pattern}.alive"):
+        work_dir = marker.with_name(marker.name.removesuffix(".alive"))
+        with suppress(FileNotFoundError):
+            if (
+                not work_dir.exists()
+                and _now() - marker.stat().st_mtime > _STALE_MARKER_AGE.total_seconds()
+            ):
+                marker.unlink()
     for stale in parent.glob(pattern):
         if stale.name.endswith(".alive") or stale.is_symlink() or not stale.is_dir():
             continue
