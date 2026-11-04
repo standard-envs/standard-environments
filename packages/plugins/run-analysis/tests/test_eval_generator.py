@@ -182,6 +182,13 @@ def test_criteria_apply_by_what_the_case_stages() -> None:
     assert "verdicts" in names("recommendations", previous=True)
 
 
+def test_every_case_grades_whether_a_shared_cause_is_filed_once() -> None:
+    """The recommendations judge of a case that stages nothing extra still scores shared-cause."""
+    judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)
+    assert 'name = "shared-cause"' in judge["rubric/recommendations/judge.toml"]
+    assert ROWS["shared-cause"]["dimension"] == "recommendations"
+
+
 # --- generated rubric -----------------------------------------------------------------------
 
 
@@ -543,6 +550,18 @@ def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: 
     task = tmp_path / "tasks" / "c"
     assert not list(task.glob("steps/*/solution"))
     assert "run-analysis@0.6.0" in (task / "README.md").read_text()
+
+
+def test_a_case_that_keeps_no_report_does_not_claim_a_baseline(tmp_path: Path) -> None:
+    """Review (Sonnet, PR on 22 cases): a case naming its source analysis without keeping that
+    report has nothing to grade a baseline from, so its README says no report is kept."""
+    case = _case(tmp_path / "cases", report=False)
+    facts = (case / "case.toml").read_text().replace(f"run-analysis@{VERSION}", "run-analysis@0.4.1")
+    (case / "case.toml").write_text(facts)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    text = (tmp_path / "tasks" / "c" / "README.md").read_text()
+    assert "baseline only" not in text
+    assert "keeps no report from recorded analysis c974dceb" in text
 
 
 def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path) -> None:

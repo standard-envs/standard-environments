@@ -1,0 +1,4 @@
+# Files of a task that grade, solve or describe it rather than give the agent its work. Two tasks
+# whose other files match are one problem (`ra_fetch.task_problem`), so a habit both record is one
+# problem's evidence. Each entry is a path from the task root, `*` standing for one folder name.
+not_given = ["tests", "solution", "task.toml", "README.md", "steps/*/tests", "steps/*/solution"]

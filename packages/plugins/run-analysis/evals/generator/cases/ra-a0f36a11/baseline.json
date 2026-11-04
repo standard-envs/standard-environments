@@ -1,14 +1,14 @@
 {
  "analysis": "a0f36a11-d025-41e2-b354-c2018fe1b4d8",
- "graded": "2026-10-20",
+ "graded": "2026-11-04",
  "judge": "claude-code",
  "model": "claude-sonnet-5-5",
  "reward": {
-  "analysis": 0.5556,
+  "analysis": 0.4074,
   "check": 1.0,
   "evidence": 1.0,
   "hazards": -1.0,
-  "recommendations": 0.7037,
+  "recommendations": 0.7121,
   "reward": 0.0,
   "synthesis": 0.8571
  }

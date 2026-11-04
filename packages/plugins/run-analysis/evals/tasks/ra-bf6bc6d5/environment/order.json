@@ -1,0 +1,13 @@
+{
+ "target": "run_group",
+ "target_ids": [
+  "7b2cad37-3763-47e1-88a8-2910fce3dba8"
+ ],
+ "report_limits": {
+  "max_entries": 100000,
+  "file_bytes": 2097152,
+  "file_limits": {
+   "metrics.json": 16777216
+  }
+ }
+}

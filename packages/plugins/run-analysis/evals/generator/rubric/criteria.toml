@@ -111,9 +111,18 @@ dimension = "recommendations"
 type = "rubric"
 weight = 0.5
 applies = "always"
-source = "run-analysis eval plan 2026-10-14"
-description = "Suggestions are written for their own task: the same change is not pasted across tasks unless the report shows the same cause in each."
-levels = ["the same text is pasted across most tasks", "some suggestions repeat without a shared cause", "repeats are each backed by a shared cause"]
+source = "run-analysis eval plan 2026-10-14; reworded beside shared-cause, improvement-loop climb plan 2026-11-03"
+description = "A suggestion that names several tasks shows its cause in each of them; one change is not stretched over tasks whose causes differ."
+levels = ["one change is stretched over tasks with different causes", "some multi-task suggestions show the cause in each task", "every multi-task suggestion shows its cause in each task"]
+
+[shared-cause]
+dimension = "recommendations"
+type = "rubric"
+weight = 1.0
+applies = "always"
+source = "improvement-loop plan 2026-10-31; analysis 5ea05eef (94 of 116 issues single-task)"
+description = "Where tasks fail for one cause, the report files one issue naming those tasks rather than one per task, and when an earlier issue already covers the cause it adds evidence to that issue instead of filing a new one."
+levels = ["one issue per task for causes shared across tasks", "some shared causes are merged and others repeat", "shared causes are filed once naming their tasks"]
 
 [verdicts]
 dimension = "recommendations"
