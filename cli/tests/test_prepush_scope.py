@@ -74,6 +74,24 @@ def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
     assert roots == ["services/api/tests/test_rounds.py"]
 
 
+def test_a_test_added_since_the_map_in_another_suite_runs_if_it_imports_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A map is recorded only on request, so a test added after it in a suite the map
+    never linked to the file still runs when it imports the file."""
+    _mapped_repo(tmp_path, monkeypatch)
+    newer = {
+        "services/worker/tests/test_new_reader.py": "from ge_api import visibility\n",
+        "services/worker/tests/test_unrelated.py": "import json\n",
+    }
+    _commit(tmp_path, newer)
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
+    assert roots == [
+        "services/api/tests/test_rounds.py",
+        "services/worker/tests/test_new_reader.py",
+    ]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -113,7 +131,7 @@ def test_a_change_to_import_time_code_selects_the_tests_that_ran_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
     """A constant, field, decorator or default selects the file's readers, as testmon
-    does; the post-merge recording reports any test this misses."""
+    does; the next recording reports any test this misses."""
     _mapped_repo(tmp_path, monkeypatch)
     (tmp_path / "services/api/src/ge_api/visibility.py").write_text(text)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
@@ -123,7 +141,7 @@ def test_a_change_to_import_time_code_selects_the_tests_that_ran_the_file(
 def test_a_test_that_starts_python_selects_on_what_its_child_imports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Coverage cannot see a child process, so its `-m`, script or `-c` imports do."""
+    """The recorder cannot see a child process; its `-m`, script or `-c` imports do."""
     _mapped_repo(tmp_path, monkeypatch)
     launch = "import subprocess, sys\n\n\ndef test_it():\n    subprocess.run({})\n"
     _commit(

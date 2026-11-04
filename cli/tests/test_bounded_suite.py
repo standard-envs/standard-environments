@@ -88,6 +88,26 @@ def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
     assert time.monotonic() - started < 10
 
 
+def test_a_user_manager_without_the_memory_controller_is_not_a_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scope starts without the memory controller delegated but cannot hold its
+    limit, so the run takes the per-lane share instead."""
+    (tmp_path / "systemd-run").write_text("#!/bin/sh\nexit 0\n")
+    (tmp_path / "systemd-run").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
+    bounded_suite.capped.cache_clear()
+    try:
+        monkeypatch.setattr(bounded_suite, "delegated", lambda: {"pids"})
+        assert not bounded_suite.capped()
+        bounded_suite.capped.cache_clear()
+        monkeypatch.setattr(bounded_suite, "delegated", lambda: {"cpu", "memory"})
+        assert bounded_suite.capped()
+    finally:
+        bounded_suite.capped.cache_clear()
+
+
 def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

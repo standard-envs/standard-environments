@@ -775,15 +775,19 @@ def mapped_readers(path: str) -> list[str] | None:
     if changed is None:
         return None
     # Whatever changed in the file, its readers run, as testmon does: a test that only
-    # reads a constant at import is missed here and reported after the merge instead.
+    # reads a constant at import is missed here and reported by the next recording.
     # Review (#1297): the principal chose this over the owning-suite fallback, which
     # ran on most pushes and made a small PR run thousands of tests.
     readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
-    # A module of models or constants has no body for coverage to credit, so its
+    # A module of models or constants has no function for the map to credit, so its
     # readers come through imports; 131 of 787 source files had no other (2026-10-30).
     readers = readers or _readers_by_import(path, current)
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
+    # The map is only as new as its last recording, so a newer test elsewhere that
+    # imports the file runs too.
+    if elsewhere := {test for test in changed if test not in newer}:
+        newer += [test for test in import_readers(path) if test in elsewhere]
     return list(dict.fromkeys([*readers, *newer]))
 
 

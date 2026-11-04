@@ -78,7 +78,18 @@ def capped() -> bool:
         done = subprocess.run(probe, capture_output=True, timeout=PROBE_SECONDS)
     except subprocess.TimeoutExpired:
         return False
-    return done.returncode == 0
+    return done.returncode == 0 and {"memory", "cpu"} <= delegated()
+
+
+def delegated() -> set[str]:
+    """The cgroup controllers this user's systemd manager holds, without which a
+    scope accepts `MemoryMax` and `CPUQuota` but enforces neither."""
+    uid = os.getuid()
+    manager = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"
+    try:
+        return set(Path(manager, "cgroup.controllers").read_text().split())
+    except OSError:
+        return set()
 
 
 def wrapper(budget: Budget) -> list[str]:
