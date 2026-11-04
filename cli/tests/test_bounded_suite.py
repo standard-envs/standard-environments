@@ -267,3 +267,23 @@ def test_a_child_process_counts_against_its_lanes_share(
     child += "        [sys.executable, '-c', 'x = b\"x\" * (300 * 1024 * 1024)'],\n"
     child += "        check=True,\n    )\n"
     assert _run(tmp_path, {"test_a.py": child}) == bounded_suite.OVER_BUDGET
+
+
+def test_a_caller_s_environment_is_the_whole_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording drops `VIRTUAL_ENV` so its tree's venv is the one in use, so a key
+    the caller left out must not come back from this process's own environment."""
+    monkeypatch.setenv("GE_LEFT_OUT", "1")
+    check = "import os\n\n\ndef test_left_out():\n"
+    check += "    assert 'GE_LEFT_OUT' not in os.environ\n"
+    _write(
+        tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n", "test_a.py": check}
+    )
+    environment = {k: v for k, v in os.environ.items() if k != "GE_LEFT_OUT"}
+    planned = [[str(tmp_path / "test_a.py")]]
+    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    assert (
+        bounded_suite.run(planned, budget, [], cwd=tmp_path, environment=environment)
+        == 0
+    )

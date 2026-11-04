@@ -194,7 +194,7 @@ def run(
 ) -> int:
     """Run *planned* chunks on *budget*'s lanes with *python* in *cwd*, printing each
     as it ends; 1 when a test failed, and any other ending stops the run."""
-    environment = os.environ | (environment or {})
+    environment = dict(os.environ if environment is None else environment)
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
