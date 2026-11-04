@@ -18,6 +18,8 @@ export interface ContactEnv {
   TURNSTILE_SECRET?: string;
   CONTACT_TO?: string;
   CONTACT_FROM?: string;
+  /** The brand in the sender name. It is optional only in this type: the wrangler.jsonc vars set it on every
+   * deploy and every `wrangler dev` run, so a run this repo starts never sends from "undefined contact form". */
   SITE_NAME?: string;
   CONTACT_EMAIL?: SendEmail;
 }
