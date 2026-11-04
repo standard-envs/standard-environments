@@ -3213,6 +3213,7 @@ async def test_retrying_a_cancelled_group_reruns_what_it_stopped_and_reopens_it(
     state = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
+    lineage = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
     body = {"idempotency_key": "retry-cancelled-1", "max_replacements": 16}
     stranger = await client.post(
         f"/run-groups/{group_id}/retry", json=body, headers=as_user("dev-reviewer")
@@ -3226,6 +3227,11 @@ async def test_retrying_a_cancelled_group_reruns_what_it_stopped_and_reopens_it(
         8,
         0,
     )
+    assert lineage.status_code == 200, lineage.text
+    # Lineage reads the retry's own rule: the cancelled job's slots name their reason.
+    assert "cancelled_trial" in {
+        item["operator_retry_reason"] for item in lineage.json()["items"]
+    }
     assert stranger.status_code == 404, stranger.text
     assert retried.status_code == 202, retried.text
     assert (retried.json()["affected_count"], retried.json()["created_count"]) == (8, 8)

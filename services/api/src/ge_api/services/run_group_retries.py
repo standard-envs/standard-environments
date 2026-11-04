@@ -217,24 +217,6 @@ def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
     )
 
 
-def _cancel_stopped(group: RunGroup, source: JobSubmission) -> bool:
-    """`_cancel_stopped_clause` for one loaded run, as lineage reads it."""
-    if source.status not in _CANCEL_RETRYABLE:
-        return False
-    if group.cancel_requested_at is not None:
-        return True
-    reopened = group.reopened_at
-    if reopened is None:
-        return False
-    stamped = source.cancel_requested_at
-    finished = source.finished_at
-    return (stamped is not None and stamped <= reopened) or (
-        source.status is RunStatus.CANCELLED
-        and finished is not None
-        and finished <= reopened
-    )
-
-
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The current slots an operator retry replaces: failed ones, and any a group
     cancel stopped. Retry-state counts and prices this same set."""
@@ -698,6 +680,8 @@ async def list_run_group_attempt_execution_history(
             JobSubmission,
             RunGroupAttemptCurrentExecution.attempt_number,
             RunGroupAttemptCurrentExecution.job_id,
+            # The retry's own rule, so lineage names a reason only for slots it reruns.
+            _cancel_stopped_clause(group).label("cancel_stopped"),
         )
         .join(
             RunGroupAttemptSlot,
@@ -756,8 +740,8 @@ async def list_run_group_attempt_execution_history(
                 operator_retry_reason=_operator_retry_reason(
                     execution,
                     source,
-                    group_cancelled=group.cancel_requested_at is not None,
-                    cancel_stopped=_cancel_stopped(group, source),
+                    group=group,
+                    cancel_stopped=bool(cancel_stopped),
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -789,6 +773,7 @@ async def list_run_group_attempt_execution_history(
                 source,
                 current_attempt_number,
                 current_job_id,
+                cancel_stopped,
             ) in zip(first_rows, page_rows, strict=True)
         ),
         total,
@@ -822,11 +807,12 @@ def _operator_retry_reason(
     execution: RunGroupAttemptExecution,
     source: JobSubmission,
     *,
-    group_cancelled: bool,
+    group: RunGroup,
     cancel_stopped: bool,
     is_current: bool,
 ) -> SystemErrorKind | None:
-    """The reason an operator retry would rerun this execution under, if it would."""
+    """The reason an operator retry would rerun this execution under, if it would;
+    *cancel_stopped* is `_cancel_stopped_clause` read for this row."""
     if is_current and cancel_stopped:
         # The slots `_operator_retry_candidates` reruns after a group cancel.
         cancelled_reason = _operator_retry_classification(source).reason
@@ -835,7 +821,7 @@ def _operator_retry_reason(
         )
     if (
         not is_current
-        or group_cancelled
+        or group.cancel_requested_at is not None
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
     ):

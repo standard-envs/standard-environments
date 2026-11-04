@@ -758,8 +758,8 @@ function GroupRow({
             ) : null}
             {retryState.data && retryState.data.unavailableCount > 0 ? (
               <span>
-                {retryState.data.unavailableCount} failed runs were cancelled and are
-                not retried
+                {retryState.data.unavailableCount} failed or cancelled runs are not
+                retried
               </span>
             ) : null}
             {retryState.error ? (

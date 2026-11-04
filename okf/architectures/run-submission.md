@@ -1159,7 +1159,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   it follows a racing cancel's stamps) before it creates replacements,
   and puts all three back if none was created. A failed or cancelled slot the cancel
   stamped before that reopen, or one cancelled before it with no stamp (a fail-fast
-  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`). So a retry
+  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`, which lineage selects as a column, so it names a reason only for slots the retry reruns). So a retry
   that `max_replacements` cut short leaves the rest for the next one, and a stamped job
   the worker seals after the reopen stays retryable too; an unstamped failure stays
   with Retry failed and the scheduler, as on any group. Regrade

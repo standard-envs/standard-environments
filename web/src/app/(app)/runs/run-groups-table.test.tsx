@@ -1222,7 +1222,7 @@ it("retries only current typed failures and reports affected, created, and skipp
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
   expect(
-    await screen.findByText(/1 failed runs were cancelled and are/),
+    await screen.findByText(/1 failed or cancelled runs are not retried/),
   ).toBeVisible();
   expect(
     fetchMock.mock.calls.some(([input]) =>

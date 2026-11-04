@@ -3450,6 +3450,9 @@ class JobService:
         paused group's claim goes back to the queue unlaunched with its attempt."""
         held = await store.held_by_a_paused_group(session, job.job_id)
         # Cancel is read last, so a cancel committed during the pause lookup still wins.
+        # Review finding shown invalid: a pause committed after its read counts the
+        # trial as launched, like one during `runner.submit`; the final read of either
+        # intent always leaves a window before submit, and only a cancel must win it.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
         if job.cancel_requested_at is not None:
             await self._finish_cancellation(session, job)
