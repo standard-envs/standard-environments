@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -36,11 +37,13 @@ from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContra
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Role
 from ge_orchestrator.dataset_activities import (
+    _ATTEMPT_CANCELLED,
     DatasetActivities,
     _approved_source_published_at,
     _contained,
     _curate_atomically,
     _curation_relative_license_evidence,
+    _heartbeating,
     _pinned_definition,
     _task_total,
 )
@@ -2192,8 +2195,9 @@ async def test_curate_retries_after_a_transient_partial_attempt(
     assert result.task_total == 1
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
     assert final_root.joinpath("admission-report.v1.json").is_file()
-    assert len(set(output_roots)) == 1
-    assert output_roots[0] != final_root
+    assert len(set(output_roots)) == 2
+    assert not output_roots[0].exists()
+    assert final_root not in output_roots
     assert updates[-1]["stage"] == "curate"
 
 
@@ -2203,7 +2207,7 @@ async def test_curate_cleans_up_an_interrupted_report_write(
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     final_root = tmp_path / "envelopes" / "run-id"
-    attempt_root = final_root.with_name(".run-id.curating")
+    attempts = final_root.parent.glob(".run-id.curating-*")
     context = SimpleNamespace(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
@@ -2250,7 +2254,7 @@ async def test_curate_cleans_up_an_interrupted_report_write(
             _workflow_input(run_id="run-id", definition_id="definition-id")
         )
 
-    assert not attempt_root.exists()
+    assert not list(attempts)
     assert not final_root.exists()
 
 
@@ -2734,6 +2738,7 @@ def _heartbeat_context(tmp_path: Path):
         envelope_root=final_root,
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
         run=SimpleNamespace(source_published_at=None),
+        pipeline=definition,
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
@@ -2784,14 +2789,18 @@ async def test_activity_heartbeats_while_blocking_thread_work_runs(
     assert len(beats) == settled
 
 
-async def test_curate_rebuilds_after_a_killed_attempt_left_its_work_dirs(
+async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A SIGKILLed attempt skips its `finally`; the retry rebuilds, not refuses."""
+    """A SIGKILLed attempt's dir goes after a day; a recent one may be live."""
     activities, context, final_root = _heartbeat_context(tmp_path)
-    curating = final_root.with_name(".run-id.curating")
-    (curating / "tasks").mkdir(parents=True)
-    (curating / "tasks" / "half-copied").write_bytes(b"x")
+    final_root.parent.mkdir(parents=True)
+    now = int(time.time())
+    dead = final_root.with_name(f".run-id.curating-{now - 3 * 86400}-deadbeef")
+    maybe_live = final_root.with_name(f".run-id.curating-{now - 60}-cafe0001")
+    for leftover in (dead, maybe_live):
+        (leftover / "tasks").mkdir(parents=True)
+        (leftover / "tasks" / "half-copied").write_bytes(b"x")
 
     async def load_context(request: DatasetWorkflowInput):
         """Return the fixed context."""
@@ -2804,15 +2813,101 @@ async def test_curate_rebuilds_after_a_killed_attempt_left_its_work_dirs(
     def curate(source_root, out_root, **kwargs):
         """Build the fixture envelope at the attempt root."""
         del source_root, kwargs
-        assert not Path(out_root).exists()
         return _curated_fixture(Path(out_root))
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
     monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
-    request = _workflow_input(run_id="run-id", definition_id="d")
 
-    await activities.curate(request)
+    await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
 
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
-    assert not curating.exists()
+    assert not dead.exists()
+    assert maybe_live.joinpath("tasks", "half-copied").is_file()
+
+
+async def test_overlapping_curation_attempts_leave_one_correct_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late attempt neither deletes the finished one's dir nor clobbers its result."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    catalog_root = tmp_path / "catalog"
+    report = validate_dataset_admission(catalog_root, context.pipeline, mode="full")
+    first_started = threading.Event()
+    release_first = threading.Event()
+    seen: list[Path] = []
+
+    def curate(source_root, out_root, **kwargs):
+        """Hold the first attempt open while the second one runs to completion."""
+        del source_root, kwargs
+        seen.append(Path(out_root))
+        envelope = _curated_fixture(Path(out_root))
+        if len(seen) == 1:
+            first_started.set()
+            assert release_first.wait(timeout=30)
+        return envelope
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    first = asyncio.create_task(asyncio.to_thread(_curate_atomically, context, report))
+    await asyncio.to_thread(first_started.wait, 30)
+
+    second = await asyncio.to_thread(_curate_atomically, context, report)
+
+    assert seen[0].is_dir()  # the second attempt did not delete the first's dir
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    release_first.set()
+    late = await first
+    assert late.root == second.root == final_root
+    assert final_root.joinpath("admission-report.v1.json").is_file()
+    assert not list(final_root.parent.glob(".run-id.curating-*"))
+    assert len(seen) == 2
+
+
+async def test_cancelled_attempt_installs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attempt whose activity was cancelled drops its work instead of publishing."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    cancelled = threading.Event()
+    cancelled.set()
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+    token = _ATTEMPT_CANCELLED.set(cancelled)
+    try:
+        with pytest.raises(RuntimeError, match="cancelled"):
+            _curate_atomically(context, report)
+    finally:
+        _ATTEMPT_CANCELLED.reset(token)
+
+    assert not final_root.exists()
+    assert not list(final_root.parent.glob(".run-id.curating-*"))
+
+
+async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wrapper tells thread work, which cannot be interrupted, to stop."""
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    flags: list[threading.Event | None] = []
+
+    @_heartbeating
+    async def work() -> None:
+        """Wait to be cancelled, keeping the flag a worker thread would see."""
+        flags.append(_ATTEMPT_CANCELLED.get())
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(work())
+    while not flags:
+        await asyncio.sleep(0.01)
+    assert flags[0] is not None and not flags[0].is_set()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert flags[0].is_set()

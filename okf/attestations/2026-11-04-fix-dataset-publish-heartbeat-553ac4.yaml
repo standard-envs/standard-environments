@@ -61,3 +61,10 @@
   status: pass
   method: "Read the cap sentence against _FINALIZER_RETRY_POLICY and the three dataset_mark_failed call sites; test_failure_finalizer_keeps_the_short_retry_ceiling failed before and passes after. The rest of the note was not re-read."
   details: "Failure finalizer joins the cancellation finalizer at five attempts."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:35:28Z"
+  kind: reread
+  status: pass
+  method: "Read the curate-row addition against _attempt_root, _sweep_stale_attempts, _install_envelope and _curate_atomically; test_overlapping_curation_attempts_leave_one_correct_envelope, test_curate_sweeps_only_work_dirs_too_old_to_be_running and test_cancelled_attempt_installs_nothing failed on the previous code and pass now. The rest of the row and note were not re-read."
+  details: "Curate row describes per-attempt work dirs, the late-attempt rule and the cancel flag."

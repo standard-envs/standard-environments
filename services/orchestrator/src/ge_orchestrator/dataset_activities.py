@@ -9,14 +9,17 @@ import json
 import os
 import shutil
 import stat
+import threading
 import tomllib
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
+from time import time as _now
 from typing import Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
@@ -117,6 +120,14 @@ from .taxonomy_classification import (
 #: Well inside the workflow's heartbeat timeout, so a live attempt never lapses.
 _HEARTBEAT_INTERVAL = timedelta(seconds=30)
 
+#: Set when the activity is cancelled, so its thread work stops at a safe point.
+_ATTEMPT_CANCELLED: ContextVar[threading.Event | None] = ContextVar(
+    "attempt_cancelled", default=None
+)
+
+#: Past the 24-hour activity deadline no attempt can still be running.
+_STALE_ATTEMPT_AGE = timedelta(hours=25)
+
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
@@ -136,9 +147,14 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
         """Run the activity beside its heartbeat task."""
         if not activity.in_activity():
             return await work(*args, **kwargs)
+        cancelled = threading.Event()
+        _ATTEMPT_CANCELLED.set(cancelled)
         beating = asyncio.create_task(beat())
         try:
             return await work(*args, **kwargs)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         finally:
             beating.cancel()
             with suppress(asyncio.CancelledError):
@@ -299,14 +315,42 @@ def _curated_task_tree_digests(envelope: CuratedEnvelope) -> dict[str, str]:
     return digests
 
 
-def _prepare_attempt_root(attempt_root: Path) -> None:
-    if not (attempt_root.exists() or attempt_root.is_symlink()):
-        return
-    if attempt_root.is_symlink() or not attempt_root.is_dir():
-        raise CurationRefused(
-            "incomplete_envelope_requires_operator", attempt_root.name
-        )
-    shutil.rmtree(attempt_root)
+def _attempt_root(final_root: Path, kind: str) -> Path:
+    """A work dir no other attempt shares, stamped so a dead one can be swept."""
+    return final_root.with_name(
+        f".{final_root.name}.{kind}-{int(_now())}-{uuid4().hex[:8]}"
+    )
+
+
+def _sweep_stale_attempts(final_root: Path, kind: str) -> None:
+    """Remove this run's work dirs left by attempts too old to still be running."""
+    cutoff = _now() - _STALE_ATTEMPT_AGE.total_seconds()
+    for stale in final_root.parent.glob(f".{final_root.name}.{kind}-*"):
+        try:
+            started = int(stale.name.rsplit("-", 2)[-2])
+        except ValueError:
+            continue
+        if started < cutoff and stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale, ignore_errors=True)
+
+
+def _install_envelope(attempt_root: Path, final_root: Path) -> None:
+    """Rename into place; a finished envelope of the same manifest wins."""
+    if not (final_root.exists() or final_root.is_symlink()):
+        try:
+            os.rename(attempt_root, final_root)
+            return
+        except OSError:
+            if not final_root.exists():
+                raise
+    manifest = "harbor-dataset-manifest.v1.json"
+    finished = final_root / manifest
+    if (
+        final_root.is_symlink()
+        or not finished.is_file()
+        or finished.read_bytes() != (attempt_root / manifest).read_bytes()
+    ):
+        raise CurationRefused("incomplete_envelope_requires_operator", final_root.name)
 
 
 def _curation_relative_license_evidence(
@@ -384,10 +428,8 @@ def _expected_manifest_digest(
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
 ) -> str:
-    attempt_root = context.envelope_root.with_name(
-        f".{context.envelope_root.name}.revalidating"
-    )
-    _prepare_attempt_root(attempt_root)
+    attempt_root = _attempt_root(context.envelope_root, "revalidating")
+    _sweep_stale_attempts(context.envelope_root, "revalidating")
     try:
         return _curate_candidate(
             context, admission_report, attempt_root, limits
@@ -406,29 +448,25 @@ def _curate_atomically(
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
-    """Build outside the final path so a retry never adopts partial output."""
-    # Attempts share this dir. A live worker cut off from Temporal for over the
-    # heartbeat timeout could overlap its retry; that case is deliberately unfenced.
+    """Build in a work dir of its own so overlapping attempts never touch each other."""
     final_root = context.envelope_root
-    attempt_root = final_root.with_name(f".{final_root.name}.curating")
-    _prepare_attempt_root(attempt_root)
+    attempt_root = _attempt_root(final_root, "curating")
+    _sweep_stale_attempts(final_root, "curating")
+    cancelled = _ATTEMPT_CANCELLED.get()
     try:
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
-        if final_root.exists() or final_root.is_symlink():
-            raise CurationRefused(
-                "incomplete_envelope_requires_operator", final_root.name
-            )
-        os.rename(attempt_root, final_root)
-    except BaseException:
+        if cancelled is not None and cancelled.is_set():
+            raise RuntimeError("curation attempt was cancelled")
+        _install_envelope(attempt_root, final_root)
+    finally:
         if (
             not attempt_root.is_symlink()
             and attempt_root.exists()
             and attempt_root.is_dir()
         ):
             shutil.rmtree(attempt_root)
-        raise
     return CuratedEnvelope(
         root=final_root,
         manifest=envelope.manifest,
