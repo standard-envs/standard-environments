@@ -28,7 +28,10 @@ from ge_core.ports.runner import JobSpec
 from ge_core.ports.secrets import SecretNotFound
 
 #: Every CLI's update switch; the runner gives the verifier all of them.
-_JUDGE_SWITCHES = {k: v for env in UPDATE_OFF.values() for k, v in env.items()}
+_JUDGE_SWITCHES = {
+    **{k: v for env in UPDATE_OFF.values() for k, v in env.items()},
+    "LITELLM_DROP_PARAMS": "true",
+}
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 

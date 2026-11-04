@@ -2238,6 +2238,7 @@ def test_an_agent_and_every_judge_carry_their_clis_update_switch(
 def test_a_cli_judge_carries_the_pinned_minimum_into_the_verifier(
     tmp_path: Path, judge: str
 ) -> None:
+    """Each CLI judge's verifier gets its pinned row's version as the minimum."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(extra_env={"REWARDKIT_JUDGE": judge})
 
@@ -2248,6 +2249,7 @@ def test_a_cli_judge_carries_the_pinned_minimum_into_the_verifier(
 
 
 def test_a_routed_judge_carries_no_cli_minimum(tmp_path: Path) -> None:
+    """A routed judge runs no CLI, so its verifier carries no minimum."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(extra_env={"REWARDKIT_JUDGE": "openrouter/some-model"})
 

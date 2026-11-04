@@ -697,6 +697,7 @@ def test_plugin_binary_prefers_base_only_for_one_shot(tmp_path, monkeypatch):
 
 
 def test_judge_minimum_is_the_pinned_row_and_routed_judges_have_none():
+    """A CLI judge's minimum is its pinned row's version; a routed judge has none."""
     from ge_core.pinned_clis import judge_minimum_version, pinned_cli
 
     for judge in ("claude-code", "codex", "agy"):
@@ -706,6 +707,7 @@ def test_judge_minimum_is_the_pinned_row_and_routed_judges_have_none():
 
 
 def test_every_cli_judge_selector_has_a_pinned_minimum():
+    """Every CLI judge the API accepts has a pinned row to read its minimum from."""
     from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
     from ge_core.pinned_clis import judge_minimum_version
 

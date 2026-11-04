@@ -330,6 +330,11 @@ def pinned_cli(name: str) -> PinnedCli | None:
     )
 
 
+#: Env the runner adds to every verifier, never to an agent: litellm drops params an API
+#: judge rejects, and a CLI judge's minimum version. Neither changes what a trial measures.
+VERIFIER_RUNNER_ENV = frozenset({"LITELLM_DROP_PARAMS", "REWARDKIT_JUDGE_MIN_VERSION"})
+
+
 def judge_minimum_version(judge: str) -> str | None:
     """The version the grading container must hold for the CLI judge *judge*, from its
     pinned row; None for a routed judge, which runs no CLI."""
