@@ -22,10 +22,8 @@ import {
   type RepoSource,
 } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
-
-/** How often a running import is reread until its folders are all read. */
-const RUNNING_POLL_MS = 2_000;
 
 export const repoImportKeys = {
   sources: (userId: string) => ["repo-sources", userId] as const,
@@ -96,6 +94,8 @@ export function useFreeRepoSets(enabled: boolean) {
   // A repository whose sets could not be read is named, so it is not mistaken for full.
   const unread = (sources.data ?? []).filter((_, index) => manifests[index]?.isError);
   const retry = () => {
+    // One click retries each failed set once; nothing repeats, so it is not a poll (Code rule 10).
+    // eslint-disable-next-line no-restricted-syntax
     for (const query of manifests) if (query.isError) void query.refetch();
   };
   return { sources, free, unread, retry, reading: manifests.some((query) => query.isPending) };
@@ -111,15 +111,17 @@ export function useRepoSources(enabled = true) {
   });
 }
 
-/** One eval set's imports (every set's for a null one), reread while one is running. */
+/** One eval set's imports (every set's for a null one), re-read as a running one moves. */
 export function useRepoImports(sourceId: string, manifestPath: string | null) {
   const { identity } = useIdentity();
-  return useQuery({
-    queryKey: repoImportKeys.setImports(identity.userId, sourceId, manifestPath),
+  const queryKey = repoImportKeys.setImports(identity.userId, sourceId, manifestPath);
+  const imports = useQuery({
+    queryKey,
     queryFn: ({ signal }) => fetchRepoImports(sourceId, manifestPath, signal),
-    refetchInterval: (query) =>
-      query.state.data?.some((item) => item.state === "running") ? RUNNING_POLL_MS : false,
   });
+  const running = imports.data?.some((item) => item.state === "running") ?? false;
+  useLiveSubjects([running && liveSubject.repoImports(identity.userId)], queryKey);
+  return imports;
 }
 
 /** Starts an import of one eval set's newest commit; the list rereads so its progress

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -7,6 +7,8 @@ import type { Credential, Transcript } from "@/contracts";
 import * as api from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
 import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
@@ -61,6 +63,7 @@ const initialUrl = window.location.href;
 const initialHistoryState = window.history.state;
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(initialHistoryState, "", initialUrl);
 });
@@ -374,9 +377,11 @@ function jobRow(jobId: string, status: string) {
   };
 }
 
-it("polls an active replacement to its terminal state without a remount", async () => {
-  // Codex PR 395 r3: refetch-on-focus is off app-wide, so the chip must poll.
-  // Codex PR 395 r6: the poll reads the job row, not the whole trial detail.
+it("follows an active replacement to its terminal state on its job's changes, without a remount", async () => {
+  // Codex PR 395 r3: refetch-on-focus is off app-wide, so the chip follows the job's events.
+  // Codex PR 395 r6: each re-read is the job row, not the whole trial detail.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  installFakeEventSource();
   let jobReads = 0;
   let trialReads = 0;
   vi.stubGlobal(
@@ -408,23 +413,30 @@ it("polls an active replacement to its terminal state without a remount", async 
   });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
-    <QueryClientProvider client={queryClient}>
-      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
-    </QueryClientProvider>,
+    <LiveQueryProvider client={queryClient}>
+      
+        <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+      
+    </LiveQueryProvider>,
   );
 
   expect(
     await screen.findByRole("link", { name: "retrying grading" }),
   ).toBeInTheDocument();
+  await vi.waitFor(() => expect(jobReads).toBe(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(jobReads).toBe(1);
+  expect(streamSubjects()).toEqual([`job:${REPLACEMENT_JOB}`]);
+  await act(async () => { emitChange([`job:${REPLACEMENT_JOB}`]); });
   expect(
-    await screen.findByRole("link", { name: "grading retry succeeded" }, { timeout: 5000 }),
+    await screen.findByRole("link", { name: "grading retry succeeded" }),
   ).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] });
   await screen.findByRole("button", { name: "Retry grading" });
-  // One read to learn of the replacement, one after it finished; every tick
-  // in between hit the job row.
+  // One read to learn of the replacement, one after it finished; the one change
+  // in between re-read the job row.
   expect(trialReads).toBe(2);
-  expect(jobReads).toBeGreaterThanOrEqual(2);
+  expect(jobReads).toBe(2);
 });
 
 it("refreshes again when a second replacement lands with the same terminal status", async () => {

@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useZeroTrialDisplay } from "@/lib/zero-reads";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import { PreparedDisplayReadError, PreparedDisplayUnsupported, displaySchema, preparedChunksQuery, preparedDisplayQuery, ROOT_TRAJECTORY, retryPreparedDisplay, trajectoryFromDisplay, trimPreparedDisplayCache } from "./prepared-display";
 
@@ -23,6 +24,9 @@ export function usePreparedDisplay(trialId: string | undefined, userId: string |
   const revokedAt = zeroRow && typeof zeroRow === "object" && "zeroReadRevokedAt" in zeroRow
     ? Number(zeroRow.zeroReadRevokedAt) : undefined;
   const rest = useQuery({ ...preparedDisplayQuery(trialId ?? "", userId ?? "", artifactPath), staleTime: revokedAt === undefined ? 30_000 : 0, enabled: enabled && !!trialId && !!userId && !zeroDisplay });
+  // A pending preparation re-reads when its projection row is written.
+  useLiveSubjects([rest.data?.state === "pending" && liveSubject.trial(trialId)],
+    preparedDisplayQuery(trialId ?? "", userId ?? "", artifactPath).queryKey);
   const reauthorizing = revokedAt !== undefined && rest.dataUpdatedAt < revokedAt;
   const restError = revokedAt !== undefined && rest.error instanceof PreparedDisplayUnsupported ? new PreparedDisplayReadError(404) : rest.error;
   const restDenied = restError instanceof PreparedDisplayReadError && [401, 403, 404].includes(restError.status) || restError instanceof PreparedDisplayUnsupported;

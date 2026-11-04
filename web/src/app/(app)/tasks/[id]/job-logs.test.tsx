@@ -32,7 +32,7 @@ it("explains oversized preview refusal", async () => {
 
 it.each([
   ["withheld", "Subscription-run logs are withheld until capture-time credential redaction is available."],
-  ["pending", "Waiting for the first log lines; this refreshes every 5 seconds."],
+  ["pending", "Waiting for the first log lines; this refreshes when the job moves, or use Refresh logs."],
 ] as const)("explains %s previews", async (status, message) => {
   vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
     phase: "execution", path: "harbor.log", status, content: null, truncated: false,

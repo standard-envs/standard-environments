@@ -16,6 +16,7 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
@@ -91,14 +92,14 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
   const { capabilities } = useIdentity();
   const links = useTrialAssociation(trialId, devUserId, true);
   const jobId = links.data?.jobId;
+  const runKey = queryKeys.job(jobId ?? "", devUserId);
   const run = useQuery({
-    queryKey: queryKeys.job(jobId ?? "", devUserId),
+    queryKey: runKey,
     queryFn: () => fetchJob(jobId as string),
     enabled: Boolean(jobId),
-    // A live run is re-read until it ends, past a failed read; a run never read (404) is not.
-    refetchInterval: (query) =>
-      query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status) ? 5000 : false,
   });
+  // A live run re-reads when its job changes; a run never read (404) waits on nothing.
+  useLiveSubjects([run.data && !TERMINAL_JOB_STATUSES.has(run.data.status) && liveSubject.job(jobId)], runKey);
   return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
     <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} launchable={run.data?.submittedBy === devUserId || capabilities.isAdmin} />
   ) : null;

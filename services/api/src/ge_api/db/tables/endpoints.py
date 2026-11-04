@@ -79,6 +79,11 @@ class ModelEndpoint(Base):
     )
     created_at: Mapped[datetime] = created_at()
     studio_load_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The running load's last Studio progress, a column per field; null when idle.
+    studio_load_phase: Mapped[str | None] = mapped_column(sa.Text)
+    studio_load_bytes_loaded: Mapped[int | None] = mapped_column(sa.BigInteger)
+    studio_load_bytes_total: Mapped[int | None] = mapped_column(sa.BigInteger)
+    studio_load_fraction: Mapped[float | None] = mapped_column(sa.Float)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: frp run id of the connector holding the proxy; a replaced one is ignored.
     relay_run_id: Mapped[str | None] = mapped_column(sa.Text)

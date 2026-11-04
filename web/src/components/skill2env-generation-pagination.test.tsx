@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as skillApi from "@/data/skill2env-client";
+import { emitChange, streamSubjects } from "@/lib/live-events.test-support";
 import { defaultMocks, generation, renderSection } from "./skill2env-feedback.test-support";
 
 const newest = Array.from({ length: 50 }, (_, index) => ({
@@ -28,7 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("loads retained history beyond 50 and polls an older active conversion while collapsed", async () => {
+it("loads retained history beyond 50 and re-reads an older active conversion on its change while collapsed", async () => {
   let olderReads = 0;
   const fetch = vi.fn().mockImplementation(async (url: string) => {
     const offset = Number(new URL(url, "http://localhost").searchParams.get("offset"));
@@ -49,14 +50,18 @@ it("loads retained history beyond 50 and polls an older active conversion while 
   expect(await screen.findByText("You already have an active conversion.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Load more conversions" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Close Skill2Env" }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(olderReads).toBe(1);
+  expect(streamSubjects()).toEqual([`job:${older.job_id}`, "skill2env:owner"]);
+  await act(async () => { emitChange(["skill2env:owner"]); });
   await waitFor(() => expect(olderReads).toBe(2));
   await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
   expect(screen.getByRole("heading", { name: "Older conversion" })).toBeVisible();
   expect(screen.queryByText("You already have an active conversion.")).not.toBeInTheDocument();
   const reads = fetch.mock.calls.length;
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
   expect(fetch).toHaveBeenCalledTimes(reads);
+  expect(streamSubjects()).toEqual([]);
 });
 
 it("preserves loaded conversions when the next page fails and retries that page", async () => {

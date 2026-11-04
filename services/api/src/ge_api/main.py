@@ -62,6 +62,7 @@ from ge_api.routers import (
     jobs,
     judges,
     leaderboard_model_groups,
+    live,
     observability,
     orgs,
     owned_run_deletion,
@@ -113,6 +114,7 @@ from ge_api.services.capabilities import (
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
 from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
     schedule_platform_catalog_warm,
@@ -277,7 +279,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             channels={
                 TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
                 SITE_COUNTS_CHANNEL: site_counts.receive,
+                LIVE_CHANNEL: live_wakes.receive,
             },
+            on_reconnect=(live_wakes.resync,),
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
@@ -628,6 +632,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(identity.router)
     app.include_router(sync_reads.router)
+    app.include_router(live.router)
     app.include_router(blog_drafts.router)
     app.include_router(blog_reviews.router)
     app.include_router(blog_comments.router)

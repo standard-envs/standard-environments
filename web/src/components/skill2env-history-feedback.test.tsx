@@ -1,11 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import * as api from "@/data/skill2env-client";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+
 import { Skill2EnvTaskHistory } from "./skill2env-task-history";
 
 const HISTORY: api.SkillTaskHistory = {
@@ -23,11 +25,12 @@ const GENERATION: api.SkillGeneration = {
 
 /** Render real query state so retry and deletion assertions inspect the retained cache. */
 function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), onRunsDeleted = vi.fn()) {
-  const view = render(<QueryClientProvider client={client}><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></QueryClientProvider>);
+  const view = render(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></LiveQueryProvider>);
   return { client, onRunsDeleted, ...view };
 }
 
 beforeEach(() => {
+  installFakeEventSource();
   vi.spyOn(api, "fetchSkillTaskHistory").mockResolvedValue(HISTORY);
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(api, "fetchSkillSharingRequests").mockResolvedValue([]);
@@ -55,7 +58,7 @@ it("distinguishes pending history from the intentional ordinary-task null respon
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("polls the queued exact validation until its terminal outcome is visible here", async () => {
+it("re-reads the queued exact validation on its changes until its terminal outcome is visible here", async () => {
   vi.spyOn(api, "revalidateSkillTask").mockResolvedValue(GENERATION);
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...GENERATION, status: "running", stage: "validation" }))
     .mockResolvedValue(Response.json({ ...GENERATION, status: "succeeded", stage: "completed", candidates: [{ variant: 0, task_name: "review", status: "retained", task_id: "task", task_digest: "a".repeat(64) }] }));
@@ -65,7 +68,12 @@ it("polls the queued exact validation until its terminal outcome is visible here
   await user.click(await screen.findByText("Skill2Env portfolio and run history"));
   await user.click(screen.getByRole("button", { name: "Revalidate this version" }));
   expect(await screen.findByLabelText("Validation progress")).toHaveTextContent("running");
-  await waitFor(() => expect(screen.getByLabelText("Validation progress")).toHaveTextContent("succeeded"), { timeout: 2500 });
+  // Past the old 1 s poll, nothing re-reads until the generation's job changes.
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(streamSubjects()).toEqual(["job:validation-job", "skill2env:owner"]);
+  await act(async () => { emitChange(["skill2env:owner"]); });
+  await waitFor(() => expect(screen.getByLabelText("Validation progress")).toHaveTextContent("succeeded"));
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/skill2env/generations/validation"), expect.objectContaining({ signal: expect.any(AbortSignal), cache: "no-store" }));
   expect(screen.queryByText(/Track progress in My Tasks/)).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Version 1" })).toBeInTheDocument();
@@ -93,7 +101,7 @@ it.each(["task", "owner"])("does not carry exact-version validation progress int
   await user.click(await screen.findByText("Skill2Env portfolio and run history"));
   await user.click(screen.getByRole("button", { name: "Revalidate this version" }));
   expect(await screen.findByLabelText("Validation progress")).toBeInTheDocument();
-  rerender(<QueryClientProvider client={client}><Skill2EnvTaskHistory taskId={context === "task" ? "other-task" : "task"} userId={context === "owner" ? "other-owner" : "owner"} /></QueryClientProvider>);
+  rerender(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId={context === "task" ? "other-task" : "task"} userId={context === "owner" ? "other-owner" : "owner"} /></LiveQueryProvider>);
   await screen.findByText("Skill2Env portfolio and run history");
   expect(screen.queryByLabelText("Validation progress")).not.toBeInTheDocument();
 });

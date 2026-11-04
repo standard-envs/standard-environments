@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { trialDetail } from "@/data/trial.test-support";
+
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { TrialRunAnalyze } from "./trial-review";
 
@@ -19,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** The run as `GET /jobs/{id}` returns it to its submitter, at *status*. */
@@ -26,13 +30,16 @@ function run(status: api.PlatformJob["status"]): api.PlatformJob {
   return { id: RUN_JOB, status, submittedBy: "dev-admin" } as api.PlatformJob;
 }
 
-/** Render the trial page's GE analyze for a trial in run `RUN_JOB`. */
+/** Render the trial page's GE analyze for a trial in run `RUN_JOB`, inside a fake live stream. */
 function renderControl() {
+  installFakeEventSource();
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
-    <QueryClientProvider client={queries}>
-      <TrialRunAnalyze trialId={TRIAL} devUserId="dev-admin" />
-    </QueryClientProvider>,
+    <LiveQueryProvider client={queries}>
+      
+        <TrialRunAnalyze trialId={TRIAL} devUserId="dev-admin" />
+      
+    </LiveQueryProvider>,
   );
 }
 
@@ -101,7 +108,7 @@ it("offers no GE analyze on a run the viewer cannot read, as the analysis would 
   expect(options).not.toHaveBeenCalled();
 });
 
-it("keeps re-reading a live run through a failed read, and offers GE analyze once it ends", async () => {
+it("keeps re-reading a live run on its changes through a failed read, and offers GE analyze once it ends", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
@@ -120,12 +127,16 @@ it("keeps re-reading a live run through a failed read, and offers GE analyze onc
     renderControl();
 
     await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(1));
-    await vi.advanceTimersByTimeAsync(5000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(job).toHaveBeenCalledTimes(1);
+    expect(streamSubjects()).toEqual([`job:${RUN_JOB}`]);
+    await act(async () => { emitChange([`job:${RUN_JOB}`]); });
     await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(2));
-    await vi.advanceTimersByTimeAsync(5000);
+    await act(async () => { emitChange([`job:${RUN_JOB}`]); });
 
     expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
     expect(job).toHaveBeenCalledTimes(3);
+    expect(streamSubjects()).toEqual([]);
   } finally {
     vi.useRealTimers();
   }

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   type AgentVerdict,
@@ -21,10 +21,11 @@ import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
 import {
   LISTING_DEADLINE_MS,
-  LISTING_POLL_MS,
   listingStalledMessage,
 } from "@/lib/harness-versions";
 import { MODULE_REGISTRY } from "@/modules/registry";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import {
   queryKeys,
   summarizeArguments,
@@ -62,7 +63,9 @@ function wrapper({ gcTime = 0 }: { gcTime?: number } = {}) {
     },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <LiveQueryProvider client={client}>
+      {children}
+    </LiveQueryProvider>
   );
   return { client, Wrapper };
 }
@@ -75,7 +78,9 @@ const SUBMITTED_AT = "2026-08-19T09:00:00Z";
 
 beforeEach(() => {
   window.localStorage.clear();
+  installFakeEventSource();
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("queryKeys", () => {
   it("nests trial keys under the trial and criteria under the task", () => {
@@ -164,89 +169,14 @@ describe("useDatasetLeaderboard", () => {
   });
 
   // Code review, PR 1140: a page read while a family was queued said "updating"
-  // with no interval, so the open page kept the pre-projection rows.
+  // and was never read again, so the open page kept the pre-projection rows.
   it.each([
-    [true, 10_000],
-    [false, false],
-  ])("rereads the leaderboard while its scores are updating (%s)", async (updating, expected) => {
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
-      items: [],
-      total: 0,
-      limit: 50,
-      offset: 0,
-      taskCount: 1,
-      nearestIncompleteRound: null,
-      incompleteRoundTotal: 0,
-      incompleteRoundOffset: 0,
-      scoresUpdating: updating,
-      scoresStale: false,
-    });
-    const { client, Wrapper } = wrapper({ gcTime: Infinity });
-    const mounted = renderHook(
-      () => useDatasetLeaderboard("dataset-1", "dev-contributor"),
-      { wrapper: Wrapper },
-    );
+    [true, ["scores"]],
+    [false, []],
+  ])("re-reads the leaderboard on the score drain while its scores are updating (%s)", async (updating, subjects) => {
+    vi.useFakeTimers();
     try {
-      await waitFor(() => expect(mounted.result.current.data).toBeTruthy());
-      const query = client.getQueryCache().find({
-        queryKey: [...queryKeys.dataset("dataset-1", "dev-contributor"), "leaderboard", {}],
-      });
-      const options = query?.options as unknown as {
-        refetchInterval?: (current: unknown) => number | false;
-      };
-      expect(options.refetchInterval?.(query) ?? false).toBe(expected);
-    } finally {
-      mounted.unmount();
-      client.clear();
-    }
-  });
-
-  // Code review, PR 1140: with every completed round inline, progress is its own
-  // query, so it must poll with the completed page or its round state goes stale.
-  it("rereads round progress while the completed page's scores are updating", async () => {
-    const page = {
-      items: [],
-      total: 0,
-      limit: 50,
-      offset: 0,
-      taskCount: 1,
-      nearestIncompleteRound: null,
-      incompleteRoundTotal: 0,
-      incompleteRoundOffset: 0,
-      scoresUpdating: true,
-      scoresStale: false,
-    };
-    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page);
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(page);
-    const { client, Wrapper } = wrapper({ gcTime: Infinity });
-    const mounted = renderHook(
-      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
-      { wrapper: Wrapper },
-    );
-    try {
-      await waitFor(() => expect(mounted.result.current.data).toBeTruthy());
-      const query = client.getQueryCache().find({
-        queryKey: [
-          ...queryKeys.dataset("dataset-1", "dev-contributor"),
-          "leaderboard",
-          "progress",
-          0,
-          20,
-          0,
-        ],
-      });
-      const options = query?.options as unknown as {
-        refetchInterval?: (current: unknown) => number | false;
-      };
-      expect(options.refetchInterval?.(query) ?? false).toBe(10_000);
-    } finally {
-      mounted.unmount();
-      client.clear();
-    }
-  });
-
-  it("keeps polling round progress until progress itself reads the finished projection", async () => {
-    const page = {
+      const read = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...{
       items: [],
       total: 0,
       limit: 50,
@@ -257,25 +187,73 @@ describe("useDatasetLeaderboard", () => {
       incompleteRoundOffset: 0,
       scoresUpdating: false,
       scoresStale: false,
-    };
-    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page);
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...page, scoresUpdating: true });
-    const { client, Wrapper } = wrapper({ gcTime: Infinity });
-    const mounted = renderHook(
-      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
-      { wrapper: Wrapper },
-    );
-    try {
-      const key = [...queryKeys.dataset("dataset-1", "dev-contributor"), "leaderboard", "progress", 0, 20, 0];
-      await waitFor(() => expect(client.getQueryCache().find({ queryKey: key })?.state.data).toBeTruthy());
-      const query = client.getQueryCache().find({ queryKey: key });
-      const options = query?.options as unknown as {
-        refetchInterval?: (current: unknown) => number | false;
-      };
-      expect(options.refetchInterval?.(query) ?? false).toBe(10_000);
-    } finally {
+    }, scoresUpdating: updating });
+      const { client, Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useDatasetLeaderboard("dataset-1", "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(streamSubjects()).toEqual(subjects);
+      if (updating) {
+        await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
+        expect(read).toHaveBeenCalledTimes(2);
+      }
       mounted.unmount();
       client.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Code review, PR 1140: with every completed round inline, progress is its own
+  // query, so it must re-read with the completed page or its round state goes stale.
+  it.each([
+    ["the completed page", true, false],
+    ["progress itself", false, true],
+  ])("re-reads round progress on the score drain while %s says scores are updating", async (_name, completedUpdating, progressUpdating) => {
+    vi.useFakeTimers();
+    try {
+      const completed = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({ ...{
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+      taskCount: 1,
+      nearestIncompleteRound: null,
+      incompleteRoundTotal: 0,
+      incompleteRoundOffset: 0,
+      scoresUpdating: false,
+      scoresStale: false,
+    }, scoresUpdating: completedUpdating });
+      const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...{
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+      taskCount: 1,
+      nearestIncompleteRound: null,
+      incompleteRoundTotal: 0,
+      incompleteRoundOffset: 0,
+      scoresUpdating: false,
+      scoresStale: false,
+    }, scoresUpdating: progressUpdating });
+      const { client, Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
+        { wrapper: Wrapper },
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(progress).toHaveBeenCalledTimes(1);
+      expect(streamSubjects()).toEqual(["scores"]);
+      await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
+      expect(progress).toHaveBeenCalledTimes(2);
+      expect(completed).toHaveBeenCalledTimes(completedUpdating ? 2 : 1);
+      mounted.unmount();
+      client.clear();
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -372,7 +350,7 @@ function comparisonParentSnapshot() {
 }
 
 describe("useForkComparison", () => {
-  it("polls only the mutable draft snapshot and stops after the active gate clears", async () => {
+  it("re-reads only the mutable draft snapshot on the viewer's job changes and stops after the active gate clears", async () => {
     vi.useFakeTimers();
     try {
       const draft = vi
@@ -400,30 +378,25 @@ describe("useForkComparison", () => {
           "dev-contributor",
         ),
       });
-      const parentOptions = parentQuery?.options as unknown as {
-        staleTime?: number;
-        refetchInterval?: number | false;
-      };
-      expect(parentOptions.staleTime).toBe(60_000);
-      expect(parentOptions.refetchInterval).toBeUndefined();
+      expect((parentQuery?.options as unknown as { staleTime?: number }).staleTime).toBe(60_000);
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_100);
-      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(draft).toHaveBeenCalledTimes(1);
+      expect(streamSubjects()).toEqual(["user:dev-contributor"]);
+
+      await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
       await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(2));
       expect(parent).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_000);
-      });
+      expect(mounted.result.current.resources.forkComparison?.gateRun.active).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(streamSubjects()).toEqual([]);
       expect(draft).toHaveBeenCalledTimes(2);
-      expect(parent).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("keeps polling briefly when the first post-start refresh has not observed the active gate", async () => {
+  it("keeps listening after a start until its job is seen running, then until it clears", async () => {
     vi.useFakeTimers();
     try {
       const draft = vi
@@ -444,42 +417,36 @@ describe("useForkComparison", () => {
       await vi.waitFor(() =>
         expect(mounted.result.current.resources.forkComparison).toBeDefined(),
       );
+      expect(streamSubjects()).toEqual([]);
 
       await act(async () => {
         await mounted.result.current.actions["draft.runGate"]?.();
       });
       expect(draft).toHaveBeenCalledTimes(2);
-      expect(
-        mounted.result.current.resources.forkComparison?.gateRun.active,
-      ).toBe(false);
+      expect(mounted.result.current.resources.forkComparison?.gateRun.active).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(streamSubjects()).toEqual(["user:dev-contributor"]);
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_100);
-      });
+      await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
       await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(3));
-      expect(
-        mounted.result.current.resources.forkComparison?.gateRun.active,
-      ).toBe(true);
+      expect(mounted.result.current.resources.forkComparison?.gateRun.active).toBe(true);
+      // Running outlasts the start's grace: the active gate itself keeps the page listening.
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(streamSubjects()).toEqual(["user:dev-contributor"]);
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_100);
-      });
+      await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
       await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(4));
-      expect(
-        mounted.result.current.resources.forkComparison?.gateRun.active,
-      ).toBe(false);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_100);
-      });
+      expect(mounted.result.current.resources.forkComparison?.gateRun.active).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
       expect(draft).toHaveBeenCalledTimes(4);
+      expect(streamSubjects()).toEqual([]);
       expect(parent).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("bounds post-start polling when the active gate is never observed", async () => {
+  it("stops listening at the start's grace deadline when the gate is never seen running", async () => {
     vi.useFakeTimers();
     try {
       const draft = vi
@@ -500,16 +467,13 @@ describe("useForkComparison", () => {
 
       await act(async () => {
         await mounted.result.current.actions["draft.runGate"]?.();
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(1);
       });
-      const callsAfterGrace = draft.mock.calls.length;
-      expect(callsAfterGrace).toBeGreaterThan(2);
-      expect(callsAfterGrace).toBeLessThanOrEqual(6);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(20_000);
-      });
-      expect(draft).toHaveBeenCalledTimes(callsAfterGrace);
+      expect(streamSubjects()).toEqual(["user:dev-contributor"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_100); });
+      expect(streamSubjects()).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(draft).toHaveBeenCalledTimes(2);
       expect(parent).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -1943,14 +1907,16 @@ describe("useWorkspace with a trial that has no grade or transcript", () => {
   });
 });
 
-describe("useWorkspace grade and queued polling", () => {
+describe("useWorkspace grade and queued trials", () => {
   /** Mirrors providers.tsx (retry: 1); a rejected query then stays pending through its retry. */
   function retryingWrapper() {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: 1, retryDelay: 600_000, gcTime: 0, staleTime: 0 } },
     });
     const Wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <LiveQueryProvider client={client}>
+        {children}
+      </LiveQueryProvider>
     );
     return Wrapper;
   }
@@ -1988,7 +1954,7 @@ describe("useWorkspace grade and queued polling", () => {
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
 
-  it("polls a queued trial until it starts", async () => {
+  it("re-reads a queued trial when it starts, never on a timer", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       let wire = failedTrialWire({
@@ -2007,7 +1973,14 @@ describe("useWorkspace grade and queued polling", () => {
 
       wire = { ...wire, started_at: "2026-08-19T10:00:00Z" };
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(6_000);
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(mounted.result.current.resources.transcript).toBeUndefined();
+      const subject = `trial:${wire.trial_id as string}`;
+      expect(streamSubjects()).toContain(subject);
+      await act(async () => {
+        emitChange([subject]);
+        await vi.advanceTimersByTimeAsync(1);
       });
       await waitFor(() =>
         expect(mounted.result.current.resources.transcript?.status).toBe("running"),
@@ -4434,7 +4407,7 @@ describe("usePickerRoster", () => {
       "antigravity/gemini-4-argon",
       "antigravity/gemini-3.8-flash",
     ]);
-    // The old list serves until the main VM's new one lands, a poll later.
+    // The old list serves until the main VM stores the new one and its listing event arrives.
     const models = vi
       .spyOn(api, "fetchAgentModels")
       .mockResolvedValueOnce(before as never)
@@ -4453,11 +4426,13 @@ describe("usePickerRoster", () => {
       done = true;
     });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(done).toBe(false);
+    expect(models).toHaveBeenCalledTimes(2);
+    expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(LISTING_POLL_MS);
+      emitChange(["listings:dev-contributor"]);
       await relisted;
     });
 
@@ -4515,7 +4490,8 @@ describe("usePickerRoster", () => {
 
     const relisted = mounted.result.current.relist(pick, "agy-1");
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(LISTING_POLL_MS);
+      await vi.advanceTimersByTimeAsync(1);
+      emitChange(["listings:dev-contributor"]);
       await relisted;
     });
 
@@ -4589,12 +4565,139 @@ describe("usePickerRoster", () => {
     });
     await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
 
+    const models = vi.mocked(api.fetchAgentModels);
     const relisted = mounted.result.current.relist(pick, "cred-1");
     const settled = expect(relisted).rejects.toThrow(listingStalledMessage("antigravity-cli"));
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + LISTING_POLL_MS);
+      await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + 1);
     });
     await settled;
+    // The wait read nothing between the relist and its deadline.
+    expect(models).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it("ends a relist's wait, and its listings subscription, when the picker unmounts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("antigravity-cli")],
+      unreadable: [],
+    });
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue({
+      ...row("antigravity-cli"),
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: ["antigravity/gemini-3.8-flash"],
+        freshness: "fresh" as const,
+        observedAt: "2026-10-15T19:42:39Z",
+        userListed: true,
+        listedRelease: "1.3.6",
+      },
+    } as never);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
+      { harness: "antigravity-cli", version: "1.3.6" },
+    ]);
+    const pick = { harness: "antigravity-cli" };
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+    let outcome = "waiting";
+    void mounted.result.current.relist(pick, "cred-1").then(
+      () => { outcome = "ended"; },
+      () => { outcome = "rejected"; },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+    mounted.unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(outcome).toBe("ended");
+    vi.useRealTimers();
+  });
+
+  it.each(["the relisting request", "the re-read"] as const)(
+    "starts no listing wait when the picker unmounts during %s",
+    async (pending) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+        verdicts: [verdict("antigravity-cli")],
+        unreadable: [],
+      });
+      const listed = {
+        ...row("antigravity-cli"),
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: ["antigravity/gemini-3.8-flash"],
+          freshness: "fresh" as const,
+          observedAt: "2026-10-15T19:42:39Z",
+          userListed: true,
+          listedRelease: "1.3.6",
+        },
+      };
+      let answer: () => void = () => undefined;
+      /** A request that answers only when the test says so. */
+      const held = <T,>(value: T) => new Promise<T>((resolve) => { answer = () => resolve(value); });
+      const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValueOnce(listed as never);
+      if (pending === "the re-read") models.mockImplementationOnce(() => held(listed as never));
+      models.mockResolvedValue(listed as never);
+      const queued = [{ harness: "antigravity-cli", version: "1.3.6" }];
+      const refresh = vi.spyOn(api, "refreshCredentialModels");
+      if (pending === "the relisting request") refresh.mockImplementationOnce(() => held(queued));
+      else refresh.mockResolvedValue(queued);
+      const pick = { harness: "antigravity-cli" };
+      const { Wrapper } = wrapper({ gcTime: 60_000 });
+      const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+      let outcome = "waiting";
+      void mounted.result.current.relist(pick, "cred-1").then(
+        () => { outcome = "ended"; },
+        () => { outcome = "rejected"; },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      mounted.unmount();
+      await act(async () => {
+        answer();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(outcome).toBe("ended");
+      expect(streamSubjects()).toEqual([]);
+      vi.useRealTimers();
+    },
+  );
+
+  it("re-reads a card waiting on a listing when the sign-in's listing is stored, and stalls it at the deadline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValue(listingRow() as never);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const key = queryKeys.agentModels("dev-contributor", "codex");
+    client.setQueryData(key, { ...listingRow(), listingWait: { since: Date.now(), stalled: false } });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [{ harness: "codex" }]), {
+      wrapper: Wrapper,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    const reads = models.mock.calls.length;
+    expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+    await act(async () => { emitChange(["listings:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(models).toHaveBeenCalledTimes(reads + 1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS); });
+    expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+    expect(models).toHaveBeenCalledTimes(reads + 1);
+    expect(streamSubjects()).toEqual([]);
     vi.useRealTimers();
   });
 
@@ -4670,7 +4773,7 @@ const listingRow = () => ({
     }
   });
 
-  it("polls a card every 3 s while the main VM lists it, and stops once listed", async () => {
+  it("re-reads a card on its sign-in's listing events while the main VM lists it, and stops once listed", async () => {
     vi.useFakeTimers();
     try {
       vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
@@ -4702,11 +4805,16 @@ const listingRow = () => ({
         expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
       );
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3_100);
+        await vi.advanceTimersByTimeAsync(60_000);
       });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(3_100);
-      });
+      expect(models).toHaveBeenCalledTimes(1);
+      expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+      for (let read = 0; read < 2; read += 1) {
+        await act(async () => {
+          emitChange(["listings:dev-contributor"]);
+          await vi.advanceTimersByTimeAsync(1);
+        });
+      }
       await vi.waitFor(() =>
         expect(mounted.result.current.rows.get("codex")?.modelCatalog.choices).toEqual([
           "openai/gpt-6.1-sol",
@@ -4720,6 +4828,7 @@ const listingRow = () => ({
       });
       expect(models).toHaveBeenCalledTimes(settled);
       expect(settled).toBe(3);
+      expect(streamSubjects()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

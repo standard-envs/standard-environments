@@ -118,18 +118,14 @@ export async function dismissIssue(issueId: string, reason: string): Promise<voi
   throw new Error(detail.success ? detail.data.detail : `The issue could not be dismissed (${response.status}).`);
 }
 
-/** Long enough for the worker to keep a report's findings; the largest held 495 attempts. */
-const SETTLE_MS = 5_000;
-
 /** A source's issues; *reports* moves when an analysis is filed. A report reads `ready`
- *  before its findings are rows, so each new key reads the list once more after SETTLE_MS. */
+ *  before its findings are rows, so its reader waits on the analysis's findings. */
 export function issuesQuery(userId: string | undefined, source: BenchmarkSource, reports: string) {
   return queryOptions({
     queryKey: ["improvement-issues", userId, sourceKey(source), reports] as const,
     queryFn: ({ signal }) => fetchIssues(source, signal),
     // Only this source's rows stay up, so Dismiss never acts on the source just left.
     placeholderData: (previous, last) => (last?.queryKey[2] === sourceKey(source) ? previous : undefined),
-    refetchInterval: (query) => (query.state.dataUpdateCount === 1 ? SETTLE_MS : false),
     staleTime: 5_000,
   });
 }

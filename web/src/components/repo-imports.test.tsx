@@ -1,10 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as repoSources from "@/data/repo-sources-client";
 
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { RepoBenchmarkPanel } from "./repo-imports";
 
 const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
@@ -54,16 +56,19 @@ function finished(importId: string, commit: string, set = SET): repoSources.Repo
   };
 }
 
-/** Render the panel for `BENCHMARK` under a fresh QueryClient. */
+/** Render the panel for `BENCHMARK` under a fresh QueryClient and a fake live stream. */
 function mount(onMembersMoved = vi.fn(), client = newClient()) {
+  installFakeEventSource();
   render(
-    <QueryClientProvider client={client}>
-      <RepoBenchmarkPanel
-        benchmarkId={BENCHMARK}
-        canWrite
-        onMembersMoved={onMembersMoved}
-      />
-    </QueryClientProvider>,
+    <LiveQueryProvider client={client}>
+      
+        <RepoBenchmarkPanel
+          benchmarkId={BENCHMARK}
+          canWrite
+          onMembersMoved={onMembersMoved}
+        />
+      
+    </LiveQueryProvider>,
   );
   return onMembersMoved;
 }
@@ -85,6 +90,7 @@ function running(item: repoSources.RepoImport): repoSources.RepoImport {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -178,7 +184,7 @@ describe("RepoBenchmarkPanel", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it("polls a running import and rereads the members once it finishes", async () => {
+  it("re-reads a running import on its change, never on a timer, and rereads the members once it finishes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     const imports = vi
@@ -189,15 +195,17 @@ describe("RepoBenchmarkPanel", () => {
 
     expect(await screen.findByText("importing · 0 of 1 read")).toBeInTheDocument();
     expect(moved).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(2_000);
+    const reads = imports.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(imports).toHaveBeenCalledTimes(reads);
+    const [subject] = streamSubjects();
+    expect(subject).toMatch(/^repo_imports:/);
+    await act(async () => { emitChange([subject!]); });
 
     expect(await screen.findByText("1 of 1 read")).toBeInTheDocument();
     expect(moved).toHaveBeenCalledTimes(1);
-    // A finished import stops the polling.
-    const reads = imports.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(imports).toHaveBeenCalledTimes(reads);
-    expect(moved).toHaveBeenCalledTimes(1);
+    // A finished import stops listening.
+    expect(streamSubjects()).toEqual([]);
   });
 
   it("rereads the members after an import it started, even one never seen running", async () => {

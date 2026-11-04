@@ -310,22 +310,17 @@ function GroupRow({
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = !hasNonterminalChild && group.comparisonFingerprint != null;
   const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
-  /** Paused with nothing launched: its queue and retries cannot move until resume. */
-  const held =
-    Boolean(group.pausedAt) && !group.cancelRequestedAt && group.progress.runningCount === 0;
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded,
-    held,
   );
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
     expanded && mayControl,
-    held,
   );
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */

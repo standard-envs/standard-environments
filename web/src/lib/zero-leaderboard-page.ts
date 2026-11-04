@@ -2,7 +2,7 @@
 
 import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
-import type { UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
@@ -177,6 +177,44 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || fallbackKey === key || freshAfter > 0),
     freshAfter: enabled ? freshAfter : 0,
   };
+}
+
+/** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
+ *  (two sort keys, an unstored column) follows later scores as a cut page does. */
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number }, revision: string | null = null): void {
+  const client = useQueryClient();
+  const key = hashKey(queryKey);
+  // A named revision's REST page is not the stored row, which is the current revision's.
+  const at = revision === null && live.page === undefined ? live.updatedAt : undefined;
+  const [seen, setSeen] = useState({ key, at, changedAt: 0, first: false });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined });
+  const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
+  useEffect(/** Re-read the REST page once per stored-row change. */ () => {
+    if (!changedAt) return undefined;
+    const queryKey = JSON.parse(key) as QueryKey;
+    if (!first) {
+      void client.invalidateQueries({ queryKey, exact: true });
+      return undefined;
+    }
+    // A first row matters only to a REST answer computed before it, one given or still in flight.
+    const settled = (): boolean => {
+      const state = client.getQueryState(queryKey);
+      if (state?.fetchStatus === "fetching") return false;
+      if (state?.dataUpdatedAt && !computedSince(state.data, changedAt)) void client.invalidateQueries({ queryKey, exact: true });
+      return true;
+    };
+    if (settled()) return undefined;
+    const stop = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash === key && settled()) stop();
+    });
+    return stop;
+  }, [changedAt, first, key, client]);
+}
+
+/** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps). */
+function computedSince(page: unknown, rowComputedAt: number): boolean {
+  const at = Date.parse((page as { computed_at?: string | null } | undefined)?.computed_at ?? "");
+  return Number.isFinite(at) && at >= rowComputedAt;
 }
 
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */

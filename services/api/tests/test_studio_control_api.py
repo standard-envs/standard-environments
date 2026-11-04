@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -17,13 +18,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import SESSION_AUTOFLUSH
-from ge_api.db.tables import EndpointModel
+from ge_api.db.tables import EndpointModel, ModelEndpoint
 from ge_api.deps import get_session
 from ge_api.services.endpoints import EndpointRefused
 from ge_api.testing import SuiteSession, as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.adapters.studio_control import StudioLoadProgress
 from ge_core.config import RelaySettings
 
 FIXTURES = (
@@ -462,6 +464,160 @@ async def test_progress_reports_loading_until_the_post_load_refresh_commits(
     )
     assert after.status_code == 200, after.text
     assert after.json()["state"] == "loaded"
+
+
+async def test_the_follower_stores_a_running_loads_progress_and_the_read_serves_it(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Studio has no progress push: one follower stores it on the endpoint row, whose
+    trigger tells the page, and the page's read serves that row instead of Studio."""
+    monkeypatch.setattr("ge_api.services.studio_control._FOLLOW_SECONDS", 0.01)
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+    progress: dict[str, Any] = {
+        "phase": "loading_weights",
+        "bytes_loaded": 50,
+        "bytes_total": 100,
+        "fraction": 0.5,
+    }
+    blocking = BlockingLoadServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+            ("GET", "/v1/load-progress"): (200, progress),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+
+    async def stored() -> None:
+        """Wait until the follower has committed Studio's progress."""
+        while job.stored != StudioLoadProgress(**progress):
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(stored(), timeout=2)
+    row = ModelEndpoint.endpoint_id == UUID(endpoint_id)
+    columns = (
+        ModelEndpoint.studio_load_phase,
+        ModelEndpoint.studio_load_bytes_loaded,
+        ModelEndpoint.studio_load_bytes_total,
+        ModelEndpoint.studio_load_fraction,
+    )
+    stored_row = (await session.execute(sa.select(*columns).where(row))).one()
+    assert tuple(stored_row) == ("loading_weights", 50, 100, 0.5)
+    # The read answers from the row: a value only the row holds is what it returns.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(row)
+        .values(studio_load_phase="from the row", studio_load_fraction=0.25)
+    )
+    read = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["state"] == "loading"
+    assert read.json()["phase"] == "from the row"
+    assert read.json()["fraction"] == 0.25
+
+    blocking.release.set()
+    await job.task
+    cleared = await session.execute(
+        sa.select(*columns, ModelEndpoint.studio_load_expires_at).where(row)
+    )
+    assert tuple(cleared.one()) == (None, None, None, None, None)
+
+
+async def test_a_progress_read_adopts_a_load_no_job_follows_and_ends_it_with_studio(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A load whose job died with its process (an API restart) is adopted by the next
+    progress read, so its progress and its end still reach the page as row changes."""
+    monkeypatch.setattr("ge_api.services.studio_control._FOLLOW_SECONDS", 0.01)
+    headers = as_user(users["contributor"])
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    api_app.state.endpoint_transport = server
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    alias = model["gateway_alias"]
+    server.routes[("GET", "/v1/load-progress")] = (
+        200,
+        {
+            "phase": "loading_weights",
+            "bytes_loaded": 50,
+            "bytes_total": 100,
+            "fraction": 0.5,
+        },
+    )
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress"
+    read = await client.get(url, headers=headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["state"] == "loading"
+    jobs = api_app.state.studio_loads
+    assert UUID(endpoint_id) in jobs
+    row = ModelEndpoint.endpoint_id == UUID(endpoint_id)
+    columns = (
+        ModelEndpoint.studio_load_phase,
+        ModelEndpoint.studio_load_bytes_loaded,
+        ModelEndpoint.studio_load_bytes_total,
+        ModelEndpoint.studio_load_fraction,
+    )
+    stored = (await session.execute(sa.select(*columns).where(row))).one()
+    assert tuple(stored) == ("loading_weights", 50, 100, 0.5)
+
+    server.routes[("GET", "/v1/load-progress")] = (
+        200,
+        {"phase": None, "bytes_loaded": 0, "bytes_total": 0, "fraction": 0.0},
+    )
+
+    async def ended() -> None:
+        """Wait until the follower has dropped the adopted load."""
+        while UUID(endpoint_id) in jobs:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(ended(), timeout=2)
+    cleared = (await session.execute(sa.select(*columns).where(row))).one()
+    assert tuple(cleared) == (None, None, None, None)
+    after = await client.get(url, headers=headers)
+    assert after.json()["state"] == "idle"
 
 
 async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(

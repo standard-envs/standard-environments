@@ -223,6 +223,7 @@ export const groupWireSchema = z.object({
       region: z.string(),
       zones: z.array(z.string()),
       last_seen_at: z.string(),
+      expires_in_seconds: z.number().optional(),
     })
     .nullable()
     .optional()
@@ -503,6 +504,8 @@ export interface RunGroup {
     readonly region: string;
     readonly zones: readonly string[];
     readonly lastSeenAt: string;
+    /** Seconds from the read until the oldest mark ages out; absent from an older API. */
+    readonly expiresInSeconds?: number;
   } | null;
 }
 
@@ -780,6 +783,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
           region: wire.stockout.region,
           zones: wire.stockout.zones,
           lastSeenAt: wire.stockout.last_seen_at,
+          expiresInSeconds: wire.stockout.expires_in_seconds,
         }
       : null,
   };

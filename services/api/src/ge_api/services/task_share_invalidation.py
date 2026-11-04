@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from typing import Any
 from uuid import UUID
@@ -79,8 +79,10 @@ class TaskShareAuthorizationListener:
         cloud_sql_instance: str = "",
         cloud_sql_impersonate: str = "",
         channels: Mapping[str, Callable[[Any, int, str, str], None]] | None = None,
+        on_reconnect: Sequence[Callable[[], None]] = (),
     ) -> None:
-        """Keep the connection settings and each extra channel's callback."""
+        """Keep the connection settings, each extra channel's callback, and what runs
+        after a reconnect, when notices sent during the gap are lost."""
         self._database_url = database_url
         self._cloud_sql_instance = cloud_sql_instance
         self._cloud_sql_impersonate = cloud_sql_impersonate
@@ -89,6 +91,7 @@ class TaskShareAuthorizationListener:
             TASK_SHARE_INVALIDATION_CHANNEL: self._receive,
             **(channels or {}),
         }
+        self._on_reconnect = tuple(on_reconnect)
         self._connection: asyncpg.Connection | None = None
         self._connection_lock = asyncio.Lock()
         self._connection_terminated_event = asyncio.Event()
@@ -173,6 +176,8 @@ class TaskShareAuthorizationListener:
             if not self.closed:
                 if await self._connect():
                     attempt = 0
+                    for reconnected in self._on_reconnect:
+                        reconnected()
                 else:
                     attempt += 1
 

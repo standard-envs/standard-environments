@@ -223,6 +223,8 @@ function useAnimatedScore(target: number, enabled: boolean): number {
     if (!enabled) return;
     let current = 0;
     const step = target / 22;
+    // A score animation that reads nothing from the server, so it is not a poll (Code rule 10).
+    // eslint-disable-next-line no-restricted-syntax
     const id = setInterval(() => {
       current += step;
       if (current >= target) {

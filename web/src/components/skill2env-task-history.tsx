@@ -3,6 +3,7 @@
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -47,16 +48,15 @@ function TaskHistoryScope({
       mounted.current = false;
     };
   }, []);
+  const historyKey = queryKeys.skill2envHistory(userId, taskId);
   const history = useQuery({
-    queryKey: queryKeys.skill2envHistory(userId, taskId),
+    queryKey: historyKey,
     queryFn: ({ signal }) => fetchSkillTaskHistory(taskId, signal),
     retry: false,
-    refetchInterval: (query) =>
-      query.state.status !== "error" &&
-      query.state.data?.runs.some((run) => !TERMINAL_JOB_STATUSES.has(run.status))
-        ? 1000
-        : false,
   });
+  // Each run still moving re-reads the history when its job changes.
+  useLiveSubjects((history.data?.runs ?? []).filter((run) => !TERMINAL_JOB_STATUSES.has(run.status))
+    .map((run) => liveSubject.job(run.job_id)), historyKey);
   const [selected, setSelected] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [preview, setPreview] = useState<Awaited<
@@ -72,19 +72,18 @@ function TaskHistoryScope({
   } | null>(null);
   const validation = validationContext?.taskId === taskId &&
     validationContext.userId === userId ? validationContext.generation : null;
+  const validationKey = ["skill2env", "generation", userId, validation?.generation_id];
   const validationQuery = useQuery({
-    queryKey: ["skill2env", "generation", userId, validation?.generation_id],
+    queryKey: validationKey,
     queryFn: ({ signal }) =>
       fetchSkillGeneration(validation!.generation_id, signal),
     enabled: !!validation?.generation_id,
     initialData: validation ?? undefined,
     retry: false,
-    refetchInterval: (query) =>
-      query.state.status === "error" ||
-      TERMINAL_JOB_STATUSES.has(query.state.data?.status ?? "")
-        ? false
-        : 1000,
   });
+  // A generation's stage moves under its owner's subject, its status under its job's.
+  const validating = !!validationQuery.data && !TERMINAL_JOB_STATUSES.has(validationQuery.data.status);
+  useLiveSubjects([validating && liveSubject.skill2env(userId), validating && liveSubject.job(validationQuery.data?.job_id)], validationKey);
   const validationId = validationQuery.data?.generation_id;
   const validationStatus = validationQuery.data?.status;
   useEffect(() => {

@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, zero-display-sync.md, analyze-board.md or dataset-loading-pipeline.md changed. Searched each body (frontmatter excluded) for poll, refetch, interval, timer, every N s, re-read, LISTEN, channel and EventSource. task-qa's one LISTEN connection still holds (main.py adds the ge_live_changes channel to it, no new connection); the other hits are server-side timers this change does not touch. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the edited notes now say pages wait for ge_live_changes events over GET /live/stream instead of re-reading on a timer; nothing these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, zero-display-sync.md, analyze-board.md or dataset-loading-pipeline.md changed. Searched each body (frontmatter excluded) for poll, refetch, interval, timer, every N s, re-read, LISTEN, channel and EventSource. task-qa's one LISTEN connection still holds (main.py adds the ge_live_changes channel to it, no new connection); the other hits are server-side timers this change does not touch. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the edited notes now say pages wait for ge_live_changes events over GET /live/stream instead of re-reading on a timer; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, zero-display-sync.md, analyze-board.md or dataset-loading-pipeline.md changed. Searched each body (frontmatter excluded) for poll, refetch, interval, timer, every N s, re-read, LISTEN, channel and EventSource. task-qa's one LISTEN connection still holds (main.py adds the ge_live_changes channel to it, no new connection); the other hits are server-side timers this change does not touch. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the edited notes now say pages wait for ge_live_changes events over GET /live/stream instead of re-reading on a timer; nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, zero-display-sync.md, analyze-board.md or dataset-loading-pipeline.md changed. Searched each body (frontmatter excluded) for poll, refetch, interval, timer, every N s, re-read, LISTEN, channel and EventSource. task-qa's one LISTEN connection still holds (main.py adds the ge_live_changes channel to it, no new connection); the other hits are server-side timers this change does not touch. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the edited notes now say pages wait for ge_live_changes events over GET /live/stream instead of re-reading on a timer; nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, zero-display-sync.md, analyze-board.md or dataset-loading-pipeline.md changed. Searched each body (frontmatter excluded) for poll, refetch, interval, timer, every N s, re-read, LISTEN, channel and EventSource. task-qa's one LISTEN connection still holds (main.py adds the ge_live_changes channel to it, no new connection); the other hits are server-side timers this change does not touch. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the edited notes now say pages wait for ge_live_changes events over GET /live/stream instead of re-reading on a timer; nothing these notes describe changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, zero-display-sync.md, analyze-board.md or dataset-loading-pipeline.md changed. Searched each body (frontmatter excluded) for poll, refetch, interval, timer, every N s, re-read, LISTEN, channel and EventSource. task-qa's one LISTEN connection still holds (main.py adds the ge_live_changes channel to it, no new connection); the other hits are server-side timers this change does not touch. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the edited notes now say pages wait for ge_live_changes events over GET /live/stream instead of re-reading on a timer; nothing these notes describe changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/app/(app)/settings/api-keys.tsx changed. Searched the body for clock, timer, interval, setInterval, expires and refresh: no hits. The file gains only an eslint-disable line, with its reason, above the 30 s display clock, which reads no server state. Not otherwise re-read."
+  details: "Attestation only (browser live events, 2026-11-03): the no-polling lint rule names the API keys clock as an allowed timer; the page's behavior is unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:37Z"
+  kind: reread
+  status: pass
+  method: "Read the User and request flow section against web/src/app/(app)/layout.tsx: both layouts wrap children in LiveEventsProvider inside ZeroReadProvider, which adds no sign-in, identity, redirect or session step. The rest of the runbook was not re-read."
+  details: "Browser live events (2026-11-03): the app layout mounts one live-events stream per tab; sign-in and identity loading are unchanged."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-03T16:44:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Unsloth Studio connection paragraph against web/src/components/studio-load-form.tsx. The form now re-reads load progress on endpoints: live events instead of every 2 s; the runbook covers connecting and Refresh models only and names no progress cadence. The rest was not re-read."
+  details: "Browser live events (2026-11-03): Studio load progress arrives as stored rows pushed by event; connecting a server is unchanged."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-browser-live-events"
+  at: "2026-11-04T00:19:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed test against the ADR's decision (retries keep the original credential identity); the edit is inside a stockout test that creates no retry and binds no credential. Searched the ADR body for stockout, placement and expires: no stockout or expiry passage; placement matches only replacement, the ADR's credential replacement jobs, which the edit does not touch. The rest of the ADR was not re-read."
+  details: "Live events round 21 (2026-11-03): test_run_groups_api_replay.py's stockout serialization test now also asserts the read's new stockout.expires_in_seconds and imports STOCKOUT_TTL_SECONDS; no credential binding or retry path changed."

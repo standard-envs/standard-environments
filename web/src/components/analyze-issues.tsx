@@ -6,9 +6,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { MeasuredRows } from "@/components/measured-verdicts";
 import { Button } from "@/components/ui/button";
+import type { AnalysisStatus } from "@/data/analyses-client";
 import { dismissIssue, issuesQuery, type ImprovementIssue, type IssueState } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroImprovementIssues, type ZeroImprovementIssue } from "@/lib/zero-reads";
 
 /** Rows the replica keeps live, as `improvementIssues.viewport` takes at most. */
@@ -99,12 +101,18 @@ function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: bo
   </li>;
 }
 
-/** What analyses found on this benchmark across runs, known to each new analysis.
- *  *reports* moves when an analysis is filed, so its issues appear without a reload. */
-export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: string }) {
+/** One benchmark analysis whose newest report the issues list follows. */
+export type IssuesReport = { readonly analysisId?: string; readonly status?: AnalysisStatus };
+
+/** What analyses found on *source*'s benchmark across runs, known to each new analysis.
+ *  *reports* (each analysis id and status) moves when one is filed, so its issues appear without a reload. */
+export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: readonly IssuesReport[] }) {
   const { identity, capabilities } = useIdentity();
   const refinable = capabilities.isAdmin && source.kind === "custom";
-  const listed = useQuery(issuesQuery(identity.userId, source, reports));
+  const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
+  const listed = useQuery(issuesOptions);
+  // A report's findings are recorded after it reads ready, and that write notifies its `analysis:` subject.
+  useLiveSubjects(reports.map((report) => liveSubject.analysis(report.analysisId)), issuesOptions.queryKey);
   const ids = useMemo(() => (listed.data ?? []).slice(0, LIVE_ROWS).map((issue) => issue.issueId), [listed.data]);
   const live = useZeroImprovementIssues(ids, ids.length > 0);
   const issues = useMemo(() => withLiveState(listed.data ?? [], Array.isArray(live) ? live : []), [listed.data, live]);

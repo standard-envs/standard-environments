@@ -150,6 +150,21 @@ async def test_load_progress_parses_in_flight() -> None:
     assert progress.fraction == 0.5
 
 
+async def test_load_progress_never_returns_the_key_it_was_sent() -> None:
+    """A Studio that echoes the bearer key as its phase gets the key scrubbed out."""
+    key = "sk-studio-Zq81Lm40Pd7Xw2Rt"
+    target = ProbeTarget(
+        base_url="http://10.0.0.9:8888", resolved_ip="10.0.0.9", api_key=key
+    )
+    body = json.dumps(
+        {"phase": f"mmap {key}", "bytes_loaded": 1, "bytes_total": 2, "fraction": 0.5}
+    ).encode()
+    progress = await load_progress(FakeTransport(200, body), target)
+    assert progress.phase is not None
+    assert key not in progress.phase
+    assert progress.phase.startswith("mmap ")
+
+
 async def test_unload_model_sends_model_path() -> None:
     transport = FakeTransport(
         200, json.dumps({"status": "unloaded", "model": "m"}).encode()

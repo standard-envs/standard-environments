@@ -1,147 +1,88 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./run-groups-client";
 import {
-  runGroupLineagePollingInterval,
-  runGroupRetryStatePollingInterval,
-  runGroupsPollingInterval,
+  useExecutionLanes,
   useRunGroup,
   useRunGroupCohort,
+  useRunGroupLineage,
+  useRunGroupRetryState,
+  useRunGroups,
 } from "./run-groups-hooks";
 
-function wrapper() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
-  const Wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(QueryClientProvider, { client }, children);
-  return { Wrapper };
-}
+const GROUP = "0b6c4f0e-7a1d-4c3e-9d2a-5f8e1b2c3d4e";
+const SOURCE = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-00000000c0de" } as const;
+const working = { groupId: GROUP, progress: { queuedCount: 1, runningCount: 0 } };
 
-afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
+beforeEach(() => { vi.useFakeTimers(); installFakeEventSource(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-describe("run group polling cadence", () => {
+describe("run group reads wait for their run group's changes", () => {
   it.each([
-    ["queued", [{ progress: { queuedCount: 1, runningCount: 0 } }], 5_000],
-    ["running", [{ progress: { queuedCount: 0, runningCount: 1 } }], 5_000],
-    ["empty", [], 30_000],
-    ["terminal", [{ progress: { queuedCount: 0, runningCount: 0 } }], 30_000],
-    // A paused queue cannot advance; its launched trials still can.
-    [
-      "paused queued",
-      [{ pausedAt: "2026-11-03T16:00:00Z", progress: { queuedCount: 3, runningCount: 0 } }],
-      30_000,
-    ],
-    [
-      "paused running",
-      [{ pausedAt: "2026-11-03T16:00:00Z", progress: { queuedCount: 3, runningCount: 1 } }],
-      5_000,
-    ],
-  ] as const)("polls a %s page at the bounded cadence", (_name, items, interval) => {
-    expect(runGroupsPollingInterval(items)).toBe(interval);
+    ["the run group page", () => vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
+      () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), [`run_group:${GROUP}`, "user:dev-contributor"]],
+    ["one run group", () => vi.spyOn(api, "fetchRunGroup").mockResolvedValue(working as unknown as api.RunGroup),
+      () => useRunGroup("dev-contributor", GROUP), [`run_group:${GROUP}`]],
+    ["its cohort", () => vi.spyOn(api, "fetchRunGroupCohort").mockResolvedValue({ contributorCount: 1, runCount: 1, limit: 50, offset: 0, members: [] } as unknown as api.RunGroupCohort),
+      () => useRunGroupCohort("dev-contributor", GROUP, true), [`run_group:${GROUP}`]],
+    ["its lineage", () => vi.spyOn(api, "fetchRunGroupLineage").mockResolvedValue({ items: [{ status: "running", isCurrent: true }] } as unknown as api.RunGroupLineagePage),
+      () => useRunGroupLineage("dev-contributor", GROUP, { limit: 20, cursor: null }, true), [`run_group:${GROUP}`]],
+    ["its retry state", () => vi.spyOn(api, "fetchRunGroupRetryState").mockResolvedValue({ activeCount: 1, pendingCount: 0 } as unknown as api.RunGroupOperatorRetryState),
+      () => useRunGroupRetryState("dev-contributor", GROUP, true), [`run_group:${GROUP}`]],
+  ] as const)("re-reads %s on a change event, never on a timer", async (_name, spy, hook, subjects) => {
+    const fetch = spy();
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(hook as () => unknown, { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(streamSubjects()).toEqual(subjects);
+    await act(async () => { emitChange([subjects[0]]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    view.unmount();
   });
-});
 
-describe("pinned run group polling cadence", () => {
-  it("keeps a paused group's queue off the active cadence", async () => {
-    vi.useFakeTimers();
-    const fetched = vi.spyOn(api, "fetchRunGroup").mockResolvedValue({
-      pausedAt: "2026-11-03T16:00:00Z",
-      progress: { queuedCount: 2, runningCount: 0 },
-    } as unknown as Awaited<ReturnType<typeof api.fetchRunGroup>>);
-    const { Wrapper } = wrapper();
-
-    renderHook(() => useRunGroup("dev-contributor", "group-id"), { wrapper: Wrapper });
-
-    await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
-    await act(async () => vi.advanceTimersByTimeAsync(5_100));
-    expect(fetched).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("run group cohort polling cadence", () => {
-  it("refreshes a cohort after its initial successful response", async () => {
-    vi.useFakeTimers();
-    const cohort = vi
-      .spyOn(api, "fetchRunGroupCohort")
-      .mockResolvedValueOnce({
-        fingerprint: { version: "v1", digest: "sha256:first" },
-        contributorCount: 1,
-        runCount: 1,
-        limit: 50,
-        offset: 0,
-        members: [],
-      })
-      .mockResolvedValue({
-        fingerprint: { version: "v1", digest: "sha256:first" },
-        contributorCount: 2,
-        runCount: 2,
-        limit: 50,
-        offset: 0,
-        members: [],
-      });
-    const { Wrapper } = wrapper();
-
-    const mounted = renderHook(
-      () => useRunGroupCohort("dev-contributor", "group-id", true),
-      { wrapper: Wrapper },
-    );
-
-    await vi.waitFor(() => expect(mounted.result.current.data).toMatchObject({ runCount: 1 }));
-    await act(async () => vi.advanceTimersByTimeAsync(30_100));
-    await vi.waitFor(() => expect(mounted.result.current.data).toMatchObject({ runCount: 2 }));
-    expect(cohort).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("operator retry state polling cadence", () => {
   it.each([
-    ["active", true, { activeCount: 1, pendingCount: 0 }, 5_000],
-    ["pending failure evaluation", true, { activeCount: 0, pendingCount: 1 }, 5_000],
-    ["evaluated failure", true, { activeCount: 0, pendingCount: 0 }, false],
-    ["disabled", false, { activeCount: 1, pendingCount: 1 }, false],
-  ] as const)("%s summary uses the expected cadence", (_name, enabled, state, interval) => {
-    expect(runGroupRetryStatePollingInterval(state, enabled)).toBe(interval);
+    ["the run group page", (group: object) => vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce({ items: [group], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage)
+      .mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
+      () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 })],
+    ["one run group", (group: object) => vi.spyOn(api, "fetchRunGroup").mockResolvedValueOnce(group as unknown as api.RunGroup)
+      .mockResolvedValue(working as unknown as api.RunGroup),
+      () => useRunGroup("dev-contributor", GROUP)],
+  ] as const)("re-reads %s once when its oldest stockout mark ages out, which no write announces", async (_name, spy, hook) => {
+    const stockout = { machineType: "n2-standard-4", region: "us-central1", zones: ["us-central1-a"], lastSeenAt: "2026-11-03T12:00:00Z", expiresInSeconds: 90 };
+    const fetch = spy({ ...working, stockout });
+    const { Wrapper } = liveWrapper();
+    renderHook(hook as () => unknown, { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(89_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("stops polling a held paused group's retry state", () => {
-    expect(
-      runGroupRetryStatePollingInterval({ activeCount: 2, pendingCount: 1 }, true, true),
-    ).toBe(false);
-  });
-});
-
-describe("run group lineage polling cadence", () => {
-  it.each([
-    ["pending", true, [{ status: "pending", isCurrent: true }], 5_000],
-    ["running", true, [{ status: "running", isCurrent: true }], 5_000],
-    ["terminal", true, [{ status: "succeeded", isCurrent: true }], 30_000],
-    ["empty", true, [], 30_000],
-    ["disabled", false, [{ status: "running", isCurrent: true }], false],
-  ] as const)(
-    "%s lineage uses the expected bounded cadence",
-    (_name, enabled, items, interval) => {
-      expect(runGroupLineagePollingInterval(items, enabled)).toBe(interval);
-    },
-  );
-
-  it("keeps a held paused group's queued lineage off the active cadence", () => {
-    const queued = [{ status: "pending", isCurrent: true }] as const;
-    expect(runGroupLineagePollingInterval(queued, true, true)).toBe(30_000);
+  it("subscribes nothing for a disabled cohort", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroupCohort");
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRunGroupCohort("dev-contributor", GROUP, false), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(streamSubjects()).toEqual([]);
   });
 
-  it("ignores an active status retained on a superseded execution", () => {
-    expect(
-      runGroupLineagePollingInterval(
-        [{ status: "running", isCurrent: false }],
-        true,
-      ),
-    ).toBe(30_000);
+  it("reads lane readiness once on open and again on window focus, never on a timer", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] } as unknown as api.RunGroupLaneReadiness);
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { window.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

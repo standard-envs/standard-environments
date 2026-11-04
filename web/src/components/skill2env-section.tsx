@@ -1,7 +1,7 @@
 "use client";
 
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
-import { LISTING_POLL_MS } from "@/lib/harness-versions";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -130,8 +130,9 @@ function Skill2EnvWorkflow({
     queryFn: ({ signal }) => fetchSkill2EnvConfig(signal),
   });
   const enabled = config.data?.enabled === true;
+  const generationsKey = ["skill2env", "generations", userId];
   const generations = useInfiniteQuery({
-    queryKey: ["skill2env", "generations", userId],
+    queryKey: generationsKey,
     queryFn: ({ pageParam, signal }) => fetchSkillGenerations(pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: (page) =>
@@ -139,13 +140,12 @@ function Skill2EnvWorkflow({
         ? page.offset + page.items.length
         : undefined,
     enabled,
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) =>
-        page.items.some((item) => !TERMINAL_JOB_STATUSES.has(item.status)),
-      )
-        ? 3000
-        : false,
   });
+  // A generation's stage moves under its owner's subject and its status under its job's.
+  const working = generations.data?.pages.flatMap((page) =>
+    page.items.filter((item) => !TERMINAL_JOB_STATUSES.has(item.status))) ?? [];
+  useLiveSubjects([working.length > 0 && liveSubject.skill2env(userId),
+    ...working.map((item) => liveSubject.job(item.job_id))], generationsKey);
   const importedTaskIds = useRef(new Set<string>());
   useEffect(() => {
     const ids =
@@ -177,17 +177,15 @@ function Skill2EnvWorkflow({
     codexCredentials.find((item) => item.usable && item.isDefault)?.id ||
     "";
   const credential = codexCredentials.find((item) => item.id === credentialId);
+  const modelsKey = ["skill2env", "models", userId, credentialId];
   const models = useQuery({
-    queryKey: ["skill2env", "models", userId, credentialId],
+    queryKey: modelsKey,
     queryFn: ({ signal }) => fetchJudgeCatalog(signal, credentialId),
     enabled: enabled && !!credential?.usable,
-    refetchInterval: (query) =>
-      query.state.data?.some(
-        (source) => source.id === "codex" && source.reason === "listing",
-      )
-        ? LISTING_POLL_MS
-        : false,
   });
+  // A sign-in still listing re-reads when the main VM stores its models.
+  const listing = models.data?.some((source) => source.id === "codex" && source.reason === "listing") ?? false;
+  useLiveSubjects([listing && liveSubject.listings(userId)], modelsKey);
   const codexCatalog = models.data?.find((source) => source.id === "codex");
   const defaultModel = config.data?.default_model ?? "";
   const defaultEffort = config.data?.default_effort ?? "";

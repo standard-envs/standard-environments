@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import { Chip } from "@/components/ui/chip";
 import { isActiveStatus } from "@/data/client";
@@ -16,12 +17,15 @@ const PURPOSE_LABELS: Record<TrialGrading["purpose"], string> = {
 
 /** Every grading of this run, the counted one first; shown only once a run has more than one. */
 export function TrialGradings({ trialId, devUserId }: { trialId: string; devUserId: string }) {
+  const queryKey = ["trial", trialId, "gradings", devUserId];
   const gradings = useQuery({
-    queryKey: ["trial", trialId, "gradings", devUserId],
+    queryKey,
     queryFn: ({ signal }) => fetchTrialGradings(trialId, signal),
-    // Refetch-on-focus is off app-wide, so a queued or running grading is polled.
-    refetchInterval: (query) => (query.state.data?.some((g) => isActiveStatus(g.job_status)) ? 1500 : false),
   });
+  // A queued or running grading re-reads when its job moves or its grade lands on the trial.
+  const moving = (gradings.data ?? []).filter((g) => isActiveStatus(g.job_status));
+  useLiveSubjects([moving.length > 0 && liveSubject.trial(trialId),
+    ...moving.map((g) => liveSubject.job(g.job_id))], queryKey);
   if (gradings.isError) {
     return <p role="alert" className="border-t border-border-soft px-3.5 py-3 text-xs text-warn">Other gradings of this run could not be loaded.</p>;
   }

@@ -2,6 +2,8 @@ import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
 import {
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
@@ -12,10 +14,7 @@ import {
 } from "./custom-benchmarks-client";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
-import { useRunGroups } from "./run-groups-hooks";
-
-/** How often a group pushed off the watched page is reread until it settles. */
-const FOLLOWED_GROUP_POLL_MS = 5_000;
+import { groupActive, useRunGroups } from "./run-groups-hooks";
 
 export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
@@ -83,13 +82,8 @@ export function useCustomBenchmarkMembers(
   });
 }
 
-/** Whether a run group still has tasks queued or running. */
-function groupActive(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
-  return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
-}
-
-/** Refresh members and scores for newly observed settled groups, including the first read.
- * Follow active groups that leave the page; return whether any are still working. */
+/** Refresh members and scores for newly observed settled groups, including the first read,
+ * and follow active groups that leave the page until they settle. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
   const queryClient = useQueryClient();
   const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
@@ -99,11 +93,13 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     queries: offPage.map((groupId) => ({
       queryKey: ["run-group", devUserId, groupId],
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
-      // A followed group stops polling once it settles.
-      refetchInterval: (query: { state: { data?: { progress: { queuedCount: number; runningCount: number } } } }) =>
-        query.state.data && !groupActive(query.state.data) ? false : FOLLOWED_GROUP_POLL_MS,
     })),
   });
+  // A followed group re-reads on its own changes until it settles.
+  useLiveSubjects(offPage.filter((_, index) => {
+    const group = followed[index]?.data;
+    return group === undefined || groupActive(group);
+  }).map((groupId) => liveSubject.runGroup(groupId)), ["run-group", devUserId]);
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
       { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },
@@ -142,25 +138,18 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     for (const id of fresh) handled.current.add(id);
     refresh();
   }, [settledKey, refresh]);
-  return (
-    (groups.data?.items.some(groupActive) ?? false) ||
-    followed.some((query) => query.data === undefined || groupActive(query.data))
-  );
 }
 
-/** How often rounds are reread while one is still in progress. */
-const ROUNDS_POLL_MS = 10_000;
-
-/** The benchmark's rounds; rereads every few seconds while a run group works, a round
- * is in progress or its scores are still being stored, so new scores show unreloaded. */
-export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string, working = false) {
-  return useQuery({
-    queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId),
+/** The benchmark's rounds; they re-read as the viewer's runs change and while scores are
+ *  stored, and `useMembersRefreshOnSettle` re-reads them as each listed group settles. */
+export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
+  const queryKey = customBenchmarkKeys.rounds(devUserId, benchmarkId);
+  const rounds = useQuery({
+    queryKey,
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
-    refetchInterval: (query) =>
-      working || query.state.data?.scoresUpdating
-        || query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
   });
+  useLiveSubjects([liveSubject.user(devUserId), rounds.data?.scoresUpdating && liveSubject.scores], queryKey);
+  return rounds;
 }
 
 

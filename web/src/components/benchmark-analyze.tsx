@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -507,7 +508,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const custom = source.kind === "custom";
   // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
   // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", poll: false });
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics" });
   // Metrics follows the Leaderboard's grouping: the URL's choice, else the saved setup's opening view.
   const ownerKind = custom ? "custom" : "dataset";
   const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
@@ -658,10 +659,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     // A new pick keeps this run's current report on screen until the picked one loads.
     placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
       .findLast(([, data]) => data !== undefined)?.[1],
-    refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   });
   const reports = useQueries({ queries: chosen.map(reportQuery) });
   const selectionReports = useQueries({ queries: (analyzeRows ? available : []).map(reportQuery) });
+  // A queued report re-reads when its analysis is filed; that write notifies its `analysis:` subject.
+  useLiveSubjects([...reports, ...selectionReports].map((result) => result.data?.newest?.status === "queued"
+    && liveSubject.analysis(result.data.newest.analysisId)), ["analyze-metrics", identity.userId]);
   const handoffReports = analyzeRows ? selectionReports : reports;
   const ticked = { candidate_ids: available.map((c) => c.id), analysis_ids: handoffReports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []) };
   const handoffRows = custom && !unresolvedSelection && !modelDeciding && rowsPage ? modelRows
@@ -786,12 +789,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
   const boardSource: BoardSource | null = group.effectiveGroupId && group.query.data ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
   const comparisonId = params.get("comparison");
+  const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
   const comparison = useQuery({
-    queryKey: ["analyses", identity.userId, "comparison", comparisonId],
+    queryKey: comparisonQueryKey,
     queryFn: ({ signal }) => fetchAnalysis(comparisonId!, signal),
     enabled: Boolean(comparisonId),
-    refetchInterval: (q) => q.state.data?.status === "queued" ? 5000 : false,
   });
+  useLiveSubjects([comparison.data?.status === "queued" && liveSubject.analysis(comparisonId)], comparisonQueryKey);
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
@@ -841,7 +845,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
-    {workspace === "analysis" ? <AnalyzeIssues source={source} reports={reports.map((found) => `${found.data?.newest?.analysisId}:${found.data?.newest?.status}`).join()} /> : null}
+    {workspace === "analysis" ? <AnalyzeIssues source={source} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
 }

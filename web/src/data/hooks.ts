@@ -8,6 +8,8 @@ import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
+import { liveSubject, useLiveEvents, useLiveSubjects, waitForQuery } from "@/lib/live-events";
+
 /**
  * The host's data layer: TanStack Query over `client.ts`, assembled into the
  * envelopes `ModuleHost` expects.
@@ -50,8 +52,6 @@ import {
   type CardPick,
   cardRowKey,
   LISTING_DEADLINE_MS,
-  LISTING_POLL_MS,
-  listingPollInterval,
   listingStalledMessage,
   stalledIfOverdue,
   withListingWait,
@@ -219,8 +219,8 @@ export function readsTask(queryKey: readonly unknown[], taskId: string): boolean
   );
 }
 
-const ACTIVE_GATE_POLL_INTERVAL_MS = 2_000;
-const STARTED_GATE_POLLING_GRACE_MS = 8_000;
+/** How long a gate start listens for its job before giving up on seeing it run. */
+const STARTED_GATE_GRACE_MS = 8_000;
 
 interface ActiveRunState {
   readonly active: api.PlatformJob | null;
@@ -271,7 +271,7 @@ function reconcileActiveRun(
   return { active: incoming.active, trackedJobId: incoming.active.id, latestSeen };
 }
 
-/** Launch one run, then poll its durable job row until Harbor is terminal. */
+/** Launch one run, then follow its durable job row's changes until Harbor is terminal. */
 export function usePlatformRun(
   subject: PlatformRunSubject,
   devUserId: string,
@@ -316,10 +316,6 @@ export function usePlatformRun(
       };
     },
     enabled: exactJobId === undefined,
-    refetchInterval: (query) =>
-      query.state.status === "success" && !query.state.data?.active
-        ? 30_000
-        : 1_000,
     structuralSharing: (current, incoming) =>
       reconcileActiveRun(
         current as ActiveRunState | undefined,
@@ -329,15 +325,15 @@ export function usePlatformRun(
   const activeJob =
     exactJobId === undefined ? activeRun.data?.active : undefined;
   const launchedJobId = exactJobId ?? activeRun.data?.trackedJobId;
+  // A job this viewer starts anywhere (another tab, the CLI) is a change to their jobs.
+  useLiveSubjects([exactJobId === undefined && liveSubject.user(devUserId)], activeRunKey);
+  const jobKey = queryKeys.job(launchedJobId ?? "", devUserId);
   const job = useQuery({
-    queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
+    queryKey: jobKey,
     queryFn: () => api.fetchJob(launchedJobId as string),
     enabled: Boolean(launchedJobId),
-    refetchInterval: (query) => {
-      const current = query.state.data;
-      return current && TERMINAL_JOB_STATUSES.has(current.status) ? false : 1_000;
-    },
   });
+  useLiveSubjects([!(job.data && TERMINAL_JOB_STATUSES.has(job.data.status)) && liveSubject.job(launchedJobId)], jobKey);
   const exactJobMismatch =
     exactJobId !== undefined &&
     job.data !== undefined &&
@@ -607,9 +603,6 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
-/** How often an open dataset leaderboard rereads while its scores are being stored. */
-const SCORES_UPDATING_POLL_MS = 10_000;
-
 /** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
@@ -618,18 +611,21 @@ export function useDatasetLeaderboard(
   query: datasetApi.DatasetLeaderboardQuery = {},
   allCompleted = false,
 ) {
+  const completedKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard", allCompleted ? "snapshot" : query];
   const completed = useBenchmarkQuery({
-    queryKey: [...queryKeys.dataset(datasetId, devUserId), "leaderboard", allCompleted ? "snapshot" : query],
+    queryKey: completedKey,
     queryFn: async ({ signal }) => (await (allCompleted
       ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal)
       : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null,
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
-    refetchInterval: (current) => current.state.data?.scoresUpdating ? SCORES_UPDATING_POLL_MS : false,
   });
+  // While scores are being stored, the drain that finishes them is the change to wait on.
+  useLiveSubjects([completed.data?.scoresUpdating && liveSubject.scores], completedKey);
+  const progressKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard", "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progress = useBenchmarkQuery({
-    queryKey: [...queryKeys.dataset(datasetId, devUserId), "leaderboard", "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0],
+    queryKey: progressKey,
     queryFn: async ({ signal }) => {
       const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
       if (page && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
@@ -640,9 +636,8 @@ export function useDatasetLeaderboard(
       return page ?? null;
     },
     enabled: enabled && allCompleted && !!completed.data,
-    refetchInterval: (current) => current.state.data?.scoresUpdating || completed.data?.scoresUpdating
-      ? SCORES_UPDATING_POLL_MS : false,
   });
+  useLiveSubjects([(progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], progressKey);
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {
     const result = await completed.refetch(options);
@@ -750,23 +745,22 @@ export function useBenchmarkTaxonomyFacets(
   });
 }
 
-/** How often a benchmark's Tasks view rereads its members' per-task run counts. */
-export const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
-
-/** One benchmark's membership and grade counts; refresh only when its caller opts in. */
+/** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
+ *  own runs and gradings change. */
 export function useBenchmarkTaskNames(
   datasetId: string,
   devUserId: string,
   enabled: boolean,
-  options: { refetchInterval?: number | false } = {},
+  options: { live?: boolean } = {},
 ) {
+  const queryKey = queryKeys.benchmarkTaskNames(datasetId, devUserId);
+  useLiveSubjects([enabled && options.live && liveSubject.user(devUserId)], queryKey);
   return useQuery({
-    queryKey: queryKeys.benchmarkTaskNames(datasetId, devUserId),
+    queryKey,
     queryFn: ({ signal }) =>
       datasetApi.fetchBenchmarkTaskNames(datasetId, signal),
     enabled,
     staleTime: 5 * 60_000,
-    refetchInterval: options.refetchInterval ?? false,
   });
 }
 
@@ -828,8 +822,9 @@ async function readCardRow(
 }
 
 /** The picker's roster: verdicts for options, and each picked card's full row at its
- *  release for the card and launch gate, read on every pick and polled while listing. */
+ *  release for the card and launch gate, read on every pick and re-read as listings land. */
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
+  const live = useLiveEvents();
   const list = useAgentRoster(devUserId);
   const queryClient = useQueryClient();
   // Only picked cards stay observed, so a roster invalidation never re-reads
@@ -863,12 +858,28 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
         staleTime: 0,
         // The pick has just read this row; observing it must not read it again.
         refetchOnMount: false,
-        refetchInterval: (query: { state: { data?: AgentRosterEntry } }) =>
-          listingPollInterval(query.state.data),
       };
     }),
     combine,
   });
+  const waits = [...picked.rows.values()].flatMap((row) =>
+    row.listingWait && !row.listingWait.stalled ? [row.listingWait.since] : []);
+  // A card waiting on a listing re-reads when the sign-in's listing is stored.
+  useLiveSubjects([waits.length > 0 && liveSubject.listings(devUserId)], ["agents", devUserId, "models"]);
+  const firstDeadline = waits.length > 0 ? Math.min(...waits) + LISTING_DEADLINE_MS : null;
+  useEffect(() => {
+    if (firstDeadline === null) return;
+    // The deadline is the browser's own clock: it marks waits stalled, reading nothing.
+    const timer = setTimeout(() => {
+      for (const key of keys) {
+        const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? { harness: key };
+        const rowKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
+        const stalled = stalledIfOverdue(queryClient.getQueryData(rowKey), Date.now());
+        if (stalled) queryClient.setQueryData(rowKey, stalled);
+      }
+    }, Math.max(0, firstDeadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [firstDeadline, keys, picks, devUserId, queryClient]);
   const loadAgentModels = useCallback(
     // Always a fresh read (staleTime 0); an in-flight one is shared. The
     // selector adds the target from the row this resolves with.
@@ -880,8 +891,16 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       }),
     [devUserId, queryClient],
   );
+  // Ends each relist's wait, and its live subscription, when the picker unmounts.
+  const relistWaits = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const waits = relistWaits.current;
+    return () => {
+      for (const wait of waits) wait.abort();
+    };
+  }, []);
   const relist = useCallback(
-    // The card waits afresh from the re-read, so it polls again instead of
+    // The card waits afresh from the re-read, so it listens again instead of
     // staying stalled on the wait that ran out.
     async (pick: CardPick, credentialId: string) => {
       const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
@@ -895,32 +914,47 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
       const listedAt = () => catalog()?.observedAt;
       const before = listedAt();
       const release = catalog()?.listedRelease;
-      const queued = await api.refreshCredentialModels(credentialId);
-      // The sign-in's newest release is listed again; a card reading another one waits on nothing.
-      const relisted = queued.some(
-        (listing) =>
-          listing.harness === pick.harness && (release === undefined || listing.version === release),
-      );
-      queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
-        row ? withoutListingWait(row) : row,
-      );
-      await queryClient.refetchQueries({ queryKey, exact: true });
-      const other = queued.find((listing) => listing.harness === pick.harness);
-      if (!relisted && other && release !== undefined) {
-        throw new Error(
-          `The platform lists ${pick.harness} ${other.version} again, not ${release}; pick ${other.version} for its new models.`,
+      // Registered before the first request, so an unmount during any step ends the relist.
+      const wait = new AbortController();
+      relistWaits.current.add(wait);
+      let stop: (() => void) | undefined;
+      try {
+        const queued = await api.refreshCredentialModels(credentialId);
+        if (wait.signal.aborted) return;
+        // The sign-in's newest release is listed again; a card reading another one waits on nothing.
+        const relisted = queued.some(
+          (listing) =>
+            listing.harness === pick.harness && (release === undefined || listing.version === release),
         );
-      }
-      if (!relisted || before === undefined) return;
-      // A good list keeps serving until the new one lands: re-read until it does.
-      const deadline = Date.now() + LISTING_DEADLINE_MS;
-      while (listedAt() === before) {
-        if (Date.now() >= deadline) throw new Error(listingStalledMessage(pick.harness));
-        await new Promise((resolve) => setTimeout(resolve, LISTING_POLL_MS));
+        queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
+          row ? withoutListingWait(row) : row,
+        );
         await queryClient.refetchQueries({ queryKey, exact: true });
+        if (wait.signal.aborted) return;
+        const other = queued.find((listing) => listing.harness === pick.harness);
+        if (!relisted && other && release !== undefined) {
+          throw new Error(
+            `The platform lists ${pick.harness} ${other.version} again, not ${release}; pick ${other.version} for its new models.`,
+          );
+        }
+        if (!relisted || before === undefined) return;
+        // A good list keeps serving until the new one lands: wait for its stored listing.
+        const listings = liveSubject.listings(devUserId);
+        stop = listings ? live?.add([listings], queryKey) : undefined;
+        await waitForQuery(queryClient, queryKey, {
+          done: () => listedAt() !== before,
+          deadlineMs: LISTING_DEADLINE_MS,
+          timeout: () => new Error(listingStalledMessage(pick.harness)),
+          signal: wait.signal,
+        });
+      } catch (error) {
+        if (!wait.signal.aborted) throw error;
+      } finally {
+        relistWaits.current.delete(wait);
+        stop?.();
       }
     },
-    [devUserId, queryClient],
+    [devUserId, queryClient, live],
   );
   return {
     verdicts: list.data?.verdicts ?? NO_VERDICTS,
@@ -937,22 +971,20 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
   };
 }
 
-/** Account judge catalogs poll while the main VM lists, with a bounded wait per credential. */
+/** Account judge catalogs re-read when the main VM stores a listing, with a bounded wait per credential. */
 export function useJudgeCatalog(devUserId: string, credentialId = "") {
   const key = JSON.stringify([devUserId, credentialId]);
   const [wait, setWait] = useState<{
     key: string; since: number; stalled: boolean;
   } | null>(null);
+  const catalogKey = queryKeys.judgeCatalog(devUserId, credentialId);
   const query = useQuery({
-    queryKey: queryKeys.judgeCatalog(devUserId, credentialId),
+    queryKey: catalogKey,
     queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),
     staleTime: 60_000,
-    refetchInterval: (query) =>
-      !query.state.error && query.state.data?.some((source) => source.reason === "listing") &&
-      !(wait?.key === key && (wait.stalled || Date.now() - wait.since >= LISTING_DEADLINE_MS))
-        ? LISTING_POLL_MS : false,
   });
   const pending = query.data?.some((source) => source.reason === "listing") ?? false;
+  useLiveSubjects([pending && !(wait?.key === key && wait.stalled) && liveSubject.listings(devUserId)], catalogKey);
   useEffect(() => {
     if ((!pending && wait !== null) || (pending && wait?.key !== key)) {
       const timer = setTimeout(() => {
@@ -993,39 +1025,31 @@ export interface Workspace {
   actions: ActionEnvelope;
 }
 
+/** A fork draft's comparison workspace; after a gate start it follows that gate's job until the draft shows it running. */
 export function useForkComparison(
   draftId: string,
   devUserId: string,
 ): Workspace {
   const queryClient = useQueryClient();
-  const startedGatePollingGrace = useRef<{
-    readonly draftId: string;
-    readonly devUserId: string;
-    readonly until: number;
-  } | null>(null);
+  // Set by a gate start until the draft shows it running; the start's job is the change.
+  const [gateStarted, setGateStarted] = useState<{ draftId: string; devUserId: string } | null>(null);
   const draftKey = queryKeys.forkComparisonDraft(draftId, devUserId);
   const draft = useQuery({
     queryKey: draftKey,
     queryFn: ({ signal }) =>
       forkComparisonApi.loadForkDraftSnapshot(draftId, signal),
     enabled: Boolean(draftId) && Boolean(devUserId),
-    refetchInterval: (query) => {
-      const grace = startedGatePollingGrace.current;
-      const graceUntil =
-        grace?.draftId === draftId && grace.devUserId === devUserId
-          ? grace.until
-          : null;
-      if (query.state.data?.gateRun.active) {
-        if (graceUntil !== null) startedGatePollingGrace.current = null;
-        return ACTIVE_GATE_POLL_INTERVAL_MS;
-      }
-      if (graceUntil !== null && Date.now() < graceUntil) {
-        return ACTIVE_GATE_POLL_INTERVAL_MS;
-      }
-      if (graceUntil !== null) startedGatePollingGrace.current = null;
-      return false;
-    },
   });
+  const gateActive = draft.data?.gateRun.active ?? false;
+  const startedHere = gateStarted?.draftId === draftId && gateStarted.devUserId === devUserId;
+  if (startedHere && gateActive) setGateStarted(null);
+  useEffect(() => {
+    if (!startedHere) return;
+    // One deadline that reads nothing: a start whose job is never seen stops listening.
+    const timer = setTimeout(() => setGateStarted(null), STARTED_GATE_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [startedHere]);
+  useLiveSubjects([(gateActive || startedHere) && liveSubject.user(devUserId)], draftKey);
   const parentTaskId = draft.data?.parentTaskId ?? "";
   const parentDigest = draft.data?.parentDigest ?? "";
   const parentKey = queryKeys.forkComparisonParent(
@@ -1074,11 +1098,7 @@ export function useForkComparison(
     onError: () =>
       queryClient.invalidateQueries({ queryKey: draftKey }),
     onSuccess: () => {
-      startedGatePollingGrace.current = {
-        draftId,
-        devUserId,
-        until: Date.now() + STARTED_GATE_POLLING_GRACE_MS,
-      };
+      setGateStarted({ draftId, devUserId });
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: draftKey }),
         queryClient.invalidateQueries({
@@ -1108,8 +1128,6 @@ export function useForkComparison(
  * place modules requiring them. The host makes that mismatch visible instead
  * of silently rendering an empty panel.
  */
-/** How often a queued trial's transcript is re-read until the trial starts. */
-const TRANSCRIPT_QUEUED_POLL_MS = 5_000;
 
 export function useWorkspace(
   taskId: string | undefined,
@@ -1203,8 +1221,9 @@ export function useWorkspace(
   const liveTranscript = useLiveTranscript(trialId, devUserId, liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at);
   // A live reference has no recorded row until its terminal event names the ingested trial.
   const recordedTrialId = liveReference ? liveTranscript.recordedTrialId : trialId;
+  const transcriptKey = queryKeys.transcript(recordedTrialId ?? "", devUserId);
   const transcript = useQuery({
-    queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
+    queryKey: transcriptKey,
     queryFn: async () => {
       const detail = devUserId && api.isApiTrialId(recordedTrialId as string)
         ? await queryClient.fetchQuery(trialDetailQuery(recordedTrialId as string, devUserId))
@@ -1217,9 +1236,9 @@ export function useWorkspace(
     },
     enabled: Boolean(recordedTrialId),
     gcTime: 5 * 60_000,
-    // A queued trial is polled until it starts, so the page leaves "queued" by itself.
-    refetchInterval: (query) => (query.state.data === null ? TRANSCRIPT_QUEUED_POLL_MS : false),
   });
+  // A queued trial re-reads when it starts, so the page leaves "queued" by itself.
+  useLiveSubjects([transcript.data === null && liveSubject.trial(recordedTrialId)], transcriptKey);
   const preparedEnabled = Boolean(recordedTrialId && devUserId && api.isApiTrialId(recordedTrialId) &&
     transcript.data && transcript.data.status !== "queued" && transcript.data.status !== "running" && transcript.data.steps.length === 0);
   const prepared = usePreparedDisplay(recordedTrialId, devUserId, preparedEnabled);
@@ -2299,30 +2318,14 @@ export function useVault(
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 
   /**
-   * Self-hosted servers (ticket 144). The list polls while any endpoint is
-   * `pending`, which is how its status chip reaches "connected".
+   * Self-hosted servers (ticket 144). The list re-reads when an endpoint's stored
+   * status or probe changes; a relay dropped with no CloseProxy shows on focus.
    */
+  useLiveSubjects([liveSubject.endpoints(devUserId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: ({ signal }) => api.fetchEndpoints(signal),
-    refetchInterval: (query) => {
-      const rows = query.state.data ?? [];
-      if (
-        rows.some(
-          (endpoint) =>
-            endpoint.status === "pending" || endpoint.status === "disconnected",
-        )
-      ) {
-        return 5_000;
-      }
-      // A connected relay's status is its heartbeat; the API reports it
-      // disconnected after a 3-minute window, six 30 s heartbeats.
-      return rows.some(
-        (endpoint) => endpoint.status === "connected" && endpoint.access === "relay",
-      )
-        ? 60_000
-        : false;
-    },
+    refetchOnWindowFocus: true,
   });
 
   const invalidatePrivateMetadata = useCallback(

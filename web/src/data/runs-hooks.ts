@@ -10,6 +10,8 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
 import { cancelRun, retryAgentRun } from "./client";
 import {
   fetchActiveRuns,
@@ -90,20 +92,24 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
   return { summaries: query.data, error: query.error, retry: query.refetch };
 }
 
-/** A run in flight moves; the surface that shows it has to move with it. */
-const ACTIVE_POLL_INTERVAL_MS = 5_000;
-
-function hasActiveRow(page: RunPage | null | undefined): boolean {
-  return page?.items.some((run) => isActiveRunStatus(run.status)) ?? false;
+/** A run in flight moves; the surface that shows it waits on its job to change. */
+// Review note: the set changes, and the stream reopens with one authorization read, only
+// when a run enters or leaves the active list, which re-reads that list anyway. Run rows
+// carry no submitter, so the viewer's own jobs cannot be dropped in favour of `user:`.
+function activeJobSubjects(page: RunPage | null | undefined): (string | null)[] {
+  return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status)).map((run) => liveSubject.job(run.jobId));
 }
 
+/** One page of the viewer's runs, re-read when their runs change or a listed active run
+ *  moves; `enabled: false` holds the read and its subscription. */
 export function useRuns(
   devUserId: string,
   query: RunQuery = {},
-  options: { enabled?: boolean; refetchInterval?: number | false } = {},
+  options: { enabled?: boolean } = {},
 ) {
-  return useQuery({
-    queryKey: runKeys.list(devUserId, query),
+  const queryKey = runKeys.list(devUserId, query);
+  const runs = useQuery({
+    queryKey,
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
@@ -113,37 +119,47 @@ export function useRuns(
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,
     enabled: options.enabled,
-    refetchInterval: options.refetchInterval ?? ((query_) =>
-      hasActiveRow(query_.state.data) ? ACTIVE_POLL_INTERVAL_MS : false),
   });
+  // The viewer's new and changed runs, plus any listed run of someone else still moving.
+  useLiveSubjects([options.enabled !== false && liveSubject.user(devUserId), ...activeJobSubjects(runs.data)], queryKey);
+  return runs;
 }
 
-/** Fetch expanded tasks together while their view is active. */
+/** Fetch expanded tasks together while their view is active; `live` re-reads them as the
+ *  viewer's runs change and, while scores are being stored, when that drain lands. */
 export function useTaskRunBatch(
   devUserId: string,
   taskIds: readonly string[],
   limit: number,
-  options: { refetchInterval?: number | false; enabled?: boolean } = {},
+  options: { live?: boolean; enabled?: boolean } = {},
 ) {
-  return useQuery({
-    queryKey: runKeys.taskBatch(devUserId, taskIds, limit),
+  const queryKey = runKeys.taskBatch(devUserId, taskIds, limit);
+  const enabled = taskIds.length > 0 && (options.enabled ?? true);
+  const batch = useQuery({
+    queryKey,
     queryFn: async ({ signal }) =>
       (await fetchTaskRunBatch(taskIds, limit, signal)) ?? null,
-    enabled: taskIds.length > 0 && (options.enabled ?? true),
-    refetchInterval: options.refetchInterval,
+    enabled,
   });
+  const updating = [...(batch.data?.values() ?? [])].some((page) => page.scoresUpdating);
+  useLiveSubjects([enabled && options.live && liveSubject.user(devUserId),
+    enabled && options.live && updating && liveSubject.scores], queryKey);
+  return batch;
 }
 
+/** The viewer's queued and running runs, re-read on their own changes and on each listed run still moving. */
 export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
-  return useQuery({
-    queryKey: runKeys.active(devUserId, query),
+  const queryKey = runKeys.active(devUserId, query);
+  // An empty active list is exactly the state a new run interrupts: it waits on the
+  // viewer's runs, and on each listed run still moving.
+  const active = useQuery({
+    queryKey,
     queryFn: async ({ signal }) =>
       (await fetchActiveRuns(query, signal)) ?? null,
     placeholderData: (previous) => previous,
-    // Unconditional: an empty active list is exactly the state a new run has
-    // to interrupt, so it is the one case that must keep asking.
-    refetchInterval: ACTIVE_POLL_INTERVAL_MS,
   });
+  useLiveSubjects([liveSubject.user(devUserId), ...activeJobSubjects(active.data)], queryKey);
+  return active;
 }
 
 export function useCancelRun() {

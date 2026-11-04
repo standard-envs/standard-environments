@@ -11,16 +11,31 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FieldHelp } from "@/components/ui/field-help";
 import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
+import { useIdentity } from "@/lib/identity";
+import { liveSubject, readUntil, useLiveEvents, oneAtATime } from "@/lib/live-events";
 import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 
-const POLL_INTERVAL_MS = 2_000;
-// Consecutive transient progress failures tolerated before giving up.
+// Retries of one failed progress read, after 1, 2 and 4 s, before giving up.
 const MAX_PROGRESS_FAILURES = 3;
 // Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
 const MAX_EXTRA_ARGS = 32;
 const MAX_EXTRA_ARG_CHARS = 200;
 const ACTION_UNAVAILABLE = "Loading is not available in this view.";
 const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
+
+/** Run `read`, retrying a failed attempt after 1, 2 and 4 s unless `stopped()`; only a
+ *  failed request is retried, so an unchanged load is never re-read on a timer. */
+function readWithRetries<T>(read: () => Promise<T>, stopped: () => boolean, retries = MAX_PROGRESS_FAILURES, delayMs = 1_000): Promise<T> {
+  return read().catch((error: unknown) => {
+    if (retries <= 0 || stopped()) throw error;
+    return new Promise<T>((resolve, reject) => {
+      setTimeout(() => {
+        if (stopped()) reject(error);
+        else readWithRetries(read, stopped, retries - 1, delayMs * 2).then(resolve, reject);
+      }, delayMs);
+    });
+  });
+}
 
 const FIELD =
   "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
@@ -199,22 +214,27 @@ export function StudioLoadForm({
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Consecutive transient progress failures; reset on any real response.
-  const progressFailuresRef = useRef(0);
+  const live = useLiveEvents();
+  const { identity } = useIdentity();
+  const endpointsSubject = liveSubject.endpoints(identity.userId);
+  // Removes the live subscription that re-reads progress while a load runs.
+  const followStopRef = useRef<(() => void) | null>(null);
   // Bumped on every stop/restart; a response checks it against its own
-  // capture to discard a stale reply from a superseded or unmounted poll.
-  const pollTokenRef = useRef(0);
+  // capture to discard a stale reply from a superseded or unmounted wait.
+  const followTokenRef = useRef(0);
+  // Ends a settings wait, and its live subscription, when following stops.
+  const settingsWaitRef = useRef<AbortController | null>(null);
 
-  function stopPolling() {
-    pollTokenRef.current += 1;
-    if (pollTimerRef.current) {
-      clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
+  /** Stop every wait on this model's load: the progress follow and a settings wait. */
+  function stopFollowing() {
+    followTokenRef.current += 1;
+    followStopRef.current?.();
+    followStopRef.current = null;
+    settingsWaitRef.current?.abort(new Error("Settings editor changed during load."));
+    settingsWaitRef.current = null;
   }
 
-  useEffect(() => stopPolling, []);
+  useEffect(() => stopFollowing, []);
 
   const contextValue = Number(contextLength);
   const lanesValue = Number(lanes);
@@ -241,59 +261,55 @@ export function StudioLoadForm({
   }, [loading]);
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
 
-  /** Track a load and reconcile terminal model identity changes. */
-  function schedulePoll(token: number) {
-    pollTimerRef.current = setTimeout(() => {
-      onLoadProgress(endpointId, model.gatewayAlias)
-        .then(async (next) => {
-          if (pollTokenRef.current !== token) return;
-          if (!next) {
-            stopPolling();
-            setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
-            return;
-          }
-          progressFailuresRef.current = 0;
-          setStatus(next);
-          if (next.state === "loaded") {
-            stopPolling();
-            await onLoaded();
-          } else if (next.state === "failed") {
-            stopPolling();
-            await onLoaded();
-          } else if (next.state === "idle") {
-            // The API no longer tracks this job; polling it forever would
-            // never resolve, so a re-check is the only way forward.
-            stopPolling();
-            await onLoaded();
-          } else {
-            schedulePoll(token);
-          }
-        })
-        .catch((error: unknown) => {
-          if (pollTokenRef.current !== token) return;
-          progressFailuresRef.current += 1;
-          if (progressFailuresRef.current <= MAX_PROGRESS_FAILURES) {
-            schedulePoll(token);
-            return;
-          }
-          stopPolling();
-          setStatus(
-            idleStatus(
-              "failed",
-              error instanceof Error ? error.message : "load progress failed",
-            ),
-          );
-          // The server-side load may have finished during these transient
-          // failures; a re-check reads the cached state honestly.
-          onLoaded();
-        });
-    }, POLL_INTERVAL_MS);
+  /** Re-read a running load's progress and reconcile terminal model identity changes. */
+  function readProgress(token: number): Promise<void> {
+    return readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
+      .then(async (next) => {
+        if (followTokenRef.current !== token) return;
+        if (!next) {
+          stopFollowing();
+          setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
+          return;
+        }
+        setStatus(next);
+        if (next.state === "loaded") {
+          stopFollowing();
+          await onLoaded();
+        } else if (next.state === "failed") {
+          stopFollowing();
+          await onLoaded();
+        } else if (next.state === "idle") {
+          // The API no longer tracks this job; waiting on it would never
+          // resolve, so a re-check is the only way forward.
+          stopFollowing();
+          await onLoaded();
+        }
+      })
+      .catch((error: unknown) => {
+        if (followTokenRef.current !== token) return;
+        stopFollowing();
+        setStatus(
+          idleStatus(
+            "failed",
+            error instanceof Error ? error.message : "load progress failed",
+          ),
+        );
+        // The server-side load may have finished while the reads failed; a
+        // re-check reads the cached state honestly.
+        onLoaded();
+      });
   }
 
-  function startPolling() {
-    stopPolling();
-    progressFailuresRef.current = 0;
-    schedulePoll(pollTokenRef.current);
+  /** Follow a running load: each change to the viewer's endpoints re-reads its progress. */
+  function startFollowing(since: number) {
+    stopFollowing();
+    const token = followTokenRef.current;
+    if (live && endpointsSubject) {
+      const follow = oneAtATime(async () => {
+        if (followTokenRef.current === token) await readProgress(token);
+      });
+      followStopRef.current = live.add([endpointsSubject], follow, since);
+    }
   }
 
   /** Submit the standalone editor and reconcile successful or failed terminal loads. */
@@ -310,20 +326,23 @@ export function StudioLoadForm({
     setSubmitting(true);
     setSettled(fields);
     // An unload or unmount bumps the token; a load reply landing after that
-    // must not start polling for a model the user just let go of.
-    const token = pollTokenRef.current;
+    // must not start following a model the user just let go of.
+    const token = followTokenRef.current;
+    // This runs in a click handler, not render; it records when the load began, so a change during it is caught.
+    // eslint-disable-next-line react-hooks/purity
+    const since = Date.now();
     try {
       const initial = await onLoad(endpointId, model.gatewayAlias, request);
-      if (pollTokenRef.current !== token) return;
+      if (followTokenRef.current !== token) return;
       if (!initial) {
         setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
         return;
       }
       setStatus(initial);
-      if (initial.state === "loading") startPolling();
+      if (initial.state === "loading") startFollowing(since);
       else if (initial.state === "loaded" || initial.state === "failed") await onLoaded();
     } catch (error) {
-      if (pollTokenRef.current !== token) return;
+      if (followTokenRef.current !== token) return;
       setStatus(
         idleStatus("failed", error instanceof Error ? error.message : "load failed"),
       );
@@ -333,7 +352,7 @@ export function StudioLoadForm({
   }
 
   async function handleUnload() {
-    stopPolling();
+    stopFollowing();
     setUnloading(true);
     try {
       await onUnload(endpointId, model.gatewayAlias);
@@ -376,32 +395,46 @@ export function StudioLoadForm({
   /** Apply this editor's values and wait until the API verifies the loaded configuration. */
   async function applySettings() {
     if (!canSubmit) throw new Error("Enter valid context length and lanes before saving settings.");
-    stopPolling();
-    const token = pollTokenRef.current;
+    stopFollowing();
+    const token = followTokenRef.current;
+    const since = Date.now();
     setSubmitting(true);
     setSettled(fields);
     try {
       let next = dirty
         ? await onLoad(endpointId, model.gatewayAlias, request)
         : await onLoadProgress(endpointId, model.gatewayAlias);
-      // The server owns the wait and load deadlines; keep tracking its outcome.
-      let failures = 0;
-      while (next?.state === "loading") {
+      if (token !== followTokenRef.current) throw new Error("Settings editor changed during load.");
+      // The server owns the wait and load deadlines; keep tracking its outcome,
+      // re-reading on each change it records to the viewer's endpoints.
+      if (next?.state === "loading") {
         setStatus(next);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-        if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
-        try {
-          next = await onLoadProgress(endpointId, model.gatewayAlias);
-          failures = 0;
-        } catch (error) {
-          failures += 1;
-          if (failures > MAX_PROGRESS_FAILURES) {
-            await onLoaded();
-            throw error;
-          }
-        }
+        const wait = new AbortController();
+        settingsWaitRef.current = wait;
+        next = await readUntil(live, {
+          subjects: endpointsSubject ? [endpointsSubject] : [],
+          read: async () => {
+            try {
+              const read = await readWithRetries(
+                () => onLoadProgress(endpointId, model.gatewayAlias),
+                () => token !== followTokenRef.current,
+              );
+              if (read?.state === "loading" && token === followTokenRef.current) setStatus(read);
+              return read;
+            } catch (error) {
+              if (token === followTokenRef.current) await onLoaded();
+              throw error;
+            }
+          },
+          done: (read) => read?.state !== "loading",
+          deadlineMs: null,
+          timeout: () => new Error("unreachable"),
+          cancelled: () => token !== followTokenRef.current,
+          since,
+          signal: wait.signal,
+        });
       }
-      if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
+      if (token !== followTokenRef.current) throw new Error("Settings editor changed during load.");
       if (next?.state === "failed") await onLoaded();
       if (next?.state !== "loaded") throw new Error(next?.error ?? "Model settings could not be verified. Try saving again.");
       setStatus(next);

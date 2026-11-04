@@ -34,6 +34,7 @@ from ge_api.deps import (
     Storage,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.live_changes import BATCH_SECONDS
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     append_event,
@@ -52,9 +53,6 @@ from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMess
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.conversation_tools import DEFAULT_PLUGIN
 
-# After an empty read the next batch waits out this long since the last: a check
-# measured 59 queries and events peaked at 12 a second.
-BATCH_SECONDS = 1
 # An idle stream delivers nothing; this only closes it for a viewer who lost access.
 IDLE_REAUTHORIZE_SECONDS = 60
 

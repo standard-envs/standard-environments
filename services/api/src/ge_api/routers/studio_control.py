@@ -174,6 +174,9 @@ async def endpoint_model_load_progress(
             endpoint,
             gateway_alias,
             jobs=_jobs(request),
+            sessionmaker=(
+                getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+            ),
         )
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc

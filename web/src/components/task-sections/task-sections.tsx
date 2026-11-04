@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { Fragment, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -405,12 +406,13 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
   const [picked, setPicked] = useState<string>();
   const mayLaunch = run.submittedBy === identity.userId || capabilities.isAdmin;
   // A finished trial can belong to a job still running others; like the trial page, launch only once the job ends.
+  const jobKey = queryKeys.job(run.jobId ?? "", devUserId);
   const job = useQuery({
-    queryKey: queryKeys.job(run.jobId ?? "", devUserId),
+    queryKey: jobKey,
     queryFn: () => fetchJob(run.jobId as string),
     enabled: Boolean(run.jobId) && mayLaunch,
-    refetchInterval: (query) => query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status) ? 5000 : false,
   });
+  useLiveSubjects([job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) && liveSubject.job(run.jobId)], jobKey);
   return (
     <div className={styles.runActions}>
       {run.jobId ? (

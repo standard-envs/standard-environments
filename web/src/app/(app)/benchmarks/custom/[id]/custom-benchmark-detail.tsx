@@ -137,7 +137,7 @@ function CustomBenchmarkDetailView({
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
-  const working = useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
+  useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -446,9 +446,9 @@ function CustomBenchmarkDetailView({
               />
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} working={working} canEdit={editable} /> : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={editable} /> : null}
           {view === "scores" ? (
-            <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
+            <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
           {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={editable} /> : null}
       {view === "runs" ? (

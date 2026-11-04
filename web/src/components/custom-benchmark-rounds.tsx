@@ -71,14 +71,11 @@ export function bestRounds(rounds: readonly CustomBenchmarkRound[]): {
 export function CustomBenchmarkRounds({
   benchmarkId,
   devUserId,
-  working = false,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
-  /** A run group of the benchmark is still queued or running, so scores may arrive. */
-  readonly working?: boolean;
 }) {
-  const rounds = useCustomBenchmarkRounds(devUserId, benchmarkId, working);
+  const rounds = useCustomBenchmarkRounds(devUserId, benchmarkId);
   if (rounds.isPending) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
   }

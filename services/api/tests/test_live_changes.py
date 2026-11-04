@@ -1,0 +1,478 @@
+"""Live changes: triggers name subjects on commit, the hub wakes only their streams,
+and a stream hears only the subjects its viewer may read."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_analyses_api import OWNER, STRANGER, _custom_run_group
+from test_analysis_deletion_api import _analysis
+from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
+
+import ge_api.services.task_share_invalidation as invalidation_module
+from ge_api.db.tables import JobSubmission, User
+from ge_api.routers import live as live_router
+from ge_api.services import live_changes
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_core.ports.identity import Role
+from ge_core.ports.runner import RunStatus
+
+MIGRATION = (
+    Path(__file__).parents[1] / "migrations/versions/20261103_live_changes_notify.py"
+)
+
+
+def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The migration's table registry, read from the migration itself."""
+    spec = importlib.util.spec_from_file_location("live_changes_migration", MIGRATION)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.LIVE_TABLES
+
+
+@asynccontextmanager
+async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
+    """The subjects that committed writes send while this listens, in order."""
+    async with engine.connect() as listening:
+        raw = (await listening.get_raw_connection()).driver_connection
+        heard: asyncio.Queue[str] = asyncio.Queue()
+
+        def hear(_connection, _pid, _channel: str, payload: str) -> None:
+            """Keep each subject sent."""
+            heard.put_nowait(payload)
+
+        await raw.add_listener(LIVE_CHANNEL, hear)
+        yield heard
+
+
+def _job(owner: str) -> JobSubmission:
+    """A queued job with no task, readable only by its submitter."""
+    return JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=owner,
+        task_id=None,
+        status=RunStatus.PENDING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+
+
+def test_a_model_setting_edit_wakes_the_endpoint_list() -> None:
+    """Sampling and quantization edits change what the endpoint list shows."""
+    (watched,) = [c for table, _, c in _live_tables() if table == "endpoint_models"]
+    settings = {"declared_quantization", "quantization", "sampling_reasoning"}
+    settings |= {"sampling_temperature", "sampling_top_k", "sampling_top_p"}
+    assert settings <= set(watched)
+
+
+def test_a_pause_resume_or_reopen_wakes_the_group_pages() -> None:
+    """Cancel, pause, resume and reopen each write a run-group column pages show."""
+    (watched,) = [c for table, _, c in _live_tables() if table == "run_groups"]
+    assert {"cancel_requested_at", "paused_at", "reopened_at"} <= set(watched)
+
+
+def test_a_task_deletion_that_shrinks_a_group_wakes_its_pages() -> None:
+    """`_shrink_run_groups` rewrites a surviving group's task and trial counts."""
+    (watched,) = [c for table, _, c in _live_tables() if table == "run_groups"]
+    assert {"selected_task_count", "planned_trial_count"} <= set(watched)
+
+
+def test_a_publication_wakes_the_imports_page() -> None:
+    """The imports page shows Open benchmark once a run stores its publication id."""
+    (watched,) = [
+        c for table, _, c in _live_tables() if table == "dataset_pipeline_runs"
+    ]
+    assert "publication_dataset_id" in watched
+
+
+async def _subjects(session: AsyncSession, table: str, written: str) -> set[str]:
+    """The subjects the registry's query names for one written row of *table*."""
+    query = {name: subjects for name, subjects, _ in _live_tables()}[table]
+    return set(
+        await session.scalars(
+            sa.text(
+                f"SELECT t.subject FROM ({written}) AS r "
+                f"CROSS JOIN LATERAL ({query}) AS t(subject)"
+            )
+        )
+    )
+
+
+async def _shadow(session: AsyncSession, table: str, columns: str, *rows) -> None:
+    """A temporary *table* holding only the columns a subject join reads."""
+    await session.execute(sa.text(f"CREATE TEMP TABLE {table} ({columns})"))
+    for row in rows:
+        values = ", ".join(f"CAST('{v}' AS {t})" for v, t in row)
+        await session.execute(sa.text(f"INSERT INTO {table} VALUES ({values})"))
+
+
+async def test_a_retried_slots_job_names_the_group_it_runs_for(session) -> None:
+    """A retry's job joins its group only through attempt executions, never
+    `run_group_jobs`, so its writes, trials and grades still wake the group."""
+    group, job, trial = uuid4(), uuid4(), uuid4()
+    await _shadow(session, "run_group_jobs", "group_id uuid, job_id uuid")
+    await _shadow(
+        session,
+        "run_group_attempt_executions",
+        "group_id uuid, job_id uuid",
+        ((group, "uuid"), (job, "uuid")),
+    )
+    await _shadow(
+        session,
+        "trials",
+        "trial_id uuid, job_id uuid",
+        ((trial, "uuid"), (job, "uuid")),
+    )
+    job_id, trial_id = f"CAST('{job}' AS uuid)", f"CAST('{trial}' AS uuid)"
+    rows = {
+        "job_submissions": f"SELECT {job_id} AS job_id, 'o' AS submitted_by",
+        "trials": f"SELECT {trial_id} AS trial_id, {job_id} AS job_id",
+        "trial_grades": f"SELECT {trial_id} AS run_trial_id",
+    }
+    for table, written in rows.items():
+        assert f"run_group:{group}" in await _subjects(session, table, written), table
+
+
+async def test_placement_and_stockout_writes_wake_the_groups_they_change(
+    session,
+) -> None:
+    """A group's pacing decision wakes it; a zone stockout wakes each group whose
+    decision is in that zone's region for that machine shape, and no other."""
+    hit, other_shape, other_region = uuid4(), uuid4(), uuid4()
+    await _shadow(
+        session,
+        "run_group_placement_decisions",
+        "group_id uuid, region text, machine_type text",
+        ((hit, "uuid"), ("us-east1", "text"), ("n2-standard-4", "text")),
+        ((other_shape, "uuid"), ("us-east1", "text"), ("c2d-standard-4", "text")),
+        ((other_region, "uuid"), ("us-east4", "text"), ("n2-standard-4", "text")),
+    )
+    decided = f"SELECT CAST('{hit}' AS uuid) AS group_id"
+    assert await _subjects(session, "run_group_placement_decisions", decided) == {
+        f"run_group:{hit}"
+    }
+    stockout = "SELECT 'us-east1-b' AS zone, 'n2-standard-4' AS machine_type"
+    assert await _subjects(session, "gcp_zone_stockouts", stockout) == {
+        f"run_group:{hit}"
+    }
+
+
+@pytest.mark.parametrize("row", _live_tables(), ids=lambda row: row[0])
+async def test_every_table_row_names_real_columns_and_has_its_triggers(
+    session: AsyncSession, row
+) -> None:
+    """A wrong column in a subject query would fail every write to that table."""
+    table, subjects, columns = row
+    await session.execute(sa.text(f"SELECT {', '.join(columns)} FROM {table} LIMIT 0"))
+    await session.execute(
+        sa.text(
+            f"SELECT t.subject FROM (SELECT * FROM {table} LIMIT 0) AS r "
+            f"CROSS JOIN LATERAL ({subjects}) AS t(subject)"
+        )
+    )
+    triggers = (
+        await session.scalars(
+            sa.text(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid = CAST(:t AS regclass) "
+                "AND tgname LIKE 'live_change_%' ORDER BY tgname"
+            ),
+            {"t": table},
+        )
+    ).all()
+    if not columns:  # Insert and delete only: no column to watch on an update.
+        assert triggers == ["live_change_write"]
+        return
+    assert triggers == ["live_change_update", "live_change_write"]
+    watched = await session.scalar(
+        sa.text(
+            "SELECT pg_get_triggerdef(oid) FROM pg_trigger "
+            "WHERE tgrelid = CAST(:t AS regclass) AND tgname = 'live_change_update'"
+        ),
+        {"t": table},
+    )
+    assert all(f"new.{column}" in watched.lower() for column in columns), watched
+
+
+async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
+    """A watched column notifies each subject once at commit; an unwatched one, none."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        job = _job("owner")
+        seed.add(job)
+        await seed.commit()
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            for status in (RunStatus.RUNNING, RunStatus.SUCCEEDED):
+                await writer.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .values(status=status)
+                )
+            await writer.commit()
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
+        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        async with factory() as writer:
+            await writer.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(attempts=JobSubmission.attempts + 1)
+            )
+            await writer.commit()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), timeout=0.3)
+
+
+async def test_a_purge_names_its_job_and_owner(isolated_engine):
+    """A purge or owned-run delete stamps `purged_at`; open run lists drop that row."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        job = _job("owner")
+        seed.add(job)
+        await seed.commit()
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            await writer.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(purged_at=sa.func.now())
+            )
+            await writer.commit()
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
+        assert subjects == {f"job:{job.job_id}", "user:owner"}
+
+
+async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
+    """A source's delete cascades to its imports after the source row is gone, so
+    only the source's own row can still name the owner whose import pages wait."""
+    from ge_api.db.tables import RepoImport, RepoSource
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        source = RepoSource(
+            owner_id="owner",
+            installation_id=1,
+            github_repo_id=2,
+            full_name="acme/evals",
+            default_branch="main",
+            github_user_id=3,
+        )
+        seed.add(source)
+        await seed.flush()
+        seed.add(RepoImport(source_id=source.source_id, commit_sha="a" * 40))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            await writer.execute(
+                sa.delete(RepoSource).where(RepoSource.source_id == source.source_id)
+            )
+            await writer.commit()
+        assert await asyncio.wait_for(heard.get(), timeout=5) == "repo_imports:owner"
+
+
+async def test_an_adopted_load_ended_elsewhere_still_wakes_its_page(
+    isolated_engine, monkeypatch
+):
+    """A load another process finished already cleared the row, so the follower's
+    guarded clear changes nothing; dropping the job must still wake the page."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.db.tables import ModelEndpoint
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="Studio",
+            access=EndpointAccess.RELAY,
+            connector_secret_ref=f"file:{uuid4().hex}",
+            status=EndpointStatus.PENDING,
+        )
+        seed.add(endpoint)
+        await seed.commit()
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+
+    async def idle(*_: object) -> StudioLoadProgress:
+        """Studio has finished the load."""
+        return StudioLoadProgress(None, bytes_loaded=0, bytes_total=0, fraction=0.0)
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", idle)
+    # The lease the starting process held, which it cleared when the load ended.
+    job = studio_control.StudioLoadJob(
+        load_request_id="adopted",
+        gateway_alias="a",
+        started_at=datetime.now(UTC),
+        lease_until=datetime.now(UTC) + timedelta(minutes=5),
+        follow=(object(), object()),  # type: ignore[arg-type]
+        stored=StudioLoadProgress("loading_weights", 50, 100, 0.5),
+    )
+    jobs = {endpoint.endpoint_id: job}
+    async with _heard(isolated_engine) as heard:
+        await asyncio.wait_for(studio_control._follow_loads(jobs, factory), timeout=5)
+        assert jobs == {}
+        assert await asyncio.wait_for(heard.get(), timeout=5) == "endpoints:owner"
+
+
+async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users):
+    """A page waits on a queued analysis, so its subject follows the REST read rule
+    rather than Zero's, which serves only ready, indexed analyses."""
+    group = await _custom_run_group(session, OWNER)
+    queued = await _analysis(session, group.group_id, status="queued")
+    subject = f"analysis:{queued.analysis_id}"
+    for who, expected in ((OWNER, {subject}), (STRANGER, set())):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        assert await readable_subjects(session, viewer, [subject]) == expected
+
+
+async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> None:
+    """Own job, own id and the open kinds pass; another's job, id or junk drop."""
+    mine, theirs = _job(users["contributor"]), _job(users["reviewer"])
+    session.add_all([mine, theirs])
+    await session.flush()
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    assert viewer is not None
+    allowed = await readable_subjects(
+        session,
+        viewer,
+        [
+            f"job:{mine.job_id}",
+            f"job:{theirs.job_id}",
+            f"user:{users['contributor']}",
+            f"user:{users['reviewer']}",
+            "scores",
+            "pipelines",
+            "scores:extra",
+            "job:not-a-uuid",
+            "campaign:" + str(uuid4()),
+            "nonsense",
+        ],
+    )
+    assert allowed == {
+        f"job:{mine.job_id}",
+        f"user:{users['contributor']}",
+        "scores",
+        "pipelines",
+    }
+
+
+async def test_the_hub_wakes_only_subscribers_and_resyncs_everyone() -> None:
+    """A subject reaches its streams once per take; resync reaches every stream."""
+    wakes = LiveWakes()
+    with (
+        wakes.subscribe(frozenset({"job:a"})) as a,
+        wakes.subscribe(frozenset({"job:b"})) as b,
+    ):
+        wakes.receive(None, 0, LIVE_CHANNEL, "job:a")
+        wakes.notify("job:a")
+        assert a.wake.is_set() and not b.wake.is_set()
+        assert a.take() == (["job:a"], False)
+        assert a.take() == ([], False)
+        wakes.resync()
+        assert a.take() == ([], True) and b.take() == ([], True)
+    assert wakes._by_subject == {} and wakes._timer is None
+
+
+async def test_one_timer_serves_every_stream_and_stops_with_the_last(monkeypatch):
+    """The heartbeat timer starts with the first stream and wakes them all."""
+    monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", 0)
+    wakes = LiveWakes()
+    with wakes.subscribe(frozenset({"job:a"})) as a:
+        with wakes.subscribe(frozenset({"job:b"})) as b:
+            timer = wakes._timer
+            await asyncio.wait_for(asyncio.gather(a.wake.wait(), b.wake.wait()), 1)
+            assert wakes._timer is timer
+        assert wakes._timer is timer
+    assert wakes._timer is None
+
+
+async def test_the_stream_sends_ready_changes_resync_and_heartbeats(
+    session, users, monkeypatch
+) -> None:
+    """Frames carry subject names only, and never a subject the viewer may not read."""
+    mine, theirs = _job(users["contributor"]), _job(users["reviewer"])
+    session.add_all([mine, theirs])
+    await session.flush()
+    monkeypatch.setattr(live_router, "BATCH_SECONDS", 0)
+    wakes = LiveWakes()
+    monkeypatch.setattr(live_router, "live_wakes", wakes)
+
+    @asynccontextmanager
+    async def factory():
+        """Share the fixture transaction with the stream."""
+        yield session
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    response = await live_router.stream(
+        request, viewer, s=[f"job:{mine.job_id}", f"job:{theirs.job_id}"]
+    )
+    frames = response.body_iterator
+    assert await anext(frames) == f'event: ready\ndata: ["job:{mine.job_id}"]\n\n'
+    wakes.notify(f"job:{theirs.job_id}")
+    wakes.notify(f"job:{mine.job_id}")
+    assert await anext(frames) == f'data: ["job:{mine.job_id}"]\n\n'
+    wakes.resync()
+    assert await anext(frames) == "event: resync\ndata: {}\n\n"
+    wakes.wake_all()
+    assert await anext(frames) == "event: heartbeat\ndata: {}\n\n"
+    await frames.aclose()
+
+
+async def test_a_reconnect_runs_its_callbacks_but_the_first_connect_does_not(
+    monkeypatch,
+) -> None:
+    """Notices sent while LISTEN was down are lost, so a reconnect asks for a resync."""
+    first, replacement = _FakeListenerConnection(), _FakeListenerConnection()
+    outcomes = [first, replacement]
+
+    async def connect(*_args, **_kwargs):
+        """Hand out the next fake connection."""
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(invalidation_module.asyncpg, "connect", connect)
+    monkeypatch.setattr(invalidation_module, "TASK_SHARE_RECONNECT_DELAYS", (0,))
+    resyncs: list[None] = []
+    listener = TaskShareAuthorizationListener(
+        "postgresql+asyncpg://ge:ge@localhost/ge",
+        TrialStreamAuthorizationCache(),
+        on_reconnect=(lambda: resyncs.append(None),),
+    )
+    await listener.start()
+    assert resyncs == []
+    first.terminate()
+    await _wait_until(lambda: listener._connection is replacement)
+    assert resyncs == [None]
+    await listener.close()

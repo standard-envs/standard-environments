@@ -1,10 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AnalysisView } from "./analysis-view";
 
@@ -66,11 +69,12 @@ const CONTENT: Record<string, string> = {
   "sections/tool_api_use/summary.md": "# Tool & API Use\n\nOne task never passed.\n\n![tracker](https://example.invalid/pixel.png)",
 };
 
-/** Render the page over the fixture report, with the analysis client mocked. */
+/** Render the page over the fixture report, with the analysis client mocked, inside a fake live stream. */
 function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
+  installFakeEventSource();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
   vi.spyOn(analysesApi, "fetchAnalysis").mockResolvedValue(detail);
   vi.spyOn(analysesApi, "fetchAnalysisFiles").mockResolvedValue([...detail.files]);
@@ -210,6 +214,7 @@ describe("AnalysisView", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     delete (Element.prototype as Partial<Element>).scrollIntoView;
     CONTENT["results.csv"] = RESULTS_CSV;
   });
@@ -459,14 +464,19 @@ describe("AnalysisView", () => {
     expect(screen.queryByText(/^revision \d+$/)).toBeNull();
   });
 
-  it("fills in a queued analysis once it publishes, without a reload", async () => {
+  it("fills in a queued analysis on its change once it publishes, without a reload or a timer", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderView({ ...DETAIL, status: "queued", agent: "claude-code", files: [] });
       expect(await screen.findByRole("status")).toHaveTextContent("running on claude-code");
       vi.mocked(analysesApi.fetchAnalysis).mockResolvedValue(DETAIL);
+      const reads = vi.mocked(analysesApi.fetchAnalysis).mock.calls.length;
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(analysesApi.fetchAnalysis).toHaveBeenCalledTimes(reads);
+      const [subject] = streamSubjects();
+      expect(subject).toMatch(/^analysis:/);
+      await act(async () => { emitChange([subject!]); });
 
       expect(await screen.findByText(/Of 147 tasks, 138 passed/)).toBeInTheDocument();
     } finally {

@@ -10,6 +10,7 @@ import type {
   DatasetPipelineRunStatus,
   PipelinePageRequest,
 } from "./dataset-pipeline-client";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { DatasetPipelineRequestError } from "./dataset-pipeline-client";
 import * as api from "./dataset-pipeline-client";
 import {
@@ -97,6 +98,7 @@ function wrapper() {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -118,22 +120,25 @@ describe("dataset pipeline hooks", () => {
     expect(runs).not.toHaveBeenCalled();
   });
 
-  it("polls active runs every two seconds and stops on terminal data", async () => {
+  it("re-reads runs on a pipelines change, never on a timer", async () => {
     vi.useFakeTimers();
+    installFakeEventSource();
     const runs = vi
       .spyOn(api, "fetchDatasetPipelineRuns")
       .mockResolvedValueOnce(runPage("running"))
       .mockResolvedValue(runPage("succeeded"));
-    const { Wrapper } = wrapper();
+    const { Wrapper } = liveWrapper();
 
     renderHook(() => useDatasetPipelineRuns("dev-admin", PAGE, true), {
       wrapper: Wrapper,
     });
 
-    await vi.waitFor(() => expect(runs).toHaveBeenCalledTimes(1));
-    await act(async () => vi.advanceTimersByTimeAsync(2_100));
-    await vi.waitFor(() => expect(runs).toHaveBeenCalledTimes(2));
-    await act(async () => vi.advanceTimersByTimeAsync(4_000));
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(runs).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(120_000));
+    expect(runs).toHaveBeenCalledTimes(1);
+    expect(streamSubjects()).toEqual(["pipelines"]);
+    await act(async () => { emitChange(["pipelines"]); await vi.advanceTimersByTimeAsync(1); });
     expect(runs).toHaveBeenCalledTimes(2);
   });
 

@@ -1,0 +1,182 @@
+"""Live changes: table triggers name what changed, and each open page's stream hears
+only the subjects it subscribed to and may read."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Literal, TypeGuard, get_args
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Analysis
+from ge_api.services.analyses import analysis_facts
+from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
+from ge_core.ports.identity import Principal
+
+LIVE_CHANNEL = "ge_live_changes"
+# A quiet stream is woken this often to send a heartbeat the tunnel will not close;
+# the browser also retries a failed re-read on it.
+HEARTBEAT_SECONDS = 15
+# After a frame a stream (this one or Task QA's) holds this long before the next: a
+# Task QA check measured 59 queries and events peaked at 12 a second.
+BATCH_SECONDS = 1
+
+logger = logging.getLogger(__name__)
+
+#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its REST read in
+#: `REST_READS`, `self` only the viewer's own id, `open` names no row.
+LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open"]] = {
+    "job": "sync",
+    "trial": "sync",
+    "run_group": "sync",
+    "analysis": "rest",
+    "user": "self",
+    "endpoints": "self",
+    "listings": "self",
+    "repo_imports": "self",
+    "skill2env": "self",
+    "scores": "open",
+    "pipelines": "open",
+}
+
+
+async def _rest_readable_analyses(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The analyses the viewer may read over REST, in any status."""
+    rows = list(
+        await session.scalars(sa.select(Analysis).where(Analysis.analysis_id.in_(ids)))
+    )
+    return set((await analysis_facts(session, rows, principal)).readable)
+
+
+#: Kinds a page waits on in states Zero does not serve (a queued analysis), so their
+#: subjects follow the REST read. The next such kind is one row here.
+REST_READS: dict[
+    str, Callable[[AsyncSession, Principal, set[UUID]], Awaitable[set[UUID]]]
+] = {"analysis": _rest_readable_analyses}
+
+
+def _is_resource_kind(kind: str) -> TypeGuard[ResourceKind]:
+    """Whether *kind* names a `sync_reads` rule; a `sync` row is checked, not cast."""
+    return kind in get_args(ResourceKind)
+
+
+async def readable_subjects(
+    session: AsyncSession, principal: Principal, subjects: Iterable[str]
+) -> frozenset[str]:
+    """The subjects this viewer may hear; malformed, unknown or unreadable ones drop."""
+    allowed: set[str] = set()
+    asked: list[SyncResource] = []
+    rest: dict[str, set[UUID]] = defaultdict(set)
+    for subject in subjects:
+        kind, _, key = subject.partition(":")
+        rule = LIVE_KINDS.get(kind)
+        if rule == "open" and not key or rule == "self" and key == principal.user_id:
+            allowed.add(subject)
+        elif rule in ("sync", "rest"):
+            try:
+                resource_id = UUID(key)
+            except ValueError:
+                continue
+            if rule == "rest":
+                rest[kind].add(resource_id)
+            elif _is_resource_kind(kind):
+                asked.append(SyncResource(kind=kind, id=resource_id))
+    for kind, ids in rest.items():
+        allowed.update(
+            f"{kind}:{i}" for i in await REST_READS[kind](session, principal, ids)
+        )
+    if asked:
+        named = {f"{r.kind}:{r.id}" for r in asked}
+        for resource in await readable_resources(session, principal, asked):
+            if (subject := f"{resource.kind}:{resource.id}") in named:
+                allowed.add(subject)
+    return frozenset(allowed)
+
+
+@dataclass(eq=False)
+class LiveStream:
+    """One open stream: its subjects, what changed since its last frame, its wake."""
+
+    subjects: frozenset[str]
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    changed: set[str] = field(default_factory=set)
+    resync: bool = False
+
+    def take(self) -> tuple[list[str], bool]:
+        """Return and clear the subjects changed and the resync mark since last take."""
+        changed, resync = sorted(self.changed), self.resync
+        self.changed.clear()
+        self.resync = False
+        return changed, resync
+
+
+class LiveWakes:
+    """One process's open streams by subject, and the one heartbeat timer they share."""
+
+    def __init__(self) -> None:
+        """Start with no open streams and no timer."""
+        self._by_subject: dict[str, set[LiveStream]] = {}
+        self._streams: set[LiveStream] = set()
+        self._timer: asyncio.Task[None] | None = None
+
+    @contextmanager
+    def subscribe(self, subjects: frozenset[str]) -> Iterator[LiveStream]:
+        """Register one open stream; the timer runs only while a stream is open."""
+        stream = LiveStream(subjects)
+        self._streams.add(stream)
+        for subject in subjects:
+            self._by_subject.setdefault(subject, set()).add(stream)
+        self._timer = self._timer or asyncio.create_task(self._wake_on_timer())
+        try:
+            yield stream
+        finally:
+            self._streams.discard(stream)
+            for subject in subjects:
+                listening = self._by_subject[subject]
+                listening.discard(stream)
+                if not listening:
+                    del self._by_subject[subject]
+            if not self._streams and self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+    def notify(self, subject: str) -> None:
+        """Mark the subject changed on every stream that subscribed to it."""
+        for stream in self._by_subject.get(subject, ()):
+            stream.changed.add(subject)
+            stream.wake.set()
+
+    def resync(self) -> None:
+        """Tell every open stream to re-read everything: notices may have been lost."""
+        for stream in self._streams:
+            stream.resync = True
+            stream.wake.set()
+
+    def wake_all(self) -> None:
+        """Wake every open stream so a quiet one sends its heartbeat."""
+        for stream in self._streams:
+            stream.wake.set()
+
+    async def _wake_on_timer(self) -> None:
+        """Run the one batched timer every open stream shares."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            self.wake_all()
+
+    def receive(
+        self, _connection: Any, _process_id: int, _channel: str, payload: str
+    ) -> None:
+        """Wake the streams of the subject an asyncpg notification names."""
+        self.notify(payload)
+
+
+live_wakes = LiveWakes()

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { vi } from "vitest";
 
@@ -6,6 +6,8 @@ import type { Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import * as skillApi from "@/data/skill2env-client";
+
+import { installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { Skill2EnvSection } from "./skill2env-section";
 
 export const source: skillApi.SkillSource = {
@@ -55,8 +57,9 @@ export function generationPage(items: skillApi.SkillGeneration[]): skillApi.Skil
   return { items, total: items.length, limit: 50, offset: 0 };
 }
 
-/** Gives each render an isolated owner query cache without automatic retries. */
+/** Gives each render an isolated owner query cache without automatic retries, inside a fake live stream. */
 export function renderSection(userId = "owner", canWrite = true) {
+  installFakeEventSource();
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
@@ -64,7 +67,7 @@ export function renderSection(userId = "owner", canWrite = true) {
     },
   });
   return {
-    ...render(<QueryClientProvider client={client}><Skill2EnvSection userId={userId} canWrite={canWrite} /></QueryClientProvider>),
+    ...render(<LiveQueryProvider client={client}><Skill2EnvSection userId={userId} canWrite={canWrite} /></LiveQueryProvider>),
     client,
   };
 }

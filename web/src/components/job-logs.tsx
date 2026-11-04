@@ -3,29 +3,29 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchJobLogs } from "@/data/client";
 import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 const UNAVAILABLE_COPY = {
   withheld:
     "Subscription-run logs are withheld until capture-time credential redaction is available.",
-  pending: "Waiting for the first log lines; this refreshes every 5 seconds.",
+  pending: "Waiting for the first log lines; this refreshes when the job moves, or use Refresh logs.",
   too_large: "This log exceeds the 32 MiB preview limit.",
   missing: "No retained log for this phase yet.",
   unavailable: "This phase’s retained log could not be read.",
 } as const;
 
 /**
- * Execution logs for one job. While the job runs, a `streaming` log is read
- * as it grows (the docker lane's `harbor.log`, or the tail the worker pulled
- * from a Batch VM) and refreshed on the poll; a terminal job shows the
- * retained log once and stops polling (414 layer 4).
+ * Execution logs for one job. While the job runs, a `streaming` log is re-read when the
+ * job's status or stage changes, or on Refresh; a terminal job shows the retained log once.
  */
 export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean }) {
   const { identity } = useIdentity();
+  const queryKey = ["job-logs", identity.userId, jobId, terminal];
   const logs = useQuery({
-    queryKey: ["job-logs", identity.userId, jobId, terminal],
+    queryKey,
     queryFn: () => fetchJobLogs(jobId),
-    refetchInterval: terminal ? false : 5000,
   });
+  useLiveSubjects([!terminal && liveSubject.job(jobId)], queryKey);
   return (
     <section className="mt-4" aria-label="Execution logs">
       <h2 className="text-sm font-medium">Execution logs</h2>

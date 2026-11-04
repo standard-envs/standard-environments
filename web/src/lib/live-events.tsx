@@ -1,0 +1,339 @@
+"use client";
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { hashKey, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+
+import { ApiRequestError } from "@/data/client";
+import { API_BASE_URL } from "@/lib/api-base";
+
+/** A query to invalidate, or a read to run again, when one of its subjects changes;
+ *  `since` is when a read-callback's own last read began. */
+type Subscription = { readonly subjects: ReadonlySet<string>; readonly key: QueryKey | (() => void); readonly since?: number };
+
+/** One tab's live stream: queries register the subjects they wait on, and a changed
+ *  subject invalidates exactly those queries. No timer re-reads anything. */
+export class LiveEvents {
+  private readonly subscriptions = new Set<Subscription>();
+  private stream: EventSource | undefined;
+  private retiring: EventSource[] = [];
+  private streamSet = "";
+  // Subjects the server confirmed it hears, when each last changed, and when each query's read began.
+  private readySet = new Set<string>();
+  private readonly changedAt = new Map<string, number>();
+  private readonly fetchedAt = new Map<string, number>();
+  private stopCache: (() => void) | undefined;
+  private dropped = false;
+  private scheduled = false;
+  private hidden = false;
+  // Refused reopens since the last ready stream; each one waits twice as long.
+  private refusals = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+
+  /** Hold the query client whose reads this stream re-runs; nothing starts until a subscription. */
+  constructor(private readonly client: QueryClient, private readonly url = `${API_BASE_URL}/live/stream`) {}
+
+  /** Register one query's subjects; the returned function removes them again. A
+   *  subscriber that read before a change its stream already delivered re-reads now. */
+  add(subjects: readonly string[], key: QueryKey | (() => void), since?: number): () => void {
+    const subscription = { subjects: new Set(subjects), key, since };
+    this.stopCache ??= this.client.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "fetch") this.fetchedAt.set(event.query.queryHash, Date.now());
+      else if (event.type === "removed") this.fetchedAt.delete(event.query.queryHash);
+    });
+    this.subscriptions.add(subscription);
+    if (this.missed(subscription)) this.rerun(() => true, subscription);
+    this.schedule();
+    return () => {
+      this.subscriptions.delete(subscription);
+      this.schedule();
+    };
+  }
+
+  /** Close every stream and forget what it heard; a later add starts afresh, as when a
+   *  StrictMode or hidden-then-shown provider runs its effects again on the same instance. */
+  close(): void {
+    this.stopCache?.();
+    this.stopCache = undefined;
+    clearTimeout(this.retry);
+    this.retire();
+    this.stream?.close();
+    this.stream = undefined;
+    this.streamSet = "";
+    this.subscriptions.clear();
+    this.readySet = new Set();
+    this.changedAt.clear();
+    this.fetchedAt.clear();
+    this.dropped = false;
+    this.hidden = false;
+    this.refusals = 0;
+  }
+
+  /** Hold no stream while the tab is hidden; showing it reopens and re-reads everything once. */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return;
+    this.hidden = hidden;
+    if (!hidden) return this.schedule();
+    clearTimeout(this.retry);
+    this.retire();
+    if (this.stream) this.dropped = true;
+    this.stream?.close();
+    this.stream = undefined;
+    this.streamSet = "";
+  }
+
+  /** Reopen once per tick however many queries mounted or left in it. */
+  private schedule(): void {
+    if (this.scheduled) return;
+    this.scheduled = true;
+    queueMicrotask(() => {
+      this.scheduled = false;
+      this.open();
+    });
+  }
+
+  /** Open a stream for the current subject set; older ones close once the new one is ready,
+   *  so no change falls in a gap between them. */
+  private open(): void {
+    if (this.hidden) return;
+    const subjects = [...new Set([...this.subscriptions].flatMap((s) => [...s.subjects]))].sort();
+    const set = subjects.join("\n");
+    if (set === this.streamSet && this.stream) return;
+    if (this.stream) this.retiring.push(this.stream);
+    this.streamSet = set;
+    clearTimeout(this.retry);
+    for (const subject of this.changedAt.keys()) if (!subjects.includes(subject)) this.changedAt.delete(subject);
+    if (subjects.length === 0) {
+      this.retire();
+      this.stream = undefined;
+      this.readySet = new Set();
+      return;
+    }
+    // Review note: no subject bound. The Next bridge refuses near 16 KB (measured: 300 subjects
+    // pass, 400 get 431); a 50-row page sends about 2.3 KB, and off-page run groups are capped by
+    // a benchmark's groups (largest in production: 84, 2026-11-03). Only an Analyze lineup of
+    // about 350 hand-picked run groups would reach it.
+    const query = subjects.map((s) => `s=${encodeURIComponent(s)}`).join("&");
+    const stream = new EventSource(`${this.url}?${query}`);
+    this.stream = stream;
+    stream.addEventListener("ready", (event: MessageEvent<string>) => {
+      if (stream !== this.stream) return;
+      this.retire();
+      this.refusals = 0;
+      // The server lists only the subjects it kept, so one it refused before counts as new here.
+      const heard = JSON.parse(event.data) as string[];
+      // A subject this stream newly hears was read before the server listened for it.
+      const fresh = new Set(heard.filter((subject) => !this.readySet.has(subject)));
+      // Review note: a dropped subject leaves `readySet` here, at the narrower stream's ready;
+      // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
+      // remount. Test: "re-reads a subject that left the stream and came back".
+      this.readySet = new Set(heard);
+      if (this.dropped) this.rerun(() => true);
+      else if (fresh.size > 0) this.rerun((s) => [...s.subjects].some((subject) => fresh.has(subject)));
+      this.dropped = false;
+    });
+    stream.addEventListener("resync", () => this.rerun(() => true));
+    // The server's one heartbeat timer retries a failed read, so a change whose re-read
+    // failed is not lost; an API refusal (4xx) is final and is not asked again.
+    stream.addEventListener("heartbeat", () => this.rerun((s) => this.failed(s)));
+    stream.onmessage = (event: MessageEvent<string>) => {
+      const changed = new Set<string>(JSON.parse(event.data) as string[]);
+      const now = Date.now();
+      for (const subject of changed) this.changedAt.set(subject, now);
+      this.rerun((s) => [...s.subjects].some((subject) => changed.has(subject)));
+    };
+    stream.onerror = () => {
+      this.dropped = true;
+      // EventSource retries a dropped connection itself; an HTTP refusal closes it.
+      if (stream.readyState === EventSource.CLOSED && stream === this.stream) {
+        this.stream = undefined;
+        const delay = Math.min(2000 * 2 ** this.refusals, 30_000);
+        this.refusals += 1;
+        this.retry = setTimeout(() => this.open(), delay * (1 + Math.random() / 4));
+      }
+    };
+  }
+
+  /** Close every stream the current one replaced. */
+  private retire(): void {
+    for (const old of this.retiring) old.close();
+    this.retiring = [];
+  }
+
+  /** Whether a frame for one of the subscription's subjects arrived after its read began.
+   *  A read begun in the frame's own millisecond is the frame's re-read and already current. */
+  private missed(subscription: Subscription): boolean {
+    const changed = Math.max(0, ...[...subscription.subjects].map((subject) => this.changedAt.get(subject) ?? 0));
+    if (changed === 0) return false;
+    if (typeof subscription.key === "function") return (subscription.since ?? 0) < changed;
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key })
+      .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < changed);
+  }
+
+  /** Whether this subscription's last read failed for a reason a retry can fix. */
+  // Review note: a failed background refetch keeps its data but still sets `status: "error"`
+  // (query-core 5.104.4's reducer), so it is retried here too. Test: "re-reads a read that
+  // failed on the server's next heartbeat".
+  private failed(subscription: Subscription): boolean {
+    if (typeof subscription.key === "function") return false;
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key }).some(({ state }) =>
+      state.status === "error" && !(state.error instanceof ApiRequestError && state.error.status < 500));
+  }
+
+  /** Re-read every matching subscription once: invalidate its queries or run its read. */
+  private rerun(matches: (s: Subscription) => boolean, only?: Subscription): void {
+    for (const subscription of only ? [only] : this.subscriptions) {
+      if (!matches(subscription)) continue;
+      if (typeof subscription.key === "function") subscription.key();
+      else void this.client.invalidateQueries({ queryKey: subscription.key });
+    }
+  }
+}
+
+const LiveEventsContext = createContext<LiveEvents | null>(null);
+
+/** Mount one live stream for the tab, inside the query client. */
+export function LiveEventsProvider({ children }: { children: ReactNode }) {
+  const client = useQueryClient();
+  const [live] = useState(() => new LiveEvents(client));
+  useEffect(() => {
+    const onVisibility = () => live.setHidden(document.visibilityState === "hidden");
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      live.close();
+    };
+  }, [live]);
+  return <LiveEventsContext.Provider value={live}>{children}</LiveEventsContext.Provider>;
+}
+
+/** Re-read `queryKey` when any of these subjects changes; empty or falsy entries subscribe to nothing. */
+export function useLiveSubjects(subjects: readonly (string | false | null | undefined)[], queryKey: QueryKey): void {
+  const live = useContext(LiveEventsContext);
+  const named = [...new Set(subjects.filter((s): s is string => typeof s === "string" && s.length > 0))].sort();
+  const signature = JSON.stringify([named, queryKey]);
+  useEffect(() => {
+    if (!live || named.length === 0) return;
+    return live.add(named, queryKey);
+    // The signature carries both arrays; their identities change every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, signature]);
+}
+
+/** The tab's live stream, for code that subscribes outside a component's lifetime. */
+export function useLiveEvents(): LiveEvents | null {
+  return useContext(LiveEventsContext);
+}
+
+/** One wait on a cached query: when it is done, when it gives up, and what ends it early. */
+export type WaitForQueryOptions = {
+  readonly done: () => boolean;
+  readonly deadlineMs: number;
+  readonly timeout: () => Error;
+  readonly signal?: AbortSignal;
+};
+
+/** Resolve once `done` holds for the query at `key`, or reject at the deadline or on abort.
+ *  It waits on cache updates, which live events drive, and never re-reads on a timer. */
+export function waitForQuery(client: QueryClient, key: QueryKey, options: WaitForQueryOptions): Promise<void> {
+  const { done, deadlineMs, timeout, signal } = options;
+  if (done()) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const hash = hashKey(key);
+    /** Stop listening for the query, the deadline and the abort. */
+    const end = (settle: () => void): void => {
+      clearTimeout(deadline);
+      stop();
+      signal?.removeEventListener("abort", aborted);
+      settle();
+    };
+    const aborted = (): void => end(() => reject(signal?.reason));
+    const stop = client.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.query.queryHash !== hash || !done()) return;
+      end(resolve);
+    });
+    const deadline = setTimeout(() => end(() => reject(timeout())), deadlineMs);
+    signal?.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+/** Run `read` on each call, one at a time: a call that lands mid-read runs it once more
+ *  after, so an older reply can never land after a newer one. `read` handles its own errors. */
+export function oneAtATime(read: () => Promise<void>): () => void {
+  let reading = false;
+  let again = false;
+  const run = (): void => {
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    again = false;
+    void read().finally(() => {
+      reading = false;
+      if (again) run();
+    });
+  };
+  return run;
+}
+
+/** What `readUntil` waits on: `since` is when the caller's own last read began, and an
+ *  aborted `signal` drops the subscription and rejects with its reason. */
+export type ReadUntilOptions<T> = {
+  readonly subjects: readonly string[];
+  readonly read: () => Promise<T>;
+  readonly done: (value: T) => boolean;
+  readonly deadlineMs: number | null;
+  readonly timeout: () => Error;
+  readonly cancelled: () => boolean;
+  readonly since: number;
+  readonly signal?: AbortSignal;
+};
+
+/** Read again on each change to the subjects (and once the stream confirms it listens)
+ *  until `done` or `cancelled()` holds; reject at a set deadline or on abort. */
+export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<T>): Promise<T> {
+  const { subjects, read, done, deadlineMs, timeout, cancelled, since, signal } = options;
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    let settled = false;
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      signal?.removeEventListener("abort", aborted);
+      stop?.();
+      settle();
+    };
+    const aborted = () => finish(() => reject(signal?.reason));
+    const attempt = oneAtATime(async () => {
+      if (settled) return;
+      try {
+        const value = await read();
+        if (cancelled() || done(value)) finish(() => resolve(value));
+      } catch (error: unknown) {
+        finish(() => reject(error));
+      }
+    });
+    signal?.addEventListener("abort", aborted, { once: true });
+    const deadline = deadlineMs === null ? undefined : setTimeout(() => finish(() => reject(timeout())), deadlineMs);
+    const stop = live?.add(subjects, attempt, since);
+  });
+}
+
+/** Subject names, written once so a page never builds one by hand. */
+export const liveSubject = {
+  job: (id: string | null | undefined) => (id ? `job:${id}` : null),
+  trial: (id: string | null | undefined) => (id ? `trial:${id}` : null),
+  runGroup: (id: string | null | undefined) => (id ? `run_group:${id}` : null),
+  analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
+  /** The viewer's own jobs, runs, run groups and analyses. */
+  user: (id: string | null | undefined) => (id ? `user:${id}` : null),
+  endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
+  listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
+  repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
+  skill2env: (id: string | null | undefined) => (id ? `skill2env:${id}` : null),
+  scores: "scores",
+  pipelines: "pipelines",
+} as const;

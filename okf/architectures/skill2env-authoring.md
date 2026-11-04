@@ -984,10 +984,11 @@ The task's initially collapsed panel exposes standalone execution, benchmark
 append, revalidation and sharing intent. Versions retain earlier evidence.
 Changing task/owner remounts the panel and prevents late requests from filling the
 new view. Ordinary tasks intentionally return null and hide it; failed owned
-history reads remain visible with retry. Revalidation polls only its initiating
-owner/version and stops on a terminal result or failed read.
+history reads remain visible with retry. Revalidation re-reads only its initiating
+owner/version, on that owner's `skill2env:` and its job's `job:` live events, and stops
+listening on a terminal result; a failed read shows Retry, and nothing reads on a timer.
 
-Run history polls once per second while any listed run is active, including
+Run history re-reads on each listed active run's `job:` live event, including
 concurrent and earlier-version runs. Terminal transitions refresh verifier caches.
 Confirmed deletion removes only that owner's selected cached results and displayed
 run; failures preserve them. Selection enforces the server's 200-run deletion and
@@ -999,7 +1000,8 @@ the task name and a copyable trial ID with a neutral fallback.
 
 The tile opens conversion only after a click. Closing preserves input and active
 conversion observation and does not cancel the job. History begins with 50 newest
-owner conversions and can load more; only loaded active conversions are polled.
+owner conversions and can load more; only loaded active conversions are followed, on
+their `job:` and the owner's `skill2env:` live events.
 The selected source ID is cleared when its GitHub URL changes. Switching source
 kinds clears a retained upload. Generation waits for a current preview.
 

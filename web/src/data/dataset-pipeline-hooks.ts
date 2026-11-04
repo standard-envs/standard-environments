@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
 import {
   cancelDatasetPipelineRun,
   fetchDatasetPipelineDefinitions,
   fetchDatasetPipelineRuns,
   startDatasetPipelineRun,
   syncDatasetPipelineCatalog,
-  type DatasetPipelineRun,
   type PipelinePageRequest,
 } from "./dataset-pipeline-client";
 
@@ -16,13 +17,6 @@ export const datasetPipelineKeys = {
   runs: (userId: string, page: PipelinePageRequest) =>
     ["dataset-pipelines", "runs", userId, page] as const,
 };
-
-const ACTIVE_STATUSES = new Set<DatasetPipelineRun["status"]>([
-  "dispatching",
-  "queued",
-  "running",
-  "cancel_requested",
-]);
 
 export function useDatasetPipelineDefinitions(
   userId: string,
@@ -37,19 +31,19 @@ export function useDatasetPipelineDefinitions(
   });
 }
 
+/** One page of dataset pipeline runs, re-read when any run changes while `enabled`. */
 export function useDatasetPipelineRuns(
   userId: string,
   page: PipelinePageRequest,
   enabled: boolean,
 ) {
+  const queryKey = datasetPipelineKeys.runs(userId, page);
+  // Every signed-in viewer reads every run, so a run's change is one shared subject.
+  useLiveSubjects([enabled && liveSubject.pipelines], queryKey);
   return useQuery({
-    queryKey: datasetPipelineKeys.runs(userId, page),
+    queryKey,
     queryFn: ({ signal }) => fetchDatasetPipelineRuns(page, signal),
     enabled,
-    refetchInterval: (query) =>
-      query.state.data?.items.some((run) => ACTIVE_STATUSES.has(run.status))
-        ? 2_000
-        : false,
   });
 }
 

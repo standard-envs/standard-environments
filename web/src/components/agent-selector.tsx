@@ -48,6 +48,8 @@ import {
 } from "@/data/client";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
+import { useIdentity } from "@/lib/identity";
+import { liveSubject, readUntil, useLiveEvents } from "@/lib/live-events";
 import type { StudioSettingsModel } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import type { SettingsSave } from "@/components/model-sampling-form";
@@ -59,7 +61,6 @@ import {
   carryHarnessVersions,
   catalogIsListing,
   LISTING_DEADLINE_MS,
-  LISTING_POLL_MS,
   listingStalledMessage,
   MAX_COMPARED_VERSIONS,
   resolvedHarnessVersion,
@@ -828,6 +829,9 @@ export function AgentSelector({
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
   onRelist?: (pick: CardPick, credentialId: string) => Promise<void>;
 }) {
+  const live = useLiveEvents();
+  const { identity } = useIdentity();
+  const viewerId = devUserId ?? identity.userId;
   // Route and model controls rebuild targets; each card keeps its version pick.
   const emitCarried = (
     base: readonly RunTargetSelection[],
@@ -985,6 +989,18 @@ export function AgentSelector({
   // Picks of different harnesses all land; a newer pick of the same harness,
   // or any newer pick once one target fills the selector, supersedes.
   const pickSeq = useRef(new Map<string, number>());
+  // Ends a pick's listing wait, and its live subscription, once a newer pick or unmount supersedes it.
+  const pickWaits = useRef(new Map<string, AbortController>());
+  // Set at unmount, so a pick whose first read answers afterwards starts no listing wait.
+  const unmounted = useRef(false);
+  useEffect(() => {
+    const waits = pickWaits.current;
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+      for (const wait of waits.values()) wait.abort();
+    };
+  }, []);
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
 
@@ -993,6 +1009,9 @@ export function AgentSelector({
     const key = maxTargets === 1 ? "" : name;
     const seq = (pickSeq.current.get(key) ?? 0) + 1;
     pickSeq.current.set(key, seq);
+    pickWaits.current.get(key)?.abort();
+    pickWaits.current.delete(key);
+    let wait: AbortController | undefined;
     const loaded = rowNamed(rows, name);
     if (loaded && !catalogIsListing(loaded)) {
       addHarness(name, loaded, targetRows, targets);
@@ -1003,19 +1022,30 @@ export function AgentSelector({
     setPendingHarness(name);
     setLoadingHarnesses((loading) => [...loading.filter((n) => n !== name), name]);
     try {
+      // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
+      // eslint-disable-next-line react-hooks/purity
+      const readAt = Date.now();
       let row = await onLoadAgentModels(name);
-      // A first-time sign-in has no list yet: re-read until the main VM stores one,
+      if (unmounted.current) return;
+      // A first-time sign-in has no list yet: re-read when the main VM stores one,
       // or say it has not once the wait runs out.
-      for (let waited = 0; catalogIsListing(row); waited += LISTING_POLL_MS) {
+      if (catalogIsListing(row)) {
         if (seq !== pickSeq.current.get(key)) return;
-        if (waited >= LISTING_DEADLINE_MS) {
-          setPendingHarness("");
-          setPickRefusal(`${name}: ${listingStalledMessage(name)}`);
-          return;
-        }
         setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
-        await new Promise((settle) => setTimeout(settle, LISTING_POLL_MS));
-        row = await onLoadAgentModels(name);
+        const listings = liveSubject.listings(viewerId);
+        wait = new AbortController();
+        pickWaits.current.set(key, wait);
+        row = await readUntil(live, {
+          subjects: listings ? [listings] : [],
+          read: () => onLoadAgentModels(name),
+          done: (next) => !catalogIsListing(next),
+          deadlineMs: LISTING_DEADLINE_MS,
+          timeout: () => new Error(listingStalledMessage(name)),
+          cancelled: () => seq !== pickSeq.current.get(key),
+          since: readAt,
+          signal: wait.signal,
+        });
+        if (seq !== pickSeq.current.get(key)) return;
       }
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;
@@ -1024,10 +1054,11 @@ export function AgentSelector({
       const known = new Map([...resolvedRows.current, ...view.rows]).set(name, row);
       addHarness(name, row, [...known.values()], view.targets);
     } catch (error) {
-      if (seq !== pickSeq.current.get(key)) return;
+      if (seq !== pickSeq.current.get(key) || wait?.signal.aborted) return;
       setPendingHarness("");
       setPickRefusal(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
+      if (wait && pickWaits.current.get(key) === wait) pickWaits.current.delete(key);
       setLoadingHarnesses((loading) => loading.filter((n) => n !== name));
     }
   }
@@ -1452,8 +1483,8 @@ export function AgentSelector({
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
-          // A stored CLI list (main VM): past the poll deadline, or failed, the
-          // card says so and offers to list the sign-in again.
+          // A stored CLI list (main VM): past the listing wait's deadline, or failed,
+          // the card says so and offers to list the sign-in again.
           const listedCatalog = agent.modelCatalog.userListed ? agent.modelCatalog : undefined;
           // The row's wait may be another sign-in's; only this card's own listing stalls it.
           const listingStalled =

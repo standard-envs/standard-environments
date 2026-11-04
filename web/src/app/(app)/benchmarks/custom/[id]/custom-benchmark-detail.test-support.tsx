@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
@@ -8,6 +8,9 @@ import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import type { CorpusTask } from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { RunGroup, RunGroupPage } from "@/data/run-groups-client";
+
+
+import { installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
@@ -39,12 +42,13 @@ export function member(index: number): CustomBenchmarkMember {
 
 /** Renders the detail page on a view, returning its query client. */
 export function renderDetail(view: "tasks" | "runs" | "scores" | "prompts" | "qa" | "leaderboard" = "tasks") {
+  installFakeEventSource();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  /** Provides this test's query client to the tree under test. */
+  /** Provides this test's query client and a fake live stream to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
   return {
     client,

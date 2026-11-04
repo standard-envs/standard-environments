@@ -1,4 +1,5 @@
 import { ZeroReadProvider } from "@/lib/zero-reads";
+import { LiveEventsProvider } from "@/lib/live-events";
 import { ReadIntentPrefetch } from "@/components/read-intent-prefetch";
 
 import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
@@ -19,6 +20,6 @@ import { authenticatedIdentity } from "@/lib/auth-session";
  * (SPEC §6.2).
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  if (!workosEnabled()) return <AppShell><BenchmarkCacheProvider><ZeroReadProvider><ReadIntentPrefetch />{children}</ZeroReadProvider></BenchmarkCacheProvider></AppShell>;
-  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><AppShell><BenchmarkCacheProvider><ZeroReadProvider><ReadIntentPrefetch />{children}</ZeroReadProvider></BenchmarkCacheProvider></AppShell></ProfileGate></IdentityProvider>;
+  if (!workosEnabled()) return <AppShell><BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><ReadIntentPrefetch />{children}</LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></AppShell>;
+  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><AppShell><BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><ReadIntentPrefetch />{children}</LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></AppShell></ProfileGate></IdentityProvider>;
 }

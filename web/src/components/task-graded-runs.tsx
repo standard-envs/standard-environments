@@ -6,13 +6,13 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
-import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
 import {
   configurationTotalKey, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
 } from "@/data/runs-client";
 import { useTaskRunBatch } from "@/data/runs-hooks";
 import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
 import { ScoresStatus } from "@/components/scores-status";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 const GRADED_RUN_PAGE_SIZE = 20;
 const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
@@ -35,7 +35,7 @@ export function useGradedRunExpansion(
     GRADED_RUN_PAGE_SIZE, Math.floor(MAX_BATCH_GRADED_RUN_ROWS / Math.max(1, batchTaskIds.length)),
   );
   const batchRuns = useTaskRunBatch(userId, batchTaskIds, batchPageSize, {
-    refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
+    live: true,
     enabled: active,
   });
 
@@ -143,8 +143,9 @@ export function TaskRunExpansion({
   const [loadAllRounds, setLoadAllRounds] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const previousBatch = useRef({ page: batchResult?.page, updatedAt: batchResult?.updatedAt });
+  const scrollKey = ["runs", "task-scroll", devUserId, taskId, batchResult !== undefined];
   const runs = useInfiniteQuery({
-    queryKey: ["runs", "task-scroll", devUserId, taskId, batchResult !== undefined],
+    queryKey: scrollKey,
     initialPageParam: 0,
     /** Reuse the batch first page, then fetch older graded runs by offset. */
     queryFn: async ({ pageParam, signal }): Promise<TaskRunBatchPage | null> => {
@@ -163,10 +164,12 @@ export function TaskRunExpansion({
       return page.hasMore ? page.offset + page.limit : undefined;
     },
     enabled: active && (!batchResult || batchResult.page !== undefined),
-    // Refresh every loaded page so older rows stay current in both expansion modes.
-    // Disabling polls after scrolling or retaining only the first page would break that contract.
-    refetchInterval: batchResult ? false : GRADED_RESULTS_POLL_INTERVAL_MS,
   });
+  // Every loaded page re-reads as the viewer's runs change, and while scores are stored;
+  // a batch-fed expansion follows its batch instead.
+  const storing = runs.data?.pages.some((page) => page?.scoresUpdating) ?? false;
+  useLiveSubjects([!batchResult && active && liveSubject.user(devUserId),
+    !batchResult && active && storing && liveSubject.scores], scrollKey);
   const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
 
   useEffect(() => {

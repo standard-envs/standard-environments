@@ -1,10 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { customBenchmarkSource } from "@/data/run-groups-client";
+
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AnalyzeIssues } from "./analyze-issues";
 
@@ -56,10 +59,10 @@ function serve(...issues: unknown[]) {
 
 /** The panel inside a query client, fresh unless a rerender passes the same one. */
 function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })): ReactNode {
-  return <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports="a1:ready" /></QueryClientProvider>;
+  return <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
 }
 
-beforeEach(() => { zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.replace.mockClear(); });
+beforeEach(() => { installFakeEventSource(); zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.replace.mockClear(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it("shows what was measured on an issue", async () => {
@@ -192,7 +195,7 @@ it("lets the replica move a listed issue, and keeps the list while it is revoked
 it("shows no row of the previous source while another source loads", async () => {
   serve(wire());
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const shown = (benchmark: string) => <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports="a1:ready" /></QueryClientProvider>;
+  const shown = (benchmark: string) => <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
   const view = render(shown(BENCHMARK));
   await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" });
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
@@ -202,7 +205,7 @@ it("shows no row of the previous source while another source loads", async () =>
   await waitFor(() => expect(screen.queryByRole("heading", { name: /^Issues/ })).not.toBeInTheDocument());
 });
 
-it("reads the list once more after a report settles, for issues kept just after it", async () => {
+it("reads the list again when a report's analysis changes, for issues kept just after it, and never on a timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     serve();
@@ -210,9 +213,11 @@ it("reads the list once more after a report settles, for issues kept just after 
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
 
     serve(wire());
-    await vi.advanceTimersByTimeAsync(5_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    expect(streamSubjects()).toEqual(["analysis:a1"]);
+    await act(async () => { emitChange(["analysis:a1"]); });
     expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
-    await vi.advanceTimersByTimeAsync(60_000);
 
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   } finally {

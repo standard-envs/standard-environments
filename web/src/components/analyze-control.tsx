@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -116,8 +117,8 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
   );
 }
 
-/** An Analyze button for one target that also links its newest analysis, polling
- *  while that one is running, with Cancel beside it. */
+/** An Analyze button for one target that also links its newest analysis, following
+ *  its `analysis:` changes while it is queued or running, with Cancel beside it. */
 export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView, onLaunched, picked, onPick }: {
   target: AnalysisTarget;
   label?: string;
@@ -142,12 +143,10 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
     // naming these jobs, so only fifty newer ones of larger sets can push this target's past its
     // 50 rows, and a duplicate launch is still returned server-side as the running one.
     select: (entries: Analysis[]) => entries.filter((entry) => analyzedTarget(entry, target)),
-    refetchInterval: (query) =>
-      (query.state.data as Analysis[] | undefined)?.find((entry) => analyzedTarget(entry, target))?.status === "queued"
-        ? 5000
-        : false,
   });
   const newest = analyses.data?.[0];
+  // A queued analysis re-reads the list when its run is filed; that write notifies its `analysis:` subject.
+  useLiveSubjects([newest?.status === "queued" && liveSubject.analysis(newest.analysisId)], key);
   // A newer launch that failed or still runs does not hide the last report.
   const report = analyses.data?.find((entry) => entry.status === "ready");
   // The picker offers only hosted run-analysis reports, the ones the in-place view renders.

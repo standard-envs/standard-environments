@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -14,7 +14,8 @@ import type { Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import * as skillApi from "@/data/skill2env-client";
-import { LISTING_POLL_MS } from "@/lib/harness-versions";
+
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { Skill2EnvSection } from "./skill2env-section";
 import { generationPage } from "./skill2env-feedback.test-support";
 
@@ -71,9 +72,11 @@ function renderSection() {
     },
   });
   return render(
-    <QueryClientProvider client={client}>
-      <Skill2EnvSection userId="owner" canWrite />
-    </QueryClientProvider>,
+    <LiveQueryProvider client={client}>
+      
+        <Skill2EnvSection userId="owner" canWrite />
+      
+    </LiveQueryProvider>,
   );
 }
 
@@ -119,9 +122,11 @@ function defaultMocks() {
 beforeEach(() => {
   sessionStorage.clear();
   defaultMocks();
+  installFakeEventSource();
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -137,11 +142,13 @@ describe("Skill2Env portfolio conversion", () => {
       await userEvent.click(await screen.findByRole("button", { name: /Game developer/ }));
       await waitFor(() => expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(1));
       expect(screen.getByRole("button", { name: "Generate Harbor tasks" })).toBeDisabled();
-      await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(1);
+      await act(async () => { emitChange(["listings:owner"]); await vi.advanceTimersByTimeAsync(1); });
       await waitFor(() => expect(screen.getByRole("button", { name: "Generate Harbor tasks" })).toBeEnabled());
       expect(screen.getByLabelText("Skill to convert")).toHaveValue(source.source_id);
       expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2);
-      await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2);
     } finally {
       cleanup();

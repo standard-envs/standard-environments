@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as repoSources from "@/data/repo-sources-client";
 import * as benchmarks from "@/data/custom-benchmarks-client";
-import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
+import { customBenchmark, TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as identity from "@/lib/identity-store";
 import type { RunGroup } from "@/data/run-groups-client";
 import { BENCHMARK_ID, member, renderDetail, serve } from "./custom-benchmark-detail.test-support";
@@ -21,6 +21,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 it("opens queued prompt launches in Runs without replacing completed comparisons", async () => {
   identity.setIdentity(identity.PRESETS.contributor);
   serve([member(1)]);
+  // Prompts opens only on a benchmark whose read says it has prompts (#1402).
+  vi.mocked(benchmarks.fetchCustomBenchmark).mockResolvedValue(customBenchmark({ taskCount: 1, hasPrompts: true }));
   vi.spyOn(benchmarks, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([{
     source_id: "1f0e2d3c-4b5a-4968-8776-655443322110", installation_id: 7, github_repo_id: 9,

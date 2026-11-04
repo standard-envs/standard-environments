@@ -17,6 +17,7 @@ import {
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useAnalysisFiles } from "@/data/analysis-files-hooks";
 import { analysesQuery, analysisSummaryQuery } from "@/data/analysis-queries";
 import { formatViewerDate } from "@/lib/utils";
@@ -64,11 +65,10 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
 /** One analysis of a round, run group or chosen jobs: its summary, sections and results. */
 export function AnalysisView({ analysisId }: { analysisId: string }) {
   const { identity } = useIdentity();
-  const analysis = useQuery({
-    ...analysisSummaryQuery(identity.userId, analysisId),
-    // A launched analysis fills when its run is filed; until then, check back.
-    refetchInterval: (query) => (query.state.data?.status === "queued" ? 5000 : false),
-  });
+  const summary = analysisSummaryQuery(identity.userId, analysisId);
+  const analysis = useQuery(summary);
+  // A launched analysis fills when its run is filed; that write notifies its `analysis:` subject.
+  useLiveSubjects([analysis.data?.status === "queued" && liveSubject.analysis(analysisId)], summary.queryKey);
   const queryClient = useQueryClient();
   const cancel = useMutation({
     mutationFn: () => cancelAnalysis(analysisId),

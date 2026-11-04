@@ -504,8 +504,8 @@ Rules that keep it honest:
   oldest first, each with its judge, reward and criteria (a grading with no trial yet,
   queued, running or failed before Harbor, is listed by its job status with `trial_id`
   null, to whoever may see the job and to the run's owner), and the trial page shows that
-  list under the verdict ("Gradings of this run") once a run has more than one, polling
-  while any row is pending or running. A replacing regrade is marked `counted` only once
+  list under the verdict ("Gradings of this run") once a run has more than one,
+  re-reading on each change to the trial or a pending grading's job. A replacing regrade is marked `counted` only once
   its job succeeded and is unpurged, as `authoritative_trial` keeps the original counted
   until then; the run's own job is never gated by its status there. Every
   lane: none of these reads branches on the lane. Both purposes are spelled once, as the
@@ -946,7 +946,7 @@ region, sized to its header and first four measured rows, with sticky column hea
 bottom automatically appends older runs through `POST /runs/by-tasks` with an
 `offset` within PostgreSQL bigint range; there are no Previous/Next controls. The query limits run IDs before
 hydrating rows and restricts dataset membership to task versions on that page.
-Continuation uses `has_more`, without an exact total-count query. Polling does not
+Continuation uses `has_more`, without an exact total-count query. A live re-read does not
 cancel a continuation already in flight. Continuation refreshes at matching offsets
 share requests of at most 125 tasks, drained serially within the expanded view. Loaded rows
 remain available when scrolling upward, and a failed continuation keeps those
@@ -1122,11 +1122,12 @@ three are eligible, as are unstamped and `legacy_unverified` rows; only a
 cancelled (`absent`) trial is left out (`counted_evidence`).
 
 While the benchmark Tasks view is visible, membership grade counts and the open
-graded-results page refresh every 30 seconds, including initially empty results.
-This opt-in polling stops while Tasks is hidden or unmounted; hidden history
-also pauses older-page refresh and continuation reads. It does not poll taxonomy,
-corpus, or other benchmark queries. The shared Runs hook retains its existing active-row polling
-for callers that do not opt in.
+graded-results pages re-read when the viewer's runs change (a `user:` live event), and,
+while scores are being stored, when that drain lands (`scores`), including initially empty
+results. This opt-in listening stops while Tasks is hidden or unmounted; hidden history
+also pauses older-page refresh and continuation reads. Taxonomy, corpus and other
+benchmark queries do not listen. The shared Runs hook listens to the viewer's runs and to
+each listed run still moving, for every caller.
 
 Dates on these views are shown in the viewer's own time zone with the zone named
 (`2026-10-06 13:20 EDT`): the graded-runs table's "Date ran", the Runs table's
@@ -1492,16 +1493,16 @@ the runs list's `stage-tone` colours, and falls back to the status and its
 stream shows its recorded `complete` or `error` status and no phase while the steps
 arrive, on every lane (`withRecordedVersion` in `web/src/data/hooks.ts`); a trial whose
 row is still running keeps the live status. Once a trial replaces the pending panel, the
-workbench header carries the same stage chip, so `running` and `grading` stay visible. It reads `stage` from `GET /jobs/{job_id}`, which the page polls every second
-until the job is terminal.
+workbench header carries the same stage chip, so `running` and `grading` stay visible. It reads `stage` from `GET /jobs/{job_id}`, which the page re-reads on each change to
+that job (a `job:` live event) until the job is terminal.
 
 Draft run controls expose the same panel and preserve the exact job in the URL.
 Reload verifies the job belongs to the selected draft revision before showing it.
 A New run action exits that exact-job view so a completed run does not permanently
 disable submission controls.
 
-Optional log panels load only when expanded. The visible log panel polls while
-active and supports explicit refresh after termination; failed pretrial panels
+Optional log panels load only when expanded. The visible log panel re-reads when its job's
+status or stage changes and supports explicit refresh at any time; failed pretrial panels
 remain immediately visible.
 It distinguishes missing output, oversized sources, read failures, withheld
 subscription history and local execution still pending, labels tail previews,
@@ -1875,8 +1876,8 @@ either way. Every reader (`score_state.py`'s
 `family_states`) reads that status before its first stored outcome, so a projection
 committing mid-read leaves the page saying "updating" rather than calling replaced scores
 current (PR 1140; a statement-order test per reader). A page showing "updating" also
-rereads until the flag clears: Run scores and the dataset leaderboard every 10 s, while the
-custom benchmark leaderboard (10–30 s) and the runs table already poll.
+re-reads when the score drain lands (a `scores` live event) until the flag clears: Run
+scores, the dataset leaderboard and its round progress, and the runs table.
 
 ## Browser benchmark cache
 

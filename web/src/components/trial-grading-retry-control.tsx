@@ -2,10 +2,11 @@
 
 /**
  * The grading-retry control shared by the trial page and the workbench:
- * one poll, one refresh rule, one judge picker (Codex, PR 396 late review).
+ * one live follow of the replacement job, one refresh rule, one judge picker.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -93,17 +94,17 @@ export function TrialGradingRetryControl({
   });
   const replacementJobId = state.data?.replacementJobId ?? null;
   const stateStatus = state.data?.replacementStatus ?? null;
-  // Refetch-on-focus is off app-wide, so an active replacement is polled; the
-  // poll reads the small job row, not the trial detail (Codex PR 395 r6).
+  // An active replacement re-reads the small job row when that job changes, not the
+  // trial detail (Codex PR 395 r6).
+  const replacementKey = queryKeys.job(replacementJobId ?? "", devUserId);
   const replacementJob = useQuery({
-    queryKey: queryKeys.job(replacementJobId ?? "", devUserId),
+    queryKey: replacementKey,
     queryFn: () => fetchJob(replacementJobId ?? ""),
     enabled: replacementJobId !== null && isActiveStatus(stateStatus),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === undefined || isActiveStatus(status) ? 1500 : false;
-    },
   });
+  const replacementMoving = replacementJobId !== null && isActiveStatus(stateStatus)
+    && (replacementJob.data?.status === undefined || isActiveStatus(replacementJob.data.status));
+  useLiveSubjects([replacementMoving && liveSubject.job(replacementJobId)], replacementKey);
   const replacementStatus =
     replacementJob.data?.id === replacementJobId
       ? replacementJob.data.status

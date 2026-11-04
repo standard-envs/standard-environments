@@ -11,6 +11,8 @@ import * as forkApi from "@/data/custom-benchmarks-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl, forkedCopy } from "@/data/test-support";
 
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+
 import { DraftWorkbench } from "./workbench";
 
 const replaceRoute = vi.hoisted(() => vi.fn());
@@ -22,11 +24,12 @@ vi.mock("next/navigation", () => ({
 const DRAFT_ID = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
 
 function wrapper() {
+  installFakeEventSource();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    return <LiveQueryProvider client={client}>{children}</LiveQueryProvider>;
   };
 }
 
@@ -753,8 +756,11 @@ describe("DraftWorkbench", () => {
       .toBeInTheDocument();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(120_000);
     });
+    expect(api.fetchJob).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("authored revision: run in progress")).toBeInTheDocument();
+    await act(async () => { emitChange([`job:${pendingJob.id}`]); });
 
     expect(await screen.findByText("authored revision: run completed"))
       .toBeInTheDocument();

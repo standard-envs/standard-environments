@@ -1,10 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import * as api from "@/data/skill2env-client";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+
 import { Skill2EnvTaskHistory } from "./skill2env-task-history";
 
 const HISTORY: api.SkillTaskHistory = {
@@ -34,7 +36,7 @@ function panel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: Infinity } } });
   clients.push(client);
   const onRunsDeleted = vi.fn();
-  const view = render(<QueryClientProvider client={client}><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></QueryClientProvider>);
+  const view = render(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId="task" userId="owner" onRunsDeleted={onRunsDeleted} /></LiveQueryProvider>);
   /** Switches cached history without a loading interval hiding stale controls. */
   function navigate(context: "task" | "owner") {
     const taskId = context === "task" ? "new-task" : "task";
@@ -43,7 +45,7 @@ function panel() {
       versions: [{ ...HISTORY.versions[0], task_id: taskId }],
       runs: [{ ...HISTORY.runs[0], job_id: "new-run", task_id: taskId, earlier_task_version: false }],
     });
-    view.rerender(<QueryClientProvider client={client}><Skill2EnvTaskHistory taskId={taskId} userId={userId} onRunsDeleted={onRunsDeleted} /></QueryClientProvider>);
+    view.rerender(<LiveQueryProvider client={client}><Skill2EnvTaskHistory taskId={taskId} userId={userId} onRunsDeleted={onRunsDeleted} /></LiveQueryProvider>);
   }
   return { ...view, client, navigate, onRunsDeleted };
 }
@@ -57,11 +59,12 @@ async function selectRun() {
 }
 
 beforeEach(() => {
+  installFakeEventSource();
   vi.spyOn(api, "fetchSkillTaskHistory").mockResolvedValue(HISTORY);
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(api, "fetchSkillSharingRequests").mockResolvedValue([]);
 });
-afterEach(() => { cleanup(); for (const client of clients.splice(0)) client.clear(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); for (const client of clients.splice(0)) client.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it.each(["task", "owner"] as const)("immediately discards selection and confirmation in a different %s scope", async (context) => {
   vi.spyOn(api, "previewOwnerRunDeletion").mockResolvedValue(PREVIEW);
@@ -127,7 +130,7 @@ it("finishes confirmed old deletion without reporting it or selecting failed run
   expect(screen.getByRole("button", { name: "Preview selected run deletion", hidden: true })).toBeDisabled();
 });
 
-it.each([true, false])("polls an active earlier-version=%s row until its checkbox enables, then stops", async (earlier) => {
+it.each([true, false])("re-reads an active earlier-version=%s row on its job's change until its checkbox enables, then stops listening", async (earlier) => {
   vi.useFakeTimers();
   const running = { ...HISTORY, runs: [{ ...HISTORY.runs[0], job_id: "already-terminal" }, { ...HISTORY.runs[0], task_id: earlier ? "earlier" : "task", earlier_task_version: earlier, status: "running" }] };
   const completed = { ...running, runs: running.runs.map((run) => ({ ...run, status: "succeeded" })) };
@@ -135,22 +138,25 @@ it.each([true, false])("polls an active earlier-version=%s row until its checkbo
   panel();
   await act(async () => { await vi.advanceTimersByTimeAsync(50); });
   expect(screen.getAllByRole("checkbox", { hidden: true })[1]).toBeDisabled();
-  await act(async () => { await vi.advanceTimersByTimeAsync(1050); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(streamSubjects()).toEqual(["job:old-run"]);
+  await act(async () => { emitChange(["job:old-run"]); await vi.advanceTimersByTimeAsync(1); });
   expect(screen.getAllByRole("checkbox", { hidden: true })[1]).toBeEnabled();
   expect(screen.getAllByRole("checkbox", { hidden: true })[1].closest("li")).toHaveTextContent("succeeded");
   expect(history).toHaveBeenCalledTimes(2);
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-  expect(history).toHaveBeenCalledTimes(2);
+  expect(streamSubjects()).toEqual([]);
 });
 
-it("stops automatic history polling after a read failure", async () => {
+it("offers Retry after a failed history read and reads nothing on a timer", async () => {
   vi.useFakeTimers();
   const history = vi.mocked(api.fetchSkillTaskHistory).mockResolvedValueOnce({ ...HISTORY, runs: [{ ...HISTORY.runs[0], status: "running" }] }).mockRejectedValue(new Error("history unavailable"));
   panel();
-  await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  await act(async () => { emitChange(["job:old-run"]); await vi.advanceTimersByTimeAsync(1); });
   expect(screen.getByRole("button", { name: "Retry history" })).toBeInTheDocument();
   expect(history).toHaveBeenCalledTimes(2);
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
   expect(history).toHaveBeenCalledTimes(2);
 });
 

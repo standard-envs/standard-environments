@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -7,6 +7,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as analysesApi from "@/data/analyses-client";
 import * as identityStore from "@/lib/identity-store";
 
+
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+
 import { AnalyzeButton, AnalyzeControl } from "./analyze-control";
 import { analysesQuery } from "@/data/analysis-queries";
 
@@ -14,6 +17,7 @@ const GROUP_ID = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   identityStore.setIdentity(identityStore.getServerSnapshot());
 });
 
@@ -52,11 +56,12 @@ function renderWith(ui: ReactNode, refusal: analysesApi.LaunchRefusal | null = n
     targets: ["round", "run_group", "jobs"],
     refusal,
   });
-  return render(<QueryClientProvider client={queries}>{ui}</QueryClientProvider>);
+  installFakeEventSource();
+  return render(<LiveQueryProvider client={queries}>{ui}</LiveQueryProvider>);
 }
 
-/** Shared history avoids duplicate reads while queued polling stops once ready. */
-it("shares history with report loading and keeps queued updates until the report is ready", async () => {
+/** Shared history avoids duplicate reads, and a queued analysis re-reads only on its own change. */
+it("shares history with report loading and follows a queued analysis until the report is ready", async () => {
   vi.useFakeTimers();
   try {
     const target = { kind: "run_group", groupId: GROUP_ID } as const;
@@ -69,11 +74,14 @@ it("shares history with report loading and keeps queued updates until the report
     expect(screen.getByRole("link", { name: "Analyzing…" })).toBeInTheDocument();
     await queries.fetchQuery(analysesQuery(identityStore.getSnapshot().userId, target));
     expect(read).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_001); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(read).toHaveBeenCalledTimes(1);
+    const subject = `analysis:${analysis().analysisId}`;
+    expect(streamSubjects()).toEqual([subject]);
+    await act(async () => { emitChange([subject]); await vi.advanceTimersByTimeAsync(1); });
     expect(screen.getByRole("link", { name: "View analysis" })).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(2);
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(streamSubjects()).toEqual([]);
   } finally { vi.useRealTimers(); }
 });
 

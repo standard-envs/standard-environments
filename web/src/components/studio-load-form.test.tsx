@@ -1,14 +1,38 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EndpointModel, StudioLoadStatus } from "@/contracts";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects, markReady } from "@/lib/live-events.test-support";
 import { STUDIO_LOAD_HELP } from "@/lib/studio-load-help";
 
 import { StudioLoadForm } from "./studio-load-form";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
+
+/** Render the form inside a tab's live stream. */
+function renderLive(ui: ReactElement) {
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper();
+  return render(ui, { wrapper: Wrapper });
+}
+
+/** Deliver the viewer's endpoints change a stored progress write sends. */
+async function endpointsChanged() {
+  // Let a resolved load reply subscribe and open the stream first.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const [subject] = streamSubjects();
+  expect(subject).toMatch(/^endpoints:/);
+  await act(async () => {
+    emitChange([subject!]);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
 
 const ENDPOINT_ID = "1a2b3c4d-0000-4000-8000-000000000001";
 
@@ -391,8 +415,8 @@ describe("StudioLoadForm unload", () => {
   });
 });
 
-describe("StudioLoadForm polling", () => {
-  it("polls every 2s until loaded, then calls onLoaded and stops polling", async () => {
+describe("StudioLoadForm live progress", () => {
+  it("re-reads on each endpoints change until loaded, then calls onLoaded and stops listening", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi
@@ -401,7 +425,7 @@ describe("StudioLoadForm polling", () => {
       .mockResolvedValueOnce(idleStatus("loaded"));
     const onLoaded = vi.fn();
 
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -414,26 +438,31 @@ describe("StudioLoadForm polling", () => {
     fireEvent.click(screen.getByRole("button", { name: /load/i }));
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalled());
 
-    await vi.advanceTimersByTimeAsync(2000);
+    // Nothing is re-read on a timer while the load runs.
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(onLoadProgress).not.toHaveBeenCalled();
+
+    await endpointsChanged();
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/downloading/i)).toBeInTheDocument();
 
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
     expect(onLoadProgress).toHaveBeenCalledTimes(2);
     expect(onLoaded).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(4000);
+    expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).toHaveBeenCalledTimes(2);
   });
 
-  it("stops polling on failed and surfaces the error", async () => {
+  it("stops listening on failed and surfaces the error", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi
       .fn()
       .mockResolvedValue({ ...idleStatus("failed"), error: "server OOM" });
 
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -446,10 +475,11 @@ describe("StudioLoadForm polling", () => {
     fireEvent.click(screen.getByRole("button", { name: /load/i }));
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalled());
 
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
     expect(screen.getByText("server OOM")).toBeInTheDocument();
 
     await vi.advanceTimersByTimeAsync(4000);
+    expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
   });
 });
@@ -474,7 +504,7 @@ describe("StudioLoadForm unload failure (PR 409 finding 4)", () => {
 });
 
 describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
-  it("resets prefill and stops polling the old alias when the key changes", async () => {
+  it("resets prefill and stops following the old alias when the key changes", async () => {
     vi.useFakeTimers();
     const modelA = model({ gatewayAlias: "sh-alias-a" });
     const modelB = model({
@@ -491,7 +521,7 @@ describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loading"));
 
-    const { rerender } = render(
+    const { rerender } = renderLive(
       <StudioLoadForm
         key="ep:sh-alias-a"
         endpointId={ENDPOINT_ID}
@@ -506,11 +536,11 @@ describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
     await vi.waitFor(() =>
       expect(onLoad).toHaveBeenCalledWith(ENDPOINT_ID, "sh-alias-a", expect.anything()),
     );
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
     expect(onLoadProgress).toHaveBeenCalledWith(ENDPOINT_ID, "sh-alias-a");
     const callsForAlias = (alias: string) =>
       onLoadProgress.mock.calls.filter((call) => call[1] === alias).length;
-    const callsForAAfterFirstPoll = callsForAlias("sh-alias-a");
+    const callsForAAfterFirstRead = callsForAlias("sh-alias-a");
 
     rerender(
       <StudioLoadForm
@@ -528,12 +558,13 @@ describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
     expect(screen.getByLabelText(/lanes/i)).toHaveValue(2);
 
     await vi.advanceTimersByTimeAsync(6000);
-    expect(callsForAlias("sh-alias-a")).toBe(callsForAAfterFirstPoll);
+    expect(streamSubjects()).toEqual([]);
+    expect(callsForAlias("sh-alias-a")).toBe(callsForAAfterFirstRead);
   });
 });
 
-describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
-  it("discards a poll response that resolves after the form unmounted", async () => {
+describe("StudioLoadForm progress race safety (PR 409 finding 5)", () => {
+  it("discards a progress response that resolves after the form unmounted", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     let resolveStale: ((status: StudioLoadStatus) => void) | null = null;
@@ -543,7 +574,7 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
     const onLoadProgress = vi.fn().mockReturnValue(stale);
     const onLoaded = vi.fn();
 
-    const view = render(
+    const view = renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model({ loaded: true })}
@@ -554,14 +585,12 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
-    // Fake timers need both: the awaited promise itself, then a timer tick
-    // to flush React's scheduled re-render.
     await onLoad.mock.results[0]!.value;
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
 
     // Unload is disabled during a load, so a target switch (unmount) is how
-    // the state moves on while the poll response is still pending.
+    // the state moves on while the progress response is still pending.
     view.unmount();
     resolveStale!({ ...idleStatus("loading"), phase: "downloading", fraction: 0.2 });
     await vi.advanceTimersByTimeAsync(0);
@@ -573,7 +602,7 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
 });
 
 describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
-  it("retries transient progress failures and ends loaded after a later success", async () => {
+  it("retries a failed progress read after 1 and 2 s, with no further change, and ends loaded", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi
@@ -583,7 +612,7 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
       .mockResolvedValueOnce(idleStatus("loaded"));
     const onLoaded = vi.fn();
 
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -595,38 +624,41 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await onLoad.mock.results[0]!.value;
-    await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
 
     expect(onLoadProgress).toHaveBeenCalledTimes(3);
     expect(onLoaded).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it.each([false, true])("reconciles a failed standalone load (polled: %s) and retains edits", async (polled) => {
+  it.each([false, true])("reconciles a failed standalone load (followed: %s) and retains edits", async (followed) => {
     vi.useFakeTimers();
     const failed = {...idleStatus("failed"), error: "requested Q8_0, actual Q4_K_M"};
     const onLoaded = vi.fn();
-    const onLoad = vi.fn().mockResolvedValue(polled ? idleStatus("loading") : failed);
-    render(<StudioLoadForm endpointId={ENDPOINT_ID} model={model()}
+    const onLoad = vi.fn().mockResolvedValue(followed ? idleStatus("loading") : failed);
+    renderLive(<StudioLoadForm endpointId={ENDPOINT_ID} model={model()}
       onLoad={onLoad} onUnload={vi.fn()} onLoadProgress={vi.fn().mockResolvedValue(failed)}
       onLoaded={onLoaded} />);
     fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
     fireEvent.click(screen.getByRole("button", {name: /^load$/i}));
-    await vi.advanceTimersByTimeAsync(polled ? 2000 : 0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    if (followed) await endpointsChanged();
     expect(onLoaded).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("GGUF variant")).toHaveValue("Q8_0");
     expect(screen.getByText(failed.error)).toBeVisible();
   });
 
-  it("gives up after four consecutive progress failures and re-checks via onLoaded", async () => {
+  it("gives up after a read and three retries fail, and re-checks via onLoaded", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi.fn().mockRejectedValue(new Error("network blip"));
     const onLoaded = vi.fn();
 
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -638,29 +670,135 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await onLoad.mock.results[0]!.value;
-    for (let i = 0; i < 4; i += 1) {
-      await vi.advanceTimersByTimeAsync(2000);
-    }
-    await vi.advanceTimersByTimeAsync(0);
+    await endpointsChanged();
+    await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
 
     expect(onLoadProgress).toHaveBeenCalledTimes(4);
     expect(screen.getByText("network blip")).toBeInTheDocument();
     expect(onLoaded).toHaveBeenCalledTimes(1);
 
-    // No fifth retry once it has given up.
+    // No fifth read once it has given up: the page no longer listens.
     await vi.advanceTimersByTimeAsync(2000);
+    expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).toHaveBeenCalledTimes(4);
   });
 });
 
+describe("StudioLoadForm progress order", () => {
+  it("never lets an older progress reply overwrite a newer one", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    // Each read answers with what the server held when it was sent; the newest reply lands first.
+    let server = 0.2;
+    const pending: (() => void)[] = [];
+    const onLoadProgress = vi.fn(() => {
+      const fraction = server;
+      return new Promise<StudioLoadStatus>((resolve) =>
+        pending.push(() => resolve({ ...idleStatus("loading"), phase: "loading_weights", fraction })));
+    });
+    renderLive(
+      <StudioLoadForm endpointId={ENDPOINT_ID} model={model()} onLoad={onLoad} onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress} onLoaded={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    await endpointsChanged();
+    server = 0.8;
+    await endpointsChanged();
+    for (let reply = 0; reply < 4 && pending.length > 0; reply += 1) {
+      await act(async () => { pending.pop()!(); await vi.advanceTimersByTimeAsync(0); });
+    }
+    expect(screen.getByRole("status")).toHaveTextContent("80%");
+  });
+});
+
+describe("StudioLoadForm settings wait", () => {
+  it("drops its live subscription and rejects when the form unmounts mid-wait", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const view = renderLive(<StudioLoadForm
+      endpointId={ENDPOINT_ID}
+      model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+        cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+        llama_extra_args: ["--flash-attn", "on"],
+      } } })}
+      onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+      onLoaded={vi.fn()} onController={onController}
+    />);
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied.then(() => "resolved", (error: Error) => error.message);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(streamSubjects()[0]).toMatch(/^endpoints:/);
+    view.rerender(<></>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(streamSubjects()).toEqual([]);
+    expect(await outcome).toBe("Settings editor changed during load.");
+    expect(onLoadProgress).toHaveBeenCalledOnce();
+  });
+
+  it("opens no settings wait when the form unmounts before the first progress reply", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    let reply: (status: StudioLoadStatus) => void = () => undefined;
+    const onLoadProgress = vi.fn(() => new Promise<StudioLoadStatus>((resolve) => { reply = resolve; }));
+    const view = renderLive(<StudioLoadForm
+      endpointId={ENDPOINT_ID}
+      model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+        cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+        llama_extra_args: ["--flash-attn", "on"],
+      } } })}
+      onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+      onLoaded={vi.fn()} onController={onController}
+    />);
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied.then(() => "resolved", (error: Error) => error.message);
+    view.rerender(<></>);
+    await act(async () => { reply(idleStatus("loading")); await vi.advanceTimersByTimeAsync(0); });
+    expect(streamSubjects()).toEqual([]);
+    expect(await outcome).toBe("Settings editor changed during load.");
+    expect(onLoadProgress).toHaveBeenCalledOnce();
+  });
+
+  it("does not reconcile a superseded form when a failed read's retry lands after unmount", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    const onLoaded = vi.fn();
+    const onLoadProgress = vi.fn()
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockRejectedValueOnce(new Error("progress read failed"));
+    const view = renderLive(<StudioLoadForm
+      endpointId={ENDPOINT_ID}
+      model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+        cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+        llama_extra_args: ["--flash-attn", "on"],
+      } } })}
+      onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+      onLoaded={onLoaded} onController={onController}
+    />);
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied.then(() => "resolved", (error: Error) => error.message);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(0); });
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    view.rerender(<></>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(await outcome).toBe("Settings editor changed during load.");
+    expect(onLoaded).not.toHaveBeenCalled();
+  });
+});
+
 describe("StudioLoadForm idle progress (PR 409 round 2 finding 2)", () => {
-  it("treats idle as terminal, stops polling, and renders a message", async () => {
+  it("treats idle as terminal, stops listening, and renders a message", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("idle"));
     const onLoaded = vi.fn();
 
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -672,13 +810,14 @@ describe("StudioLoadForm idle progress (PR 409 round 2 finding 2)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await onLoad.mock.results[0]!.value;
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
 
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/no longer tracked/i)).toBeInTheDocument();
     expect(onLoaded).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(4000);
+    expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
   });
 });
@@ -734,12 +873,12 @@ describe("StudioLoadForm unavailable action (PR 409 round 2 finding 4)", () => {
     expect(onLoadProgress).not.toHaveBeenCalled();
   });
 
-  it("treats a progress poll resolving undefined as unavailable and stops polling", async () => {
+  it("treats a progress read resolving undefined as unavailable and stops listening", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi.fn().mockResolvedValue(undefined);
 
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -751,10 +890,11 @@ describe("StudioLoadForm unavailable action (PR 409 round 2 finding 4)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await onLoad.mock.results[0]!.value;
-    await vi.advanceTimersByTimeAsync(2000);
+    await endpointsChanged();
 
     expect(screen.getByText(/not available in this view/i)).toBeInTheDocument();
     await vi.advanceTimersByTimeAsync(4000);
+    expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
   });
 });
@@ -788,7 +928,7 @@ describe("StudioLoadForm load/unload exclusion (PR 409 round 3)", () => {
     );
   });
 
-  it("a load response arriving after unmount starts no poll", async () => {
+  it("a load response arriving after unmount starts no live wait", async () => {
     vi.useFakeTimers();
     let releaseLoad: (status: StudioLoadStatus) => void = () => {};
     const onLoad = vi.fn(
@@ -798,7 +938,7 @@ describe("StudioLoadForm load/unload exclusion (PR 409 round 3)", () => {
         }),
     );
     const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loading"));
-    const view = render(
+    const view = renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model()}
@@ -815,6 +955,7 @@ describe("StudioLoadForm load/unload exclusion (PR 409 round 3)", () => {
     releaseLoad(idleStatus("loading"));
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(2000);
+    expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).not.toHaveBeenCalled();
   });
 });
@@ -825,7 +966,7 @@ describe("StudioLoadForm reload guards (PR 409 round 4)", () => {
     const onActiveChange = vi.fn();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loaded"));
-    render(
+    renderLive(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model({ loaded: true })}
@@ -842,9 +983,7 @@ describe("StudioLoadForm reload guards (PR 409 round 4)", () => {
       await onLoad.mock.results[0]!.value;
     });
     expect(onActiveChange).toHaveBeenLastCalledWith(true);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
+    await endpointsChanged();
     expect(onActiveChange).toHaveBeenLastCalledWith(false);
   });
 

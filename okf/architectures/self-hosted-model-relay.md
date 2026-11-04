@@ -209,7 +209,10 @@ rows are never rewritten.
 2. **Connect** — `frps` calls the plugin: `Login` (token must match a live
    endpoint), `NewProxy` (must be `tcp`, exactly the allocated port, proxy
    name `<user>.models` or bare `models`) → `connected`; `CloseProxy` →
-   `disconnected`; `Ping` and `Login` update `last_seen_at`.
+   `disconnected`; `Ping` and `Login` update `last_seen_at`. The owner's endpoint list
+   re-reads when a stored status or probe changes (an `endpoints:` live event,
+   `okf/architectures/live-events.md`) and on window focus; no trigger watches
+   `last_seen_at`, so a relay that drops with no `CloseProxy` shows on the next one.
 3. **Refresh** — resolve the target (relay: `internal_host:port`; public:
    re-resolve, all addresses public), run the probe, upsert
    `endpoint_models`, register each model on LiteLLM
@@ -295,14 +298,21 @@ rows are never rewritten.
    not revoked, and refuses a second load in flight (409); it fires
    `POST /v1/load` in a background `asyncio.Task` tracked in a process-local
    `app.state.studio_loads` dict keyed by endpoint id (no table — a restart
-   drops in-flight state, which is fine, since the caller re-polls Studio's
-   own `/v1/status`), because Studio's `/v1/load` blocks server-side until
+   drops in-flight state, which is fine, since the progress route then reads
+   Studio's own `/v1/status`), because Studio's `/v1/load` blocks server-side until
    the model is resident. On completion it opens a fresh session and calls
    `refresh_endpoint`, the same probe-and-register path as a manual refresh,
    so `loaded`, `parallel_slots`, `context_length`, and quantization update
    from the server's own `/v1/status`. `GET …/load-progress` combines the
-   process-local job state with a live poll of Studio's own
-   `/v1/load-progress`. `POST …/unload` sends `POST /v1/unload` then
+   process-local job state with the progress stored in the `model_endpoints`
+   columns `studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`
+   and `studio_load_fraction`: Studio has no progress push, so one
+   follower per process (`_follow_loads`) reads every running load's
+   `/v1/load-progress` every 2 s and stores it when it changes, and the
+   `model_endpoints` trigger sends the `endpoints:` event the load form re-reads on
+   (2026-11-03). The load clears the columns with its lease. A load whose job died with its
+   process is adopted by the next progress read and ended by the follower when Studio goes
+   idle or after the lease a load started here gets. `POST …/unload` sends `POST /v1/unload` then
    refreshes the same way, and cancels a load of that endpoint still waiting
    for running trials, which would otherwise send `/v1/load` once they drain. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,
@@ -317,7 +327,7 @@ rows are never rewritten.
    tracking is lost. This applies to all Unsloth models. The background
    job's state flips to `loaded` only once that post-load refresh commits
    (or, on a partial gateway refusal, once the partial rows commit) --
-   never before, so a progress poll never reports `loaded` against a still-
+   never before, so a progress read never reports `loaded` against a still-
    stale endpoint row (Codex finding, PR 409). An unexpected refresh crash
    fails the job instead of stranding it `loading` forever ("model loaded
    but the endpoint refresh failed: `<exc>`"); a commit failure inside the
@@ -522,9 +532,10 @@ The module action registry gained `endpoints.load` / `endpoints.unload` /
 endpoint writes; `useVault` implements them against `loadStudioModel` /
 `unloadStudioModel` / `studioLoadProgress`, invalidating the endpoint list on
 load and unload; because `endpoints.load` returns while Studio is still
-loading, the terminal progress poll (`loaded`, `failed`, or `idle`) performs
+loading, the terminal progress read (`loaded`, `failed`, or `idle`) performs
 the final refresh of `loaded`/`loadOptions`, and the form calls the endpoint
-refresh when polling gives up after repeated transport failures.
+refresh when progress reads give up after repeated transport failures. The form
+re-reads progress on each `endpoints:` live event, never on a timer.
 
 Two scope notes from the layer-2 build: the agent roster's self-hosted catalog
 (`AgentRosterEntry.selfHostedModels`, `AgentCatalogModel`) carries no
@@ -815,7 +826,7 @@ expires after the wait and load budgets if the API process dies. Progress after 
 restart reports a settings mismatch as a failed load with requested/actual values.
 After active trials drain, the load checks for a routing edit or revocation before
 resolving credentials and dispatching to Studio.
-Tracked completed loads also verify current settings; a variant rename is polled
+Tracked completed loads also verify current settings; a variant rename is followed
 through the initiating job's stable model identity. Load progress verifies only a
 saved request: a model nobody saved settings for reads loaded even after a reload from
 Studio's own UI changed its context or lanes, since stored facts are an observation. Saved JSON argument arrays are

@@ -11,7 +11,7 @@ import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Any, TypeIs, cast
@@ -128,7 +128,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
-from ge_core.gcp_batch.placement import UNKNOWN_METRIC
+from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
@@ -2664,6 +2664,11 @@ async def _stockouts_by_group(
     if not decided:
         return {}
     marks = await recent_zone_stockouts(session)
+    if not marks:
+        return {}
+    # The marks age on the database clock, so their remaining life is measured on it.
+    now = (await session.execute(sa.select(sa.func.now()))).scalar_one()
+    ttl = timedelta(seconds=STOCKOUT_TTL_SECONDS)
     out: dict[UUID, RunGroupStockoutRead] = {}
     for group_id, (region, machine_type) in decided.items():
         found = [
@@ -2677,6 +2682,9 @@ async def _stockouts_by_group(
                 region=region,
                 zones=sorted(zone for zone, _ in found),
                 last_seen_at=max(at for _, at in found),
+                expires_in_seconds=(
+                    min(at for _, at in found) + ttl - now
+                ).total_seconds(),
             )
     return out
 

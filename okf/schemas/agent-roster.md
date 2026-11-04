@@ -190,8 +190,9 @@ all expired reads `listing_timed_out`. `POST /settings/credentials/{id}/models/r
 returns `{requested: [{harness, version}]}`, one listing per CLI it queued. Since
 2026-10-15 the launcher offers "refresh models" on every stored-list card, a good one
 included, so a model the account gained since its last listing appears without waiting
-for the six-hour relist; the card then re-reads every `LISTING_POLL_MS` until the
-catalog's `observed_at` moves or `LISTING_DEADLINE_MS` passes (`usePickerRoster.relist`).
+for the six-hour relist; the card then re-reads when the sign-in's listing is stored (a
+`listings:` live event) until the catalog's `observed_at` moves or `LISTING_DEADLINE_MS`
+passes (`usePickerRoster.relist`).
 `ge models refresh [--credential <id>]` calls the same route for each of the caller's
 sign-ins, or the one named.
 
