@@ -110,6 +110,9 @@ product is involved. Until both secrets are set, the endpoint answers 503. One-t
    `corepack pnpm exec wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
    spaces Google shows them with. Then list `CONTACT_FROM` under that mailbox's Gmail Settings,
    Accounts, "Send mail as", the setting that lets it send from the alias.
+3. A Worker under a new `name` starts with no secrets. After its first deploy, put
+   `TURNSTILE_SECRET`, `SMTP_PASSWORD` and `BLOG_DRAFT_SECRET` on it before any traffic is sent
+   its way; until then the contact form and drafts answer 503.
 
 When a send fails, the form tells the visitor to email `CONTACT_TO` if the mail server refused
 outright (a 5xx reply, such as `535` for a rejected login) and offers a retry otherwise. The

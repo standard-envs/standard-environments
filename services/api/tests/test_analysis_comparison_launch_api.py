@@ -248,7 +248,7 @@ async def test_comparison_refuses_unverified_or_pre_metrics_sources(
         baseline_analysis_id=source.analysis_id,
     )
     assert response.status_code == 404, response.text
-    assert "GE Analyze" in response.json()["detail"]["message"]
+    assert "SE Analyze" in response.json()["detail"]["message"]
 
 
 @pytest.mark.parametrize(
