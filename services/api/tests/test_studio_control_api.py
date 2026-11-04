@@ -263,6 +263,9 @@ async def relay_services(api_app, tmp_path, session: AsyncSession):
         autoflush=SESSION_AUTOFLUSH,
         join_transaction_mode="create_savepoint",
     )
+    # Review (#1448): the unload 409 test passes with its route's commit deleted,
+    # wrapper or not: the suite override never rolls back a failed request and
+    # flushes before the next, so a flush-only commit hides nothing it could catch.
     api_app.dependency_overrides[get_session] = _no_commit_session(
         api_app.dependency_overrides[get_session]
     )
