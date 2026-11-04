@@ -74,12 +74,15 @@ export function WeakTasks({ v }: { v: View }) {
   const scored = stats.filter((t) => !bad(t.discrimination));
   const groups = v.m.d.stats.omnibus?.configs ?? v.m.compared.length;
   const signif = scored.filter((t) => t.discrimination_significant !== false).length;
-  const low = scored.filter((t) => t.discrimination! < 0.2).length, saturated = stats.filter((t) => t.saturated).length;
+  const low = scored.filter((t) => t.discrimination! < 0.2).length, none = stats.length - scored.length;
+  // A saturated task has no discrimination, so it is counted among those with none, not beside them.
+  const flat = stats.filter((t) => bad(t.discrimination) && t.saturated).length;
+  const without = none ? `; ${none} ${none === 1 ? "has" : "have"} none${!flat ? "" : flat < none ? `, ${flat} of them saturated` : none === 1 ? ", saturated" : ", every one saturated"}` : "";
   const rows = scored.map((t): TaskRow => ({ key: t.task, search: v.m.taskName(t.task), sort: { weak: -t.discrimination!, mean: t.field_mean ?? null },
     cells: [v.m.taskShort(t.task), fmt("fraction", t.discrimination), fmt("fraction", t.field_mean), t.saturated ? "saturated" : t.discrimination! < 0.2 ? "below 0.2" : "",
       t.discrimination_significant === false ? "no" : "yes"] }));
   return <div className="space-y-2">
-    <p className="text-sm">{say(v.m, `${scored.length} tasks discriminate: ${low} below 0.2, ${saturated} saturated, ${stats.length - scored.length} with none.`)}{" "}
+    <p className="text-sm">{say(v.m, `${scored.length} of ${stats.length} tasks discriminate, ${low} of them below 0.2${without}.`)}{" "}
       {signif === 0 && scored.length ? <span className="text-muted">{say(v.m, `None is significant: with ${groups} ${setName(v.m, "run groups")} a task's correlation with the rest needs to be very high to clear chance.`)}</span> : null}</p>
     <PagedTable v={v} noun="tasks" headers={["Task", "Discrimination", "Field mean", "Flag", "Significant"]} rows={rows} empty="No task discriminates."
       sorts={[["weak", "Weakest first"], ["mean", "Easiest first"]]} />

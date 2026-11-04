@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { View } from "./board-charts";
-import { bad, fmt, meta, say, setName, signed } from "./board-model";
+import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
@@ -31,6 +31,8 @@ export function SectorMix({ v }: { v: View }) {
   const [drill, setDrill] = useState(false);
   if (!axis) return <SectorGate v={v} />;
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
+  // Bars scale to the largest sector, so a 3% sector still reads as a bar beside a 38% one.
+  const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   const cross = v.m.d.sectors!.cross;
   return <div className="space-y-2">
@@ -44,7 +46,7 @@ export function SectorMix({ v }: { v: View }) {
             ...v.m.order.map((id) => fmt("fraction", c.cells.find((x) => x.config === id)?.mean))] }))} />
       : <Table head={["Sector", "Tasks", "Share", "Low-confidence labels", "Also touches"]} rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
           cells: [<span key="n">{t.label}{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
-            <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.round((t.tasks / total) * 80)}px` }} />{fmt("percent", t.tasks / total)}</span>,
+            <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>,
             t.low_confidence || "–", t.also || "–"] }))} />}
     {drill ? <p className="text-xs text-muted">{say(v.m, `Mean reward per run group; only pairs of five or more tasks are drawn.`)}</p> : null}
   </div>;
@@ -89,9 +91,9 @@ export function SectorMarks({ v }: { v: View }) {
       marked.filter((m) => m.mark === "weak").map((m) => `${label.get(m.term)} ${signed(m.diff)}`).join(", ") || "–", mine[0].contrasts] }];
   });
   return <div className="space-y-2">{control}
-    {rows.length ? <Table head={[setName(v.m, "Run group", true), "Strong", "Weak", "Sectors tested"]} rows={rows} />
+    {rows.length ? <Table head={[say(v.m, "Run group"), "Strong", "Weak", "Sectors tested"]} rows={rows} />
       : <p className="text-sm text-muted">{say(v.m, "No run group has a sector of five or more tasks with enough other tasks to compare.")}</p>}
-    <p className="text-xs text-muted">The difference is the sector&apos;s mean reward less the run group&apos;s mean over its other tasks; a sector is listed only when that survives the correction over the sectors tested.</p>
+    <p className="text-xs text-muted">{say(v.m, "The difference is the sector's mean reward less the run group's mean over its other tasks; a sector is listed only when that survives the correction over the sectors tested.")}</p>
   </div>;
 }
 
@@ -116,9 +118,9 @@ export function SectorBalanced({ v }: { v: View }) {
   if (!axis) return <SectorGate v={v} />;
   const rows = [...axis.balanced].sort((a, b) => b.macro - a.macro);
   return <div className="space-y-2">{control}
-    {rows.length ? <Table head={[setName(v.m, "Run group", true), "Task-weighted", "Sector-balanced", "Difference", "Sectors"]} rows={rows.map((b) => ({ key: b.config,
+    {rows.length ? <Table head={[say(v.m, "Run group"), "Task-weighted", "Sector-balanced", "Difference", "Sectors"]} rows={rows.map((b) => ({ key: b.config,
       cells: [v.m.label[b.config] ?? b.config, fmt("fraction", b.micro), fmt("fraction", b.macro), bad(b.micro) ? "–" : signed(b.macro - b.micro), b.sectors] }))} />
       : <p className="text-sm text-muted">{say(v.m, "Needs two or more compared run groups and sectors of five or more tasks they all ran.")}</p>}
-    <p className="text-xs text-muted">The sector-balanced score is the mean over sectors (not thin, run by every compared group) of each sector&apos;s mean reward, so a large sector counts once, as a small one does.</p>
+    <p className="text-xs text-muted">{say(v.m, "The sector-balanced score is the mean over sectors (not thin, run by every compared run group) of each sector's mean reward, so a large sector counts once, as a small one does.")}</p>
   </div>;
 }

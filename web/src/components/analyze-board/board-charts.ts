@@ -211,7 +211,8 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
   return { h: rowsHeight(ids.length), skipped, missing, opt: { ...base(v),
-    grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
+    // A bar's label sits past its end, outside what containLabel measures: 11 px mono is about 6.7 px a character.
+    grid: { left: 18, right: right ? 8 : Math.max(40, Math.ceil(Math.max(0, ...rows.map((r) => (fv(r.value) + (r.note ? ` · ${r.note}` : "")).length)) * 6.7) + 8), top: 8, bottom: 28, containLabel: true },
     xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex]) }),

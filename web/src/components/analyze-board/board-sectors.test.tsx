@@ -84,3 +84,18 @@ it("offers every measure the stored sector cells carry, in the order the build w
   const card = CARDS.find((c) => c.id === "sec-grid")!;
   expect(card.list!(v, null)).toEqual(["reward", "input_tokens"]);
 });
+
+it("heads its run group columns plainly and says model group on a model board", () => {
+  const base = view();
+  const v = { ...base, m: buildModel({ ...base.m.d, group: { ...base.m.d.group, kind: "model" } } as Board) };
+  render(<SectorBalanced v={v} />);
+  expect(screen.getAllByRole("columnheader")[0].textContent).toBe("Model group");
+  expect(screen.getByText(/run by every compared model group/)).toBeTruthy();
+});
+
+it("draws each share bar against the largest sector", () => {
+  const v = view();
+  const { container } = render(<SectorMix v={v} />);
+  const widths = [...container.querySelectorAll("i.bg-accent")].map((i) => (i as HTMLElement).style.width);
+  expect(widths).toEqual(["120px", "48px", "18px"]);
+});

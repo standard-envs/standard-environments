@@ -92,6 +92,15 @@ it("says no task correlation is defined when every stored correlation is blank",
   expect(graphic?.style.text).toContain("no correlation is defined");
 });
 
+it("leaves room on a bar chart for the longest value and note it prints at a bar's end", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const note = "recorded on 252 of 254 tasks";
+  const built = ranked(v, [{ config: first, value: 54, note }, ...rest.map((config) => ({ config, value: 19 }))], "n_turns", { unit: "count" });
+  // 11 px monospace runs about 6.7 px a character; the label is "54 · recorded on 252 of 254 tasks".
+  expect((built.opt.grid as { right: number }).right).toBeGreaterThanOrEqual(Math.ceil(`54 · ${note}`.length * 6.7));
+});
+
 it("lets a negative fraction, such as an ICC below zero, reach past the axis origin", () => {
   const v = patched({});
   const [first, ...rest] = v.m.ids;

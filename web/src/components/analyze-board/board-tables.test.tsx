@@ -69,6 +69,15 @@ it("says when no task's discrimination can be significant at this group count", 
   expect(screen.getByText(/None is significant/)).toBeTruthy();
 });
 
+it("counts the tasks that discriminate, and the saturated ones among those with none, once each", () => {
+  const v = view();
+  const [a, b, c] = v.m.tasks;
+  const row = (task: string, discrimination: number | null, saturated: boolean) => ({ task, field_mean: 0.5, spread: 0.2, discrimination, saturated });
+  const tasks = [row(a, 0.1, false), row(b, 0.6, false), row(c, null, true)];
+  render(<WeakTasks v={view({ stats: { ...v.m.d.stats, tasks } })} />);
+  expect(screen.getByText(/^2 of 3 tasks discriminate, 1 of them below 0\.2; 1 has none, saturated\./)).toBeTruthy();
+});
+
 it("lists task pairs at the duplicate line, strongest first", () => {
   const v = view();
   const [a, b, c] = v.m.tasks;
