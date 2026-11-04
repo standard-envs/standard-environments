@@ -12,7 +12,7 @@ instead.
 ## Build
 
 ```bash
-uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.5
+uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.6
 uv run python scripts/build_verifier_image.py --print    # resolve only, build nothing
 ```
 
@@ -65,7 +65,7 @@ context** (SPEC §5.3). So the image is selected by `tests/Dockerfile`:
 
 ```dockerfile
 # tests/Dockerfile
-FROM ge-verifier:0.4.5
+FROM ge-verifier:0.4.6
 COPY . /tests
 ```
 
@@ -126,12 +126,12 @@ grade can be traced to exactly what produced it without the registry still
 holding the tag:
 
 ```bash
-docker run --rm --entrypoint cat ge-verifier:0.4.5 /etc/ge-verifier.json
+docker run --rm --entrypoint cat ge-verifier:0.4.6 /etc/ge-verifier.json
 ```
 
 Bump `DEFAULT_VERIFIER_IMAGE` when any pin changes; the build script takes its tag from it.
 
-`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.5`, the tag a
+`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.6`, the tag a
 scaffolded task writes; a task keeps the tag its `tests/Dockerfile` pins until it is rebuilt.
 
 ## Self-check
@@ -153,7 +153,7 @@ mkdir -p ~/.cache/ge-verifier-example
 docker run --rm --network none \
   -v $PWD/images/verifier/example:/tests:ro \
   -v ~/.cache/ge-verifier-example:/logs/verifier \
-  ge-verifier:0.4.5
+  ge-verifier:0.4.6
 ```
 
 `example/tests/` exercises built-in and ge-criteria programmatic dimensions,
