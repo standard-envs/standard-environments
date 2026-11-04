@@ -14,8 +14,8 @@ the private [`harbor-patches`](https://github.com/davidbzyk/harbor-patches) fork
 so installing needs access to it.
 
 Status: a development platform with invite-only WorkOS sign-in at
-[`dev.general-environments.ai`](https://dev.general-environments.ai/auth/sign-in).
-The public `general-environments.ai` site is separate. New developers use their
+[`dev.standardenvs.com`](https://dev.standardenvs.com/auth/sign-in).
+The public `standardenvs.com` site is separate. New developers use their
 own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 
 ## What it does

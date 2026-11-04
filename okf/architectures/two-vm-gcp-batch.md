@@ -228,7 +228,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 
 ## Resident Boot Disk Image Baking
 
-To eliminate cold-pull container latency during distributed batch runs, General Environments implements a resident boot image baking workflow:
+To eliminate cold-pull container latency during distributed batch runs, Standard Environments implements a resident boot image baking workflow:
 
 - **Golden Image Family**: `scripts/bake_batch_boot_image.py` (the `bake-batch-boot-image` Makefile target) snapshots a boot image into the `ge-batch-<dataset>` image family, and `infra/gcpbatch/main.tf` resolves each family with a `google_compute_image` data source.
 - **Pre-cached Layers**: All heavy base layers (`<dataset>-env`, `<dataset>-grader`, and `batch-runner`) are baked directly into the root filesystem.

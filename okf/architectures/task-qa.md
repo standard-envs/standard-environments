@@ -345,7 +345,15 @@ notice missed and to keep the tunnel from closing a quiet connection.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
-evidence. Each selected execution also freezes its task manifest, draft revision
+evidence. A selection naming a run's jobs may include a regrade whose trial outcome roots in a job
+that run holds (`run_group_membership.credited_membership`); the root need not be named.
+That is the run the leaderboard credits the regrade's evidence to, so an Analyze handoff
+naming a regrade resolves (two regrades in RandomBench's model groups were refused before
+2026-11-04). A run selected without naming jobs keeps its own executions and never takes a
+regrade; a regrade of another run's trial is still `A selected execution is outside this
+run`. A selected regrade's task source is the published archive of the version it ran, since
+`jobs.retry_grading_job` never runs the run's slot or draft pins.
+Each selected execution also freezes its task manifest, draft revision
 and injected skill-overlay identity. Task file tools accept `job_id` and require it
 when selected arms differ. Injected skills use the separate `skill_overlay` source;
 a changed or missing binding refuses the read instead of falling back to published
@@ -881,7 +889,7 @@ settings, harness runner, Cloud SQL and CAS; there is no separate standalone ser
 database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
-`ge.toml` or saved Pick prompts selection. All eligible prose remains available,
+`se.toml` or saved Pick prompts selection. All eligible prose remains available,
 and the caller's database-backed Prompts view defines initial editable files through
 exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
 without a saved view, enabled skill entrypoints start selected. Successful Prompts view saves
@@ -1275,10 +1283,10 @@ databases require their own reachable callback. Existing plugin-run
 project, job, service-account, CAS and Secret Manager configuration is required.
 The worker secret-management IAM condition admits both `ge-plugin-` analysis
 secrets and `ge-task-qa-` conversation-generation secrets; no other prefix is added.
-On `dev.general-environments.ai`, the tunnel routes only
+On `dev.standardenvs.com`, the tunnel routes only
 `^/task-qa/runtime/[0-9a-fA-F-]{36}/[0-9]+/(next|events|tools)$` to the hosted API
 at `http://127.0.0.1:8001`. Other paths keep the web service and its sign-in boundary.
-Set `GE_WORKER_TASK_QA_API_URL=https://dev.general-environments.ai` in the
+Set `GE_WORKER_TASK_QA_API_URL=https://dev.standardenvs.com` in the
 control-plane Secret Manager env and recreate the worker after changing it.
 No production runtime depends on a developer machine. Enabling Settings alone does
 not deploy the updated image or supply the worker's API URL.

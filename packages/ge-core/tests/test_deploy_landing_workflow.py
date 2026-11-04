@@ -63,8 +63,8 @@ def test_the_deploy_runs_the_wrangler_the_lockfile_pins() -> None:
 def test_the_worker_serves_the_apex_as_its_custom_domain() -> None:
     config = (LANDING / "wrangler.jsonc").read_text()
 
-    assert '"name": "ge-coming-soon"' in config
-    assert '{ "pattern": "general-environments.ai", "custom_domain": true }' in config
+    assert '"name": "se-landing"' in config
+    assert '{ "pattern": "standardenvs.com", "custom_domain": true }' in config
 
 
 def test_node_and_pnpm_come_from_the_repo_pins_not_the_runner_image() -> None:

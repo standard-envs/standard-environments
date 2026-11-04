@@ -53,7 +53,7 @@ async def test_imported_repository_defaults_allow_static_draft_instruction_edits
     )
     repo.install(
         {
-            f"GET {repository_fixtures.REPO}/contents/ge.toml": (
+            f"GET {repository_fixtures.REPO}/contents/se.toml": (
                 200,
                 repository_fixtures._manifest_at("evals/tasks", declaration.encode()),
             )

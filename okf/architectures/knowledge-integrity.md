@@ -67,7 +67,7 @@ gets a list entry becomes a list, the mapping its older item unchanged (2026-10-
 The initial required flows are outcomes, submission/run groups, worker execution,
 credentials, and harness/model routing, including their frontend consumers.
 The code-review plugin's code is required too: its action and CI script, `review_core`
-(Python, TOML and JSON), the eval generator's scripts, its `exclude.txt` and `ge.toml`, and the two
+(Python, TOML and JSON), the eval generator's scripts, its `exclude.txt` and `se.toml`, and the two
 `code-review*.yml` workflows (`okf/architectures/code-review-plugin.md`). Its prompts
 (skills and `.md` templates) and generated evals are left out on purpose, so a prompt edit
 needs no OKF update.

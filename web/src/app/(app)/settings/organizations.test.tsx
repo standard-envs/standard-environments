@@ -19,7 +19,7 @@ const ME = identityStore.PRESETS.contributor.userId;
 function org(overrides: Record<string, unknown> = {}) {
   return {
     name: "general-environments",
-    display_name: "General Environments",
+    display_name: "Standard Environments",
     github_login: null,
     role: "owner",
     members: [{ user_id: ME, display_name: "Me", email: "me@example.com", role: "owner", via_github: false }],
@@ -60,13 +60,13 @@ describe("Organizations", () => {
 
     expect(await screen.findByText(/You belong to no orgs yet/)).toBeInTheDocument();
     expect(fetchMock.mock.calls[0][0]).toBe(apiUrl("/orgs"));
-    await user.type(screen.getByPlaceholderText("general-environments"), "general-environments");
-    await user.type(screen.getByPlaceholderText("General Environments"), "General Environments");
+    await user.type(screen.getByPlaceholderText("standard-environments"), "general-environments");
+    await user.type(screen.getByPlaceholderText("Standard Environments"), "Standard Environments");
     await user.click(screen.getByRole("button", { name: "Create org" }));
 
     expect(JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string)).toEqual({
       name: "general-environments",
-      display_name: "General Environments",
+      display_name: "Standard Environments",
     });
     expect(await screen.findByRole("article", { name: "Org general-environments" })).toBeInTheDocument();
   });
@@ -76,8 +76,8 @@ describe("Organizations", () => {
     const user = userEvent.setup();
     mount();
 
-    const field = await screen.findByPlaceholderText("general-environments");
-    for (const bad of ["General Environments", "acme!", "bad..org"]) {
+    const field = await screen.findByPlaceholderText("standard-environments");
+    for (const bad of ["Standard Environments", "acme!", "bad..org"]) {
       await user.clear(field);
       await user.type(field, bad);
       expect(screen.getByRole("button", { name: "Create org" })).toBeDisabled();

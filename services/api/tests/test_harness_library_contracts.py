@@ -95,7 +95,7 @@ async def test_private_raw_download_preserves_bytes_and_owner_boundary(
         headers=owner,
         content=pack(
             {
-                "ge.toml": b'[harness]\nname="raw-download"\n',
+                "se.toml": b'[harness]\nname="raw-download"\n',
                 path: content,
             }
         ),

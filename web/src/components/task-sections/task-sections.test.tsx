@@ -182,7 +182,7 @@ function job(status: api.PlatformJob["status"]): api.PlatformJob {
   return { id: JOB_ID, submittedBy: USER, submittedAt: "2026-08-22T11:59:00Z", kind: "harbor_run", status, environment: "gcpbatch", cancelRequestedAt: null, estimatedUsd: 0.2, trialIds: [], liveTrialIds: [] };
 }
 
-/** Lets GE analyze launch, as the analyses launch options allow it by default. */
+/** Lets SE analyze launch, as the analyses launch options allow it by default. */
 function stubLaunchOptions() {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "run-analysis", version: "0.3.0", targets: ["round", "run_group", "jobs"], refusal: null });
 }
@@ -505,17 +505,17 @@ describe("TaskRunsSection", () => {
     expect(screen.getByText("0.98").className).toBe(unsolved.className);
   });
 
-  it("offers GE analyze on the run's job to the person who launched it", async () => {
+  it("offers SE analyze on the run's job to the person who launched it", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
     const fetched = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
     stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "SE analyze" })).toBeVisible();
     expect(fetched).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
   });
 
-  it("offers no GE analyze launch while the run's job is still running, even once this trial has finished", async () => {
+  it("offers no SE analyze launch while the run's job is still running, even once this trial has finished", async () => {
     vi.spyOn(api, "fetchJob").mockResolvedValue(job("running"));
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
     vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis("a1", "2026-10-21T10:00:00Z")]);
@@ -523,7 +523,7 @@ describe("TaskRunsSection", () => {
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
     expect(await screen.findByRole("button", { name: "View analysis" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   });
 
   it("shows another person's earlier GE analyses without offering a launch", async () => {
@@ -533,7 +533,7 @@ describe("TaskRunsSection", () => {
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
     expect(await screen.findByRole("button", { name: "View analysis" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   });
 
   it("picks between earlier GE analyses and opens the chosen report", async () => {
@@ -550,14 +550,14 @@ describe("TaskRunsSection", () => {
     expect(navigation.push).toHaveBeenCalledWith("/benchmarks/analyses/a1");
   });
 
-  it("keeps Harbor analyze beside GE analyze, with the credential it needs", async () => {
+  it("keeps Harbor analyze beside SE analyze, with the credential it needs", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
     vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
     vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
     stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "SE analyze" })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute("title", "Requires a configured credential compatible with codex and gpt-5.4-mini");
   });
 

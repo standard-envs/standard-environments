@@ -26,7 +26,7 @@ it("uses the parent run list for model-row ownership without fetching each full 
   });
   const user = userEvent.setup();
   mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
   expect(fetchRunGroup).not.toHaveBeenCalled();
   expect(fetchRunGroups).not.toHaveBeenCalled();
@@ -38,7 +38,7 @@ it("allows admins to launch model-row analyses without fetching run ownership", 
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
   expect(fetchRunGroup).not.toHaveBeenCalled();
 });
@@ -53,7 +53,7 @@ it("keeps immutable off-page ownership cached after other run details become sta
   }, { updatedAt: Date.now() - 60_000 });
   const user = userEvent.setup();
   mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
   expect(fetchRunGroup).not.toHaveBeenCalled();
 });
@@ -69,7 +69,7 @@ it("keeps foreign cached owners blocked and reads only missing owners", async ()
   });
   const user = userEvent.setup();
   mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await waitFor(() => expect(screen.getAllByText("Analyze control").some((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
   expect(screen.getAllByText("Analyze control").filter((control) => control.getAttribute("data-launchable") === "true")).toHaveLength(1);
   expect(fetchRunGroup).toHaveBeenCalledExactlyOnceWith(missing, expect.anything());
@@ -80,13 +80,13 @@ it("reuses a ready report detail between report selection and its rendered resul
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
-  await screen.findByRole("link", { name: "Open complete GE Analyze report" });
+  await screen.findByRole("link", { name: "Open complete SE Analyze report" });
   expect(fetchAnalysis).toHaveBeenCalledTimes(1);
 });
 
-/** Public rounds are picked on GE Analyze by their recorded configuration. */
+/** Public rounds are picked on SE Analyze by their recorded configuration. */
 it("labels, filters and picks public rounds by their recorded configuration", async () => {
   const roundId = "33333333-3333-4333-8333-333333333333";
   vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValueOnce({
@@ -115,15 +115,15 @@ it("labels, filters and picks public rounds by their recorded configuration", as
   }
   await user.click(screen.getByRole("checkbox", { name: new RegExp(roundId) }));
   expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
-  // GE Analyze reads reports, never a live snapshot.
+  // SE Analyze reads reports, never a live snapshot.
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
 
-it("launches one analysis per selected public run, from GE Analyze", async () => {
+it("launches one analysis per selected public run, from SE Analyze", async () => {
   mount();
   await openAnalyze();
   expect(await screen.findByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
-  await clickWhenEnabled("Run GE Analyze (2)");
+  await clickWhenEnabled("Run SE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
@@ -137,7 +137,7 @@ it("leaves out a run group whose every slot was cancelled, even when the URL sel
   await openAnalyze();
   expect(await screen.findByText(/Choose runs and baseline · 2 selected/)).toBeInTheDocument();
   expect(screen.queryByRole("radio", { name: new RegExp(CANCELLED) })).not.toBeInTheDocument();
-  await clickWhenEnabled("Run GE Analyze (2)");
+  await clickWhenEnabled("Run SE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: CANCELLED }, undefined);
 });
@@ -155,8 +155,8 @@ it("carries the earlier recommendations into each follow-up analysis", async () 
   window.history.replaceState(null, "", `${window.location.href}&previous_analysis=${FIRST}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(await screen.findByRole("button", { name: "Run GE Analyze (2)" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: "Run SE Analyze (2)" }));
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
 });
@@ -166,14 +166,14 @@ it("does not compare older reports that saved no metrics", async () => {
   mount();
   await openAnalyze();
   expect(await screen.findAllByRole("button", { name: "Use recommendations" })).toHaveLength(2);
-  expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Compare SE Analyze reports" })).toBeDisabled();
 });
 
 it("pins the chosen baseline when saving a comparison", async () => {
   window.history.replaceState(null, "", `/?compare=${FIRST}&compare=${SECOND}&baseline=${SECOND}`);
   mount();
   await openAnalyze();
-  await clickWhenEnabled("Compare GE Analyze reports");
+  await clickWhenEnabled("Compare SE Analyze reports");
   await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([SECOND, FIRST], SECOND));
   expect(new URLSearchParams(window.location.search).get("comparison")).toBe("33333333-3333-4333-8333-333333333333");
 });
@@ -185,7 +185,7 @@ it("does not apply a report's recommendations back to its source run", async () 
   // The reports read their analyses first, so the next read is the launch's previous analysis.
   await screen.findAllByRole("button", { name: "Use recommendations" });
   vi.mocked(fetchAnalysis).mockResolvedValueOnce({ groupId: FIRST, entryFile: "SUMMARY.md", files: [] } as never);
-  await clickWhenEnabled("Run GE Analyze (2)");
+  await clickWhenEnabled("Run SE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
@@ -213,7 +213,7 @@ it("ignores newer uploaded reports when selecting hosted analysis and comparison
   ] as never);
   mount();
   await openAnalyze();
-  await clickWhenEnabled("Compare GE Analyze reports");
+  await clickWhenEnabled("Compare SE Analyze reports");
   await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([FIRST, SECOND], FIRST));
   expect(fetchAnalysis).not.toHaveBeenCalledWith("uploaded", expect.anything());
 });
@@ -223,7 +223,7 @@ it("does not enable comparison from uploaded reports alone", async () => {
   mount();
   await openAnalyze();
   await screen.findAllByRole("button", { name: "Use recommendations" });
-  expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Compare SE Analyze reports" })).toBeDisabled();
 });
 
 it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /calculated and stored when this group's scores last changed/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
@@ -263,7 +263,7 @@ it.each([
   vi.mocked(previewAnalysisDeletion).mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 });
   vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333", "55555555-5555-4555-8555-555555555555"]; });
   mount();
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await user.click(await screen.findByText("Saved comparisons (1)"));
   await user.click(screen.getByRole("button", { name: "Actions for analysis 33333333" }));
   await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
@@ -374,7 +374,7 @@ it("says why an export failed and lets the user try again", async () => {
 it("lists one row per model and reasoning setting of the selected group, without reading the run list", async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   mount("custom");
-  await userEvent.setup().click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const rows = await screen.findByRole("table", { name: "Model rows" });
   for (const effort of ["xhigh", "low", "medium"]) expect(await within(rows).findByRole("cell", { name: effort })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Leaderboard group" })).toHaveValue("00000000-0000-0000-0000-000000000000");
@@ -440,7 +440,7 @@ it.each([true, false])("counts a run an older picker saved as its model row on t
   window.history.replaceState(null, "", `/?view=analyze${rowToo ? `&compare=${XHIGH_ROW}` : ""}&compare=${encodeURIComponent(run)}&baseline=${XHIGH_ROW}`);
   mount("custom");
   expect(await screen.findByText(/One run group: every chart shows it/)).toBeInTheDocument();
-  // The saved pick stays in the URL for GE Analyze; only a lineup change saves the row in its place.
+  // The saved pick stays in the URL for SE Analyze; only a lineup change saves the row in its place.
   expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual(rowToo ? [XHIGH_ROW, run] : [run]);
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(buildExport).toHaveBeenCalled());
@@ -449,28 +449,28 @@ it.each([true, false])("counts a run an older picker saved as its model row on t
   expect(new Set(trials)).toEqual(new Set(xhigh.evidence.filter((item) => item.included).map((item) => item.trial_id)));
 });
 
-it("exports a board selection without the GE Analyze row filter the board does not apply", async () => {
+it("exports a board selection without the SE Analyze row filter the board does not apply", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await user.type(screen.getByRole("textbox", { name: "Filter runs by task, version, model, harness or date" }), "xhigh");
   await user.click(screen.getByRole("tab", { name: "Metrics" }));
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ filter: "" })));
 });
 
-it("puts GE analyze and a row's report on every row, with nothing to select or baseline", async () => {
+it("puts SE analyze and a row's report on every row, with nothing to select or baseline", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await waitFor(() => expect(screen.getAllByText("Analyze control")).toHaveLength(groupPage.items.length + groupPage.incomplete.length));
   expect(screen.queryByRole("checkbox", { name: /^Select / })).toBeNull();
   expect(screen.queryByRole("radio", { name: /^Baseline / })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Run GE Analyze/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Run SE Analyze/ })).toBeNull();
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   // A one-run row is that run, so the reports made on it before rows existed still show.
   const targets = screen.getAllByText("Analyze control").map((control) => JSON.parse(control.getAttribute("data-target")!));
@@ -489,7 +489,7 @@ it("analyzes a row pooled from several runs by its jobs, launchable only when th
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const target = JSON.stringify({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id, other.job_id], trialIds: xhigh.evidence.map((item) => item.trial_id).sort() });
   const pooled = await waitFor(() => screen.getAllByText("Analyze control").find((control) => control.getAttribute("data-target") === target)!);
   await waitFor(() => expect(fetchRunGroup).toHaveBeenCalledWith(other.group_id, expect.anything()));
@@ -506,7 +506,7 @@ it("analyzes a run that feeds several rows by each row's own trials, not the who
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
   expect(targets).not.toContainEqual({ kind: "run_group", groupId: shared });
   // The shared run's jobs hold every model's trials, so the row names its own.
@@ -522,7 +522,7 @@ it("keeps the selection's Task QA handoff while a row's report is viewed", async
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const handedOff = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null")?.analysis_ids;
   await waitFor(() => expect(handedOff()).toEqual([NEWER]));
   const index = screen.getAllByText("Analyze control").findIndex((control) => control.getAttribute("data-target")!.includes(low.evidence[0].group_id));
@@ -533,25 +533,25 @@ it("keeps the selection's Task QA handoff while a row's report is viewed", async
   expect(xhigh.evidence[0].group_id).not.toBe(low.evidence[0].group_id);
 });
 
-it("shows no report below the GE Analyze table until a row's View analysis is clicked, whatever Metrics selected", async () => {
+it("shows no report below the SE Analyze table until a row's View analysis is clicked, whatever Metrics selected", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await screen.findAllByText("Analyze control");
   expect(screen.queryByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeNull();
-  expect(screen.queryByText(/No completed GE Analyze report yet/)).toBeNull();
+  expect(screen.queryByText(/No completed SE Analyze report yet/)).toBeNull();
 });
 
 it("closes a viewed report when the workspace tab changes", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
   const heading = await screen.findByRole("heading", { name: /gpt-6-luna · codex@0\.162\.1/ });
   await user.click(screen.getByRole("tab", { name: "Metrics" }));
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await screen.findAllByText("Analyze control");
   expect(screen.queryByRole("heading", { name: heading.textContent! })).toBeNull();
 });
@@ -563,7 +563,7 @@ it("lets no row claim a whole run when the group spans more than one leaderboard
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
   expect(targets.length).toBeGreaterThan(0);
   for (const target of targets) expect(target.kind).toBe("jobs");
@@ -573,7 +573,7 @@ it("shows a row's newest report when it is viewed again after a launch added one
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const view = async () => {
     const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
@@ -585,7 +585,7 @@ it("shows a row's newest report when it is viewed again after a launch added one
   vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: NEWER })));
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
   await user.click(screen.getByRole("tab", { name: "Metrics" }));
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await view();
   await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.anything()));
 });
@@ -594,7 +594,7 @@ it("reloads the open row's report when that row launches a new analysis", async 
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
   await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
@@ -610,7 +610,7 @@ it("closes a viewed report when the comparison it was opened in changes", async 
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
   const heading = await screen.findByRole("heading", { name: /gpt-6-luna · codex@0\.162\.1/ });
   await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -621,7 +621,7 @@ it("shows the analysis picked on a row below the table and keeps the pick in the
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
   await user.click(screen.getAllByRole("button", { name: "Pick older" })[index]);
@@ -633,7 +633,7 @@ it("shows a row's report below the table when its View analysis is clicked", asy
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   expect(screen.queryByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeNull();
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const index = screen.getAllByText("Analyze control").findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
@@ -650,7 +650,7 @@ it("brings a row's report into view and marks its row on every View analysis cli
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
   await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
@@ -767,7 +767,7 @@ it("offers no group delete on a custom benchmark, which saves its whole list", a
   expect(screen.queryByRole("button", { name: "Delete group" })).not.toBeInTheDocument();
 });
 
-it("keeps a public board's lineup and GE Analyze's runs apart, and drops an old run pick from the lineup", async () => {
+it("keeps a public board's lineup and SE Analyze's runs apart, and drops an old run pick from the lineup", async () => {
   const [xhigh] = BOARD_READ.board.configurations;
   // An old public Metrics link names runs in `compare`; the board reads its lineup only from `lineup`.
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
@@ -787,7 +787,7 @@ it("keeps a public board's lineup and GE Analyze's runs apart, and drops an old 
 
 
 /** A custom benchmark's model rows show the same cap and scroll inside a four-row viewport. */
-it("caps the board's lineup at 20 configurations, and GE Analyze has no selection to cap", async () => {
+it("caps the board's lineup at 20 configurations, and SE Analyze has no selection to cap", async () => {
   const [base] = groupPage.items;
   const items = Array.from({ length: 9 }, (_, index) => ({ ...base, configuration_id: `sha256:cap-${index}`,
     configuration: { ...base.configuration, reasoning_effort: `effort-${index}` } }));
@@ -798,8 +798,8 @@ it("caps the board's lineup at 20 configurations, and GE Analyze has no selectio
   mount("custom");
   expect(await screen.findByText(/Up to 20\./)).toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Model rows" })).toBeNull();
-  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
-  // Each GE Analyze row launches and views its own analysis, so there is nothing to tick or cap.
+  await userEvent.setup().click(screen.getByRole("tab", { name: "SE Analyze" }));
+  // Each SE Analyze row launches and views its own analysis, so there is nothing to tick or cap.
   const rows = await screen.findByRole("region", { name: "Model rows" });
   expect(within(rows).queryByRole("columnheader", { name: /^Select/ })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /^Select / })).toBeNull();
@@ -819,7 +819,7 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   mount();
   await openAnalyze();
   if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
-  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report yet/)).toHaveLength(9));
+  else await waitFor(() => expect(screen.getAllByText(/No completed SE Analyze report yet/)).toHaveLength(9));
   // Each shown report reads its own summary; no saved metrics and no report-files panel load.
   expect(vi.mocked(fetchAnalysisFile).mock.calls.map(([, path]) => path)).toEqual(savedExists ? Array(9).fill("SUMMARY.md") : []);
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
@@ -1012,7 +1012,7 @@ it("shows the newest ready analysis unless the URL picks another of the run's an
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   const older = await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
   expect(older).toHaveAttribute("aria-label", expect.stringContaining(new Date("2026-10-14T15:25:00Z").toLocaleString()));
   await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
@@ -1024,7 +1024,7 @@ it("picking another analysis puts it in the URL and shows it", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await user.click(await screen.findByText(/All analyses of this run/));
   const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
   expect(radios[0]).toBeChecked();
@@ -1038,19 +1038,19 @@ it("keeps the analyses list open after a pick", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await user.click(await screen.findByText(/All analyses of this run/));
   const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
   await user.click(radios[1]);
   expect(screen.getByText(/All analyses of this run/).closest("details")).toHaveAttribute("open");
 });
 
-it("drops a picked older analysis once GE Analyze is launched again, so the new report shows", async () => {
+it("drops a picked older analysis once SE Analyze is launched again, so the new report shows", async () => {
   twoAnalyses();
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
   const listed = vi.mocked(fetchAnalyses).getMockImplementation()!;
   const launchedAt = "2026-10-15T19:00:00Z";
@@ -1059,7 +1059,7 @@ it("drops a picked older analysis once GE Analyze is launched again, so the new 
     ...await listed(...args),
   ]);
   await user.click(await screen.findByText(/All analyses of this run/));
-  await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
+  await user.click(screen.getByRole("button", { name: /Run SE Analyze/ }));
   await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
   expect(await screen.findByRole("radio", { name: `Show the analysis from ${new Date(launchedAt).toLocaleString()}` })).toBeChecked();
@@ -1071,9 +1071,9 @@ it("keeps a picked analysis when its relaunch fails, since nothing newer exists"
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
-  await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
+  await user.click(screen.getByRole("button", { name: /Run SE Analyze/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("1 analysis launch(es) failed");
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
@@ -1087,7 +1087,7 @@ it("deleting a run's analysis from the list clears the pick and the comparison i
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}&comparison=${comparison}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
   await user.click(await screen.findByText(/All analyses of this run/));
   await user.click(screen.getByRole("button", { name: `Actions for analysis ${OLDER.slice(0, 8)}` }));
   await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
@@ -1104,8 +1104,8 @@ it("clears a run's pick after a successful relaunch even before its history has 
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run SE Analyze/ }));
 
   await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
@@ -1116,8 +1116,8 @@ it("leaves the pick of a run that is not selected when the selected runs relaunc
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${SECOND}:${NEWER}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run SE Analyze/ }));
 
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${SECOND}:${NEWER}`]));
 });
@@ -1130,8 +1130,8 @@ it("keeps a run's pick when its launch fails before its history has loaded", asy
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run SE Analyze/ }));
 
   await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1145,8 +1145,8 @@ it("leaves the next page's URL alone when a launch finishes after the user navig
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   const view = mount();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run SE Analyze/ }));
   await waitFor(() => expect(finish).toBeDefined());
   view.unmount();
   window.history.replaceState(null, "", "/trials/t?analysis=attempt-2");
@@ -1170,7 +1170,7 @@ it.each(["contributor", "admin"] as const)("gates shared group analysis launches
   await openAnalyze();
   const count = role === "admin" ? 2 : 1;
   if (role === "contributor") expect(await screen.findByText("Analysis can be launched for 1 of 2 selected runs; shared reports remain available.")).toBeInTheDocument();
-  await clickWhenEnabled(`Run GE Analyze (${count})`);
+  await clickWhenEnabled(`Run SE Analyze (${count})`);
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(count));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   if (role === "contributor") expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
@@ -1185,9 +1185,9 @@ it("keeps shared reports comparable while no selected group can launch", async (
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
   mount();
   await openAnalyze();
-  expect(await screen.findByRole("button", { name: "Run GE Analyze (0)" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Run SE Analyze (0)" })).toBeDisabled();
   for (const control of screen.getAllByText("Analyze control")) expect(control).toHaveAttribute("data-launchable", "false");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Compare SE Analyze reports" })).toBeEnabled());
 });
 
 
@@ -1217,7 +1217,7 @@ it("hands Task QA the displayed ready report when a URL pick belongs to another 
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
   window.history.replaceState(null, "", `/?compare=${encodeURIComponent(first)}&compare=${encodeURIComponent(second)}&analysis=${encodeURIComponent(`${first}:${OLDER}`)}`);
   mount("custom");
-  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await userEvent.setup().click(screen.getByRole("tab", { name: "SE Analyze" }));
   await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.any(AbortSignal)));
   await waitFor(() => {
     const selection = JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
@@ -1240,7 +1240,7 @@ it("hands Task QA no saved report while Metrics ignores an analysis URL pick", a
   expect(fetchAnalyses).not.toHaveBeenCalled();
 });
 
-it("keeps a saved run-level pick in the URL while Metrics shows its row, for GE Analyze", async () => {
+it("keeps a saved run-level pick in the URL while Metrics shows its row, for SE Analyze", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const run = `${XHIGH_ROW}/run:${xhigh.evidence[0].group_id}`;
   window.history.replaceState(null, "", `/?compare=${encodeURIComponent(run)}`);

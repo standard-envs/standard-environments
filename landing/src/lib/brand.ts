@@ -1,0 +1,13 @@
+// The site's name and origins, read from the Worker vars in wrangler.jsonc so pages and the Worker agree.
+import { workerVars } from "./site-config";
+
+const vars = workerVars();
+
+/** The company name every title, header and footer shows. */
+export const SITE_NAME = vars.SITE_NAME;
+
+/** The public origin canonical links, the feed and link previews use. */
+export const SITE_ORIGIN = vars.SITE_ORIGIN;
+
+/** The developer app's origin, where sign-in lives. */
+export const APP_ORIGIN = vars.APP_ORIGIN;

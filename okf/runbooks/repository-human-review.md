@@ -25,7 +25,7 @@ Settings import shows the number of supported human-review tasks.
 
 Keep committed Harbor tasks under your existing `generate.output`. Import reads
 these committed files and never executes a generator, snapshot command or renderer.
-Add this to `ge.toml`, adjusting the artifact paths and completion values:
+Add this to the repository's manifest, adjusting the artifact paths and completion values. A repository still on `ge.toml` adds it there: a new `se.toml` beside it would be read instead, without the rest of the file.
 
 ```toml
 [review]

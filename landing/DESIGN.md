@@ -1,5 +1,5 @@
 ---
-name: General Environments public site
+name: Standard Environments public site
 description: Coming soon landing, blog and contact page sharing one identity in a dark and a light theme
 colors:
   dark:
@@ -79,7 +79,7 @@ A centered container (maximum 1536px) has fluid side padding (24–80px). The bl
 
 ## Components
 
-The header is shared by every page: brand, How it works (`/#how`), About, Blog once any post is public, Contact, Developer sign in, the theme button and a filled Get early access button (`/#access`). The landing runs the hero (text beside the fan-out diagram), live counts strip (hidden when the app cannot answer), the problem, how it works (the loop diagram beside four ruled steps, then the connect row beside a `ge.toml` figure), and the early-access panel over the landscape artwork, a narrow (36rem) fold whose "Get early access." heading and chevron are its toggle; opened, it shows one line and the contact form, with its request type fixed to access, in one column. Every Get early access link opens that form. Topic chips are pills; topics with no published post show as plain text, not links. Code blocks carry a copy button that appears only when the clipboard is available. Every post ends with a framed next-step block: Get in touch (the one filled button style, blue in light and lime in dark), How it works and Developer sign in. The contact form uses a radio group of bordered choices, labeled inputs with inline errors, a Turnstile check and a live status line for sent, refused, try-again and cannot-send (which names the inbox to email).
+The header is shared by every page: brand, How it works (`/#how`), About, Blog once any post is public, Contact, Developer sign in, the theme button and a filled Get early access button (`/#access`). The landing runs the hero (text beside the fan-out diagram), live counts strip (hidden when the app cannot answer), the problem, how it works (the loop diagram beside four ruled steps, then the connect row beside a `se.toml` figure), and the early-access panel over the landscape artwork, a narrow (36rem) fold whose "Get early access." heading and chevron are its toggle; opened, it shows one line and the contact form, with its request type fixed to access, in one column. Every Get early access link opens that form. Topic chips are pills; topics with no published post show as plain text, not links. Code blocks carry a copy button that appears only when the clipboard is available. Every post ends with a framed next-step block: Get in touch (the one filled button style, blue in light and lime in dark), How it works and Developer sign in. The contact form uses a radio group of bordered choices, labeled inputs with inline errors, a Turnstile check and a live status line for sent, refused, try-again and cannot-send (which names the inbox to email).
 
 ## Usage
 

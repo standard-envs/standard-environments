@@ -1,5 +1,5 @@
 # The run-analysis plugin's evals, read by general-environments when this repository is connected
-# with manifest path packages/plugins/run-analysis/ge.toml. Paths are relative to the repository
+# with manifest path packages/plugins/run-analysis/se.toml. Paths are relative to the repository
 # root, and the commands run from it.
 schema = 1
 

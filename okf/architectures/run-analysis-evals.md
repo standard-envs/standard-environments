@@ -5,7 +5,7 @@ description: "Harbor tasks that grade GE Analyze's run reports on one quality ru
 status: draft
 tags: [run-analysis, ge-analyze, evals, rewardkit]
 sources:
-  - resource: "packages/plugins/run-analysis/ge.toml"
+  - resource: "packages/plugins/run-analysis/se.toml"
   - resource: "packages/plugins/run-analysis/evals/generator/bundle.toml"
 stale_after: "2027-04-01"
 related:
@@ -16,14 +16,14 @@ depends_on: []
 # Code only, as for the code-review evals: the prompts and the generated tasks are left out, so a
 # prompt edit from the Prompts tab needs no OKF update.
 covers:
-  - "packages/plugins/run-analysis/ge.toml"
+  - "packages/plugins/run-analysis/se.toml"
   - "packages/plugins/run-analysis/evals/generator/*.py"
   - "packages/plugins/run-analysis/evals/generator/*.toml"
   - "packages/plugins/run-analysis/evals/generator/rubric/*.py"
   - "packages/plugins/run-analysis/evals/generator/rubric/*.toml"
 ---
 
-`packages/plugins/run-analysis/evals` measures GE Analyze, the run-analysis plugin's analyze-runs skill. Each task gives the analyst the files the app stages for one recorded run, and judges grade its report on one rubric that does not depend on the benchmark. The repository's `packages/plugins/run-analysis/ge.toml` makes this an eval set of its own, imported beside the code-review evals (`repo-sources.md`). The Prompts tab edits the whole skill the image bakes (`SKILL.md`, scripts, config and the brief templates, laid out from `plugin.toml`; `prompt-workspaces.md`), a run of an edited overlay replaces `/opt/analysis-skills/analyze-runs` with exactly that, and `[prompts].mirrors` writes an edit into each task's baked copy.
+`packages/plugins/run-analysis/evals` measures GE Analyze, the run-analysis plugin's analyze-runs skill. Each task gives the analyst the files the app stages for one recorded run, and judges grade its report on one rubric that does not depend on the benchmark. The repository's `packages/plugins/run-analysis/se.toml` makes this an eval set of its own, imported beside the code-review evals (`repo-sources.md`). The Prompts tab edits the whole skill the image bakes (`SKILL.md`, scripts, config and the brief templates, laid out from `plugin.toml`; `prompt-workspaces.md`), a run of an edited overlay replaces `/opt/analysis-skills/analyze-runs` with exactly that, and `[prompts].mirrors` writes an edit into each task's baked copy.
 
 ## Cases and their inputs
 
@@ -37,7 +37,7 @@ A case is a folder under `evals/generator/cases/<slug>/` holding:
 - optionally `baseline.json`: the recorded report's score on the rubric and the case's rows, with the judge and date (`score.py --case`). It is graded once and not again automatically;
 - optionally `split = "holdout"` in `case.toml`: a label meaning "do not tune the skill against this case", enforced by nothing.
 
-`generator/snapshot.py` writes the first four, `--criteria` the case's rows (refused unless every row could be graded beside the shared rubric), and `--holdout` the label, which a later snapshot keeps. `--replan <case>` records `plan.json` for a case snapshotted earlier, fetching its staged files by the pointer when the local copy is missing or was fetched by another pointer (`inputs.pointer` records which); a fetch is written beside `inputs/` and moved in whole, so one that fails partway leaves nothing to reuse. A snapshot runs the app's own staging (`stage_plugin_run`) as the principal the app would read the target as, then writes the pointer to the stored manifest. The staged files never enter git. The import fills them in from the content store at `environment/inputs/` (`repo-imports.md`), and the runner pulls them like any bundle's files. For local runs, `snapshot.py` also writes them to the gitignored `cases/<slug>/inputs/`, and `generate.py` copies that folder into each task when it is present. The pipeline digest in `ge.toml` skips these folders, so one commit digests the same everywhere.
+`generator/snapshot.py` writes the first four, `--criteria` the case's rows (refused unless every row could be graded beside the shared rubric), and `--holdout` the label, which a later snapshot keeps. `--replan <case>` records `plan.json` for a case snapshotted earlier, fetching its staged files by the pointer when the local copy is missing or was fetched by another pointer (`inputs.pointer` records which); a fetch is written beside `inputs/` and moved in whole, so one that fails partway leaves nothing to reuse. A snapshot runs the app's own staging (`stage_plugin_run`) as the principal the app would read the target as, then writes the pointer to the stored manifest. The staged files never enter git. The import fills them in from the content store at `environment/inputs/` (`repo-imports.md`), and the runner pulls them like any bundle's files. For local runs, `snapshot.py` also writes them to the gitignored `cases/<slug>/inputs/`, and `generate.py` copies that folder into each task when it is present. The pipeline digest in `se.toml` skips these folders, so one commit digests the same everywhere.
 
 ## The tasks
 

@@ -61,7 +61,7 @@ describe("GitHub callback", () => {
             github_repo_id: 747019986,
             full_name: "davidbzyk/Ollama",
             default_branch: "main",
-            manifest_path: "ge.toml",
+            manifest_path: "se.toml",
             created_at: "2026-10-09T18:00:00Z",
             benchmarks: [],
           },

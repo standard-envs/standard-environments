@@ -233,7 +233,7 @@ async def test_cancelled_upload_retains_admission_until_worker_finishes(
         assert release.wait(5), "worker was not released"
         if worker_fails:
             raise ValueError("worker failed after cancellation")
-        return {"ge.toml": b'[harness]\nname="cancelled"\n'}
+        return {"se.toml": b'[harness]\nname="cancelled"\n'}
 
     ingest = AsyncMock()
     monkeypatch.setattr(harnesses, "unpack", unpack)
@@ -455,7 +455,7 @@ async def test_cancelled_cas_write_retains_admission_without_publishing(
     source_app.dependency_overrides[deps.get_object_storage] = get_storage
     source_app.dependency_overrides[deps.get_session] = get_session
     monkeypatch.setattr(LocalFileStorage, "_put_bytes_sync", write)
-    archive = pack({"ge.toml": b'[harness]\nname="cancelled-write"\n'})
+    archive = pack({"se.toml": b'[harness]\nname="cancelled-write"\n'})
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=source_app), base_url="http://test"
     ) as client:

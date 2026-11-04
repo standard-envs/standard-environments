@@ -30,6 +30,7 @@ from ge_core.harness_package import (
     scan_source,
     unpack,
 )
+from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 from ge_core.secret_scan import secret_name
 
 app = typer.Typer(
@@ -135,10 +136,20 @@ def initialize(
     """Add harness metadata and an optional starter without changing native code."""
     HarnessManifest(name=name)
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / "ge.toml"
+    # The manifest already there under any name, else a new `se.toml`.
+    target = next(
+        (
+            folder / name
+            for name in manifest_candidates(DEFAULT_MANIFEST_PATH)
+            if (folder / name).exists()
+        ),
+        folder / DEFAULT_MANIFEST_PATH,
+    )
     existing = target.read_text() if target.exists() else "schema = 1\n"
     if "harness" in tomllib.loads(existing):
-        raise typer.BadParameter("ge.toml already declares [harness]; edit it directly")
+        raise typer.BadParameter(
+            f"{target.name} already declares [harness]; edit it directly"
+        )
     if adapter and (folder / "ge_harness.py").exists():
         raise typer.BadParameter(
             "ge_harness.py already exists; preserve it and declare its entrypoint"

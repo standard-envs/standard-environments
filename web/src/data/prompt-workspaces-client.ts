@@ -141,7 +141,7 @@ export interface PromptRebaseConflict {
 
 /** What a benchmark's repository declares as prompts at the imported commit. */
 export interface PromptListing {
-  /** The owner picked these prompts; otherwise the repository's ge.toml names them. */
+  /** The owner picked these prompts; otherwise the repository's se.toml names them. */
   readonly picked: boolean;
   /** The pull request the workspace opened, as last pushed. */
   readonly pullRequest: PromptPullRequestLink | null;
@@ -417,7 +417,7 @@ export async function fetchPromptTree(
   );
 }
 
-/** Stores the picked prompts in place of the repository's ge.toml. */
+/** Stores the picked prompts in place of the repository's se.toml. */
 export async function savePromptPicks(benchmarkId: string, picks: PromptPicks): Promise<void> {
   await fetchCustomBenchmarkJson(`${prompts(benchmarkId)}/picks`, {
     method: "PUT",
@@ -433,7 +433,7 @@ export async function savePromptView(benchmarkId: string, view: PromptView): Pro
   });
 }
 
-/** Forgets the picked prompts, so the repository's ge.toml names them again. */
+/** Forgets the picked prompts, so the repository's se.toml names them again. */
 export async function clearPromptPicks(benchmarkId: string): Promise<void> {
   await deleteAt(`${prompts(benchmarkId)}/picks`);
 }

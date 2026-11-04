@@ -8,7 +8,7 @@ Report citation navigation was verified after PR #989 deployed on October 16 UTC
 The browser used `https://dev.general-environments.ai`, the shared Cloud SQL
 application database, Cloud Run plugin execution and GCP Batch evaluations.
 The generated evaluation tasks were imported through the application from
-`packages/plugins/run-analysis/ge.toml`; no temporary task copies or callback
+`packages/plugins/run-analysis/se.toml`; no temporary task copies or callback
 proxy were used for this flow.
 
 ## Shipped inputs and candidate

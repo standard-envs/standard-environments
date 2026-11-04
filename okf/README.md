@@ -87,7 +87,7 @@ task requirements, and [real-run qualification](agents/qualification-2026-09-10.
 
 ### 1. [Architectures](architectures/)
 System blueprints, component topologies, and runtime data flows:
-- [General Environments Threat Model](architectures/security-threat-model.md)
+- [Standard Environments Threat Model](architectures/security-threat-model.md)
 - [Skill2Env private task conversion](architectures/skill2env-authoring.md)
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
@@ -225,7 +225,7 @@ Drawings of the system, kept beside the notes they are drawn from:
 
 ### 8. [Strategy](strategy/)
 What the platform is for and where it is going:
-- [General Environments: Vision and Plan](strategy/vision-plan.md), with the market evidence in the research note above.
+- [Standard Environments: Vision and Plan](strategy/vision-plan.md), with the market evidence in the research note above.
 - [Workflow-to-Model Package](strategy/workflow-to-model-package.md), a proposed package for a business training an open model on one workflow.
 - [GE Analyze implementation and real-run evidence](strategy/ge-analyze-implementation.md)
 - [GE Analyze private-run arithmetic audit](strategy/ge-analyze-math-audit.md)

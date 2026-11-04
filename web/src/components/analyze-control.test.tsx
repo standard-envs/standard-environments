@@ -93,7 +93,7 @@ it("launches on one click with the target alone, and shows it running", async ()
     .mockResolvedValue(analysis({ status: "queued", fileCount: null }));
   renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} />);
 
-  await user.click(await screen.findByRole("button", { name: "GE analyze" }));
+  await user.click(await screen.findByRole("button", { name: "SE analyze" }));
 
   expect(launch).toHaveBeenCalledWith({ kind: "run_group", groupId: GROUP_ID });
   expect(await screen.findByRole("link", { name: "Analyzing…" })).toHaveAttribute(
@@ -112,7 +112,7 @@ it("offers Cancel while an analysis runs, and stops its run", async () => {
   await user.click(await screen.findByRole("button", { name: "Cancel" }));
 
   expect(cancel).toHaveBeenCalledWith("d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
 });
 
 it("shows a running analysis without Cancel to a reader who did not launch it", async () => {
@@ -128,12 +128,12 @@ it("hides Analyze when an admin switched it off or limited it to admins", async 
   const target = { kind: "run_group", groupId: GROUP_ID } as const;
   const off = renderWith(<AnalyzeButton target={target} />, "off");
   await vi.waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   off.unmount();
 
   renderWith(<AnalyzeButton target={target} />, "admins_only");
   await vi.waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalledTimes(2));
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
 });
 
 it("asks the launch options again when the caller's role changes", async () => {
@@ -141,7 +141,7 @@ it("asks the launch options again when the caller's role changes", async () => {
   act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
   renderWith(<AnalyzeButton target={{ kind: "run_group", groupId: GROUP_ID }} />, "admins_only");
   await vi.waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalledTimes(1));
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
 
   vi.mocked(analysesApi.fetchAnalysisLaunchOptions).mockResolvedValue({
     plugin: "run-analysis",
@@ -151,13 +151,13 @@ it("asks the launch options again when the caller's role changes", async () => {
   });
   act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
 
-  expect(await screen.findByRole("button", { name: "GE analyze" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "SE analyze" })).toBeEnabled();
 });
 
 it("holds Analyze until an admin sets the plugin up", async () => {
   renderWith(<AnalyzeButton target={{ kind: "run_group", groupId: GROUP_ID }} />, "not_set_up");
 
-  expect(await screen.findByRole("button", { name: "GE analyze" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "SE analyze" })).toBeDisabled();
 });
 
 it("names a refused launch and its repair", async () => {
@@ -167,7 +167,7 @@ it("names a refused launch and its repair", async () => {
   );
   renderWith(<AnalyzeButton target={{ kind: "run_group", groupId: GROUP_ID }} />);
 
-  await user.click(await screen.findByRole("button", { name: "GE analyze" }));
+  await user.click(await screen.findByRole("button", { name: "SE analyze" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The analysis run could not be launched. An admin can check how it runs in Settings → Plugins.",
@@ -189,7 +189,7 @@ it("keeps the last report one click away after a newer launch failed or was canc
     "href",
     "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
   );
-  expect(await screen.findByRole("button", { name: "GE analyze" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "SE analyze" })).toBeEnabled();
 });
 
 it("keeps existing reports and a queued analysis's Cancel when new launches are not offered", async () => {
@@ -204,7 +204,7 @@ it("keeps existing reports and a queued analysis's Cancel when new launches are 
     "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
   );
   expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-  await expect(screen.findByRole("button", { name: "GE analyze" }, { timeout: 300 })).rejects.toThrow();
+  await expect(screen.findByRole("button", { name: "SE analyze" }, { timeout: 300 })).rejects.toThrow();
 });
 
 it("offers no launch on a group with nothing to analyze, but still links its earlier report", async () => {
@@ -212,7 +212,7 @@ it("offers no launch on a group with nothing to analyze, but still links its ear
   renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} launchable={false} />);
 
   expect(await screen.findByRole("link", { name: "View analysis" })).toBeInTheDocument();
-  await expect(screen.findByRole("button", { name: "GE analyze" }, { timeout: 300 })).rejects.toThrow();
+  await expect(screen.findByRole("button", { name: "SE analyze" }, { timeout: 300 })).rejects.toThrow();
 });
 
 it("gives the next analysis its own Cancel after an earlier one was cancelled", async () => {
@@ -275,6 +275,6 @@ it("tells its caller about each analysis it launches", async () => {
   vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(launched);
   const onLaunched = vi.fn();
   renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={vi.fn()} onLaunched={onLaunched} />);
-  await user.click(await screen.findByRole("button", { name: "GE analyze" }));
+  await user.click(await screen.findByRole("button", { name: "SE analyze" }));
   await vi.waitFor(() => expect(onLaunched).toHaveBeenCalledWith(launched));
 });

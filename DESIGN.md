@@ -1,5 +1,5 @@
 ---
-name: General Environments
+name: Standard Environments
 description: Enterprise evaluations system and community benchmark platform
 colors:
   night-slate: "oklch(0.235 0.012 242)"
@@ -113,13 +113,13 @@ components:
     padding: "8px 12px"
 ---
 
-# Design System: General Environments
+# Design System: Standard Environments
 
 ## Overview
 
 **Creative North Star: "The Enterprise Evaluation Record"**
 
-General Environments is an enterprise evaluations system and a community benchmark platform. People come to it to launch runs, then to read what happened and decide whether a change held up. The interface is a dark slate-blue workbench: navigation, run selection, launch controls and tables live in this chrome, dense and quiet, so the evidence is what draws the eye.
+Standard Environments is an enterprise evaluations system and a community benchmark platform. People come to it to launch runs, then to read what happened and decide whether a change held up. The interface is a dark slate-blue workbench: navigation, run selection, launch controls and tables live in this chrome, dense and quiet, so the evidence is what draws the eye.
 
 Evidence presents like a document. Charts, analysis reports and anything a reader is meant to study sit on white paper with dark ink text and a real categorical palette, so a chart reads as a figure in a report, not as more blue interface. The chrome and the paper never blur: the app does not tint paper blue, and paper does not reuse the chrome's light-on-dark text tokens.
 

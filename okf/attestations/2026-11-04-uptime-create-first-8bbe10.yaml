@@ -1,0 +1,14 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/uptime-create-first"
+  at: "2026-11-04T14:08:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/control-plane/dev/alerting.tf changed: only a lifecycle create_before_destroy on google_monitoring_uptime_check_config.public. Searched both notes for uptime, alert policy and create_before_destroy; neither describes the uptime check lifecycle. Not otherwise re-read."
+  details: "Terraform ordering of uptime-check replacement only."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/uptime-create-first"
+  at: "2026-11-04T14:08:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/control-plane/dev/alerting.tf changed: only a lifecycle create_before_destroy on google_monitoring_uptime_check_config.public. Searched both notes for uptime, alert policy and create_before_destroy; neither describes the uptime check lifecycle. Not otherwise re-read."
+  details: "Terraform ordering of uptime-check replacement only."

@@ -27,7 +27,7 @@ async def test_ingest_manifest_validation_runs_off_the_event_loop(monkeypatch):
             session,
             storage,
             "owner",
-            {"ge.toml": b'[harness]\nname="invalid"\nentrypoint="missing:Harness"\n'},
+            {"se.toml": b'[harness]\nname="invalid"\nentrypoint="missing:Harness"\n'},
         )
     assert len(parsing_threads) == 1
     assert parsing_threads[0] != loop_thread
@@ -45,7 +45,7 @@ async def test_ingest_refuses_configured_platform_credentials():
             storage,
             "owner",
             {
-                "ge.toml": b'[harness]\nname="keys"\n',
+                "se.toml": b'[harness]\nname="keys"\n',
                 "main.py": b'KEY="acme-key-012345abcdef.' + b"a" * 32 + b'"',
             },
             platform_key_prefix="acme-key-",

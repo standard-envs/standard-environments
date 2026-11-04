@@ -1,0 +1,53 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:30:10Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read task_qa.authorize_context's per-run execution check (now credited_job_ids over group_job_membership) and run_group_membership.credited_job_ids (TrialOutcome.root_agent_job_id in the run's members); task_sources and issue_start lookups unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:30:44Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the group_job_membership paragraph against run_group_membership.py, including the new credited_job_ids and its one caller in task_qa.authorize_context. The rest of the note was not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:30:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md or run_group_membership.py changed. Searched for group_job_membership, run_group_membership, credited, regrade membership and 'selected execution'; none of it describes the per-run execution check or the membership helper. The rest of the note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:30:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md or run_group_membership.py changed. Searched for group_job_membership, run_group_membership, credited, regrade membership and 'selected execution'; none of it describes the per-run execution check or the membership helper. The rest of the note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:30:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md or run_group_membership.py changed. Searched for group_job_membership, run_group_membership, credited, regrade membership and 'selected execution'; none of it describes the per-run execution check or the membership helper. The rest of the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:41:18Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Review round: read authorize_context's per-run check (members only without a probe; credited_membership over the probe) and task_sources (credited_membership only for jobs no run holds) against run_group_membership.credited_membership."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:41:19Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Review round: read the group_job_membership paragraph against run_group_membership.py's credited_membership and its two Task QA callers. The rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T10:53:46Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Round 2: read task_sources (regrades keep no run, so their source is the published archive) against jobs.retry_grading_job (config tasks = task.archive_digest, draft_revision_id None), and authorize_context's named-job credit via credited_membership."

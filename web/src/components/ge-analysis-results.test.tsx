@@ -15,7 +15,7 @@ it("reuses existing report findings without counting missing classifications as 
   expect(await screen.findByText("1/2")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Existing master summary" })).toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "Patterns" })).getByText("infra error")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open complete GE Analyze report" })).toHaveAttribute("href", "/benchmarks/analyses/saved-report");
+  expect(screen.getByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", "/benchmarks/analyses/saved-report");
 });
 
 /** The report opens with how many executions passed and the commonest error cause. */

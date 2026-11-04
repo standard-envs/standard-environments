@@ -10,7 +10,7 @@ from ge_core.harness_package import pack, unpack
 async def test_upload_download_and_owner_boundary(client, users):
     """Identical uploads deduplicate per owner; strangers cannot read known versions."""
     archive = pack(
-        {"ge.toml": b'[harness]\nname="my-test"\n', "main.py": b"print(42)\n"}
+        {"se.toml": b'[harness]\nname="my-test"\n', "main.py": b"print(42)\n"}
     )
     owner = as_user("dev-contributor")
     first = await client.post("/harnesses/versions", headers=owner, content=archive)
@@ -35,7 +35,7 @@ async def test_upload_download_and_owner_boundary(client, users):
     assert stranger_head.status_code == 404
     tree = await client.get(f"/harnesses/versions/{version}/tree", headers=owner)
     assert tree.status_code == 200, tree.text
-    assert tree.json()["paths"] == ["ge.toml", "main.py"]
+    assert tree.json()["paths"] == ["main.py", "se.toml"]
     stranger = await client.get(
         f"/harnesses/versions/{version}/archive", headers=as_user("dev-reviewer")
     )
@@ -46,7 +46,7 @@ async def test_upload_download_and_owner_boundary(client, users):
 async def test_upload_refuses_missing_entrypoint_module(client, users):
     """An invalid manifest creates no purportedly runnable version."""
     archive = pack(
-        {"ge.toml": b'[harness]\nname="bad"\nentrypoint="missing:Harness"\n'}
+        {"se.toml": b'[harness]\nname="bad"\nentrypoint="missing:Harness"\n'}
     )
     response = await client.post(
         "/harnesses/versions", headers=as_user("dev-contributor"), content=archive
@@ -79,7 +79,7 @@ async def test_import_provenance_and_disconnected_access(
     )
     session.add(source)
     await session.flush()
-    files = {"ge.toml": b'[harness]\nname="provenance"\n'}
+    files = {"se.toml": b'[harness]\nname="provenance"\n'}
     upload = await ingest(session, bundle_storage, "dev-contributor", files)
     first = await ingest(
         session,
@@ -154,7 +154,7 @@ async def test_private_file_boundaries_and_src_entrypoint(client, users):
     owner = as_user("dev-contributor")
     archive = pack(
         {
-            "ge.toml": b'[harness]\nname="src-layout"\nentrypoint="main:Harness"\n',
+            "se.toml": b'[harness]\nname="src-layout"\nentrypoint="main:Harness"\n',
             "src/main.py": b"print(1)\n",
             "binary.dat": b"\x00",
             "large.py": b"x" * (1024 * 1024 + 1),
@@ -176,7 +176,7 @@ async def test_private_file_boundaries_and_src_entrypoint(client, users):
         ).status_code == 422
     secret = pack(
         {
-            "ge.toml": b'[harness]\nname="secret"\n',
+            "se.toml": b'[harness]\nname="secret"\n',
             "main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"',
         }
     )
@@ -209,7 +209,7 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     session.add(source)
     await session.commit()
     files = SourceFiles()
-    files["root/ge.toml"] = b'[harness]\nname="imported"\n'
+    files["root/se.toml"] = b'[harness]\nname="imported"\n'
     files["root/run.sh"] = b"#!/bin/sh\necho hi\n"
     files.executables.add("root/run.sh")
     entries = [
@@ -304,7 +304,7 @@ async def test_import_downloads_one_archive_and_enforces_tree(
         ).status_code == 422
     github.tree.return_value = entries
     github.archive.return_value = pack(
-        {"root/ge.toml": files["root/ge.toml"], "root/run.sh": b"short"}
+        {"root/se.toml": files["root/se.toml"], "root/run.sh": b"short"}
     )
     assert (
         await client.post("/harnesses/imports", headers=headers, json=body)
@@ -375,7 +375,7 @@ async def test_archive_slots_do_not_block_metadata_or_public_files(
     uploaded = await client.post(
         "/harnesses/versions",
         headers=owner,
-        content=pack({"ge.toml": b'[harness]\nname="slots"\n'}),
+        content=pack({"se.toml": b'[harness]\nname="slots"\n'}),
     )
     assert uploaded.status_code == 201
     version = uploaded.json()["version_id"]
@@ -419,7 +419,7 @@ async def test_upload_and_import_scan_configured_platform_prefix(
         api_app.state.services.settings.identity, "api_key_prefix", "acme-key-"
     )
     files = {
-        "ge.toml": b'[harness]\nname="unsafe-key"\n',
+        "se.toml": b'[harness]\nname="unsafe-key"\n',
         "main.py": b'KEY="acme-key-012345abcdef.' + b"a" * 32 + b'"',
     }
     headers = as_user("dev-contributor")
@@ -530,7 +530,7 @@ async def test_source_permission_io_releases_read_transaction(
         session,
         bundle_storage,
         "dev-contributor",
-        {"ge.toml": b'[harness]\nname="permission-io"\n'},
+        {"se.toml": b'[harness]\nname="permission-io"\n'},
         source=source,
         revision="a" * 40,
     )

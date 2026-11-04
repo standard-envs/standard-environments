@@ -30,7 +30,7 @@ function run(status: api.PlatformJob["status"]): api.PlatformJob {
   return { id: RUN_JOB, status, submittedBy: "dev-admin" } as api.PlatformJob;
 }
 
-/** Render the trial page's GE analyze for a trial in run `RUN_JOB`, inside a fake live stream. */
+/** Render the trial page's SE analyze for a trial in run `RUN_JOB`, inside a fake live stream. */
 function renderControl() {
   installFakeEventSource();
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -43,7 +43,7 @@ function renderControl() {
   );
 }
 
-it("GE analyze on a trial's page analyzes the run that trial belongs to", async () => {
+it("SE analyze on a trial's page analyzes the run that trial belongs to", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
   vi.spyOn(api, "fetchJob").mockResolvedValue(run("succeeded"));
@@ -62,12 +62,12 @@ it("GE analyze on a trial's page analyzes the run that trial belongs to", async 
     </QueryClientProvider>,
   );
 
-  await user.click(await screen.findByRole("button", { name: "GE analyze" }));
+  await user.click(await screen.findByRole("button", { name: "SE analyze" }));
 
   expect(launch).toHaveBeenCalledWith({ kind: "jobs", jobIds: [RUN_JOB] });
 });
 
-it("offers no GE analyze for a trial with no recorded run", async () => {
+it("offers no SE analyze for a trial with no recorded run", async () => {
   vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: null });
   const options = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions");
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -78,12 +78,12 @@ it("offers no GE analyze for a trial with no recorded run", async () => {
   );
 
   await vi.waitFor(() => expect(api.fetchTrialLinks).toHaveBeenCalled());
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   expect(options).not.toHaveBeenCalled();
 });
 
 it.each(["pending", "running"] as const)(
-  "offers no GE analyze while the trial's run is %s, since its report could not be filed",
+  "offers no SE analyze while the trial's run is %s, since its report could not be filed",
   async (status) => {
     vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
     const job = vi.spyOn(api, "fetchJob").mockResolvedValue(run(status));
@@ -91,12 +91,12 @@ it.each(["pending", "running"] as const)(
     renderControl();
 
     await vi.waitFor(() => expect(job).toHaveBeenCalledWith(RUN_JOB));
-    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
     expect(options).not.toHaveBeenCalled();
   },
 );
 
-it("offers no GE analyze on a run the viewer cannot read, as the analysis would not find it", async () => {
+it("offers no SE analyze on a run the viewer cannot read, as the analysis would not find it", async () => {
   vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
   // GET /jobs/{id} answers 404 to anyone but the run's submitter or an admin.
   const job = vi.spyOn(api, "fetchJob").mockRejectedValue(new Error(`no job ${RUN_JOB}`));
@@ -104,11 +104,11 @@ it("offers no GE analyze on a run the viewer cannot read, as the analysis would 
   renderControl();
 
   await vi.waitFor(() => expect(job).toHaveBeenCalledWith(RUN_JOB));
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   expect(options).not.toHaveBeenCalled();
 });
 
-it("keeps re-reading a live run on its changes through a failed read, and offers GE analyze once it ends", async () => {
+it("keeps re-reading a live run on its changes through a failed read, and offers SE analyze once it ends", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
@@ -134,7 +134,7 @@ it("keeps re-reading a live run on its changes through a failed read, and offers
     await vi.waitFor(() => expect(job).toHaveBeenCalledTimes(2));
     await act(async () => { emitChange([`job:${RUN_JOB}`]); });
 
-    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "SE analyze" })).toBeVisible();
     expect(job).toHaveBeenCalledTimes(3);
     expect(streamSubjects()).toEqual([]);
   } finally {

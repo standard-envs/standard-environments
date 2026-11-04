@@ -75,7 +75,7 @@ def committed(
     repo: FakeRepo, files: dict[str, bytes] | None = None, manifest: bytes | None = None
 ) -> dict:
     """Routes that add *files* to the repository's tree at `COMMIT` and serve *manifest*
-    as its `ge.toml`, for `repo.install(...)` once the folders are imported."""
+    as its `se.toml`, for `repo.install(...)` once the folders are imported."""
     base = repo.routes()[f"GET {REPO}/git/trees/{COMMIT}"][1]["tree"]
     entries, routes = list(base), {}
     for path, data in (PLUGIN_FILES if files is None else files).items():
@@ -108,7 +108,7 @@ def committed(
     )
     routes[f"GET {REPO}/commits/{COMMIT}"] = (200, recorded("commit_head"))
     if manifest is not None:
-        routes[f"GET {REPO}/contents/ge.toml"] = (200, manifest)
+        routes[f"GET {REPO}/contents/se.toml"] = (200, manifest)
     return routes
 
 

@@ -1,4 +1,4 @@
-// The ge-coming-soon Worker: the landing page's counts, /api/contact, /api/blog-comments and /blog/drafts run here,
+// The se-landing Worker: the landing page's counts, /api/contact, /api/blog-comments and /blog/drafts run here,
 // every other path is a static asset from dist/.
 import { handleComments } from "./comments.ts";
 import { handleContact, type ContactEnv } from "./contact.ts";

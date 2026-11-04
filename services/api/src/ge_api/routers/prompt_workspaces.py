@@ -338,7 +338,7 @@ async def read_tree(
     "/{benchmark_id}/prompts/picks",
     response_model=PromptPicks,
     responses=_ERRORS,
-    summary="Pick the prompts this benchmark edits, in place of ge.toml",
+    summary="Pick the prompts this benchmark edits, in place of se.toml",
 )
 async def put_picks(
     benchmark_id: UUID,
@@ -374,7 +374,7 @@ async def put_picks(
     "/{benchmark_id}/prompts/picks",
     status_code=status.HTTP_204_NO_CONTENT,
     responses=_ERRORS,
-    summary="Forget the picked prompts, so ge.toml applies again",
+    summary="Forget the picked prompts, so se.toml applies again",
 )
 async def delete_picks(
     benchmark_id: UUID, principal: Contributor, session: DbSession

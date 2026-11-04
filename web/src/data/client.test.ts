@@ -1895,7 +1895,7 @@ describe("fetchTranscript / fetchGrade", () => {
     ]);
     expect(links).toEqual({
       taskId: fixtures.TASK_ID,
-      // The run the trial belongs to: GE analyze on the trial page analyzes this one.
+      // The run the trial belongs to: SE analyze on the trial page analyzes this one.
       jobId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
     });
     expect(fetch).toHaveBeenCalledWith(

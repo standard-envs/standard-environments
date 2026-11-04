@@ -1,8 +1,15 @@
-"""`ge.toml` v1 (stage 1 of repo sources): what a connected repository declares."""
+"""`se.toml` v1 (stage 1 of repo sources): what a connected repository declares."""
 
 import pytest
 
-from ge_core.repo_manifest import ManifestInvalid, parse_manifest
+from ge_core.repo_manifest import (
+    DEFAULT_MANIFEST_PATH,
+    ManifestInvalid,
+    canonical_manifest_path,
+    manifest_candidates,
+    manifest_path,
+    parse_manifest,
+)
 
 VALID = b"""
 schema = 1
@@ -146,3 +153,29 @@ def test_manifest_rejects_unknown_recognized_review_version() -> None:
     """A future review version cannot silently become an absent capability."""
     with pytest.raises(ManifestInvalid, match="review.version"):
         parse_manifest(VALID + b"\n[review]\nversion = 2\n")
+
+
+@pytest.mark.parametrize(
+    ("path", "candidates"),
+    [
+        ("se.toml", ("se.toml", "ge.toml")),
+        ("ge.toml", ("se.toml", "ge.toml")),
+        ("a/b/ge.toml", ("a/b/se.toml", "a/b/ge.toml")),
+        ("ge.article.toml", ("se.article.toml", "ge.article.toml")),
+        ("evals.toml", ("evals.toml",)),
+        ("config/gex.toml", ("config/gex.toml",)),
+        ("judge.toml", ("judge.toml",)),
+    ],
+)
+def test_a_manifest_is_read_under_its_newest_name_first(path, candidates):
+    """`se` names come first; a path not named like a manifest is read as given."""
+    assert manifest_candidates(path) == candidates
+    assert canonical_manifest_path(path) == candidates[0]
+
+
+def test_a_requested_manifest_path_is_stored_under_the_newest_name():
+    """A request naming `ge.toml` reaches the same set as one naming `se.toml`."""
+    assert DEFAULT_MANIFEST_PATH == "se.toml"
+    assert manifest_path("packages/x/ge.toml") == "packages/x/se.toml"
+    with pytest.raises(ValueError, match="relative path"):
+        manifest_path("../ge.toml")

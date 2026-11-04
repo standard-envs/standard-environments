@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sendOnce, smtpSender } from "../worker/smtp.ts";
 
-const settings = { SMTP_HOST: "smtp.gmail.com", SMTP_USER: "info@general-environments.ai", SMTP_PASSWORD: "app-password" };
+const settings = { SMTP_HOST: "smtp.gmail.com", SMTP_USER: "info@standardenvs.com", SMTP_PASSWORD: "app-password" };
 const message = {
-  from: { email: "info@general-environments.ai", name: "General Environments contact form" },
-  to: "info@general-environments.ai",
+  from: { email: "info@standardenvs.com", name: "Standard Environments contact form" },
+  to: "info@standardenvs.com",
   replyTo: { email: "ada@example.com", name: "Ada Lovelace" },
   subject: "[Platform access request] Ada Lovelace",
   text: "Name: Ada Lovelace",
@@ -17,7 +17,7 @@ test("a message logs in to the mailbox over TLS on 465 and keeps the visitor as 
   const calls = [];
   await smtpSender(settings, /** Records the server and message instead of sending. */ async (server, email) => void calls.push({ server, email })).send(message);
   assert.deepEqual(calls, [{
-    server: { host: "smtp.gmail.com", port: 465, secure: true, startTls: false, credentials: { username: "info@general-environments.ai", password: "app-password" }, authType: "plain" },
+    server: { host: "smtp.gmail.com", port: 465, secure: true, startTls: false, credentials: { username: "info@standardenvs.com", password: "app-password" }, authType: "plain" },
     email: { from: message.from, to: message.to, reply: message.replyTo, subject: message.subject, text: message.text },
   }]);
 });
@@ -83,7 +83,7 @@ test("a 5xx refusal such as a rejected login becomes the no-retry refusal and ke
   // Gmail's reply to the production login on 2026-10-28, as worker-mailer reported it.
   const login = new Error("Failed to plain authentication: 535-5.7.8 Username and Password not accepted. For more information, go to\r\n535 5.7.8  https://support.google.com/mail/?p=BadCredentials 00721157ae682-8b19e636170sm34335817b3.42 - gsmtp\r\n");
   await assert.rejects(failingWith(login).send(message), (error) => error.code === "E_SEND_REFUSED" && error.cause === login);
-  const sender = new Error("Invalid MAIL FROM: <info@general-environments.ai> 553 5.7.1 Sender address rejected");
+  const sender = new Error("Invalid MAIL FROM: <info@standardenvs.com> 553 5.7.1 Sender address rejected");
   await assert.rejects(failingWith(sender).send(message), { code: "E_SEND_REFUSED" });
 });
 

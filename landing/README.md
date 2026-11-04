@@ -1,9 +1,9 @@
-# General Environments public site
+# Standard Environments public site
 
-The public site for `general-environments.ai`: the landing page with its early-access
+The public site for `standardenvs.com`: the landing page with its early-access
 form, the About page, the blog and the contact page. It has no application runtime or account signup. Developer
-sign-in links to `https://dev.general-environments.ai/auth/sign-in`. Astro builds it
-from `src/` into `dist/`, which the `ge-coming-soon` Worker serves as static assets;
+sign-in links to `https://dev.standardenvs.com/auth/sign-in`. Astro builds it
+from `src/` into `dist/`, which the `se-landing` Worker serves as static assets;
 the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, gates
 `/blog/drafts/`, and fills the landing page's counts on `/` (see Counts below).
 
@@ -96,24 +96,27 @@ is now maintained in `index.mdx` and the CSVs beside it.
 `/contact/` posts to `/api/contact` (`worker/contact.ts`), which checks the fields,
 verifies Cloudflare Turnstile, sends one email with the visitor as reply-to, and
 stores nothing. The email goes out over SMTP (`worker/smtp.ts`): the Worker logs in to
-the Google Workspace mailbox `SMTP_USER` (`dave@general-environments.ai`; `info@` is its
+the Google Workspace mailbox `SMTP_USER` (`dave@standardenvs.com`; `info@` is its
 alias, and Gmail refuses an alias's login with `535`) on
 `smtp.gmail.com:465` and mails `CONTACT_TO` from `CONTACT_FROM`, all set in
 `wrangler.jsonc`. Workers can open sockets on every port but 25, so no paid email
 product is involved. Until both secrets are set, the endpoint answers 503. One-time setup:
 
-1. Turnstile: the widget for `general-environments.ai` exists; its site key is
+1. Turnstile: the widget for `standardenvs.com` exists; its site key is
    `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and its secret is the Worker secret
    `TURNSTILE_SECRET` (rotate with `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`).
-2. SMTP: signed in as `dave@general-environments.ai` with 2-Step Verification on, create an
+2. SMTP: signed in as `dave@standardenvs.com` with 2-Step Verification on, create an
    app password at <https://myaccount.google.com/apppasswords>, then store it with
    `corepack pnpm exec wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
    spaces Google shows them with. Then list `CONTACT_FROM` under that mailbox's Gmail Settings,
    Accounts, "Send mail as", the setting that lets it send from the alias.
+3. A Worker under a new `name` starts with no secrets. After its first deploy, put
+   `TURNSTILE_SECRET`, `SMTP_PASSWORD` and `BLOG_DRAFT_SECRET` on it before any traffic is sent
+   its way; until then the contact form and drafts answer 503.
 
 When a send fails, the form tells the visitor to email `CONTACT_TO` if the mail server refused
 outright (a 5xx reply, such as `535` for a rejected login) and offers a retry otherwise. The
-server's reply is in the Worker log: `corepack pnpm exec wrangler tail ge-coming-soon`.
+server's reply is in the Worker log: `corepack pnpm exec wrangler tail se-landing`.
 
 For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
 an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus
@@ -256,15 +259,15 @@ Every owner merge to `main` that touches `landing/**` deploys it:
 `pnpm run build`, then `wrangler deploy`, which uploads `dist/` and the Worker script
 using `wrangler.jsonc`. The workflow needs, in the repository's `landing` environment,
 the secret `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template, scoped to
-this account and the `general-environments.ai` zone) and the variable
+this account and the `standardenvs.com` zone) and the variable
 `CLOUDFLARE_ACCOUNT_ID`. By hand from `landing/`: `corepack pnpm install --frozen-lockfile`,
 `corepack pnpm build`, then `corepack pnpm exec wrangler deploy`. A run that finds a
 newer `landing/` on `main` steps aside for that change's own run.
 
 Before moving the apex hostname:
 
-1. Check that `https://dev.general-environments.ai/auth/sign-in` responds from
+1. Check that `https://dev.standardenvs.com/auth/sign-in` responds from
    the app. Its tunnel DNS and ingress are configured, but the VM must connect.
 2. The apex CNAME to the tunnel is removed first; `routes` in `wrangler.jsonc` then
-   attaches `general-environments.ai` as the Worker's custom domain on deploy.
+   attaches `standardenvs.com` as the Worker's custom domain on deploy.
    ADR-0011 decision 2 and the main-VM runbook record the routing.

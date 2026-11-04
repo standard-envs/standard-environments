@@ -64,7 +64,7 @@ API calculates a board again whenever something it covers changes (scores, the g
 definition, members, settings, traces or case keys; see below), stores its document as
 parts and rewrites only the parts that changed. The page reads the parts through Zero
 when the viewer is served there, and the assembled document over REST otherwise. The
-browser calculates nothing and runs nothing in a container. GE Analyze (the agent
+browser calculates nothing and runs nothing in a container. SE Analyze (the agent
 report) is separate and unchanged.
 
 ## Model-group leaderboard refresh
@@ -578,9 +578,9 @@ Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: t
 remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board. The GE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board. The SE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
-a note saying why; Refresh under Model groups, on Metrics or GE Analyze, reads the settings,
+a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the settings,
 the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the settings
 are read only after the saved opening view answers; until then Metrics shows "Loading stored
 statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
@@ -824,9 +824,9 @@ run groups, and a restored or shared selection naming more keeps the first 20 fo
 the lineup, Export and the Task QA handoff alike; they read nothing. The board compares
 whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) counts as
 its row there: the lineup, Export and the Task QA handoff all take the row, and the next
-lineup change saves the row in its place. GE Analyze keeps run-level picks as they are.
+lineup change saves the row in its place. SE Analyze keeps run-level picks as they are.
 A custom board's lineup is the URL's `compare` field, which the Task QA handoff reads. A
-public board's lineup is its own `lineup` field, since GE Analyze there picks runs and
+public board's lineup is its own `lineup` field, since SE Analyze there picks runs and
 rounds in `compare`, so the two tabs keep separate selections. An old public Metrics link
 that names runs in `compare` opens the board with no lineup.
 The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistency and
@@ -1127,4 +1127,4 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A dataset group with no stored board yet is a 404**, which the page shows as "no
   statistics stored", until the save's refresh or the next change stores one.
 - **The per-run Metrics view is gone.** Metrics draws the stored board on both kinds; a
-  public dataset's runs are picked and analysed on GE Analyze.
+  public dataset's runs are picked and analysed on SE Analyze.

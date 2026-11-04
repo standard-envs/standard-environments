@@ -332,7 +332,7 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
-A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `ge.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members. The `has_prompts` field on a benchmark read is true when a repository keeps the benchmark and the caller is its owner or an admin, the same callers `load_owned` lets into Prompts. It holds whoever owns the repository source, so clients read this field instead of inferring it from `/repo-sources`, which lists only the caller's own sources.
+A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `se.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members. The `has_prompts` field on a benchmark read is true when a repository keeps the benchmark and the caller is its owner or an admin, the same callers `load_owned` lets into Prompts. It holds whoever owns the repository source, so clients read this field instead of inferring it from `/repo-sources`, which lists only the caller's own sources.
 
 Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 
@@ -552,7 +552,9 @@ errored ones come from stored outcomes (`eligible` and `ungraded`). Like the lea
 page returns `scores_updating` and `scores_stale` for its run groups' tasks and shows them above
 the table. The root is looked up in
 `group_job_membership` (`services/run_group_membership.py`): each task's initial job in
-`run_group_jobs` plus every slot execution in `run_group_attempt_executions`. A slot
+`run_group_jobs` plus every slot execution in `run_group_attempt_executions`. Its
+`credited_membership` adds, for jobs a caller names, each regrade whose trial outcome roots
+in a member; only Task QA uses it (`okf/architectures/task-qa.md`). A slot
 replacement (a group Retry, automatic or by an operator, of a failed attempt) has no
 `retry_of_job_id` and no `run_group_jobs` row, so it counts through its execution row on
 every lane, in the Leaderboard, saved comparison groups, Run scores and Analyze rows
@@ -669,7 +671,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. All three create flows (New task,
   the benchmark, and a selection's benchmark) are held while any runs.
-  The create form's Repository choice lists each eval set (each `ge.toml`) of the
+  The create form's Repository choice lists each eval set (each `se.toml`) of the
   caller's connected repositories with no benchmark yet; creating with one links that
   set (`PUT /repo-sources/{id}/benchmark`) and starts its first import. A link or start that fails keeps the form, says which
   of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).

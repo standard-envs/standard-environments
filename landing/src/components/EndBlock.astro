@@ -1,12 +1,13 @@
 ---
+import { APP_ORIGIN, SITE_NAME } from "../lib/brand";
 /** Next steps at the end of every post: contact, how it works and sign in. */
 ---
 <aside class="endBlock" aria-labelledby="end-heading">
-  <h2 id="end-heading">Work with General Environments</h2>
+  <h2 id="end-heading">Work with {SITE_NAME}</h2>
   <p>Access to the platform is limited while compute capacity grows. Ask for access, or have a workflow and its evaluations built for your team.</p>
   <ul role="list">
     <li><a class="primary" href="/contact/">Get in touch</a></li>
     <li><a href="/#how">How it works</a></li>
-    <li><a href="https://dev.general-environments.ai/auth/sign-in">Developer sign in</a></li>
+    <li><a href={`${APP_ORIGIN}/auth/sign-in`}>Developer sign in</a></li>
   </ul>
 </aside>

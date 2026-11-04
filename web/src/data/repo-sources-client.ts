@@ -1,4 +1,4 @@
-/** Repositories connected through the platform's GitHub App, and their `ge.toml`. */
+/** Repositories connected through the platform's GitHub App, and their `se.toml`. */
 import { z } from "zod";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
@@ -82,7 +82,7 @@ const manifestSchema = z.object({
   status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
   commit: z.string().nullable(),
   reason: z.string().nullable(),
-  // Every eval set: each ge.toml in the repository, or evals/ when it has none.
+  // Every eval set: each se.toml in the repository, or evals/ when it has none.
   sets: z.array(setSchema),
   full_name: z.string(),
   default_branch: z.string(),

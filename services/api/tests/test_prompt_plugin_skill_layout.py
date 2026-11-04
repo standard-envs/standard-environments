@@ -49,9 +49,9 @@ def _tree() -> list[TreeEntry]:
 
 
 def _repo(plugin: str) -> workspace.RepoPrompts:
-    """A plugin's repository as Prompts opens it: `ge.toml` and `plugin.toml` text."""
+    """A plugin's repository as Prompts opens it: `se.toml` and `plugin.toml` text."""
     folder = PLUGINS / plugin
-    manifest = parse_manifest((folder / "ge.toml").read_bytes())
+    manifest = parse_manifest((folder / "se.toml").read_bytes())
     plugins = {
         f"packages/plugins/{plugin}/plugin.toml": (folder / "plugin.toml").read_text()
     }
@@ -123,7 +123,7 @@ def test_an_edit_maps_back_and_to_every_mirror() -> None:
 
 @pytest.mark.parametrize(
     "plugin",
-    sorted(p.name for p in load_plugins(PLUGINS) if (p.folder / "ge.toml").is_file()),
+    sorted(p.name for p in load_plugins(PLUGINS) if (p.folder / "se.toml").is_file()),
 )
 def test_every_plugin_skill_has_one_layout(plugin: str, tmp_path: Path) -> None:
     """For each plugin declaring prompts, a tree listing and a disk listing agree."""
@@ -145,7 +145,7 @@ def test_every_plugin_skill_has_one_layout(plugin: str, tmp_path: Path) -> None:
 
 def test_a_skill_folder_with_no_plugin_manifest_is_its_own_files() -> None:
     """A repository whose skill folders are whole skills lists each folder's files."""
-    manifest = parse_manifest((PLUGINS / "code-review/ge.toml").read_bytes())
+    manifest = parse_manifest((PLUGINS / "code-review/se.toml").read_bytes())
     repo = workspace.RepoPrompts("token", _tree(), manifest.prompts)
     skills = repo.skills()
     plain = workspace.skill_files(repo.tree, repo.prompts.skills)
@@ -197,7 +197,7 @@ async def test_a_plugin_manifest_github_cannot_return_refuses_the_read() -> None
     """A `plugin.toml` GitHub no longer has refuses the Prompts read, as the other
     repository blob reads do (`fetch_verified_blob`), instead of a server error."""
     tree = _tree()
-    manifest = parse_manifest((PLUGINS / "run-analysis" / "ge.toml").read_bytes())
+    manifest = parse_manifest((PLUGINS / "run-analysis" / "se.toml").read_bytes())
     report = ManifestReport("found", manifest=manifest, tree=tree)
 
     with pytest.raises(WorkspaceRefused):
@@ -230,7 +230,7 @@ async def test_picks_changed_since_the_read_refuse_its_plugin_manifests() -> Non
     """Manifests fetched for other picks are refused, so a newly picked plugin skill
     is never laid out as a plain folder; the read for these picks is accepted."""
     tree = _tree()
-    manifest = parse_manifest((PLUGINS / "run-analysis" / "ge.toml").read_bytes())
+    manifest = parse_manifest((PLUGINS / "run-analysis" / "se.toml").read_bytes())
     bare = manifest.model_copy(
         update={"prompts": manifest.prompts.model_copy(update={"skills": []})}
     )
@@ -248,9 +248,9 @@ async def test_picks_changed_since_the_read_refuse_its_plugin_manifests() -> Non
 
 async def test_a_picked_plugin_skill_folder_is_the_plugins_whole_skill() -> None:
     """A picked plugin skill folder reads the `plugin.toml` above it, so the pick holds
-    what the image bakes even when `ge.toml` declares no skills."""
+    what the image bakes even when `se.toml` declares no skills."""
     tree = _tree()
-    manifest = parse_manifest((PLUGINS / "run-analysis" / "ge.toml").read_bytes())
+    manifest = parse_manifest((PLUGINS / "run-analysis" / "se.toml").read_bytes())
     bare = manifest.model_copy(
         update={"prompts": manifest.prompts.model_copy(update={"skills": []})}
     )

@@ -684,7 +684,7 @@ The publication pipeline transforms raw local benchmark directories into publish
 [ Dataset Manifest ]
         |
         v  (5. dataset_publish activity: HarborDatasetImporter)
-[ General Environments API ] ---> (6. Atomic Transaction) ---> [ PostgreSQL Database ]
+[ Standard Environments API ] ---> (6. Atomic Transaction) ---> [ PostgreSQL Database ]
 ```
 
 ## Publication Outcomes

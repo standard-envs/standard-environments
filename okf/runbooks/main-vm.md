@@ -228,31 +228,32 @@ re-mints every client.
   mount went on 2026-10-02.
 - `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
-  only route, `dev.general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
-  not on the VM; any other hostname gets 404. The main domain is not a tunnel route: it
-  is the public-site Worker `ge-coming-soon` (`landing/`), which `deploy-landing.yml` checks,
+  web route, `dev.standardenvs.com` → `http://127.0.0.1:3000`, lives in Cloudflare, not on
+  the VM, beside the Zero pilot's `zero-dev.standardenvs.com`; any other hostname gets 404.
+  The main domain is not a tunnel route: it is the public-site Worker `se-landing`
+  (`landing/`, which replaced `ge-coming-soon` on 2026-11-04), which `deploy-landing.yml` checks,
   builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`
   (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
-  then `corepack pnpm exec wrangler deploy`), and which claims `general-environments.ai` as its
+  then `corepack pnpm exec wrangler deploy`), and which claims `standardenvs.com` as its
   custom domain. It serves the landing page (an early-access form that posts to the contact
   endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published, and
-  `/contact/`. The header shows the GE mark on its dark tile in both themes; the blog
+  `/contact/`. The header shows the brand mark on its dark tile in both themes; the blog
   features the agent illustration and keeps its RSS feed available without displaying RSS links. Its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
-  `dave@general-environments.ai` Google mailbox, whose alias `info@` is the sender and inbox
+  `dave@standardenvs.com` Google mailbox, whose alias `info@` is the sender and inbox
   (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and
   returns 503 until the Worker secrets `TURNSTILE_SECRET` and `SMTP_PASSWORD` are set
   (`landing/README.md`). A 5xx reply from the mail server, such as a rejected login, also
   returns 503 and tells the visitor to email `CONTACT_TO`; a 4xx reply or a dropped connection
   returns 502 with a retry. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
   a token the API signed for an admin or dev, checked against the Worker secret
-  `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
+  `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.standardenvs.com/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
   until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). Draft
   reviews and the public comments on published posts make the Worker call the app; the landing's counts
   do not (the Worker reads them from KV, which the API writes: "Counts" in `landing/README.md`). Reviewer pages and
   saves, the author's review panel and every comment section reach
-  `APP_ORIGIN/api/blog/*`, which is `dev.general-environments.ai` through this tunnel. That web
+  `APP_ORIGIN/api/blog/*`, which is `dev.standardenvs.com` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
   Worker's own short-lived signature. Public comments have request-size, posting-rate and
@@ -269,10 +270,13 @@ re-mints every client.
   later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS invite-only sign-in is
   the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
-  script logs that the tunnel stays down and starts everything else. The
-  `genenvs.ai`, `www.genenvs.ai` and `www.general-environments.ai` names are
-  proxied placeholders that a Single Redirect rule sends to `https://general-environments.ai`
-  with a 301, path and query kept.
+  script logs that the tunnel stays down and starts everything else. The old names
+  (`general-environments.ai`, `general-environments.com`, `genenvs.ai`,
+  `standardenvironments.com`, each with `www.`, and `www.standardenvs.com`) are proxied
+  placeholders that a Single Redirect rule per zone sends to `https://standardenvs.com` with a
+  301, path and query kept; `dev.general-environments.ai` goes to `dev.standardenvs.com` with
+  a 308 so a caller's method survives. Mail records on the old zones stay, since their
+  addresses are Workspace aliases.
 
 ## 3. Rerun the boot script
 
@@ -676,7 +680,7 @@ undo what was done, newest first:
 
 ## Task QA runtime callbacks
 
-Set `GE_WORKER_TASK_QA_API_URL=https://dev.general-environments.ai` in
+Set `GE_WORKER_TASK_QA_API_URL=https://dev.standardenvs.com` in
 `ge-main-control-plane-env` and `/etc/ge/control-plane.env`, then recreate only the
 worker with the active `/opt/ge/compose.yaml` and `/opt/ge/deploy.env`.
 The URL alone is insufficient: before the web catch-all, the `ge-main` tunnel must
@@ -921,7 +925,7 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 - **GE critical log line**: a CRITICAL line, at most one email per 5 minutes. Expect `worker refused to poll`, `worker crashed` or `worker stalled`. A stall is followed by every thread's stack in the same container's lines; the worker then exits 70 and compose restarts it.
 - **GE error log lines**: ERROR lines in a 5-minute window, one incident per service and logger, closed after 30 quiet minutes. Read the lines with `jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR "` on that service.
 - **GE failed jobs**: `job failed` WARNING lines, which the session hook in `ge_api/db/session.py` writes once per committed failure, one incident per kind and reason. User-caused reasons (credentials, an inactive owner, environment configuration) are left out in `alerting.tf`. Each line carries the job id, lane and retryable flag.
-- **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.general-environments.ai/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which.
+- **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.standardenvs.com/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which. Changing `public_web_host` replaces both checks, and changing one path in `uptime_paths` replaces only that path's check; either way they are `create_before_destroy`, because Monitoring refuses to delete a check an alert policy still names.
 - **ge-dev-pg memory above 90%** (2026-10-28): Cloud SQL's `memory/utilization` above 90% for 10 minutes. It replaced the 300-connection alert, which could not fire before memory ran out near 200 backends. See [Memory](#memory).
 - **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).
 

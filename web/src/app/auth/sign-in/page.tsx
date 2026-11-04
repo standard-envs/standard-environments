@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { safeReturnPath, workosEnabled } from "@/lib/auth-config";
 import { cn } from "@/lib/utils";
+import { SITE_NAME } from "@/lib/site";
 
 export default async function SignIn({ searchParams }: { searchParams: Promise<{ returnTo?: string }> }) {
   if (!workosEnabled()) notFound();
@@ -13,7 +14,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       <span className="grid h-10 w-10 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)]">
         <Boxes size={18} strokeWidth={2.2} />
       </span>
-      <h1 className="mt-6 text-xl font-semibold tracking-[-0.02em]">Sign in to general environments</h1>
+      <h1 className="mt-6 text-xl font-semibold tracking-[-0.02em]">Sign in to {SITE_NAME.toLowerCase()}</h1>
       <p className="mt-2 text-sm text-muted">
         Access is by invitation. Use the email your invite went to, or the Google or GitHub account with that email.
       </p>

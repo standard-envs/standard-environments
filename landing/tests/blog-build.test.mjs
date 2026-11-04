@@ -108,7 +108,7 @@ describe("theme and header", () => {
   function checkBrandMark() {
     for (const path of ["index.html", "blog/published-post/index.html"]) {
       const { document } = parseHTML(readBuilt(site.out, path));
-      const home = document.querySelector('a[aria-label="General Environments home"]');
+      const home = document.querySelector('a[aria-label="Standard Environments home"]');
       assert.equal(home?.getAttribute("href"), "/", path);
       assert.equal(home?.querySelector("img")?.getAttribute("src"), "/favicon.svg", path);
       assert.equal(home?.querySelector("img")?.getAttribute("alt"), "", path);
@@ -157,8 +157,8 @@ describe("index, topics and feed", () => {
 
   test("feed items carry absolute canonical links and every kind of post", () => {
     const feed = readBuilt(mixed.out, "blog/rss.xml");
-    assert.match(feed, /<link>https:\/\/general-environments\.ai\/blog\/notes\/cache-bug\/<\/link>/);
-    assert.match(feed, /<link>https:\/\/general-environments\.ai\/blog\/published-post\/<\/link>/);
+    assert.match(feed, /<link>https:\/\/standardenvs\.com\/blog\/notes\/cache-bug\/<\/link>/);
+    assert.match(feed, /<link>https:\/\/standardenvs\.com\/blog\/published-post\/<\/link>/);
   });
 
   test("a notes-only blog leads with the newest note and renders no empty article section", () => {
@@ -216,10 +216,10 @@ describe("article and lab note pages", () => {
 
   test("a post has canonical, og:image and twitter:card tags, using its own image when it names one", () => {
     const own = readBuilt(site.out, "blog/five-sections/index.html");
-    assert.match(own, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/five-sections\/"/);
-    assert.match(own, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/evaluation-landscape\.webp"/);
+    assert.match(own, /<link rel="canonical" href="https:\/\/standardenvs\.com\/blog\/five-sections\/"/);
+    assert.match(own, /<meta property="og:image" content="https:\/\/standardenvs\.com\/assets\/evaluation-landscape\.webp"/);
     assert.match(own, /<meta name="twitter:card" content="summary_large_image"/);
-    assert.match(readBuilt(site.out, "blog/three-sections/index.html"), /og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+    assert.match(readBuilt(site.out, "blog/three-sections/index.html"), /og:image" content="https:\/\/standardenvs\.com\/assets\/og-image\.png"/);
   });
 
   test("a chart labels every CSV row and its figure has a caption, a name and a data table", () => {
@@ -248,7 +248,7 @@ describe("article and lab note pages", () => {
   test("a lab note has its own page and canonical URL, and no table of contents", () => {
     const html = readBuilt(site.out, "blog/notes/quick-result/index.html");
     assert.ok(html, "note page missing");
-    assert.match(html, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/notes\/quick-result\/"/);
+    assert.match(html, /<link rel="canonical" href="https:\/\/standardenvs\.com\/blog\/notes\/quick-result\/"/);
     assert.doesNotMatch(html, /class="toc"/);
   });
 
@@ -256,7 +256,7 @@ describe("article and lab note pages", () => {
   function checkPostActions() {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
-    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
+    for (const href of ["/contact/", "/#how", "https://dev.standardenvs.com/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
     assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
   }
   test("every post ends with the contact, workflow and sign-in links", checkPostActions);
@@ -295,12 +295,12 @@ describe("a lab note newer than every article, in a series with one", () => {
 
   test("a feed item links to the post's own page", () => {
     const rss = readBuilt(site.out, "blog/rss.xml");
-    assert.match(rss, /<link>https:\/\/general-environments\.ai\/blog\/older-article\/<\/link>/);
+    assert.match(rss, /<link>https:\/\/standardenvs\.com\/blog\/older-article\/<\/link>/);
   });
 
   test("a byline with two authors separates them", () => {
     const note = readBuilt(site.out, "blog/notes/newer-note/index.html");
-    assert.match(note, /Founder, General Environments<\/span>; <span><strong>Ada Guest<\/strong>/);
+    assert.match(note, /Founder, Standard Environments<\/span>; <span><strong>Ada Guest<\/strong>/);
   });
 
   test("a lab note in a series links to its other parts", () => {
@@ -318,12 +318,12 @@ describe("the first article", () => {
     const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     assert.ok(page, "the public article is built");
     assert.doesNotMatch(page, /Draft, in progress|name="robots" content="noindex/);
-    assert.match(page, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/evaluation-refinement-loops\/"/);
-    assert.match(page, /<meta property="og:image" content="https:\/\/general-environments\.ai\/blog\/og\/evaluation-refinement-loops\.png"/);
+    assert.match(page, /<link rel="canonical" href="https:\/\/standardenvs\.com\/blog\/evaluation-refinement-loops\/"/);
+    assert.match(page, /<meta property="og:image" content="https:\/\/standardenvs\.com\/blog\/og\/evaluation-refinement-loops\.png"/);
     assert.ok(readBuilt(site.out, "blog/og/evaluation-refinement-loops.png"), "the article share image is built");
     assert.equal(readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html"), null);
     assert.match(readBuilt(site.out, "blog/index.html"), /href="\/blog\/evaluation-refinement-loops\/"/);
-    assert.match(readBuilt(site.out, "blog/rss.xml"), /https:\/\/general-environments\.ai\/blog\/evaluation-refinement-loops\//);
+    assert.match(readBuilt(site.out, "blog/rss.xml"), /https:\/\/standardenvs\.com\/blog\/evaluation-refinement-loops\//);
     assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
@@ -338,12 +338,12 @@ describe("the first article", () => {
 
   test("keeps its section headings, its tables and its twenty-two figures, four app screenshots and one diagram", () => {
     const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
-    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Part 4: refining the harness", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
+    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Part 4: refining the harness", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About Standard Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
     assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 19);
     assert.equal(count(page, '<figure class="figure"'), 22);
-    for (const name of ["app-leaderboard-group1", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-ge-toml-loop"]) {
+    for (const name of ["app-leaderboard-group1", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-se-toml-loop"]) {
       assert.match(page, new RegExp(`<a href="/_astro/${name}\\.[\\w-]+\\.png"><img src="/_astro/${name}\\.[\\w-]+\\.png" width="\\d+" height="\\d+" alt="[^"]{40,}"`), name);
     }
     assert.doesNotMatch(page, /Open items before publishing/);
@@ -421,7 +421,7 @@ describe("the first article", () => {
     const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     const folds = [...page.matchAll(/<details class="postAside postAsideFold"[^>]*>\s*<summary class="postAsideTitle"[^>]*>([^<]+)<\/summary>([\s\S]*?)<\/details>/g)];
     assert.deepEqual(folds.map((fold) => fold[1]), ["TL;DR", "Terms used here"]);
-    const intro = page.indexOf("General Environments (GE) is the application");
+    const intro = page.indexOf("Standard Environments (SE) is the application");
     assert.ok(intro > folds[0].index, "the introduction follows the TL;DR");
     assert.match(folds[0][2], /<strong>Price does not predict quality\.<\/strong>/);
     assert.match(folds[1][2], /<strong>Task:<\/strong>/);
