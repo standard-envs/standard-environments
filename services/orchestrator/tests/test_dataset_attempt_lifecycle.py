@@ -457,3 +457,37 @@ def test_a_cancel_waits_for_an_install_in_flight(
 
     assert flag.is_set()
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+
+
+async def test_cancelling_does_not_block_the_event_loop_during_an_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancel arriving mid-install must not stall every other activity's beat."""
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    flags: list[_CancelFlag] = []
+
+    @_heartbeating
+    async def work() -> None:
+        """Expose the flag a worker thread would hold, then wait to be cancelled."""
+        flag = _ATTEMPT_CANCELLED.get()
+        assert flag is not None
+        flags.append(flag)
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(work())
+    while not flags:
+        await asyncio.sleep(0.01)
+    flags[0].install_guard.acquire()  # an install in flight holds this
+    try:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2)
+        assert not flags[0].is_set()
+    finally:
+        flags[0].install_guard.release()
+    for _ in range(100):
+        if flags[0].is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert flags[0].is_set()

@@ -78,7 +78,8 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
         try:
             return await work(*args, **kwargs)
         except asyncio.CancelledError:
-            cancelled.cancel()
+            # Off the loop: `cancel` waits for an install, which must not stall it.
+            threading.Thread(target=cancelled.cancel, daemon=True).start()
             raise
         finally:
             beating.cancel()
