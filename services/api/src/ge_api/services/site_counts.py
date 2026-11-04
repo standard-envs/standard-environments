@@ -122,13 +122,13 @@ class SiteCountsPublisher:
         self._kv = kv
         self._task: asyncio.Task[None] | None = None
         self._again = False
-        #: An API start not yet served by a pass (roster count and forced push).
+        #: An API start not yet served by a pass (harness count and forced push).
         self._starting = False
         #: A push Cloudflare refused; the next pass retries it even if nothing moved.
         self._owed = False
 
     def start(self) -> None:
-        """API start: count the roster, recount, and push once whatever changed."""
+        """API start: count the harness library, recount, push once what changed."""
         self._wake(start=True)
 
     def receive(
