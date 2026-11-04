@@ -122,6 +122,29 @@ def test_shell_reads_and_searches_count_by_program_for_every_harness():
     assert values["read_edit_ratio"] == (2.0, True)
 
 
+def test_environment_setup_reads_the_trial_start_where_no_phase_is_recorded():
+    """2,604 recent trials carry `environment_setup: null` with a trial start and an
+    agent setup start (2026-11-04); the gap is their environment setup."""
+    agent_setup = {
+        "started_at": "2026-10-29T02:20:15.945239Z",
+        "finished_at": "2026-10-29T02:20:38.479569Z",
+    }
+    payload = {
+        "started_at": "2026-10-29T02:19:46.507431Z",
+        "environment_setup": None,
+        "agent_setup": agent_setup,
+    }
+    values = _values(harbor_payload=payload)
+    assert values["setup_seconds"] == (pytest.approx(29.438, abs=1e-3), True)
+    recorded = {
+        "started_at": "2026-10-29T02:19:47Z",
+        "finished_at": "2026-10-29T02:20:07Z",
+    }
+    values = _values(harbor_payload=payload | {"environment_setup": recorded})
+    assert values["setup_seconds"] == (20.0, True)
+    assert "setup_seconds" not in _values(harbor_payload={"environment_setup": None})
+
+
 @pytest.mark.parametrize(
     ("harness", "name", "expected"),
     [
