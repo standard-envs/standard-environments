@@ -25,11 +25,13 @@ _ACTIVITY_TIMEOUT = timedelta(hours=24)
 #: sends a dead attempt back to a live worker within minutes, not 24 hours.
 HEARTBEAT_TIMEOUT = timedelta(minutes=5)
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
+#: Temporal counts a worker-shutdown failure as an attempt and cannot exclude it, so
+#: the ceiling is high enough for a day of releases to land mid-publish.
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=2),
-    maximum_attempts=5,
+    maximum_attempts=20,
 )
 
 

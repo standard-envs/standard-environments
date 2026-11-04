@@ -19,3 +19,17 @@
   status: pass
   method: "Read the Stage 5 opening paragraph and the activity table rows against dataset_workflow._activity/HEARTBEAT_TIMEOUT and the @_heartbeating decorated activities in dataset_activities.py; the heartbeat test failed before and passes after. Table failure codes and the rest of the note were not re-read."
   details: "Stage 5 now states the five-minute heartbeat timeout and 30 s activity heartbeats."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:00:46Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against dataset_workflow._RETRY_POLICY (maximum_attempts=20); test_workflow_outlasts_repeated_worker_restarts_on_one_activity failed before and passes after. The rest of both notes was not re-read."
+  details: "Dataset activity attempt ceiling raised from 5 to 20; notes say so."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:00:46Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against dataset_workflow._RETRY_POLICY (maximum_attempts=20); test_workflow_outlasts_repeated_worker_restarts_on_one_activity failed before and passes after. The rest of both notes was not re-read."
+  details: "Dataset activity attempt ceiling raised from 5 to 20; notes say so."

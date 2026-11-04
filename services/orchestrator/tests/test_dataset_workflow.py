@@ -549,3 +549,24 @@ async def test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout() -
     assert set(scheduled) == {f"dataset_{call}" for call in activities.calls}
     assert all(timeout == HEARTBEAT_TIMEOUT for timeout in scheduled.values())
     assert timedelta(0) < HEARTBEAT_TIMEOUT <= timedelta(minutes=10)
+
+
+async def test_workflow_outlasts_repeated_worker_restarts_on_one_activity() -> None:
+    """Each release restart fails the running attempt; six in a row must not fail the run."""
+
+    class RestartedActivities(SuccessfulActivities):
+        attempts = 0
+
+        @activity.defn(name="dataset_publish")
+        async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
+            self.attempts += 1
+            if self.attempts <= 6:
+                raise RuntimeError("Worker is shutting down")
+            return PublishResult(status="accepted", dataset_id=str(uuid4()))
+
+    activities = RestartedActivities()
+
+    result = await _run_workflow(activities)
+
+    assert result.status == "succeeded"
+    assert activities.attempts == 7
