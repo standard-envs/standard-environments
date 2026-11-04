@@ -358,10 +358,9 @@ def _drop_attempt(attempt_root: Path) -> None:
 
 
 def _sweep_stale_attempts(parent: Path, pattern: str) -> None:
-    """Remove work dirs under `parent` whose attempt has stopped beating.
+    """Remove work dirs under `parent` whose attempt stopped beating (10 min).
 
-    A marker older than `_STALE_MARKER_AGE` marks a dead attempt; a dir with no
-    marker (an older release's) goes after the 24-hour activity deadline.
+    A dir with no marker, from an older release, goes after the 24-hour deadline.
     """
     for stale in parent.glob(pattern):
         if stale.name.endswith(".alive") or stale.is_symlink() or not stale.is_dir():
@@ -372,7 +371,10 @@ def _sweep_stale_attempts(parent: Path, pattern: str) -> None:
         except FileNotFoundError:
             named = re.search(r"-(\d{10})-[0-9a-f]{8}$", stale.name)
             # An older release's unsuffixed dir has no start stamp in its name.
-            idle = _now() - (int(named[1]) if named else stale.stat().st_mtime)
+            try:
+                idle = _now() - (int(named[1]) if named else stale.stat().st_mtime)
+            except FileNotFoundError:
+                continue  # an overlapping sweep took it first
             limit = _STALE_ATTEMPT_AGE
         if idle > limit.total_seconds():
             shutil.rmtree(stale, ignore_errors=True)

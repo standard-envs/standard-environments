@@ -48,6 +48,7 @@ from ge_orchestrator.dataset_activities import (
     _heartbeating,
     _marker,
     _pinned_definition,
+    _sweep_stale_attempts,
     _task_total,
 )
 from ge_orchestrator.dataset_activities import (
@@ -3005,3 +3006,14 @@ async def test_the_heartbeat_keeps_an_attempts_marker_fresh(
     await work()
 
     assert marked[0].stat().st_mtime > time.time() - 60
+
+
+def test_a_sweep_survives_another_sweep_removing_a_dir_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dir gone between the listing and the age check is skipped, not an error."""
+    ghost = tmp_path / ".run-id.curating"
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: iter([ghost]))
+    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+
+    _sweep_stale_attempts(tmp_path, ".*.curating")
