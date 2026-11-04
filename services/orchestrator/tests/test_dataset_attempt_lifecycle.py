@@ -377,3 +377,32 @@ def test_a_cancelled_attempt_stops_curation_between_members(
         _ATTEMPT_CANCELLED.reset(token)
 
     assert polled == [False, True]
+
+
+async def test_a_failing_marker_refresh_does_not_stop_the_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marker is best effort; a utime error must not end the beating."""
+    beats: list[int] = []
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+
+    def refuse(path, times=None):
+        """Fail like a read-only or foreign-owned marker."""
+        raise PermissionError(path)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.os.utime", refuse)
+
+    @_heartbeating
+    async def work() -> str:
+        """Register a marker, then outlast several beats."""
+        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
+        await asyncio.sleep(0.2)
+        return "done"
+
+    assert await work() == "done"
+    assert len(beats) >= 4

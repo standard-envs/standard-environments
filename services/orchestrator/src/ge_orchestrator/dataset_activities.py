@@ -148,7 +148,7 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
         while True:
             activity.heartbeat()
             for marker in markers:
-                with suppress(FileNotFoundError):
+                with suppress(OSError):  # best effort: only the heartbeat call decides
                     os.utime(marker)
             await asyncio.sleep(_HEARTBEAT_INTERVAL.total_seconds())
 
