@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the two changed sentences against _finalize_cancel (30 s, no heartbeat timeout) and the undecorated mark_cancelled; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout now also checks each pipeline activity is wrapped. The rest of both notes was not re-read."
   details: "Heartbeat sentences name the cancellation finalizer as the exception."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-04T20:25:37Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cap sentence against dataset_workflow._FINALIZER_RETRY_POLICY; test_cancellation_finalizer_keeps_the_short_retry_ceiling failed before and passes after. The rest of the note was not re-read."
+  details: "Cancellation finalizer keeps a five-attempt cap."

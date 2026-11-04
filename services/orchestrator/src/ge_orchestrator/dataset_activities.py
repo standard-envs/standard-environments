@@ -407,8 +407,8 @@ def _curate_atomically(
     limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
     """Build outside the final path so a retry never adopts partial output."""
-    # A live worker cut off from Temporal could overlap a retry on this dir; the
-    # retry's revalidation against the admission digest refuses a partial envelope.
+    # Attempts share this dir. A live worker cut off from Temporal for over the
+    # heartbeat timeout could overlap its retry; that case is deliberately unfenced.
     final_root = context.envelope_root
     attempt_root = final_root.with_name(f".{final_root.name}.curating")
     _prepare_attempt_root(attempt_root)

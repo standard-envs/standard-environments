@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -33,6 +33,8 @@ _RETRY_POLICY = RetryPolicy(
     maximum_interval=timedelta(minutes=2),
     maximum_attempts=20,
 )
+#: A 30 s finalizer is not cut by a release the way a long publish is.
+_FINALIZER_RETRY_POLICY = replace(_RETRY_POLICY, maximum_attempts=5)
 
 
 @dataclass(frozen=True)
@@ -106,7 +108,7 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
         "dataset_mark_cancelled",
         DatasetCancellationInput(run_id=request.run_id),
         start_to_close_timeout=_FINALIZER_TIMEOUT,
-        retry_policy=_RETRY_POLICY,
+        retry_policy=_FINALIZER_RETRY_POLICY,
         result_type=type(None),
     )
 

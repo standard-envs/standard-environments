@@ -637,3 +637,50 @@ async def test_workflow_retries_an_attempt_that_stops_heartbeating(
 
     assert result.status == "succeeded"
     assert activities.attempts == 2
+
+
+async def test_cancellation_finalizer_keeps_the_short_retry_ceiling() -> None:
+    """The 20-attempt ceiling is for restart-prone activities, not the finalizer."""
+
+    class HangingActivities(SuccessfulActivities):
+        """Prepare hangs so the run can be cancelled while it is in flight."""
+
+        started = False
+
+        @activity.defn(name="dataset_prepare")
+        async def prepare(self, request: DatasetWorkflowInput) -> int:
+            """Hang until the run is cancelled."""
+            self.started = True
+            await asyncio.Event().wait()
+            return 4
+
+    activities = HangingActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        task_queue = f"dataset-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            activities=activities.all(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            while not activities.started:
+                await asyncio.sleep(0.05)
+            await handle.cancel()
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+            history = await handle.fetch_history()
+    finalizer = [
+        event.activity_task_scheduled_event_attributes
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == "dataset_mark_cancelled"
+    ]
+    assert [item.retry_policy.maximum_attempts for item in finalizer] == [5]
