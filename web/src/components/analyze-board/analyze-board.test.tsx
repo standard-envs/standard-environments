@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { apiUrl } from "@/data/test-support";
 import { AnalyzeBoard } from "./analyze-board";
 import { labelFor } from "./board-model";
@@ -20,7 +21,7 @@ vi.mock("./echart", () => ({
     <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length} />,
 }));
 
-beforeEach(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
@@ -488,4 +489,129 @@ it("explains what one round sums in Per round's (i), not what cost is", async ()
   const text = document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent;
   expect(text).toMatch(/over its counted attempts/);
   expect(text).toMatch(/Retried attempts are left out/);
+});
+
+
+it("collapses the lineup without losing its picker, actions, selection or chart settings", async () => {
+  const fetchMock = serve(), select = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={select} limit={20}
+    actions={() => <input aria-label="Export name" defaultValue="Saved export" />} /></QueryClientProvider>);
+  const collapse = await screen.findByRole("button", { name: "Collapse lineup" });
+  const controls = document.getElementById(collapse.getAttribute("aria-controls")!)!;
+  expect(collapse.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "+ Add run group" }));
+  const checkbox = screen.getByRole("checkbox", { name: labelFor(A) });
+  const name = screen.getByRole("textbox", { name: "Export name" }) as HTMLInputElement;
+  fireEvent.change(name, { target: { value: "Keep this export" } });
+  const ranked = screen.getByRole("img", { name: "Ranked, with 95% intervals" }).closest("article")!;
+  fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
+  const requests = urls(fetchMock);
+  collapse.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(document.activeElement).toBe(collapse);
+  expect(controls.hidden).toBe(true);
+  expect(screen.queryByRole("button", { name: "+ Add run group" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: labelFor(A) })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Export name" })).toBeNull();
+  expect(screen.getByRole("navigation", { name: "Sectors" })).toBeTruthy();
+  expect(screen.getByText(/Click a run group's mark or name/)).toBeTruthy();
+  const expand = screen.getByRole("button", { name: "Expand lineup" });
+  expect(expand.getAttribute("aria-expanded")).toBe("false");
+  expect(expand.parentElement?.textContent).toContain("Click a run group's mark or name");
+  expect(within(screen.getByRole("region", { name: "Lineup" })).queryByText("Lineup")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
+  expect(controls.hidden).toBe(false);
+  expect(screen.getByRole("checkbox", { name: labelFor(A) })).toBe(checkbox);
+  expect((screen.getByRole("checkbox", { name: labelFor(A) }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByRole("textbox", { name: "Export name" })).toBe(name);
+  expect(name.value).toBe("Keep this export");
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(select).not.toHaveBeenCalled();
+  expect(urls(fetchMock)).toEqual(requests);
+});
+
+it("remembers collapse across custom, public and model boards while isolating users", async () => {
+  serve();
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: "Collapse lineup" }));
+  cleanup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const source = { kind: "dataset", id: BENCHMARK, groupId: "public", partitionId: null } as const;
+  /** Switch the board's owner in place, retaining the shared query cache. */
+  const board = (userId: string) => <QueryClientProvider client={client}><AnalyzeBoard source={source} userId={userId} selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const view = render(board("owner"));
+  expect(await screen.findByRole("button", { name: "Expand lineup" })).toBeTruthy();
+  view.rerender(board("another-user"));
+  fireEvent.click(await screen.findByRole("button", { name: "Collapse lineup" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
+  view.rerender(board("owner"));
+  expect(await screen.findByRole("button", { name: "Expand lineup" })).toBeTruthy();
+  cleanup();
+  serve({ board: MODEL_BOARD });
+  const modelClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={modelClient}><AnalyzeBoard source={{ kind: "custom", id: BENCHMARK, settingsId: "model-setup" }} userId="owner" selected={[`group:${A.key}`]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  expect(screen.getByRole("button", { name: "+ Add model group" })).toBeTruthy();
+});
+
+it("keeps collapse usable when browser storage is unavailable", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Blocked"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Blocked"); });
+  serve();
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: "Collapse lineup" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
+  expect(screen.getByRole("button", { name: "+ Add run group" })).toBeTruthy();
+});
+
+it("measures the nearest workspace header and resized lineup for sticky and sector offsets", async () => {
+  let resized = () => {};
+  const observe = vi.fn(), disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    /** Capture the browser's size notification for this board. */
+    constructor(callback: () => void) { resized = callback; }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  let headerHeight = 64, lineupHeight = 180;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { height: this.matches("header") ? headerHeight : this.getAttribute("aria-label") === "Lineup" ? lineupHeight : 0 } as DOMRect;
+  });
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<div><header className="workspace-header sticky top-0" /><main><header className="workspace-header sticky top-0" /><div>
+    <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>
+  </div></main></div>);
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  const sector = screen.getByRole("heading", { name: "Outcome and quality" }).closest("section")!;
+  expect(observe).toHaveBeenCalledWith(lineup);
+  expect(observe.mock.calls.map(([element]) => element)).toContain(view.container.querySelector("main > header"));
+  expect(observe.mock.calls.map(([element]) => element)).not.toContain(view.container.querySelector("div > header"));
+  expect(lineup.style.top).toBe("64px");
+  expect(sector.style.scrollMarginTop).toBe("256px");
+  headerHeight = 88;
+  lineupHeight = 94;
+  fireEvent.click(screen.getByRole("button", { name: "Collapse lineup" }));
+  act(() => resized());
+  expect(lineup.style.top).toBe("88px");
+  expect(sector.style.scrollMarginTop).toBe("194px");
+  const statusKey = client.getQueryCache().findAll().find(({ queryKey }) => queryKey.includes("status"))!.queryKey;
+  act(() => client.setQueryData(statusKey, { ...STATUS, building: true }));
+  await screen.findByText("Building this board; reload in a moment to see it.");
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  act(() => client.setQueryData(statusKey, STATUS));
+  const restored = await screen.findByRole("region", { name: "Lineup" });
+  expect(restored).not.toBe(lineup);
+  expect(observe.mock.calls.map(([element]) => element)).toContain(restored);
+  view.unmount();
+  expect(disconnect).toHaveBeenCalled();
+});
+
+it("omits the removed stored-calculation and Sources footer", async () => {
+  serve();
+  mount([row(A)]);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(screen.queryByText(/Every value here was calculated/)).toBeNull();
+  expect(screen.queryByText(/Sources: Miller/)).toBeNull();
 });

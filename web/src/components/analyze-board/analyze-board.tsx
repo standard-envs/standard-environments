@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -27,6 +27,24 @@ function useTheme(): Theme | null {
     return () => observer.disconnect();
   }, []);
   return theme;
+}
+
+/** Read only this viewer's preference, defaulting to expanded when storage is unavailable. */
+function readCollapsedLineup(userId: string) {
+  try { return localStorage.getItem(`analyze-lineup-collapsed:${userId}`) === "true"; } catch { return false; }
+}
+
+/** This viewer's lineup preference, shared by every Analyze board without changing its selection. */
+function useCollapsedLineup(userId: string) {
+  const [saved, setSaved] = useState(() => ({ userId, collapsed: readCollapsedLineup(userId) }));
+  if (saved.userId !== userId) setSaved({ userId, collapsed: readCollapsedLineup(userId) });
+  const collapsed = saved.userId === userId && saved.collapsed;
+  /** Toggle locally even when the browser cannot retain the preference. */
+  const toggle = () => {
+    setSaved({ userId, collapsed: !collapsed });
+    try { localStorage.setItem(`analyze-lineup-collapsed:${userId}`, String(!collapsed)); } catch { /* The in-memory preference still applies. */ }
+  };
+  return [collapsed, toggle] as const;
 }
 
 /** A small (i) that shows what a chart's metric is and why it matters. */
@@ -194,6 +212,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
   const [picking, setPicking] = useState(false);
+  const [collapsed, toggleCollapsed] = useCollapsedLineup(userId);
+  const lineupControls = useId();
+  const lineupElement = useRef<HTMLElement>(null);
+  const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
   const stored = shown?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
   /** The selection id the page's URL carries for a row key. */
@@ -204,6 +226,30 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     // Every run group keeps one colour, by its place on the board; the lineup adds weight and labels, not colour.
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
+
+  const showingBoard = !(ids?.building && !live && !status.error) && !read.isPending
+    && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data;
+  useLayoutEffect(() => {
+    if (!showingBoard) return;
+    const lineup = lineupElement.current;
+    if (!lineup) return;
+    let ancestor = lineup.parentElement, header: HTMLElement | null = null;
+    while (ancestor && !header) {
+      header = ancestor.querySelector<HTMLElement>("header.workspace-header.sticky");
+      ancestor = ancestor.parentElement;
+    }
+    /** Keep the lineup and sector anchors below both wrapping sticky surfaces. */
+    const measure = () => {
+      const next = { header: header?.getBoundingClientRect().height ?? 0, lineup: lineup.getBoundingClientRect().height };
+      setOffsets((previous) => previous.header === next.header && previous.lineup === next.lineup ? previous : next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(lineup);
+    if (header) observer.observe(header);
+    return () => observer.disconnect();
+  }, [showingBoard]);
 
   // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
   if (ids?.building && !live && !status.error) {
@@ -239,6 +285,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   /** The cards a sector draws: those its board and judge pairing have something to show for. */
   const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge))
     && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0));
+  const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
@@ -250,9 +297,17 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {attention?.(m, read.data.computed_at)}
 
-    <section aria-label="Lineup" className="sticky top-0 z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+    <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+      <div className="flex items-start justify-between gap-2">
+        {collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
+        <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}
+          className="ml-auto flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          {collapsed ? "Expand lineup" : "Collapse lineup"}
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-3.5 w-3.5"><path d={collapsed ? "m4 6 4 4 4-4" : "m4 10 4-4 4 4"} /></svg>
+        </button>
+      </div>
+      <div id={lineupControls} hidden={collapsed} className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>
         {lineup.map((id) => <span key={id} className="flex items-center gap-1.5 rounded-full border border-border-soft px-2 py-0.5 text-sm">
           <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id)! }} />{m.label[id]}
           {m.cfg[id].complete ? null : <small className="text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count}</small>}
@@ -278,14 +333,14 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
             </tr>; })}</tbody>
         </table></div>
       </div> : null}
-      <p className="text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>
+      </div>
+      {collapsed ? null : guidance}
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 
-    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} className="scroll-mt-40 space-y-3">
+    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} />)}</div>
     </section> : null; })}
-    <p className="text-xs text-muted">Every value here was calculated when this board&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>
   </div>;
 }
