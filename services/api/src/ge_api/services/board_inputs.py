@@ -124,7 +124,7 @@ async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> 
         }
     for reason, klass in classes.items():
         while True:
-            async with sessions() as session, session.begin():
+            async with sessions() as session:
                 pending = sa.select(TrialOutcome.trial_id).where(
                     TrialOutcome.outcome_class == "failed",
                     TrialOutcome.failure_class.is_(None),
@@ -153,6 +153,7 @@ async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> 
                     .values(failure_class=klass)
                 )
                 written += cast(CursorResult[Any], updated).rowcount or 0
+                await session.commit()
     written += await _backfill_failure_rows(sessions)
     written += await _backfill_retried(sessions)
     logger.info("backfilled stored board inputs rows=%d", written)
@@ -171,7 +172,8 @@ async def _backfill_failure_rows(sessions: async_sessionmaker[AsyncSession]) -> 
     """Insert the `agent_failure` row of each counted outcome lacking it."""
     written = 0
     while True:
-        async with sessions() as session, session.begin():
+        # Commits only what it wrote: a pass with nothing to store commits nothing.
+        async with sessions() as session:
             has = sa.exists().where(
                 TrialMetricValue.trial_id == TrialOutcome.trial_id,
                 TrialMetricValue.metric_key == AGENT_FAILURE,
@@ -209,6 +211,7 @@ async def _backfill_failure_rows(sessions: async_sessionmaker[AsyncSession]) -> 
                     for trial, outcome, klass in rows
                 ],
             )
+            await session.commit()
             written += len(rows)
 
 
@@ -217,7 +220,7 @@ async def _backfill_retried(sessions: async_sessionmaker[AsyncSession]) -> int:
     written = 0
     done: set[UUID] = set()
     while True:
-        async with sessions() as session, session.begin():
+        async with sessions() as session:
             has = sa.exists().where(
                 TrialMetricValue.trial_id == TrialOutcome.trial_id,
                 TrialMetricValue.metric_key == RETRIED_ATTEMPTS,
@@ -271,4 +274,5 @@ async def _backfill_retried(sessions: async_sessionmaker[AsyncSession]) -> int:
             done |= {trial for trial, _ in roots}
             if inserts:
                 await session.execute(_missing(), inserts)
+                await session.commit()
                 written += len(inserts)

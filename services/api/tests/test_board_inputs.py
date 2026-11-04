@@ -336,3 +336,28 @@ def test_retry_spend_sums_each_earlier_receipt_once_and_skips_unreadable_ones():
         "retried:cost_usd": 1.5,
     }
     assert retry_spend([{"receipt_trial_id": root}], root, measured) == {}
+
+
+async def test_the_start_up_pass_backfills_stored_inputs_before_projecting(
+    session, users, monkeypatch
+):
+    """A queued family's projection may start a rebuild or a follow, which reads the
+    stored inputs; the backfill runs first, so that read finds them."""
+    from ge_api.services import score_projection
+
+    calls: list[str] = []
+
+    async def backfill(sessions):
+        """Record the backfill."""
+        calls.append("backfill")
+        return 0
+
+    async def project(sessions, **kwargs):
+        """Record the projection of queued families."""
+        calls.append("project")
+        return 0
+
+    monkeypatch.setattr(score_projection, "backfill_stored_inputs", backfill)
+    monkeypatch.setattr(score_projection, "_project_families", project)
+    await score_projection.project_queued(worker_sessions(session))
+    assert calls == ["backfill", "project"]

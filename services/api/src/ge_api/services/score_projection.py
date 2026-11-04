@@ -965,10 +965,11 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     logger.info("queued unstarted receipt families families=%d", unstarted)
     retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
-    done = await _project_families(sessions, retry_failed=True)
     # The stored inputs outcomes projected before them lack come from the stored rows,
-    # a few hundred at a time, without a re-projection.
+    # a few hundred at a time, without a re-projection; first, as a projection below may
+    # start a rebuild or follow that reads them.
     await backfill_stored_inputs(sessions)
+    done = await _project_families(sessions, retry_failed=True)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (
