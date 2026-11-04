@@ -3978,7 +3978,7 @@ class AnalyzeBoardStatus(BaseModel):
     scores_updating: bool
     scores_stale: bool
     regrades: dict[str, int]
-    #: Every grade of the board's runs this viewer may read, by judge (`analyze_judging`).
+    #: Every grade of the board's runs this viewer may read, by judge (analyze_judging).
     judging: dict[str, Any] | None = None
     #: Whether Zero serves this board and its pairing to this viewer.
     replicated: bool

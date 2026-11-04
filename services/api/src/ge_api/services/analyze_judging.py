@@ -183,15 +183,14 @@ async def board_judging(
     selectors = await judge_selectors_for_jobs(
         session, {r.grading_job_id for r in rows}
     )
-    configs = dict(
-        (
-            await session.execute(
-                sa.select(TrialOutcome.root_trial_id, AnalyzeBoardTrial.config_key)
-                .join(TrialOutcome, TrialOutcome.trial_id == AnalyzeBoardTrial.trial_id)
-                .where(AnalyzeBoardTrial.board_id == board_id)
-            )
-        ).all()
-    )
+    configs: dict[UUID, str] = {
+        run: config
+        for run, config in await session.execute(
+            sa.select(TrialOutcome.root_trial_id, AnalyzeBoardTrial.config_key)
+            .join(TrialOutcome, TrialOutcome.trial_id == AnalyzeBoardTrial.trial_id)
+            .where(AnalyzeBoardTrial.board_id == board_id)
+        )
+    }
     return summarize(
         [
             (r.run_trial_id, judge_label(selectors.get(r.grading_job_id)), r.reward)

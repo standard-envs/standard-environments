@@ -104,7 +104,7 @@ export function DuplicatePairs({ v }: { v: View }) {
 /** Each tool name or MCP server the run groups *ids* called, as mean calls per read trace, busiest first. */
 export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
   const [kind, setKind] = useState<"tool" | "server">("tool");
-  const all = v.m.d.tool_names ?? [];
+  const all = useMemo(() => v.m.d.tool_names ?? [], [v.m.d.tool_names]);
   const rows = useMemo(() => {
     const by = new Map<string, Map<string, (typeof all)[number]>>();
     for (const r of all) if (r.kind === kind && ids.includes(r.config)) by.set(r.name, (by.get(r.name) ?? new Map()).set(r.config, r));
