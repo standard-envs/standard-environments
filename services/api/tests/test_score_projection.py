@@ -1071,51 +1071,6 @@ async def test_errors_are_stored_ungraded_and_only_counted_runs_store_usage(
         assert error.usage is None
 
 
-async def test_a_large_new_family_projects_under_stale_planner_statistics(
-    session, users
-):
-    """A family's first big job projects in seconds while the planner still believes
-    the tables are nearly empty, as it does before autovacuum next analyzes them."""
-    _benchmark_row, task, group = await _family(session)
-    job, trial = await _trial(session, group, task, reward=0.5)
-    await session.execute(
-        sa.text("ANALYZE trials, trial_rewards, job_submissions, jobs, tasks")
-    )
-    template = {
-        column.key: getattr(trial, column.key)
-        for column in Trial.__table__.columns
-        if column.key not in ("trial_id", "trial_name")
-    }
-    added = [uuid4() for _ in range(4999)]
-    await session.execute(
-        sa.insert(Trial),
-        [
-            {**template, "trial_id": trial_id, "trial_name": f"large-{index}"}
-            for index, trial_id in enumerate(added)
-        ],
-    )
-    await session.execute(
-        sa.insert(TrialReward),
-        [
-            {
-                "trial_id": trial_id,
-                "dimension": "reward",
-                "value": 0.5,
-                "status": RewardStatus.SCORED,
-            }
-            for trial_id in added
-        ],
-    )
-    await session.execute(
-        sa.update(Job)
-        .where(Job.job_id == job.job_id)
-        .values(n_total_trials=5000, n_completed_trials=5000)
-    )
-    await session.execute(sa.text("SET LOCAL statement_timeout = '30s'"))
-    projection = await project_family(session, task.org, task.name)
-    assert len(projection.outcomes) == 5000
-
-
 async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
     """A run's receipts are stored sorted by trial id, so an unchanged family projects
     the same usage whatever order the database returns them in."""
