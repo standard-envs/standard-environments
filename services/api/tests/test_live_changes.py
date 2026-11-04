@@ -80,6 +80,12 @@ def test_a_model_setting_edit_wakes_the_endpoint_list() -> None:
     assert settings <= set(watched)
 
 
+def test_a_pause_resume_or_reopen_wakes_the_group_pages() -> None:
+    """Cancel, pause, resume and reopen each write a run-group column pages show."""
+    (watched,) = [c for table, _, c in _live_tables() if table == "run_groups"]
+    assert {"cancel_requested_at", "paused_at", "reopened_at"} <= set(watched)
+
+
 def test_a_publication_wakes_the_imports_page() -> None:
     """The imports page shows Open benchmark once a run stores its publication id."""
     (watched,) = [

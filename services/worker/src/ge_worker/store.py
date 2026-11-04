@@ -75,6 +75,25 @@ def _pledged_to_a_filling_campaign() -> sa.Exists:
     )
 
 
+def _held_by_a_paused_group() -> sa.Exists:
+    """Whether a row belongs to a run group that is paused."""
+    return sa.exists().where(
+        RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        RunGroup.group_id == RunGroupAttemptExecution.group_id,
+        RunGroup.paused_at.is_not(None),
+    )
+
+
+async def held_by_a_paused_group(session: AsyncSession, job_id: UUID) -> bool:
+    """A fresh read of whether this job's run group is paused right now."""
+    held = await session.scalar(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.job_id == job_id, _held_by_a_paused_group()
+        )
+    )
+    return held is not None
+
+
 def claim_readiness_conditions(
     now: datetime,
     deployment: str | None = None,
@@ -96,6 +115,8 @@ def claim_readiness_conditions(
         # call; the starter or an admin cancels a stalled campaign, and held jobs wait
         # as jobs under a run group's concurrency cap already do.
         ~_pledged_to_a_filling_campaign(),
+        # A paused group's rows wait here, unclaimed, until its resume.
+        ~_held_by_a_paused_group(),
         sa.or_(
             JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
             sa.and_(

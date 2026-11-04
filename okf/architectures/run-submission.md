@@ -366,6 +366,9 @@ covers:
   - "services/api/src/ge_api/db/tables/skill_overlays.py"
   - "services/api/migrations/versions/20261008_skill_overlays.py"
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
+  - "services/api/migrations/versions/20261103_run_group_pause.py"
+  - "services/api/migrations/versions/20261103_cancelled_trial_retry.py"
+  - "services/api/migrations/versions/20261103_run_group_reopen.py"
   - "services/api/src/ge_api/services/job_logs.py"
   - "services/api/src/ge_api/services/job_log_redaction.py"
   - "services/api/src/ge_api/services/credentials.py"
@@ -1136,23 +1139,54 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   unregistered reason; the automatic scheduler still never retries them
   (`test_automatic_retry_ignores_model_execution_failure`). The replacement is an
   ordinary lineage replacement, so the original attempt stays in the slot's history.
-  `unavailable_count` now counts only failed runs whose cancel was requested, and
-  every failed run of a cancelled group.
+  `unavailable_count` counts failed and cancel-stopped runs that are neither pending nor
+  retryable: in a group still running, those whose own cancel was requested; in a
+  cancelled or reopened group, only stopped slots whose task its owner can no longer
+  run, since the retry takes every other one.
 - **A run-group cancel drains** (principal, 2026-09-30: cancel should stop what has
   not started and let grading be). `cancel_run_group` sets
   `run_groups.cancel_requested_at` (revision `30b1c2d3e4f5`) and flags current jobs
   that have not started (`_has_started`: no `external_ref`, or a Batch agent phase
   still placing, holding quota or booting) plus failed ones. A local Harbor pid, a
   running Batch agent VM or any grader phase runs to its terminal and grades.
-  `_create_run_group_attempt_replacement` refuses a cancelled group, so no failure
-  after the cancel is retried by the scheduler or an operator; `retry-state` offers
-  none, and `lineage` reports no pending automatic retry and no operator reason. Result recovery re-terminalizes the same job and is not
+  While the group stays cancelled the scheduler retries nothing and lineage reports no
+  pending automatic retry. Retrying a cancelled group (principal, 2026-11-03) is the
+  one way back: `_operator_retry_candidates`
+  then picks every current slot left failed or cancelled, whatever stamp the cancel
+  put on it, cancelled ones under the operator-only reason `cancelled_trial` (revision
+  `9d2f6b8e4a17`); `retry-state` prices them and lineage names their reason. The retry
+  clears `run_groups.cancel_requested_at` and any earlier `paused_at` and stamps
+  `run_groups.reopened_at` (revision `e3b8c1f04a26`, read under the group's row lock, so
+  it follows a racing cancel's stamps) before it creates replacements,
+  and puts all three back if none was created. A failed or cancelled slot the cancel
+  stamped before that reopen, or one cancelled before it with no stamp (a fail-fast
+  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`, which lineage selects as a column, so it names a reason only for slots the retry reruns). So a retry
+  that `max_replacements` cut short leaves the rest for the next one, and a stamped job
+  the worker seals after the reopen stays retryable too; an unstamped failure stays
+  with Retry failed and the scheduler, as on any group. Regrade
+  (`_operator_regrade_candidates`) offers nothing on a cancelled group, so only this
+  retry reopens one. The runs table labels the button "Retry cancelled group". Result recovery re-terminalizes the same job and is not
   a replacement, so a finished result can still be read back. The runs table shows
   "cancelling — … finishing and grading" while a job is live, then "cancelled".
+- **A run-group pause holds the queue** (principal, 2026-11-03, waiting out a
+  subscription's five-hour limit). `POST /run-groups/{id}/pause` sets
+  `run_groups.paused_at` (revision `7c4e2a91b5d3`); `claim_readiness_conditions` then
+  claims none of the group's jobs on any lane, so queued trials and retries wait while
+  launched ones finish and grade; a claim made just before the pause returns to the
+  queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
+  after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
+  dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
+  is no timed resume. The runs table shows a "paused" chip and line and a Resume group
+  button beside Cancel group; Pause and Cancel show while a child is live or a failure
+  awaits automatic retry, and neither takes a click while the other's request runs; the
+  "paused" chip shows until resume, and a paused group's queued work keeps neither the
+  runs list, a pinned group, nor an expanded group's lineage and retry state on the
+  active refresh cadence.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children
-  as well as unstarted work and prevents retries. Workers own shutdown and cleanup;
+  as well as unstarted work and prevents automatic retries; its owner can reopen it with
+  Retry cancelled group, as Run again already relaunches it. Workers own shutdown and cleanup;
   neither route returns job/group metadata or grants evidence access. Ordinary owner
   cancellation retains its existing drain behavior and response.
 - **Exhausted result processing names itself.** `_finalize_terminalization_failure`

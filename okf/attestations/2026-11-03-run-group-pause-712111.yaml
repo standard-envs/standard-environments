@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/run-group-pause"
+  at: "2026-11-03T13:38:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the ADR for test_run_groups_api.py, cancel, pause and admission; it names the file only for its request-digest emulations, which the two new pause tests do not touch. The rest of the ADR was not re-read."
+  details: "Run group pause (2026-11-03): attestation only. test_run_groups_api.py gains two pause and resume route tests; no credential or retry rule changes."

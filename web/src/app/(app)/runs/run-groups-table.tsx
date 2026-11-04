@@ -24,6 +24,8 @@ import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
   groupBelongsTo,
+  pauseRunGroup,
+  resumeRunGroup,
   recoverRunGroupResults,
   hasAnalyzableSlots,
   retryRunGroupFailures,
@@ -321,20 +323,32 @@ function GroupRow({
     expanded && mayControl,
   );
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
+  /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */
+  const hasStoppableWork = hasNonterminalChild || (retryState.data?.pendingCount ?? 0) > 0;
+  /** Cancel, pause and resume each change the group row and the list it sits in. */
+  const refreshGroup = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["run-group", devUserId, group.groupId],
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-groups", devUserId, sourceKey(source)],
+      }),
+    ]);
+  };
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-group", devUserId, group.groupId],
-          exact: true,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, sourceKey(source)],
-        }),
-      ]);
-    },
+    onSuccess: refreshGroup,
   });
+  const pausing = useMutation({
+    mutationFn: (pause: boolean) =>
+      pause ? pauseRunGroup(group.groupId) : resumeRunGroup(group.groupId),
+    onSuccess: refreshGroup,
+  });
+  /** Pause and Cancel race for the group row, so neither is offered while the other runs. */
+  const controlPending = pausing.isPending || cancellation.isPending;
+  const paused = Boolean(group.pausedAt) && !group.cancelRequestedAt;
   // A custom benchmark's Run scores lists the new run too, so its read goes stale with it.
   const rerun = useRunAgain(() =>
     Promise.all([
@@ -353,13 +367,7 @@ function GroupRow({
   // A rerun and a regrade both replace slots, so both refresh the same reads.
   const refreshAfterRetry = () =>
     Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: ["run-group", devUserId, group.groupId],
-        exact: true,
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["run-groups", devUserId, sourceKey(source)],
-      }),
+      refreshGroup(),
       queryClient.invalidateQueries({
         queryKey: ["run-group-lineage", devUserId, group.groupId],
       }),
@@ -376,6 +384,8 @@ function GroupRow({
   } else if (voidRerunCount > 0) {
     retryLabel = "Retry failed and rerun trials";
   }
+  // Retrying a cancelled group reruns what its cancel stopped and reopens it.
+  if (group.cancelRequestedAt) retryLabel = "Retry cancelled group";
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
   const retry = useMutation({
     mutationFn: () => {
@@ -415,13 +425,7 @@ function GroupRow({
     mutationFn: () => recoverRunGroupResults(group.groupId),
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-group", devUserId, group.groupId],
-          exact: true,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, sourceKey(source)],
-        }),
+        refreshGroup(),
         queryClient.invalidateQueries({
           queryKey: ["run-group-retry-state", devUserId, group.groupId],
         }),
@@ -640,17 +644,47 @@ function GroupRow({
                     } finishing and grading`
                   : "cancelled — queued trials stopped; launched trials finished and graded"}
               </span>
-            ) : hasNonterminalChild && mayControl ? (
-              <button
-                type="button"
-                disabled={cancellation.isPending}
-                onClick={() => { if (mayControl) cancellation.mutate(); }}
-                title="Stops queued trials; running trials finish and grade."
-                className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
-              >
-                {cancellation.isPending ? "Cancelling…" : "Cancel group"}
-              </button>
-            ) : null}
+            ) : (
+              <>
+                {paused ? (
+                  <span role="status" aria-label="Pause" className="text-warn">
+                    {`paused — ${group.progress.queuedCount} queued ${
+                      group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
+                    }; ${group.progress.runningCount} running ${
+                      group.progress.runningCount === 1 ? "trial" : "trials"
+                    } finishing and grading`}
+                  </span>
+                ) : null}
+                {mayControl && (paused || hasStoppableWork) ? (
+                  <button
+                    type="button"
+                    disabled={controlPending}
+                    onClick={() => pausing.mutate(!paused)}
+                    title={
+                      paused
+                        ? "Queued trials launch again."
+                        : "Holds queued trials and retries; running trials finish and grade."
+                    }
+                    className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                  >
+                    {pausing.isPending
+                      ? paused ? "Resuming…" : "Pausing…"
+                      : paused ? "Resume group" : "Pause group"}
+                  </button>
+                ) : null}
+                {hasStoppableWork && mayControl ? (
+                  <button
+                    type="button"
+                    disabled={controlPending}
+                    onClick={() => { if (mayControl) cancellation.mutate(); }}
+                    title="Stops queued trials; running trials finish and grade."
+                    className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
+                  >
+                    {cancellation.isPending ? "Cancelling…" : "Cancel group"}
+                  </button>
+                ) : null}
+              </>
+            )}
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (
@@ -659,6 +693,11 @@ function GroupRow({
             {cancellation.error ? (
               <span role="alert" className="text-err">
                 {cancellation.error.message}
+              </span>
+            ) : null}
+            {pausing.error ? (
+              <span role="alert" className="text-err">
+                {pausing.error.message}
               </span>
             ) : null}
             {hasNonterminalChild || !mayControl ? null : (
@@ -714,8 +753,8 @@ function GroupRow({
             ) : null}
             {retryState.data && retryState.data.unavailableCount > 0 ? (
               <span>
-                {retryState.data.unavailableCount} failed runs were cancelled and are
-                not retried
+                {retryState.data.unavailableCount} failed or cancelled runs are not
+                retried
               </span>
             ) : null}
             {retryState.error ? (
@@ -756,6 +795,7 @@ function GroupRow({
                 <span className="text-muted">
                   estimated ${retryEstimate} for {retryableCount} runs
                   {voidRerunCount > 0 ? ` (${trialCount(voidRerunCount)} to rerun)` : ""}
+                  {group.cancelRequestedAt ? "; reopens the group" : ""}
                 </span>
               </div>
             ) : null}
@@ -1182,10 +1222,13 @@ const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
   cancelled: "warn",
 };
 
+/** The group's one status chip: paused until resumed, else its busiest stage or end state. */
 function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
+  // A pause also holds retries the list cannot count, so it shows until resumed.
+  if (group.pausedAt && !group.cancelRequestedAt) return { label: "paused", tone: "warn" };
   if (group.progress.runningCount > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
     if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };

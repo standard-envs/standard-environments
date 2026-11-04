@@ -73,7 +73,7 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "run_groups",
         "SELECT 'run_group:' || r.group_id UNION ALL SELECT 'user:' || r.submitted_by",
-        ("cancel_requested_at",),
+        ("cancel_requested_at", "paused_at", "reopened_at"),
     ),
     (
         "run_group_attempt_executions",

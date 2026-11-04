@@ -324,6 +324,235 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     assert job.job_id in await _ready_job_ids(session)
 
 
+@pytest.mark.parametrize("max_concurrency", [None, 1])
+async def test_a_paused_group_holds_its_queued_jobs_until_resumed(
+    session, users, max_concurrency
+) -> None:
+    """A paused group's jobs wait at admission, capped or not; a sibling runs on."""
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=max_concurrency,
+        count=1,
+    )
+    _other_id, (other,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=max_concurrency,
+        count=1,
+    )
+    paused = await session.get(RunGroup, group_id)
+    paused.paused_at = datetime.now(UTC)
+    await session.flush()
+
+    ready = await _ready_job_ids(session)
+    assert job.job_id not in ready
+    assert other.job_id in ready
+    assert (
+        job.job_id not in (await run_group_concurrency_for_tick(session)).reservations
+    )
+
+    paused.paused_at = None
+    await session.flush()
+
+    assert job.job_id in await _ready_job_ids(session)
+
+
+async def test_a_pause_after_admission_returns_the_claim_unlaunched(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A pause committed between claim and launch wins, as a cancel does: the claim
+    goes back to the queue unlaunched and keeps its attempt."""
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=None,
+        count=1,
+        environment="docker",
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    paused = await session.get(RunGroup, group_id)
+    paused.paused_at = datetime.now(UTC)
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert runner.submissions == []
+
+
+@pytest.mark.parametrize("pause_on_call", [1, 2])
+async def test_a_pause_during_launch_preparation_stops_the_submit(
+    session, users, bundle_storage, tmp_path, monkeypatch, pause_on_call
+) -> None:
+    """A pause landing during preparation (call 1) or just before submit (call 2)
+    hands the claim back unlaunched, as a cancel in those windows stops it."""
+    group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+    capture = service._capture_log_redaction_context  # noqa: SLF001
+    calls = 0
+
+    async def pause_while_preparing(session_arg, launched_job, spec, *ids):
+        """Capture as usual, then pause the group on the chosen preparation step."""
+        nonlocal calls
+        await capture(session_arg, launched_job, spec, *ids)
+        calls += 1
+        if calls == pause_on_call:
+            (await session_arg.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
+
+    monkeypatch.setattr(
+        service, "_capture_log_redaction_context", pause_while_preparing
+    )
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert calls == pause_on_call
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert runner.submissions == []
+
+
+async def test_a_paused_hand_back_drops_the_activated_gateway_key(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A pause has no end and a minted key lasts 16 days, so the hand-back clears the
+    route's token; the resumed launch's `prepare` mints a fresh key."""
+    from decimal import Decimal
+
+    from test_studio_lane_admission import _GATEWAY_ID
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=None,
+        count=1,
+        environment="docker",
+    )
+    route = JobGatewayRoute(
+        job_id=job.job_id,
+        gateway_id=_GATEWAY_ID,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openai/gpt-4.1",
+        max_budget_usd=Decimal("1.0"),
+        secret_ref=f"secret://gateway/{job.job_id}",
+        token_id="tok-activated",
+    )
+    session.add(route)
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    (await session.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
+    await session.flush()
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    await service.claim_and_launch(session, claimed_job=job)
+    await session.refresh(route)
+
+    assert job.status is RunStatus.PENDING
+    assert route.token_id is None
+
+
+async def test_a_pause_during_runner_preparation_stops_the_submit(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The last stop read follows runner preparation, the last await before submit,
+    so a pause landing during its image inspection still hands the claim back."""
+    group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+    prepare = service._prepared_launch_runner  # noqa: SLF001
+
+    async def pause_while_inspecting(launched_job, session_arg):
+        """Pause the group while the runner image is inspected, then prepare."""
+        # Flushed, as the API's committed pause is already in the table.
+        (await session_arg.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
+        await session_arg.flush()
+        return await prepare(launched_job, session_arg)
+
+    monkeypatch.setattr(service, "_prepared_launch_runner", pause_while_inspecting)
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert runner.submissions == []
+
+
+async def test_a_cancel_during_the_last_pause_lookup_stops_the_submit(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The cancel read follows the pause lookup, so a cancel committed while the
+    last lookup before submit runs still seals the job unlaunched."""
+    from ge_worker import store as worker_store
+
+    _group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+    prepare = service._prepared_launch_runner  # noqa: SLF001
+    lookup = worker_store.held_by_a_paused_group
+    prepared = False
+
+    async def mark_prepared(launched_job, session_arg):
+        """Prepare as usual, then note that only the final stop read remains."""
+        nonlocal prepared
+        runner_for_job = await prepare(launched_job, session_arg)
+        prepared = True
+        return runner_for_job
+
+    async def cancel_during_lookup(session_arg, job_id):
+        """Commit a cancel, as the API would, during the lookup after preparation."""
+        if prepared:
+            await session_arg.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(cancel_requested_at=datetime.now(UTC))
+            )
+        return await lookup(session_arg, job_id)
+
+    monkeypatch.setattr(service, "_prepared_launch_runner", mark_prepared)
+    monkeypatch.setattr(worker_store, "held_by_a_paused_group", cancel_during_lookup)
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert prepared
+    assert runner.submissions == []
+    assert job.cancel_requested_at is not None
+
+
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
     """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(

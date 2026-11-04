@@ -1680,8 +1680,7 @@ class JobService:
         )
         if job is None:
             return claimed_job
-        if job.cancel_requested_at is not None:
-            await self._finish_cancellation(session, job)
+        if await self._stopped_before_launch(session, job):
             return job
         # Suspension stops queued execution and spend; terminal on the first
         # claim, without charging a launch attempt (Codex + Devin, PR 239).
@@ -1807,11 +1806,9 @@ class JobService:
         if job.environment not in REMOTE_PHASE_LANES:
             await self._bound_bundle_cache(session)
 
-        # Cancellation may have arrived during bundle materialisation. This
-        # second read prevents a launch whenever intent is already durable.
-        await session.refresh(job, attribute_names=["cancel_requested_at"])
-        if job.cancel_requested_at is not None:
-            await self._finish_cancellation(session, job)
+        # Cancellation or a pause may have arrived during bundle materialisation.
+        # This second read prevents a launch whenever intent is already durable.
+        if await self._stopped_before_launch(session, job):
             return job
 
         # The credential is resolved *here*, one step before the subprocess --
@@ -2030,12 +2027,17 @@ class JobService:
                 session, job, spec, task_secret_ids
             )
             await session.commit()
-            await session.refresh(job, attribute_names=["cancel_requested_at"])
-            if job.cancel_requested_at is not None:
-                await self._finish_cancellation(session, job)
+            if await self._stopped_before_launch(session, job):
                 return job
             await self._require_launch_owner(session, job, run_id, lock=False)
             runner = await self._prepared_launch_runner(job, session)
+            # Runner preparation awaits an image inspection, so read stop intent again
+            # after it: nothing awaits between this read and the submit.
+            if await self._stopped_before_launch(session, job):
+                return job
+            # Review finding shown invalid: a pause committing during `runner.submit`
+            # counts this trial as launched, and a pause never stops a launched trial;
+            # fencing the submit would hold a row lock across it, which this avoids.
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise
@@ -3440,6 +3442,39 @@ class JobService:
             complete=cleanup is not False,
             progressed=False,
         )
+
+    async def _stopped_before_launch(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """Re-read stop intent before a launch step: a cancel seals the job, and a
+        paused group's claim goes back to the queue unlaunched with its attempt."""
+        held = await store.held_by_a_paused_group(session, job.job_id)
+        # Cancel is read last, so a cancel committed during the pause lookup still wins.
+        # Review finding shown invalid: a pause committed after its read counts the
+        # trial as launched, like one during `runner.submit`; the final read of either
+        # intent always leaves a window before submit, and only a cancel must win it.
+        await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is not None:
+            await self._finish_cancellation(session, job)
+            return True
+        if not held:
+            return False
+        await self._discard_grading_retry_wrapper(job)
+        # A minted gateway key lasts 16 days and a pause has no end, so the hand-back
+        # drops the token; the resumed launch's `prepare` revokes it and mints afresh.
+        await session.execute(
+            sa.update(JobGatewayRoute)
+            .where(
+                JobGatewayRoute.job_id == job.job_id,
+                JobGatewayRoute.token_id.is_not(None),
+            )
+            .values(token_id=None)
+        )
+        # Review finding shown invalid: a resume landing before this hand-back commits
+        # only waits for the dispatcher's batched 30 s pass (Code rule 10); it is never
+        # stranded, because readiness re-reads the cleared pause on that pass.
+        await store.defer_unstarted_launch(session, job, error=None, retry_in_seconds=0)
+        return True
 
     async def _discard_grading_retry_wrapper(self, job: JobSubmission) -> None:
         if job.retry_of_trial_id is None:
