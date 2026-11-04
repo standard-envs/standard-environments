@@ -77,8 +77,9 @@ too, so another tab's endpoint list re-reads it. A job's group is found through 
 or, for a retried slot, through `run_group_attempt_executions` (the replacement job has no
 `run_group_jobs` row), so a retry's job, trial and grade writes wake its group too. A
 cancel, pause, resume or reopen writes a watched `run_groups` column (`cancel_requested_at`,
-`paused_at`, `reopened_at`), so the group's list row, detail, lineage and retry state re-read
-on it; a paused group writes nothing while held, so nothing re-reads it. A
+`paused_at`, `reopened_at`), and so does a task-version delete that shrinks a group
+(`selected_task_count`, `planned_trial_count`), so the group's list row, detail, lineage and
+retry state re-read on it; a paused group writes nothing while held, so nothing re-reads it. A
 placement decision wakes its group, and a zone stockout wakes each group whose decision is in
 that zone's region for that machine shape. A stockout ages out with no write, so the run
 group read carries `stockout.expires_in_seconds` (the oldest mark's remaining life on the

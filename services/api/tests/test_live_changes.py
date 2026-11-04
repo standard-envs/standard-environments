@@ -86,6 +86,12 @@ def test_a_pause_resume_or_reopen_wakes_the_group_pages() -> None:
     assert {"cancel_requested_at", "paused_at", "reopened_at"} <= set(watched)
 
 
+def test_a_task_deletion_that_shrinks_a_group_wakes_its_pages() -> None:
+    """`_shrink_run_groups` rewrites a surviving group's task and trial counts."""
+    (watched,) = [c for table, _, c in _live_tables() if table == "run_groups"]
+    assert {"selected_task_count", "planned_trial_count"} <= set(watched)
+
+
 def test_a_publication_wakes_the_imports_page() -> None:
     """The imports page shows Open benchmark once a run stores its publication id."""
     (watched,) = [
