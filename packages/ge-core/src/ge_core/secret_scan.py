@@ -48,11 +48,12 @@ def secret_name(path: str) -> bool:
     return bool(_SECRET_NAMES.search(path)) and not _template_name(path)
 
 
-#: Shapes the platform's sensitive-key registry lacks. They stay here because that
-#: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
 #: The leading guard of the platform key and every vendor token shape: no ASCII key
 #: character or `-` right before it, so characters inside a base64url blob never match.
 _DASH_GUARD = "(?<![A-Za-z0-9_-])"
+
+#: Shapes the platform's sensitive-key registry lacks. They stay here because that
+#: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
 _EXTRA_SHAPES = (
     re.compile(_DASH_GUARD + r"github_pat_[A-Za-z0-9_]{30,}", re.ASCII),
     # A Google access token's body is random, so one with no capital or digit is a

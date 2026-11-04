@@ -41,7 +41,7 @@ def blob_around(token: str) -> str:
     return (
         "gAAAAABpLdN3s2c0gXH65qyMaF43DdN-TjFkq-Bw23qCEW7Y8ReqKhTlMGVebI5YwlVaJ3_-"
         + token
-        + "_Lq0-xQe7vRk"
+        + "-Lq0_xQe7vRk"
     )
 
 
