@@ -392,6 +392,52 @@ async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
     assert rewritten and all(k[0] == mine and k[1] == own_task for k in rewritten)
 
 
+async def test_a_follow_builds_only_the_setups_holding_a_changed_task(
+    session, users, monkeypatch
+):
+    """A model setup whose saved tasks hold no changed family is not rebuilt for it, as a
+    group board comparing none of them is not; one holding it is."""
+    from test_analyze_board import THREE
+    from test_custom_benchmark_rounds_api import OWNER
+
+    from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
+    from ge_api.services import leaderboard_model_groups as groups
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, run = await _scored(session, THREE)
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version, task_ids=[t.task_id for t in tasks[1:]], groups=[]
+        ),
+    )
+    await drain_score_queue(session)
+    built: list = []
+    real = groups.refresh_model_group_settings
+
+    async def counted(session, settings, *args, **kwargs):
+        """Count each setup a follow rebuilds."""
+        built.append(settings.id)
+        return await real(session, settings, *args, **kwargs)
+
+    monkeypatch.setattr(groups, "refresh_model_group_settings", counted)
+    outside = await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
+    await _follow_kind(session, "benchmark", benchmark.benchmark_id, outside)
+    assert built == []
+    inside = await _first(session, tasks, run, "model-a", tasks[1], 0.5, 91)
+    await _follow_kind(session, "benchmark", benchmark.benchmark_id, inside)
+    assert len(built) == 1
+
+
 async def test_a_board_with_no_stored_inputs_is_left_for_its_rebuild(session, users):
     """A follow stores nothing for a board built before these rows existed, so it is
     never left half stored; its start-up rebuild writes every configuration."""

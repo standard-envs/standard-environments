@@ -1967,22 +1967,39 @@ async def follow_dataset(
     await _store_followed(sessions, follow)
 
 
+def _setup_families(definition: Mapping[str, Any]) -> set[Family] | None:
+    """The task families a model setup saved; None when a saved task has none stored
+    (an older save), so the setup reads its tasks as they are now."""
+    families = definition.get("task_families", {})
+    held: set[Family] = set()
+    for task_id in definition.get("task_ids", []):
+        family = families.get(str(task_id))
+        if family is None:
+            return None
+        held.add((family[0], family[1]))
+    return held
+
+
 async def _follow_model_setups(
     sessions: async_sessionmaker[AsyncSession],
     kind: str,
     owner_id: UUID,
     follow: Follow,
 ) -> None:
-    """Follow a change through the owner's model setups."""
+    """Follow a change through the owner's model setups that saved a changed family."""
     from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
 
     column = SETUP_KINDS[kind].settings_column
     async with sessions() as session:
-        setups = list(
-            await session.scalars(
-                sa.select(LeaderboardModelSettings.id).where(column == owner_id)
+        setups = [
+            setup
+            for setup, definition in await session.execute(
+                sa.select(
+                    LeaderboardModelSettings.id, LeaderboardModelSettings.definition
+                ).where(column == owner_id)
             )
-        )
+            if (held := _setup_families(definition)) is None or held & follow.families
+        ]
 
     async def refresh(setup: UUID, session: AsyncSession) -> None:
         """Build one setup's page and board narrowed to the follow."""
