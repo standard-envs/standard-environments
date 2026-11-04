@@ -54,35 +54,35 @@
   "shapes": [
     {
       "name": "anthropic-oauth",
-      "pattern": "(?<![A-Za-z0-9_-])sk-ant-o(?:at|rt)\\d{2}-[A-Za-z0-9_-]{16,}"
+      "pattern": "\\bsk-ant-o(?:at|rt)\\d{2}-[A-Za-z0-9_-]{16,}"
     },
     {
       "name": "anthropic-api-key",
-      "pattern": "(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{16,}"
+      "pattern": "\\bsk-ant-[A-Za-z0-9_-]{16,}"
     },
     {
       "name": "openai-api-key",
-      "pattern": "(?<![A-Za-z0-9_-])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"
+      "pattern": "\\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"
     },
     {
       "name": "github-token",
-      "pattern": "(?<![A-Za-z0-9_-])gh[pousr]_[A-Za-z0-9]{16,}"
+      "pattern": "\\bgh[pousr]_[A-Za-z0-9]{16,}"
     },
     {
       "name": "huggingface-token",
-      "pattern": "(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{30,}"
+      "pattern": "\\bhf_[A-Za-z0-9]{30,}"
     },
     {
       "name": "aws-access-key",
-      "pattern": "(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
+      "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
     },
     {
       "name": "google-api-key",
-      "pattern": "(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{30,}"
+      "pattern": "\\bAIza[A-Za-z0-9_-]{30,}"
     },
     {
       "name": "slack-token",
-      "pattern": "(?<![A-Za-z0-9_-])xox[abprs]-[0-9A-Za-z-]{16,}"
+      "pattern": "\\bxox[abprs]-[0-9A-Za-z-]{16,}"
     },
     {
       "name": "oauth-jwt",

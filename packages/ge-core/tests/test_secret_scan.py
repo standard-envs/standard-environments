@@ -437,6 +437,19 @@ def test_a_vendor_token_after_a_separator_is_still_a_credential(
     assert secret_scan._leaks("notes.txt", text, PLATFORM)
 
 
+def test_a_dash_glued_run_at_the_overlap_start_is_judged_with_its_neighbour() -> None:
+    """The overlap a window carries keeps the byte before it, so a token-shaped run
+    glued to a `-` exactly there is no finding in the next window either."""
+    start = secret_scan._SCAN_BYTES - secret_scan._OVERLAP
+    run = b"hf_" + b"fOUq3Zr8Tn" * 3 + b"Kq3Z"
+    data = b"\n" * (start - 1) + b"-" + run
+    data += b"\n" * (secret_scan._SCAN_BYTES - len(data))
+    scan = LeakScan("sessions/rollout.jsonl", PLATFORM)
+    scan.feed(data)
+    scan.feed(b"\n" * 16)
+    assert scan.close() is False
+
+
 @pytest.mark.parametrize("before", ["", " ", "x", "-", "_", "é", "\n"])
 def test_the_platform_key_keeps_its_lookbehind(before: str) -> None:
     """A key glued to a word character or dash is not this deployment's key."""

@@ -1730,12 +1730,16 @@ inherited unchanged are not checked again. That rests on the base having passed 
 a version indexed before the check existed, or by a path that runs none (dataset
 publication, review approval), carries its files as they were.
 
-Every vendor token shape (`sensitive-key-policy.json`, and the scanner's `github_pat_` and
-`ya29.` shapes) opens with the platform key's guard, no ASCII key character or `-` right
-before it (`_DASH_GUARD`). A token's characters glued into a base64url blob, such as a Codex
-reasoning record's `encrypted_content`, are then neither a finding nor masked, while a
-token after a space, quote, `=`, `:` or `/` still is. Before 2026-11-04 those shapes opened
-with `\b`, which let a match start after a `-` inside such a blob and refused an import.
+The upload and import scan searches every vendor token shape (`sensitive-key-policy.json`,
+and its own `github_pat_` and `ya29.` shapes) behind the platform key's guard in place of a
+leading `\b`: no ASCII key character or `-` right before it (`_scan_shape`, `_DASH_GUARD`).
+A token's characters inside a base64url blob, such as a Codex reasoning record's
+`encrypted_content`, are then no finding, while a token after a space, quote, `=`, `:` or `/`
+still is. Masking (`scrubber.SHAPES` and the browser's redaction) keeps the policy's `\b`, so
+a key right after a `-` is still masked wherever run files are shown. Each 4 MiB window
+carries its 64 KiB overlap plus the byte before it, so a run at the overlap's start is judged
+beside its real neighbour. Before 2026-11-04 the scan used `\b`, which let a match start after
+a `-` inside such a blob and refused an import.
 
 The shared scanner searches each credential shape from its literal: a shape's leading
 `\b`, or that guard, is checked at each hit rather than at every

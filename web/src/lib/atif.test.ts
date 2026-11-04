@@ -633,15 +633,6 @@ describe("credential redaction (SPEC §8.4j)", () => {
     }
   });
 
-  it("leaves a token's characters inside an opaque base64url blob alone", () => {
-    // A Codex reasoning record's encrypted_content held `-hf_...` by chance (2026-11-04).
-    const token = `hf_${"fOUq3Zr8Tn".repeat(3)}Kq3Z`;
-    const blob = `gAAAAABpLdN3s2c0gXH65qyMaF43DdN-TjFkq-Bw23qCEW7Y8ReqKhTlMGVebI5YwlVaJ3_-${token}_Lq0-xQe7vRk`;
-    expect(redactSecrets(`{"encrypted_content":"${blob}"}`)).toContain(blob);
-    expect(containsSecret(blob)).toBe(false);
-    expect(redactSecrets(`HF_TOKEN=${token} rest`)).not.toContain(token);
-  });
-
   it("refuses to touch short or ordinary text — the Harbor scrubber's bug", () => {
     // Harbor's scrubber string-replaces the credential VALUE everywhere, so a
     // secret of "1" corrupts every artifact containing that digit. Shape

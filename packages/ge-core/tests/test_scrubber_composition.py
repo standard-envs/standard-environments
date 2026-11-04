@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from secret_scan_support import BLOB_TOKENS, blob_around, rollout_line
+from secret_scan_support import BLOB_TOKENS
 
 from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
@@ -63,9 +63,7 @@ POLICY_TOKENS = [t for t in BLOB_TOKENS if not t.startswith("github_pat_")]
 
 
 @pytest.mark.parametrize("token", POLICY_TOKENS)
-def test_a_token_shape_inside_an_opaque_blob_is_left_alone(token):
-    """Scrubbing a run file keeps a Codex reasoning blob whole: a token's characters
-    inside base64url are not redacted, while the same token after `=` is."""
-    line = rollout_line(blob_around(token))
-    assert scrub(line) == line
-    assert token not in scrub("HF_TOKEN=" + token + " rest")
+def test_a_key_right_after_a_dash_is_still_masked(token):
+    """Only the upload scan skips a token glued to a `-`; masking keeps the policy's
+    `\\b`, so a key in a hyphenated label never shows where run files are read."""
+    assert token not in scrub(f"label-{token} rest")

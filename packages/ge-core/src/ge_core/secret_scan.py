@@ -48,8 +48,8 @@ def secret_name(path: str) -> bool:
     return bool(_SECRET_NAMES.search(path)) and not _template_name(path)
 
 
-#: The leading guard of the platform key and every vendor token shape: no ASCII key
-#: character or `-` right before it, so characters inside a base64url blob never match.
+#: The leading guard of the platform key and every vendor token shape the upload scan
+#: searches: no ASCII key character or `-` right before it, so no base64url run matches.
 _DASH_GUARD = "(?<![A-Za-z0-9_-])"
 
 #: Shapes the platform's sensitive-key registry lacks. They stay here because that
@@ -64,8 +64,18 @@ _EXTRA_SHAPES = (
 #: Registry shapes whose search time grows with the square of hostile input, replaced
 #: by linear forms: a PEM key's BEGIN line alone, and `_has_jwt` for the JWT.
 _QUADRATIC_SHAPES = frozenset({"private-key", "oauth-jwt"})
+
+
+def _scan_shape(shape: re.Pattern[str]) -> re.Pattern[str]:
+    """*shape* as the upload scan searches it, a leading `\\b` made `_DASH_GUARD`;
+    masking keeps the policy's `\\b`, so a key after a `-` is still masked."""
+    if shape.pattern.startswith(r"\b"):
+        return re.compile(_DASH_GUARD + shape.pattern[2:], shape.flags)
+    return shape
+
+
 _UPLOAD_SHAPES = (
-    tuple(pattern for name, pattern in SHAPES if name not in _QUADRATIC_SHAPES)
+    tuple(_scan_shape(shape) for name, shape in SHAPES if name not in _QUADRATIC_SHAPES)
     + _EXTRA_SHAPES
 )
 
@@ -149,10 +159,10 @@ _JWT_REST = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8}"
 _JWT_SEGMENT = re.compile(r"[A-Za-z0-9_-]*")
 
 
-def _has_jwt(text: str) -> bool:
-    """The registry's JWT shape (`\\beyJ...`) in linear time: once an `eyJ` at a word
-    boundary fails, every later one in its segment fails too, so they are skipped."""
-    start = text.find("eyJ")
+def _has_jwt(text: str, begin: int = 0) -> bool:
+    """The registry's JWT shape (`\\beyJ...`) at or after *begin*, in linear time: once
+    an `eyJ` at a word boundary fails, every later one in its segment fails too."""
+    start = text.find("eyJ", begin)
     while start != -1:
         if start and _word(text[start - 1]):
             start = text.find("eyJ", start + 1)
@@ -202,12 +212,12 @@ class _Searcher:
     pattern: re.Pattern[str]
     guard: str | None
 
-    def found(self, text: str) -> bool:
-        """Whether *shape* matches somewhere in *text*, in time linear in *text*."""
+    def found(self, text: str, begin: int = 0) -> bool:
+        """Whether *shape* matches *text* at or after *begin*, in linear time."""
         if self.guard is None:
-            return self.pattern.search(text) is not None
+            return self.pattern.search(text, begin) is not None
         spent = 0
-        match = self.pattern.search(text)
+        match = self.pattern.search(text, begin)
         while match is not None:
             at = match.start()
             if self._holds(text, at):
@@ -245,17 +255,18 @@ def _searcher(shape: re.Pattern[str]) -> _Searcher:
 _UPLOAD_SEARCHERS = tuple(_searcher(shape) for shape in _UPLOAD_SHAPES)
 
 
-def _shape_in(text: str, searchers: Sequence[_Searcher]) -> bool:
-    """Whether any of *searchers*' shapes matches *text*."""
-    return any(searcher.found(text) for searcher in searchers)
+def _shape_in(text: str, searchers: Sequence[_Searcher], begin: int = 0) -> bool:
+    """Whether any of *searchers*' shapes matches *text* at or after *begin*."""
+    return any(searcher.found(text, begin) for searcher in searchers)
 
 
-def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
-    """Whether *data*, read from a file called *name*, holds a credential."""
+def _leaks(name: str, data: bytes, platform: re.Pattern[str], begin: int = 0) -> bool:
+    """Whether *data*, read from a file called *name*, holds a credential; a shape match
+    must start at or after *begin*."""
     text = data.decode("latin-1")
     return bool(
-        _shape_in(text, (*_UPLOAD_SEARCHERS, _searcher(platform)))
-        or _has_jwt(text)
+        _shape_in(text, (*_UPLOAD_SEARCHERS, _searcher(platform)), begin)
+        or _has_jwt(text, begin)
         or (_CONFIG_NAMES.search(name) and _config_auth(name, data))
         or (_template_name(name) and _template_secret(data))
     )
@@ -436,10 +447,11 @@ class LeakScan:
         return self.found
 
     def _check(self) -> None:
-        """Scan the overlap plus the gathered bytes, then keep the new overlap."""
+        """Scan the overlap plus the gathered bytes, then keep the new overlap and the
+        byte before it, already judged, so the overlap's first run has its neighbour."""
         window = self._tail + b"".join(self._pending)
-        self.found = _leaks(self._name, window, self._platform)
-        self._tail = window[-_OVERLAP:]
+        self.found = _leaks(self._name, window, self._platform, 1 if self._tail else 0)
+        self._tail = window[-(_OVERLAP + 1) :]
         self._pending, self._pending_bytes = [], 0
 
 
