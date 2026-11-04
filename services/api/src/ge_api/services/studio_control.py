@@ -262,6 +262,9 @@ async def _follow_one(
         logger.warning("storing load progress failed for %s", endpoint_id)
         return
     if ended:
+        # Review (#1443): the lease stays (PR 766). An adopted load's task may still
+        # run in another process, and freeing its lease would let a second load start
+        # before that task's flag clear lands (PR 479); its expiry bounds the wait.
         jobs.pop(endpoint_id, None)
         if wrote:
             return

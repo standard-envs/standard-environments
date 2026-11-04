@@ -225,9 +225,18 @@ export function useLiveEvents(): LiveEvents | null {
   return useContext(LiveEventsContext);
 }
 
+/** One wait on a cached query: when it is done, when it gives up, and what ends it early. */
+export type WaitForQueryOptions = {
+  readonly done: () => boolean;
+  readonly deadlineMs: number;
+  readonly timeout: () => Error;
+  readonly signal?: AbortSignal;
+};
+
 /** Resolve once `done` holds for the query at `key`, or reject at the deadline or on abort.
  *  It waits on cache updates, which live events drive, and never re-reads on a timer. */
-export function waitForQuery(client: QueryClient, key: QueryKey, done: () => boolean, deadlineMs: number, timeout: () => Error, signal?: AbortSignal): Promise<void> {
+export function waitForQuery(client: QueryClient, key: QueryKey, options: WaitForQueryOptions): Promise<void> {
+  const { done, deadlineMs, timeout, signal } = options;
   if (done()) return Promise.resolve();
   if (signal?.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {

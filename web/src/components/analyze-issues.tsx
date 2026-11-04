@@ -104,8 +104,8 @@ function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: bo
 /** One benchmark analysis whose newest report the issues list follows. */
 export type IssuesReport = { readonly analysisId?: string; readonly status?: AnalysisStatus };
 
-/** What analyses found on this benchmark across runs, known to each new analysis.
- *  *reports* moves when an analysis is filed, so its issues appear without a reload. */
+/** What analyses found on *source*'s benchmark across runs, known to each new analysis.
+ *  *reports* (each analysis id and status) moves when one is filed, so its issues appear without a reload. */
 export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: readonly IssuesReport[] }) {
   const { identity, capabilities } = useIdentity();
   const refinable = capabilities.isAdmin && source.kind === "custom";

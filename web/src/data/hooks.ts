@@ -941,8 +941,12 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
         // A good list keeps serving until the new one lands: wait for its stored listing.
         const listings = liveSubject.listings(devUserId);
         stop = listings ? live?.add([listings], queryKey) : undefined;
-        await waitForQuery(queryClient, queryKey, () => listedAt() !== before, LISTING_DEADLINE_MS,
-          () => new Error(listingStalledMessage(pick.harness)), wait.signal);
+        await waitForQuery(queryClient, queryKey, {
+          done: () => listedAt() !== before,
+          deadlineMs: LISTING_DEADLINE_MS,
+          timeout: () => new Error(listingStalledMessage(pick.harness)),
+          signal: wait.signal,
+        });
       } catch (error) {
         if (!wait.signal.aborted) throw error;
       } finally {
