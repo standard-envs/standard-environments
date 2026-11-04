@@ -102,8 +102,9 @@ of plain pytest processes on four lanes within 4 GB and four cores, each lane un
 an xdist worker identity and so on its own fresh worker database. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
-would. A failed test fails the gate after every chunk has run; a chunk the memory
-cap kills, or one over its share, stops it at once. The `make test-*` suites run the
+would. A failed test fails the gate after every chunk has run; a chunk over its
+share runs again a file at a time, and one the memory cap kills, or a single file
+over its share, stops it at once. The `make test-*` suites run the
 same way. A test not marked
 `docker` (or another live marker) runs with a `DOCKER_HOST` that reaches no daemon, so a
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat
@@ -118,7 +119,8 @@ in five-file chunks on two lanes inside the recording budget of 2 GB and two cor
 on Linux a `systemd-run --user` scope with `MemoryMax=2048M`, `MemorySwapMax=0` and
 `CPUQuota=200%` at `nice 19` and `ionice` idle; on macOS `nice 19` and
 `taskpolicy -b`, with `scripts/lanes/rss_budget.py` ending any process past 1 GB. A
-chunk killed or over its share ends the recording and leaves the last map. On beast
+chunk over its share runs again a file at a time; one the cap kills, or a single
+file over its share, ends the recording and leaves the last map. On beast
 on 2026-11-04 a full recording ran 24,323 tests in 2 h 4 m and peaked at 1.62 GB. It
 holds the full-suite lock and hands it to any queued gate between chunks
 (`SuiteLock.queued`), so a push waits only for the chunks already running. Each process records,
