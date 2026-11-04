@@ -1,0 +1,32 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T00:28:48Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Legacy lineup ids: read benchmark-analyze.tsx savedGroupRowId (prefix of the group id after group:c, one match on the model page) and the rewrite effect (URL plus rememberSelection), against analyze_stats._config_keys."
+- note: "okf/architectures/campaigns.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T00:29:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and benchmark-analyze.tsx changed. Searched for 'model_lineup', 'lineup', 'group:c', 'board key' and 'remembered selection'; campaigns.md and zero-display-sync.md have none, and ge-analyze-implementation.md's lineup lines (45, 989-1000, 1171-1182) describe the handoff and export, not the id format. The rest of each note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T00:29:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and benchmark-analyze.tsx changed. Searched for 'model_lineup', 'lineup', 'group:c', 'board key' and 'remembered selection'; campaigns.md and zero-display-sync.md have none, and ge-analyze-implementation.md's lineup lines (45, 989-1000, 1171-1182) describe the handoff and export, not the id format. The rest of each note was not read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T00:29:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and benchmark-analyze.tsx changed. Searched for 'model_lineup', 'lineup', 'group:c', 'board key' and 'remembered selection'; campaigns.md and zero-display-sync.md have none, and ge-analyze-implementation.md's lineup lines (45, 989-1000, 1171-1182) describe the handoff and export, not the id format. The rest of each note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T00:45:00Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Round 1: read savedGroupRowId (compares the undashed id) and the rewrite effect (keeps url.hash) against analyze_stats._row_id (group.hex) and _config_keys (widened width)."
