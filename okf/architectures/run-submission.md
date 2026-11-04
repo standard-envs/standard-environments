@@ -1179,7 +1179,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   button beside Cancel group; Pause and Cancel show while a child is live or a failure
   awaits automatic retry, and neither takes a click while the other's request runs; the
   "paused" chip shows until resume, and a paused group's queued work keeps neither the
-  runs list nor a pinned group on its active refresh cadence.
+  runs list, a pinned group, nor an expanded group's lineage and retry state on the
+  active refresh cadence.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children

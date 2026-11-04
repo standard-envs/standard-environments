@@ -109,6 +109,12 @@ describe("operator retry state polling cadence", () => {
   ] as const)("%s summary uses the expected cadence", (_name, enabled, state, interval) => {
     expect(runGroupRetryStatePollingInterval(state, enabled)).toBe(interval);
   });
+
+  it("stops polling a held paused group's retry state", () => {
+    expect(
+      runGroupRetryStatePollingInterval({ activeCount: 2, pendingCount: 1 }, true, true),
+    ).toBe(false);
+  });
 });
 
 describe("run group lineage polling cadence", () => {
@@ -124,6 +130,11 @@ describe("run group lineage polling cadence", () => {
       expect(runGroupLineagePollingInterval(items, enabled)).toBe(interval);
     },
   );
+
+  it("keeps a held paused group's queued lineage off the active cadence", () => {
+    const queued = [{ status: "pending", isCurrent: true }] as const;
+    expect(runGroupLineagePollingInterval(queued, true, true)).toBe(30_000);
+  });
 
   it("ignores an active status retained on a superseded execution", () => {
     expect(

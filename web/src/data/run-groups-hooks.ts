@@ -45,12 +45,15 @@ export function runGroupLineagePollingInterval(
       }[]
     | undefined,
   enabled: boolean,
+  held = false,
 ) {
   if (!enabled) return false;
-  return items?.some(
-    (execution) =>
-      execution.isCurrent && isActiveRunStatus(execution.status),
-  )
+  // A held group's pending executions cannot advance until it is resumed.
+  return !held &&
+    items?.some(
+      (execution) =>
+        execution.isCurrent && isActiveRunStatus(execution.status),
+    )
     ? ACTIVE_POLL_INTERVAL_MS
     : IDLE_POLL_INTERVAL_MS;
 }
@@ -60,8 +63,9 @@ export function runGroupRetryStatePollingInterval(
     | { readonly activeCount: number; readonly pendingCount: number }
     | undefined,
   enabled: boolean,
+  held = false,
 ) {
-  if (!enabled) return false;
+  if (!enabled || held) return false;
   return state && (state.activeCount > 0 || state.pendingCount > 0)
     ? ACTIVE_POLL_INTERVAL_MS
     : false;
@@ -121,6 +125,7 @@ export function useRunGroupLineage(
   groupId: string,
   page: { readonly limit: number; readonly cursor: string | null },
   enabled: boolean,
+  held = false,
 ) {
   return useQuery({
     queryKey: ["run-group-lineage", devUserId, groupId, page.limit, page.cursor],
@@ -128,7 +133,7 @@ export function useRunGroupLineage(
       fetchRunGroupLineage(groupId, page, signal),
     enabled,
     refetchInterval: (query) =>
-      runGroupLineagePollingInterval(query.state.data?.items, enabled),
+      runGroupLineagePollingInterval(query.state.data?.items, enabled, held),
   });
 }
 
@@ -136,13 +141,14 @@ export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
+  held = false,
 ) {
   return useQuery({
     queryKey: ["run-group-retry-state", devUserId, groupId],
     queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
     enabled,
     refetchInterval: (query) =>
-      runGroupRetryStatePollingInterval(query.state.data, enabled),
+      runGroupRetryStatePollingInterval(query.state.data, enabled, held),
   });
 }
 
