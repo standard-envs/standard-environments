@@ -507,7 +507,7 @@ def test_selected_python_tests_run_through_the_bounded_runner(
     tooling = Path(gate.__file__).resolve().parent
     assert command == [
         *("uv", "run", "python", str(tooling / "suite_lock.py"), "--"),
-        *("uv", "run", "python", str(tooling / "bounded_suite.py"), "gate"),
+        *("uv", "run", "python", str(tooling / "lanes/bounded_suite.py"), "gate"),
         "services/worker/tests",
     ]
     assert "-n" not in command

@@ -545,7 +545,7 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
     )
     assert command.strip() == (
         "uv run python scripts/suite_lock.py -- "
-        f"uv run python scripts/bounded_suite.py gate {suite}"
+        f"uv run python scripts/lanes/bounded_suite.py gate {suite}"
     )
 
 
@@ -621,7 +621,8 @@ def _gate_run(tmp_path: Path, *targets: str) -> str:
     scripts = (tmp_path / "repo" / "scripts").resolve()
     return (
         f"uv <run> <python> <{scripts}/suite_lock.py> <--> <uv> <run> <python> "
-        f"<{scripts}/bounded_suite.py> <gate> " + " ".join(f"<{t}>" for t in targets)
+        f"<{scripts}/lanes/bounded_suite.py> <gate> "
+        + " ".join(f"<{t}>" for t in targets)
     )
 
 
@@ -665,7 +666,6 @@ def _hook_make_calls_for_change(
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
     for script in (
-        "bounded_suite.py",
         "run_touched_tests.py",
         "coverage_map.py",
         "review_receipt.py",
@@ -674,6 +674,7 @@ def _hook_make_calls_for_change(
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
+    shutil.copytree(Path(__file__).parents[2] / "scripts/lanes", scripts_dir / "lanes")
     shutil.copy2(Path(__file__).parents[2] / "Makefile", repo / "Makefile")
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
@@ -1655,13 +1656,13 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
     for script in (
-        "bounded_suite.py",
         "run_touched_tests.py",
         "coverage_map.py",
         "review_receipt.py",
         "suite_lock.py",
     ):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     repo = tmp_path / "repo"
     repo.mkdir()
     git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
@@ -1793,13 +1794,13 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
     for script in (
-        "bounded_suite.py",
         "run_touched_tests.py",
         "coverage_map.py",
         "review_receipt.py",
         "suite_lock.py",
     ):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
     repo = tmp_path / "repo"
     repo.mkdir()

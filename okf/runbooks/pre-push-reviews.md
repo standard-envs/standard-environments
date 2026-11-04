@@ -97,7 +97,7 @@ session holds the gate lock, a test outside the change is red, or Git rule 10
 exempts the change (docs, rules files, prompt text), and name which in the PR body.
 Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection through its
-own `scripts/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
+own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
 of plain pytest processes on four lanes within 4 GB and four cores, each lane under
 an xdist worker identity and so on its own fresh worker database. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
@@ -117,7 +117,7 @@ Only `make coverage-map` records the map (`scripts/coverage_map.py record`, from
 in five-file chunks on two lanes inside the recording budget of 2 GB and two cores:
 on Linux a `systemd-run --user` scope with `MemoryMax=2048M`, `MemorySwapMax=0` and
 `CPUQuota=200%` at `nice 19` and `ionice` idle; on macOS `nice 19` and
-`taskpolicy -b`, with `scripts/rss_budget.py` ending any process past 1 GB. A
+`taskpolicy -b`, with `scripts/lanes/rss_budget.py` ending any process past 1 GB. A
 chunk killed or over its share ends the recording and leaves the last map. On beast
 on 2026-11-04 a full recording ran 24,323 tests in 2 h 4 m and peaked at 1.62 GB. It
 holds the full-suite lock and hands it to any queued gate between chunks

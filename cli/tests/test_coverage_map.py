@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from scripts import bounded_suite, coverage_map
+from scripts import coverage_map
+from scripts.lanes import bounded_suite
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -36,7 +37,7 @@ def _record(tmp_path: Path, tests: dict[str, str]) -> subprocess.CompletedProces
         cwd=tmp_path,
         env=os.environ
         | {
-            "PYTHONPATH": str(REPO / "scripts"),
+            "PYTHONPATH": str(REPO / "scripts/lanes"),
             "GE_COVERAGE_MAP_DATA": str(tmp_path / "data"),
         },
         check=True,
@@ -150,8 +151,17 @@ def test_a_damaged_map_is_not_read(tmp_path: Path) -> None:
 
 
 def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Stub the worktree, its environment and the lock out of a recording."""
-    monkeypatch.setattr(coverage_map, "_git", lambda *args, cwd=None: "a" * 40)
+    """Stub git, the environment and the lock out of a recording; the worktree it
+    adds holds one CLI test."""
+
+    def git(*args: str, cwd: Path | None = None) -> str:
+        if args[:2] == ("worktree", "add"):
+            test = Path(args[-2]) / "cli/tests/test_x.py"
+            test.parent.mkdir(parents=True)
+            test.write_text("def test_x(): pass\n")
+        return "a" * 40
+
+    monkeypatch.setattr(coverage_map, "_git", git)
     monkeypatch.setattr(coverage_map.subprocess, "run", lambda *a, **k: None)
     monkeypatch.setattr(coverage_map, "make_gate_temp_dir", lambda name: str(tmp_path))
     monkeypatch.setattr(
@@ -169,7 +179,8 @@ def test_a_recording_runs_within_the_recording_budget(
     calls: list[dict[str, Any]] = []
 
     def run(planned, budget, pytest_args, **kwargs):
-        calls.append({"budget": budget, "args": pytest_args, **kwargs})
+        calls.append({"planned": planned, "budget": budget, "args": pytest_args})
+        calls[-1] |= kwargs
         return 0
 
     monkeypatch.setattr(coverage_map.bounded_suite, "run", run)
@@ -180,6 +191,9 @@ def test_a_recording_runs_within_the_recording_budget(
         "recording", lanes=2, memory_mb=2048, cpus=2, background=True
     )
     assert call["args"] == ["-p", "coverage_calls"]
+    # Listed from the recorded tree, not from this process's working directory.
+    ((test,),) = call["planned"]
+    assert test == str(call["cwd"] / "cli/tests/test_x.py")
     assert call["lock"] is not None
     assert coverage_map.load(destination) is not None
 
@@ -222,7 +236,7 @@ def test_the_recording_plugin_writes_each_failing_test(tmp_path: Path) -> None:
         cwd=tmp_path,
         env=os.environ
         | {
-            "PYTHONPATH": str(REPO / "scripts"),
+            "PYTHONPATH": str(REPO / "scripts/lanes"),
             "GE_COVERAGE_MAP_FAILURES": str(failures),
         },
         check=False,

@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts import bounded_suite, suite_lock
+from scripts import suite_lock
+from scripts.lanes import bounded_suite
 
 REPO = Path(__file__).resolve().parents[2]
 GATE = bounded_suite.BUDGETS["gate"]
@@ -28,7 +29,8 @@ def test_targets_split_into_chunks_of_five_files(tmp_path: Path) -> None:
     _write(tmp_path, {"tests/.cache/test_x.py": "", "tests/node_modules/test_y.py": ""})
     planned = bounded_suite.chunks([str(tmp_path / "tests")])
     assert [len(chunk) for chunk in planned] == [5, 2]
-    assert not any(".cache" in f or "node_modules" in f for c in planned for f in c)
+    folders = {Path(f).parent.name for chunk in planned for f in chunk}
+    assert folders == {"tests"}
 
 
 def test_files_sharing_a_module_name_never_share_a_chunk(

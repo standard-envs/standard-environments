@@ -70,7 +70,7 @@ test: test-py test-web
 
 lint: lint-py type-py lint-web
 
-# Each suite runs through scripts/bounded_suite.py on the gate's budget: four lanes of
+# Each suite runs through scripts/lanes/bounded_suite.py on the gate's budget: four lanes of
 # five-file pytest processes within 4 GB and four cores, each lane on its own
 # xdist-style database (`ge_api.testing.worker_database_url`), never `-n auto`.
 #
@@ -78,25 +78,25 @@ lint: lint-py type-py lint-web
 # cannot run the destructive migration tests at once; it has nothing to say
 # about lanes inside one suite, which are isolated by database instead.
 test-py:
-	uv run python scripts/suite_lock.py -- uv run python scripts/bounded_suite.py gate packages services cli -- -m "not docker and not apex and not gcs and not live"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate packages services cli -- -m "not docker and not apex and not gcs and not live"
 
 test-api:
-	uv run python scripts/suite_lock.py -- uv run python scripts/bounded_suite.py gate services/api/tests -- -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/api/tests -- -m "not docker and not apex and not gcs"
 
 test-worker:
-	uv run python scripts/suite_lock.py -- uv run python scripts/bounded_suite.py gate services/worker/tests -- -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/worker/tests -- -m "not docker"
 
 test-orchestrator:
-	uv run python scripts/suite_lock.py -- uv run python scripts/bounded_suite.py gate services/orchestrator/tests -- -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/orchestrator/tests -- -m "not docker"
 
 test-cli:
-	uv run python scripts/bounded_suite.py gate cli -- -m "not docker"
+	uv run python scripts/lanes/bounded_suite.py gate cli -- -m "not docker"
 
 test-criteria:
-	uv run python scripts/bounded_suite.py gate packages/ge-criteria -- -m "not docker"
+	uv run python scripts/lanes/bounded_suite.py gate packages/ge-criteria -- -m "not docker"
 
 test-adapter-apex:
-	uv run python scripts/bounded_suite.py gate packages/ge-adapter-apex -- -m "not docker and not apex"
+	uv run python scripts/lanes/bounded_suite.py gate packages/ge-adapter-apex -- -m "not docker and not apex"
 
 test-okf:
 	uv run pytest packages/ge-okf -q -m "not live"

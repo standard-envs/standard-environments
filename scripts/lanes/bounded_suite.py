@@ -2,7 +2,8 @@
 """Run pytest targets in small chunks on a few lanes, inside one memory and CPU cap.
 
 A lane runs one plain pytest process at a time under an xdist worker identity, so it
-gets the fresh per-worker database and suffix the suites already isolate by.
+gets the fresh per-worker database and suffix the suites already isolate by. Each
+lane imports its plugins from this folder, which holds nothing else.
 """
 
 from __future__ import annotations

@@ -22,10 +22,10 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.coverage_map` it is not.
 try:
-    import bounded_suite
+    from lanes import bounded_suite
     from suite_lock import SuiteLock, make_gate_temp_dir
 except ModuleNotFoundError:
-    from scripts import bounded_suite
+    from scripts.lanes import bounded_suite
     from scripts.suite_lock import SuiteLock, make_gate_temp_dir
 
 MAP_NAME = "ge-coverage-map.json"
@@ -211,10 +211,11 @@ def _record_commit(commit: str, destination: Path) -> int:
             }
             sync = ["uv", "sync", "--frozen", "--quiet"]
             subprocess.run(sync, cwd=tree, env=environment, check=True)
+            # Absolute paths: the tree is not this process's working directory.
             planned = [
                 chunk
                 for root in test_roots(tree)
-                for chunk in bounded_suite.chunks([str(root.relative_to(tree))])
+                for chunk in bounded_suite.chunks([str(root)])
             ]
             budget = bounded_suite.BUDGETS["recording"]
             # Exit 1 still maps: a failing test ran its code until it failed, and

@@ -1059,7 +1059,13 @@ def execute(
         run(
             [
                 *("uv", "run", "python", str(TOOLING / "suite_lock.py"), "--"),
-                *("uv", "run", "python", str(TOOLING / "bounded_suite.py"), "gate"),
+                *(
+                    "uv",
+                    "run",
+                    "python",
+                    str(TOOLING / "lanes/bounded_suite.py"),
+                    "gate",
+                ),
                 *pytest_targets,
             ]
         )
