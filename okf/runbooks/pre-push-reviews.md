@@ -106,8 +106,12 @@ holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
 share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once and signals every lane's whole process group. Where no cgroup scope holds (the probe checks the
-scope's own `memory.max`, `memory.swap.max` and `cpu.max`), the lane count is the CPU
+over its share, stops it at once. Each lane leads its own session: whatever a
+finished lane's tests left running is ended with it, and a stop (a killed chunk,
+or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
+process group, so no test or child it started outlives the run. Where no cgroup
+scope holds (the probe checks the scope's own `memory.max`, `memory.swap.max` and
+`cpu.max`), the lane count is the CPU
 bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
 cores, and an xdist worker count in `PYTEST_ADDOPTS` is dropped from every lane.
 The `make test-*` suites run the same way. A test not marked

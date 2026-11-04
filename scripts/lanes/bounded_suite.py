@@ -71,6 +71,9 @@ PROBE_READ = (
 )
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
+#: Signals that stop a run, unless ignored; lanes lead their own sessions, so a stop
+#: sent to the runner's group never reaches them and the runner ends them itself.
+STOPS = (signal.SIGTERM, signal.SIGHUP)
 
 
 class Lock(Protocol):
@@ -242,6 +245,11 @@ def end_lanes(pids: Collection[int]) -> None:
             os.killpg(pid, signal.SIGTERM)
 
 
+def _stopped(signum: int, _frame: object) -> None:
+    """Raise on a stop signal, so the run's cleanup ends every lane before it exits."""
+    raise SystemExit(128 + signum)
+
+
 def exit_code(pid: int, status: int, over: set[int]) -> int:
     """A reaped lane's exit code, over-budget if the guard killed it; the mark ends
     here, so a later process given the same id exits as it did."""
@@ -348,8 +356,16 @@ def run(
         threading.Thread(target=guard, args=args, daemon=True).start()
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
+    main = threading.current_thread() is threading.main_thread()
+    taken = [
+        signum
+        for signum in STOPS
+        if main and signal.getsignal(signum) == signal.SIG_DFL
+    ]
     with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
         try:
+            for signum in taken:
+                signal.signal(signum, _stopped)
             while pending or running:
                 stepping = lock is not None and not fatal and lock.queued()
                 while pending and free and not fatal and not stepping:
@@ -367,6 +383,7 @@ def run(
                         stderr=subprocess.STDOUT,
                         env=environment
                         | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                        start_new_session=True,
                     )
                     running[process.pid] = (process, lane, chunk, log)
                 if not running:
@@ -378,6 +395,7 @@ def run(
                 if pid not in running:
                     continue
                 process, lane, chunk, log = running.pop(pid)
+                end_lanes([pid])  # anything its tests left running goes with it
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
                 codes.add(code)
@@ -397,11 +415,12 @@ def run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    for other, *_ in running.values():
-                        other.terminate()
+                    end_lanes(list(running))
         finally:
             stop.set()
             end_lanes(list(running))
+            for signum in taken:
+                signal.signal(signum, signal.SIG_DFL)
     if fatal:
         return fatal
     # As one pytest session would: 5 only when no chunk collected a test.

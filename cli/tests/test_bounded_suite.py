@@ -1,6 +1,7 @@
 """Bounded runs: small chunks on a few lanes, inside one memory and CPU cap."""
 
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -302,14 +303,105 @@ def test_ending_a_lane_takes_its_children_and_leaves_the_reaping_to_the_runner()
     bounded_suite.end_lanes([lane.pid])
     pid, _ = os.wait()
     assert pid == lane.pid and lane.returncode is None
-    deadline = time.monotonic() + 5
+    assert _ends(child), "the lane's child is still running"
+
+
+def _ends(pid: int, seconds: float = 5) -> bool:
+    """Whether process *pid* is gone within *seconds*."""
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
-            os.kill(child, 0)
+            os.kill(pid, 0)
         except ProcessLookupError:
-            return
+            return True
         time.sleep(0.05)
-    pytest.fail("the lane's child is still running")
+    return False
+
+
+def _recorded(record: Path, seconds: float = 60) -> list[int]:
+    """The process ids a test wrote to *record*, once it has."""
+    deadline = time.monotonic() + seconds
+    while not record.exists():
+        assert time.monotonic() < deadline, f"no {record.name} recorded"
+        time.sleep(0.05)
+    return [int(pid) for pid in record.read_text().split()]
+
+
+def _starts_a_child(
+    record: Path, before: str = "", then: str = "    time.sleep(60)\n"
+) -> str:
+    """A test that runs *before*, starts a long child, writes `lane child` ids to
+    *record*, then runs *then*."""
+    return (
+        "import os, pathlib, signal, subprocess, time\n\n\ndef test_child():\n"
+        + before
+        + "    child = subprocess.Popen(['sleep', '60'])\n"
+        f"    part = pathlib.Path({str(record)!r} + '.part')\n"
+        "    part.write_text(f'{os.getpid()} {child.pid}')\n"
+        f"    part.rename({str(record)!r})\n" + then
+    )
+
+
+#: Runs `RUN_DIR TEST_FILE` through the runner on one lane, as a stoppable process.
+STOPPABLE = (
+    "import signal, sys\n"
+    "from scripts.lanes import bounded_suite\n"
+    "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+    "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+    "sys.exit(bounded_suite.run([sys.argv[2:]], budget, [], cwd=sys.argv[1]))\n"
+)
+
+
+@pytest.mark.parametrize("stop", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_a_stopped_run_ends_its_lanes_and_what_their_tests_started(
+    tmp_path: Path, stop: str
+) -> None:
+    """Interrupting or stopping the runner alone must not leave a lane, or a child a
+    test started, running on after it."""
+    record = tmp_path / "pids"
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "test_a.py": _starts_a_child(record),
+        },
+    )
+    runner = subprocess.Popen(
+        [sys.executable, "-c", STOPPABLE, str(tmp_path), str(tmp_path / "test_a.py")],
+        cwd=REPO,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        lane, child = _recorded(record)
+        runner.send_signal(getattr(signal, stop))
+        assert runner.wait(timeout=30) != 0
+        assert _ends(lane), "the lane is still running"
+        assert _ends(child), "the child its test started is still running"
+    finally:
+        runner.kill()
+        runner.wait()
+
+
+def test_a_fatal_chunk_ends_every_lane_s_children_and_its_own(tmp_path: Path) -> None:
+    """When one chunk is killed, the run stops at once, and neither the other lane's
+    test children nor the ones the killed chunk left behind keep running."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    wait = "    for _ in range(1200):\n"
+    wait += f"        if pathlib.Path({str(first)!r}).exists():\n            break\n"
+    wait += "        time.sleep(0.05)\n"
+    kill = "    os.kill(os.getpid(), signal.SIGKILL)\n"
+    files = {
+        "test_a.py": _starts_a_child(first),
+        "test_b.py": _starts_a_child(second, before=wait, then=kill),
+    }
+    started = time.monotonic()
+    assert _run(tmp_path, files, lanes=2) == 128 + 9
+    assert time.monotonic() - started < 45
+    (lane, first_child), (_, second_child) = _recorded(first), _recorded(second)
+    assert _ends(lane), "the other lane is still running"
+    assert _ends(first_child), "the other lane's test child is still running"
+    assert _ends(second_child), "the killed chunk's test child is still running"
 
 
 def test_a_reused_process_id_does_not_inherit_an_earlier_over_budget_mark() -> None:
