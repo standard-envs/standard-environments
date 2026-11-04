@@ -20,7 +20,7 @@ from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import EndpointModel
 from ge_api.deps import get_session
 from ge_api.services.endpoints import EndpointRefused
-from ge_api.testing import as_user
+from ge_api.testing import SuiteSession, as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
@@ -35,7 +35,7 @@ FIXTURES = (
     / "studio_control"
 )
 
-UNSLOTH_STUDIO_STATUS_IDLE = {
+UNSLOTH_STUDIO_STATUS_IDLE: dict[str, Any] = {
     "active_model": None,
     "model_identifier": None,
     "loaded": [],
@@ -196,16 +196,9 @@ def _fake_ca(tmp_path: Path) -> Path:
     return ca
 
 
-class _FlushOnlyRequestSession:
-    """The request's session with its commit replaced by a flush, so a route's commit
+class _FlushOnlyRequestSession(SuiteSession):
+    """The suite session with its commit replaced by a flush, so a route's commit
     cannot release a savepoint that a background load holds on the shared connection."""
-
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
-
-    def __getattr__(self, name: str) -> Any:
-        """Forward every other attribute to the suite's session."""
-        return getattr(self._session, name)
 
     async def commit(self) -> None:
         """Write the pending rows without ending the test transaction."""
@@ -2257,6 +2250,7 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
     assert progress.json()["state"] == "failed"
     assert "requested 128000, actual 4096" in progress.json()["error"]
     status = routes[("GET", "/v1/status")][1]
+    assert isinstance(status, dict)
     status["context_length"] = 128000
     progress = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
