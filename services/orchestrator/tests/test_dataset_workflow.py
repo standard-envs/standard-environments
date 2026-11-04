@@ -684,3 +684,43 @@ async def test_cancellation_finalizer_keeps_the_short_retry_ceiling() -> None:
         == "dataset_mark_cancelled"
     ]
     assert [item.retry_policy.maximum_attempts for item in finalizer] == [5]
+
+
+async def test_failure_finalizer_keeps_the_short_retry_ceiling() -> None:
+    """`dataset_mark_failed` is as short as the cancel finalizer and caps alike."""
+
+    class FailingActivities(SuccessfulActivities):
+        """Prepare fails terminally so the failure finalizer runs."""
+
+        @activity.defn(name="dataset_prepare")
+        async def prepare(self, request: DatasetWorkflowInput) -> int:
+            """Refuse the run."""
+            raise ApplicationError("refused", type="refused", non_retryable=True)
+
+    activities = FailingActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        task_queue = f"dataset-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            activities=activities.all(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+            history = await handle.fetch_history()
+    caps = [
+        event.activity_task_scheduled_event_attributes.retry_policy.maximum_attempts
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == "dataset_mark_failed"
+    ]
+    assert caps == [5]

@@ -234,7 +234,7 @@ run on its first attempt with its own message. No schedule-to-close deadline bou
 activity. Every capped policy on this worker lives in `ge_worker.workflows.retry`, and each
 activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
 `test_workflow_restart_policy.py` fails a cap written anywhere else. The dataset orchestrator on
-beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 20, the cancellation finalizer 5,
+beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 20, the cancellation and failure finalizers 5,
 image and runner image 3): its build failures are not typed yet, so an uncapped policy would
 retry a real build failure forever.
 Every `DatasetPublishWorkflow` activity scheduled through `_activity` (all but the 30 s cancellation finalizer, `dataset_mark_cancelled`) heartbeats every 30 s (`_heartbeating`) under a five-minute

@@ -92,13 +92,18 @@ class DatasetWorkflowResult:
     dataset_id: str
 
 
-async def _activity(name: str, request: object, result_type: type):
+async def _activity(
+    name: str,
+    request: object,
+    result_type: type,
+    retry_policy: RetryPolicy = _RETRY_POLICY,
+):
     return await workflow.execute_activity(
         name,
         request,
         start_to_close_timeout=_ACTIVITY_TIMEOUT,
         heartbeat_timeout=_HEARTBEAT_TIMEOUT,
-        retry_policy=_RETRY_POLICY,
+        retry_policy=retry_policy,
         result_type=result_type,
     )
 
@@ -179,6 +184,7 @@ class DatasetPublishWorkflow:
                         error_code="curation_incomplete",
                     ),
                     type(None),
+                    _FINALIZER_RETRY_POLICY,
                 )
                 raise ApplicationError(
                     "curation_incomplete",
@@ -198,6 +204,7 @@ class DatasetPublishWorkflow:
                             error_code="taxonomy_classification_incomplete",
                         ),
                         type(None),
+                        _FINALIZER_RETRY_POLICY,
                     )
                     raise ApplicationError(
                         "taxonomy_classification_incomplete",
@@ -243,6 +250,7 @@ class DatasetPublishWorkflow:
                     error_detail=detail,
                 ),
                 type(None),
+                _FINALIZER_RETRY_POLICY,
             )
             raise
 
