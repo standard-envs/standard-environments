@@ -127,6 +127,8 @@ _ATTEMPT_CANCELLED: ContextVar[threading.Event | None] = ContextVar(
 
 #: Past the 24-hour activity deadline no attempt can still be running.
 _STALE_ATTEMPT_AGE = timedelta(hours=25)
+#: Once an envelope is finished, an attempt older than a heartbeat timeout is lost.
+_ORPHAN_ATTEMPT_AGE = timedelta(minutes=10)
 
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
@@ -322,9 +324,11 @@ def _attempt_root(final_root: Path, kind: str) -> Path:
     )
 
 
-def _sweep_stale_attempts(final_root: Path, kind: str) -> None:
-    """Remove this run's work dirs left by attempts too old to still be running."""
-    cutoff = _now() - _STALE_ATTEMPT_AGE.total_seconds()
+def _sweep_stale_attempts(
+    final_root: Path, kind: str, max_age: timedelta = _STALE_ATTEMPT_AGE
+) -> None:
+    """Remove this run's work dirs left by attempts older than `max_age`."""
+    cutoff = _now() - max_age.total_seconds()
     for stale in final_root.parent.glob(f".{final_root.name}.{kind}-*"):
         try:
             started = int(stale.name.rsplit("-", 2)[-2])
@@ -429,7 +433,8 @@ def _expected_manifest_digest(
     limits: ImportLimits | None = None,
 ) -> str:
     attempt_root = _attempt_root(context.envelope_root, "revalidating")
-    _sweep_stale_attempts(context.envelope_root, "revalidating")
+    for kind in ("revalidating", "curating"):
+        _sweep_stale_attempts(context.envelope_root, kind, _ORPHAN_ATTEMPT_AGE)
     try:
         return _curate_candidate(
             context, admission_report, attempt_root, limits
@@ -460,6 +465,7 @@ def _curate_atomically(
         if cancelled is not None and cancelled.is_set():
             raise RuntimeError("curation attempt was cancelled")
         _install_envelope(attempt_root, final_root)
+        _sweep_stale_attempts(final_root, "curating", _ORPHAN_ATTEMPT_AGE)
     finally:
         if (
             not attempt_root.is_symlink()

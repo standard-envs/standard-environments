@@ -43,6 +43,7 @@ from ge_orchestrator.dataset_activities import (
     _contained,
     _curate_atomically,
     _curation_relative_license_evidence,
+    _expected_manifest_digest,
     _heartbeating,
     _pinned_definition,
     _task_total,
@@ -2911,3 +2912,35 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
         await task
 
     assert flags[0].is_set()
+
+
+async def test_a_finished_envelope_reclaims_lost_attempts_work_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed attempt's partial tree must not outlive the run that finished."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    final_root.parent.mkdir(parents=True)
+    now = int(time.time())
+    lost = [
+        final_root.with_name(f".run-id.curating-{now - 1800}-aaaa0001"),
+        final_root.with_name(f".run-id.revalidating-{now - 1800}-aaaa0002"),
+    ]
+    recent = final_root.with_name(f".run-id.curating-{now - 30}-bbbb0001")
+    for leftover in (*lost, recent):
+        (leftover / "tasks").mkdir(parents=True)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+
+    _curate_atomically(context, report)
+
+    assert not lost[0].exists()
+    assert recent.exists()
+    lost[0].mkdir()
+    _expected_manifest_digest(context, report)
+    assert not any(path.exists() for path in lost)
+    assert recent.exists()
