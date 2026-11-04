@@ -3017,3 +3017,27 @@ def test_a_sweep_survives_another_sweep_removing_a_dir_first(
     monkeypatch.setattr(Path, "is_dir", lambda self: True)
 
     _sweep_stale_attempts(tmp_path, ".*.curating")
+
+
+def test_a_late_attempt_with_a_different_manifest_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an identical finished envelope lets a late attempt drop its copy."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    final_root.mkdir(parents=True)
+    (final_root / "harbor-dataset-manifest.v1.json").write_text('{"other": 1}')
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+
+    with pytest.raises(CurationRefused, match="incomplete_envelope_requires_operator"):
+        _curate_atomically(context, report)
+
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").read_text() == (
+        '{"other": 1}'
+    )
+    assert not list(final_root.parent.glob(".run-id.curating-*"))
