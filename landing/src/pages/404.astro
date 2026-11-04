@@ -1,9 +1,10 @@
 ---
+import { SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Served by the Worker for any path with no asset (wrangler `not_found_handling`). */
 import Header from "../components/Header.astro";
 import Base from "../layouts/Base.astro";
 ---
-<Base title="Page not found · General Environments" description="This page does not exist on general-environments.ai." canonical={false}>
+<Base title={`Page not found · ${SITE_NAME}`} description={`This page does not exist on ${new URL(SITE_ORIGIN).host}.`} canonical={false}>
   <Header />
   <main id="main" class="intro">
     <h1>Page not found</h1>

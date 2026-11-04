@@ -18,6 +18,7 @@ export interface ContactEnv {
   TURNSTILE_SECRET?: string;
   CONTACT_TO?: string;
   CONTACT_FROM?: string;
+  SITE_NAME?: string;
   CONTACT_EMAIL?: SendEmail;
 }
 
@@ -83,7 +84,7 @@ export async function handleContact(request: Request, env: ContactEnv, verify: t
   ].join("\n");
   try {
     await env.CONTACT_EMAIL.send({
-      from: { email: env.CONTACT_FROM, name: "General Environments contact form" },
+      from: { email: env.CONTACT_FROM, name: `${env.SITE_NAME} contact form` },
       to: env.CONTACT_TO,
       replyTo: { email, name },
       subject: `[${label}] ${name}${organization ? `, ${organization}` : ""}`,

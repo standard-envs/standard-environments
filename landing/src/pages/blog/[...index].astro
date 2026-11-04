@@ -1,4 +1,5 @@
 ---
+import { SITE_NAME } from "../../lib/brand";
 /** The blog index at /blog/, built only when at least one post is public (KTD11). */
 import BlogFooter from "../../components/BlogFooter.astro";
 import { getCollection } from "astro:content";
@@ -24,7 +25,7 @@ const lead = posts[0];
 const moreArticles = articles.filter((p) => p !== lead);
 const moreNotes = notes.filter((p) => p !== lead);
 ---
-<Base title="Blog · General Environments" description="Ideas, experiments and lessons on AI, technology, business and the work of building.">
+<Base title={`Blog · ${SITE_NAME}`} description="Ideas, experiments and lessons on AI, technology, business and the work of building.">
   <Header />
   <main id="main" class="blogIndex">
     <div class="blogHead">

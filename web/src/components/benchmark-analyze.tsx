@@ -39,6 +39,7 @@ import { replaceUrl } from "@/lib/url-view";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
+import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
 
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
@@ -347,12 +348,12 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
     return <article key={c.id} className="space-y-4">
       <h3 className="font-medium">{c.label}</h3>
       {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
-      {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
+      {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest {ANALYZE_NAME}: {data.newest.status} {data.newest.error}</p> : null}
       {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
-      </> : !isPending && !error ? <p className="text-sm text-muted">No completed GE Analyze report yet. Use GE analyze to make one; metrics alone do not produce analyst findings.</p> : null}
+      </> : !isPending && !error ? <p className="text-sm text-muted">No completed {ANALYZE_NAME} report yet. Use {SITE_SHORT_NAME} analyze to make one; metrics alone do not produce analyst findings.</p> : null}
     </article>;
   })}</div>;
 }
@@ -797,14 +798,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   });
   useLiveSubjects([comparison.data?.status === "queued" && liveSubject.analysis(comparisonId)], comparisonQueryKey);
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
-    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
+    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", ANALYZE_NAME]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
-    <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed. Choose ${modelBoardShown ? "model groups" : "run groups"} in the lineup to compare them.` : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
+    <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed. Choose ${modelBoardShown ? "model groups" : "run groups"} in the lineup to compare them.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
       {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
-      {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
-      <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
+      {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run ${ANALYZE_NAME} (${launchable.length})`}</Button>
+      <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare {ANALYZE_NAME} reports</Button></> : null}
 
       <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics; without a stored row the refetched page moves the board's revision. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); else if (modelMetrics) void client.invalidateQueries({ queryKey: [...analyzeBoardKey(identity.userId ?? "", source.id), ...boardSourceKey(modelSource)] }); if (modelView) void client.invalidateQueries({ queryKey: modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>

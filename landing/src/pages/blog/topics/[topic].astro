@@ -1,4 +1,5 @@
 ---
+import { SITE_NAME } from "../../../lib/brand";
 /** One page per topic with a published post, listing its posts newest first (R12). */
 import BlogFooter from "../../../components/BlogFooter.astro";
 import { getCollection, type CollectionEntry } from "astro:content";
@@ -22,7 +23,7 @@ const tagged = posts.filter((p) => p.entry.data.topics.some((t) => t.id === topi
 const articles = tagged.filter((p) => p.kind === "article");
 const notes = tagged.filter((p) => p.kind === "note");
 ---
-<Base title={`${topic.data.name} · Blog · General Environments`} description={topic.data.description}>
+<Base title={`${topic.data.name} · Blog · ${SITE_NAME}`} description={topic.data.description}>
   <Header />
   <main id="main" class="blogIndex">
     <div class="blogHead">

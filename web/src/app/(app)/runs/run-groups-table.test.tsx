@@ -2068,7 +2068,7 @@ it.each([
   await screen.findByText("execution lineage");
   if (pending > 0) await screen.findByText(/await automatic retry exhaustion/);
 
-  const analyze = await screen.findByRole("button", { name: "GE analyze" });
+  const analyze = await screen.findByRole("button", { name: "SE analyze" });
   if (offered) expect(analyze).toBeEnabled();
   else expect(analyze).toBeDisabled();
 });
@@ -2099,7 +2099,7 @@ it("offers no Analyze on an opened group whose every slot was cancelled before i
   fireEvent.click(await screen.findByText("63e9790c"));
   await screen.findByText("execution lineage");
   // The control loads its launch options asynchronously, so wait long enough for it to have appeared.
-  await expect(screen.findByRole("button", { name: "GE analyze" }, { timeout: 500 })).rejects.toThrow();
+  await expect(screen.findByRole("button", { name: "SE analyze" }, { timeout: 500 })).rejects.toThrow();
 });
 
 it("runs a finished group again under one key, and offers no Run again while it runs", async () => {

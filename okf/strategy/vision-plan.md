@@ -1,7 +1,7 @@
 ---
 type: concept
-title: "General Environments: Vision and Plan"
-description: "What General Environments is for, what is built, how it sits beside Harbor and Prime Intellect, and the staged plan from a community platform to a market for agent tasks."
+title: "Standard Environments: Vision and Plan"
+description: "What Standard Environments is for, what is built, how it sits beside Harbor and Prime Intellect, and the staged plan from a community platform to a market for agent tasks."
 tags:
   - concept
   - strategy
@@ -14,7 +14,7 @@ sources: []
 verified:
   by: "codex/landing-business-teaser"
   at: "2026-10-08T21:21:47Z"
-  method: "Public teaser section (2026-10-08): read against landing/public/index.html and landing/README.md. The service descriptions are the owner's direction, not verified application features. This source-only check does not reverify earlier deployment or market claims. Earlier: AWS lanes retired (2026-10-05): the Execution row and the compute paragraph no longer say an AWS lane awaits acceptance; read against ge_core/lanes.py (docker, gke, gcpbatch) and the two tombstones. Earlier: Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on general-environments.ai that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the list-price cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the cloud bill of about $300 is the owner's own figure and was not read from a billing export; the Hugging Face limits are carried from the same pricing note; HUD DataVendor was taken out of this note at the owner's request and stays in the market landscape note; enterprise evaluations as the plan's second part, and the expectation that it is the larger opportunity, are the owner's of 2026-10-04, and the research found no size for that segment; the builder profile and portfolio, placed in Stage 1 so Stages 2 and 3 can rely on it, are the owner's stated intent of 2026-10-04, not built; Unsloth's own docs page was read on 2026-10-04 for 'run and train AI models on your own local hardware'; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token, CLI and training-data decisions are the owner's; Anthropic's 'owns its Outputs' sentence and the usage-policy line on training were re-read on the live commercial terms and usage policy pages on 2026-10-04. Revisions after 17:30Z on 2026-10-04, up to 18:59Z, answered review findings on pull request 697: one judge per launch was read in RunGroupLaunchRequest in services/api/src/ge_api/schemas.py, the three parts of a task in okf/datasets/harbor-task-shape.md, and the roster's supported combinations in okf/architectures/harbor-harness-matrix.md; the Thomson Reuters v. Ross wording is carried from the market landscape note and the cost wording from the sandbox pricing note. The status rows were not re-read on the deployment after 17:30Z."
+  method: "Public teaser section (2026-10-08): read against landing/public/index.html and landing/README.md. The service descriptions are the owner's direction, not verified application features. This source-only check does not reverify earlier deployment or market claims. Earlier: AWS lanes retired (2026-10-05): the Execution row and the compute paragraph no longer say an AWS lane awaits acceptance; read against ge_core/lanes.py (docker, gke, gcpbatch) and the two tombstones. Earlier: Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on standardenvs.com that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the list-price cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the cloud bill of about $300 is the owner's own figure and was not read from a billing export; the Hugging Face limits are carried from the same pricing note; HUD DataVendor was taken out of this note at the owner's request and stays in the market landscape note; enterprise evaluations as the plan's second part, and the expectation that it is the larger opportunity, are the owner's of 2026-10-04, and the research found no size for that segment; the builder profile and portfolio, placed in Stage 1 so Stages 2 and 3 can rely on it, are the owner's stated intent of 2026-10-04, not built; Unsloth's own docs page was read on 2026-10-04 for 'run and train AI models on your own local hardware'; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token, CLI and training-data decisions are the owner's; Anthropic's 'owns its Outputs' sentence and the usage-policy line on training were re-read on the live commercial terms and usage policy pages on 2026-10-04. Revisions after 17:30Z on 2026-10-04, up to 18:59Z, answered review findings on pull request 697: one judge per launch was read in RunGroupLaunchRequest in services/api/src/ge_api/schemas.py, the three parts of a task in okf/datasets/harbor-task-shape.md, and the roster's supported combinations in okf/architectures/harbor-harness-matrix.md; the Thomson Reuters v. Ross wording is carried from the market landscape note and the cost wording from the sandbox pricing note. The status rows were not re-read on the deployment after 17:30Z."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -33,13 +33,13 @@ implements: []
 supersedes: []
 ---
 
-# General Environments: Vision and Plan
+# Standard Environments: Vision and Plan
 
 Version 9, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
 
 ## Summary
 
-General Environments is a place to build and run agent evaluations within a community. Access is invite-only today, and opening it is the first step of the plan. Anyone can look inside a published task to see how it was made, fork it, fix it, or build a benchmark for their own use case, in a browser. They run any supported model and harness combination on any task with the subscriptions and API keys they already have, or with a local model on their own machine, and they can compare harnesses side by side. Building a harness of their own with a coding agent is planned. It is built on [Harbor](https://github.com/harbor-framework/harbor), the open-source evaluation framework, so every task is a standard Harbor task.
+Standard Environments is a place to build and run agent evaluations within a community. Access is invite-only today, and opening it is the first step of the plan. Anyone can look inside a published task to see how it was made, fork it, fix it, or build a benchmark for their own use case, in a browser. They run any supported model and harness combination on any task with the subscriptions and API keys they already have, or with a local model on their own machine, and they can compare harnesses side by side. Building a harness of their own with a coding agent is planned. It is built on [Harbor](https://github.com/harbor-framework/harbor), the open-source evaluation framework, so every task is a standard Harbor task.
 
 The plan has three parts. The first is a community where people learn agent evaluation by doing it, and where a well-built task is something a non-researcher can produce. The second is evaluation and model training for enterprises: a business gets a private benchmark for one of its own workflows and a model trained and checked against it, built by its own team or commissioned from the community's builders. The third follows only if the first works. Once the platform is established and its community produces tasks that labs want, it can add a market where tasks are requested and sold, and keep a small share of each sale.
 
@@ -62,7 +62,7 @@ These service descriptions are the owner's offering direction, not evidence that
 - **Capable builders have no route in.** A domain expert or engineer who could write hard, checkable tasks can today only do so as a contractor inside a data vendor's closed pipeline.
 - **Paid supply is closed.** Labs buy tasks through managed vendors and gated marketplaces. The open side of the field is unpaid or paid by small bounties from a single sponsor.
 
-## What General Environments is
+## What Standard Environments is
 
 A task has three parts: an environment, a goal, and verifiers that check what the agent did. A harness, the program the agent runs in, is picked when the task is run. The platform makes the task visible and editable in a browser, and shows the harness each run used.
 
@@ -72,7 +72,7 @@ A task has three parts: an environment, a goal, and verifiers that check what th
 - **Experiment with harnesses.** Run the same tasks under different harnesses and harness versions side by side. Building a custom harness with the user's own coding CLI is planned.
 - **Compare.** Trajectories, per-criterion grades, failure-mode views and leaderboards show what a run did and how models differ on a task.
 
-Harbor owns execution and grading. General Environments owns the browser product around it: the library, authoring, credentials, hosting for Harbor runs, diagnostics and, later, the market.
+Harbor owns execution and grading. Standard Environments owns the browser product around it: the library, authoring, credentials, hosting for Harbor runs, diagnostics and, later, the market.
 
 ## What exists today
 
@@ -176,7 +176,7 @@ Harbor's September 2026 docs expose an MCP server for coding agents, so its own 
 
 ## Where it sits
 
-| | Harbor and Harbor Hub | Prime Intellect | General Environments |
+| | Harbor and Harbor Hub | Prime Intellect | Standard Environments |
 |---|---|---|---|
 | Write a task in the browser | No | No | Yes |
 | Open, fork and edit single tasks from published benchmarks | No fork control found | No fork control found | Yes |
@@ -187,13 +187,13 @@ Harbor's September 2026 docs expose an MCP server for coding agents, so its own 
 | Paid tasks and buyer requests | None | Bounties from Prime Intellect | Planned: labs post requests for quotes and builders bid, as on a freelance marketplace |
 | Audience | Benchmark authors, agent builders, labs | Researchers, startups, enterprises training models | Anyone building or running evaluations: newcomers, builders, labs and enterprises |
 
-**Harbor** owns the format and runtime General Environments depends on. Its registry is for distributing tasks, by its own description, which leaves authoring open. It has also shipped hosted, browser-launched runs, so running in a browser is no longer a difference on its own. General Environments treats Harbor as its base and aims at a broader group than Harbor's benchmark authors and labs, with more built around the task: learning, forking, model access, comparison and training.
+**Harbor** owns the format and runtime Standard Environments depends on. Its registry is for distributing tasks, by its own description, which leaves authoring open. It has also shipped hosted, browser-launched runs, so running in a browser is no longer a difference on its own. Standard Environments treats Harbor as its base and aims at a broader group than Harbor's benchmark authors and labs, with more built around the task: learning, forking, model access, comparison and training.
 
-**Prime Intellect** owns the training side. Its `verifiers` library loads Harbor datasets by registry name, so a task written in General Environments can already be used on its training stack.
+**Prime Intellect** owns the training side. Its `verifiers` library loads Harbor datasets by registry name, so a task written in Standard Environments can already be used on its training stack.
 
 **Kaggle Community Benchmarks** is the nearest community: tasks are written in a Python notebook in the browser, with free model quota, and they test a model with tools instead of an agent harness in a container. OpenAI's no-code Evals platform shuts down on 30 November 2026.
 
-None of them makes it easy for anyone, from a person who has never written a task to a lab team, to build a task in a browser, prove it with real runs, and keep it or share it. That is the position General Environments takes.
+None of them makes it easy for anyone, from a person who has never written a task to a lab team, to build a task in a browser, prove it with real runs, and keep it or share it. That is the position Standard Environments takes.
 
 ## Openness
 

@@ -170,7 +170,7 @@ describe("AnalysisView", () => {
   });
 
   // A relative link resolves against this page's URL, where no report file lives (the
-  // GE Analyze results.csv bug, 2026-10-18), so a file the viewer cannot open is text.
+  // SE Analyze results.csv bug, 2026-10-18), so a file the viewer cannot open is text.
   it.each(["extra.csv", "RESULTS.CSV", "nested/results.csv"])("shows unsupported CSV %s as text, not a link", async (path) => {
     renderView({ ...DETAIL, files: [...DETAIL.files, file(path)] });
     vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({

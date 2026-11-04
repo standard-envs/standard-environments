@@ -430,7 +430,7 @@ describe("TasksPage", () => {
     vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({
       orgs: [{
         name: "general-environments",
-        displayName: "General Environments",
+        displayName: "Standard Environments",
         githubLogin: null,
         role: "member",
         members: [],
@@ -446,7 +446,7 @@ describe("TasksPage", () => {
     const org = screen.getByRole("combobox", { name: "org" });
     const list = document.getElementById(org.getAttribute("list") ?? "");
     await waitFor(() =>
-      expect(within(list as HTMLElement).getByText("General Environments")).toHaveAttribute(
+      expect(within(list as HTMLElement).getByText("Standard Environments")).toHaveAttribute(
         "value",
         "general-environments",
       ),

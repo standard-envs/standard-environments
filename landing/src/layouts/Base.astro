@@ -1,4 +1,5 @@
 ---
+import { SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Document shell shared by every page: metadata, stylesheet, skip link and page frame. */
 import { hasPublicBlog } from "../lib/posts";
 import "../styles/landing.css";
@@ -15,14 +16,14 @@ interface Props {
   ogType?: string;
 }
 
-const site = "https://general-environments.ai";
+const site = SITE_ORIGIN;
 const {
   title,
   description,
   ogTitle = title,
   ogDescription = description,
   ogImage = "/assets/og-image.png",
-  ogImageAlt = "General Environments: Evaluate and refine agentic workflows for any business outcome.",
+  ogImageAlt = `${SITE_NAME}: Evaluate and refine agentic workflows for any business outcome.`,
   ogType = "website",
   canonical = Astro.url.pathname,
 } = Astro.props;
@@ -38,7 +39,7 @@ const hasBlog = await hasPublicBlog();
     <script is:inline>try{if(localStorage.getItem("ge-theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}</script>
     <meta name="theme-color" content="#f5f8f7" />
     {canonicalUrl ? <link rel="canonical" href={canonicalUrl} /> : <meta name="robots" content="noindex" />}
-    {hasBlog && <link rel="alternate" type="application/rss+xml" title="General Environments" href="/blog/rss.xml" />}
+    {hasBlog && <link rel="alternate" type="application/rss+xml" title={SITE_NAME} href="/blog/rss.xml" />}
     <meta name="description" content={description} />
     <meta property="og:type" content={ogType} />
     {canonicalUrl && <meta property="og:url" content={canonicalUrl} />}

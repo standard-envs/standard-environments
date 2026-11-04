@@ -11,7 +11,8 @@ function envWith({ sendFails = false, failCode = "E_DELIVERY_FAILED" } = {}) {
     env: {
       TURNSTILE_SECRET: "secret",
       CONTACT_TO: "inbox@example.com",
-      CONTACT_FROM: "contact@general-environments.ai",
+      CONTACT_FROM: "contact@standardenvs.com",
+      SITE_NAME: "Standard Environments",
       CONTACT_EMAIL: {
         async send(message) {
           if (sendFails) throw Object.assign(new Error("delivery failed"), { code: failCode });
@@ -31,7 +32,7 @@ function submission(fields = {}) {
   const form = new FormData();
   const values = { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines", type: "workflow", message: "Build us a review workflow.", "cf-turnstile-response": "token", ...fields };
   for (const [k, v] of Object.entries(values)) if (v !== undefined) form.set(k, v);
-  return new Request("https://general-environments.ai/api/contact", { method: "POST", body: form, headers: { "cf-connecting-ip": "203.0.113.7" } });
+  return new Request("https://standardenvs.com/api/contact", { method: "POST", body: form, headers: { "cf-connecting-ip": "203.0.113.7" } });
 }
 
 test("a valid submission sends one email with the request type in the subject and the visitor as reply-to", async () => {
@@ -43,6 +44,7 @@ test("a valid submission sends one email with the request type in the subject an
   assert.match(sent[0].subject, /^\[Workflow build request\] Ada Lovelace, Analytical Engines$/);
   assert.deepEqual(sent[0].replyTo, { email: "ada@example.com", name: "Ada Lovelace" });
   assert.equal(sent[0].to, "inbox@example.com");
+  assert.deepEqual(sent[0].from, { email: "contact@standardenvs.com", name: "Standard Environments contact form" });
   assert.match(sent[0].text, /Build us a review workflow\./);
 });
 
@@ -105,7 +107,7 @@ test("line breaks in the name cannot add headers to the subject", async () => {
 
 test("GET is not a form handler, and an unconfigured endpoint says so instead of sending", async () => {
   const { env } = envWith();
-  const get = await handleContact(new Request("https://general-environments.ai/api/contact"), env, turnstile(true));
+  const get = await handleContact(new Request("https://standardenvs.com/api/contact"), env, turnstile(true));
   assert.equal(get.status, 405);
   const res = await handleContact(submission(), { ...env, CONTACT_TO: "" }, turnstile(true));
   assert.equal(res.status, 503);

@@ -61,15 +61,15 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   );
 }
 
-it("mounts GE analyze on an API trial's page, beside Harbor's controls", async () => {
+it("mounts SE analyze on an API trial's page, beside Harbor's controls", async () => {
   renderPage(TRIAL);
 
-  expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "SE analyze" })).toBeVisible();
 });
 
 it("uses the page's authorized detail for the retained verifier", async () => {
   renderPage(TRIAL);
-  await screen.findByRole("button", { name: "GE analyze" });
+  await screen.findByRole("button", { name: "SE analyze" });
   await waitFor(() => expect(api.fetchApiTrial).toHaveBeenCalledTimes(1));
   await screen.findByText("Not graded");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith(`/trials/${TRIAL}`))).toBe(false);
@@ -101,11 +101,11 @@ it("names a worked no-answer's 0 without claiming a board counts this trial", as
   );
 });
 
-it("offers no GE analyze on a replay trial, which has no run of its own", async () => {
+it("offers no SE analyze on a replay trial, which has no run of its own", async () => {
   renderPage("retained-trial");
 
   expect(await screen.findByText("No transcript yet")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   expect(api.fetchTrialLinks).not.toHaveBeenCalled();
 });
 

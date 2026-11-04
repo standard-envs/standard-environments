@@ -1,5 +1,5 @@
 ---
-name: General Environments public site
+name: Standard Environments public site
 description: Coming soon landing, blog and contact page sharing one identity in a dark and a light theme
 colors:
   dark:

@@ -160,14 +160,14 @@ it("reads the model setup again on Refresh after showing Standard for want of a 
   await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
 });
 
-/** GE Analyze follows the grouping too, so its Refresh reads the setup and the model rows again. */
-it("reads the model setup again on GE Analyze's Refresh after showing Standard for want of a group", async () => {
+/** SE Analyze follows the grouping too, so its Refresh reads the setup and the model rows again. */
+it("reads the model setup again on SE Analyze's Refresh after showing Standard for want of a group", async () => {
   remember("custom", "models");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
   withSetup({ audience: null });
   await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -356,25 +356,25 @@ it("shows the first model group in a dataset board's lineup, as on a benchmark",
   await expectEarlyLineup();
 });
 
-it("lists the model groups on the GE Analyze tab under Model groups, with the grouping switch", async () => {
+it("lists the model groups on the SE Analyze tab under Model groups, with the grouping switch", async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   expect(await screen.findByText("Early window")).toBeInTheDocument();
   expect(screen.getByText("Late window")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
 });
 
-it("keeps the Standard group's rows on the GE Analyze tab under Standard", async () => {
+it("keeps the Standard group's rows on the SE Analyze tab under Standard", async () => {
   remember("custom", "standard");
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   withSetup();
   const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   expect(await screen.findByRole("table", { name: "Model rows" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText("Early window")).not.toBeInTheDocument();

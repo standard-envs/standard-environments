@@ -163,7 +163,7 @@ it("discards accumulated REST pages when a new calculation reaches a later offse
 });
 
 /** A new calculation keeps an unchanged viewed report and its existing authorized query state. */
-it("keeps an open GE Analyze report through an unchanged-evidence live publication without extra REST", async () => {
+it("keeps an open SE Analyze report through an unchanged-evidence live publication without extra REST", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const replica = pageReplica((args) => pageRow(args, { total: groupPage.total }));
@@ -171,7 +171,7 @@ it("keeps an open GE Analyze report through an unchanged-evidence live publicati
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const user = userEvent.setup();
   mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
   const heading = await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" });
   await screen.findByRole("button", { name: "Use recommendations" });

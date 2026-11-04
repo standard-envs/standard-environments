@@ -17,12 +17,12 @@ Ask the repository owner, David, for the access your work needs:
 | Tailnet and Beast SSH access | Building images or working with Beast's dataset catalog | Tailnet invitation, approved SSH account and installation of your public key |
 
 Start by accepting the WorkOS invitation and signing in at
-[dev.general-environments.ai](https://dev.general-environments.ai/auth/sign-in).
+[dev.standardenvs.com](https://dev.standardenvs.com/auth/sign-in).
 After first sign-in, ask the owner to grant your GE account the Dev role through
 Settings → People if your work needs developer permissions. First login otherwise
 creates a contributor account. WorkOS authentication does not assign GE roles.
 
-The public `general-environments.ai` site is separate from the app. A WorkOS
+The public `standardenvs.com` site is separate from the app. A WorkOS
 invitation does not grant GitHub, GCP or SSH access.
 
 WorkOS authenticates browser users. GCP credentials authorize the backend process

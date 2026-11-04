@@ -1,4 +1,4 @@
-# General Environments
+# Standard Environments
 
 <!-- impeccable:product-schema 1 -->
 
@@ -14,7 +14,7 @@ The initial commercial audience is businesses that need a specific agent workflo
 
 ## Product Purpose
 
-General Environments makes agent tasks inspectable, editable, runnable, and comparable through a browser. A user should be able to understand a task's environment, goal, and verifiers, then examine what an agent did and how it was graded.
+Standard Environments makes agent tasks inspectable, editable, runnable, and comparable through a browser. A user should be able to understand a task's environment, goal, and verifiers, then examine what an agent did and how it was graded.
 
 ## Positioning
 
@@ -22,7 +22,7 @@ Businesses can engage the team to build a bespoke agent workflow, bring existing
 
 The public landing should explain these connected capabilities while retaining the community effort as a central part of GE: discover open benchmarks, inspect how tasks are built, contribute improvements, and compare results. Bespoke services and community participation are two entry points into the same evaluation platform. The current priority is a Coming soon teaser that intuitively explains the offering while it is being built. Planned services serve individuals, teams and businesses, including smaller and mid-market businesses, and include bespoke workflows, custom harness development and expert evaluation design. The service heading is Built for your workflow, with business services explicit in the supporting copy. Show evaluation followed by analysis and reviewed improvement, then re-evaluation; do not imply autonomous self-improvement. Community participants can fork tasks or whole benchmarks and create custom benchmarks.
 
-The existing product combines browser-based task authoring, a benchmark library, model credentials, hosted execution, and evaluation diagnostics around standard Harbor tasks. Harbor owns execution and grading; General Environments owns the library, authoring experience, calibration, catalog, and marketplace direction.
+The existing product combines browser-based task authoring, a benchmark library, model credentials, hosted execution, and evaluation diagnostics around standard Harbor tasks. Harbor owns execution and grading; Standard Environments owns the library, authoring experience, calibration, catalog, and marketplace direction.
 
 ## Operating Context
 
@@ -43,7 +43,7 @@ The public website and authenticated application are separate surfaces. Their co
 
 ## Brand Commitments
 
-The product name is General Environments; the repository and CLI use `ge`. Additional voice and brand requirements remain undecided.
+The product name is Standard Environments; the repository and CLI use `ge`. Additional voice and brand requirements remain undecided.
 
 ## Evidence on Hand
 

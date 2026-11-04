@@ -1,7 +1,7 @@
 ---
 type: architecture
-title: "General Environments Threat Model"
-description: "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments."
+title: "Standard Environments Threat Model"
+description: "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of Standard Environments."
 tags:
   - security
   - threat-model
@@ -161,7 +161,7 @@ implements: []
 supersedes: []
 ---
 
-# General Environments Threat Model
+# Standard Environments Threat Model
 
 ## Review contract
 
@@ -204,7 +204,7 @@ practices—map the actual path to sensitive data, treat unclassified data as
 sensitive, analyze blast radius through reachable assets, keep secrets out of
 the risk artifact, and give risks owners and review dates. It does not inherit
 LifeOS's single-principal/local-machine assumptions or its public-mirror release
-boundary. General Environments has different high-value boundaries: multiple
+boundary. Standard Environments has different high-value boundaries: multiple
 users, hostile task content, autonomous agents with tools, cloud batch workers,
 provider credentials, judge isolation, and score/evidence integrity.
 

@@ -118,7 +118,7 @@ variable "alert_email" {
 # The tunnel's public hostname, which the uptime checks in alerting.tf probe.
 variable "public_web_host" {
   type    = string
-  default = "dev.general-environments.ai"
+  default = "dev.standardenvs.com"
 }
 
 variable "github_deploy_environment" {

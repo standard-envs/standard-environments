@@ -1283,10 +1283,10 @@ databases require their own reachable callback. Existing plugin-run
 project, job, service-account, CAS and Secret Manager configuration is required.
 The worker secret-management IAM condition admits both `ge-plugin-` analysis
 secrets and `ge-task-qa-` conversation-generation secrets; no other prefix is added.
-On `dev.general-environments.ai`, the tunnel routes only
+On `dev.standardenvs.com`, the tunnel routes only
 `^/task-qa/runtime/[0-9a-fA-F-]{36}/[0-9]+/(next|events|tools)$` to the hosted API
 at `http://127.0.0.1:8001`. Other paths keep the web service and its sign-in boundary.
-Set `GE_WORKER_TASK_QA_API_URL=https://dev.general-environments.ai` in the
+Set `GE_WORKER_TASK_QA_API_URL=https://dev.standardenvs.com` in the
 control-plane Secret Manager env and recreate the worker after changing it.
 No production runtime depends on a developer machine. Enabling Settings alone does
 not deploy the updated image or supply the worker's API URL.

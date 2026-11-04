@@ -11,6 +11,7 @@ import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
 import { Markdown } from "@/components/ui/markdown";
 import { CHART_COLORS } from "@/data/observability-labels";
+import { ANALYZE_NAME } from "@/lib/site";
 
 const recommendationsSchema = z.object({
   suggestions: z.array(z.object({ id: z.string(), task: z.string(), configuration: z.string().optional(), where: z.string(), change: z.string(), expect: z.string() })),
@@ -168,8 +169,8 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const files = query.data?.detail.files;
   const paths = useMemo(() => readablePaths(files ?? []), [files]);
   const proseCitations = useCitations(query.data?.detail.entryFile, paths, open);
-  if (query.isPending) return <p role="status">Loading GE Analyze results…</p>;
-  if (query.error) return <p role="alert">Could not read GE Analyze results: {query.error.message}</p>;
+  if (query.isPending) return <p role="status">Loading {ANALYZE_NAME} results…</p>;
+  if (query.error) return <p role="alert">Could not read {ANALYZE_NAME} results: {query.error.message}</p>;
   const { detail, summary, rows, recommendations } = query.data!;
   const counts = findingCounts(rows, field);
   const classified = rows.filter((r) => r.error_type?.trim()).length;
@@ -196,7 +197,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
         <h4 className="text-base font-semibold text-text">Analysis from {new Date(detail.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</h4>
         <p className="mt-1 text-sm text-muted">{detail.producer}{detail.model ? ` · ${detail.model}` : ""}{detail.stale ? <span className="text-warn"> · reads an older revision of its source</span> : null}</p>
       </div>
-      <Link href={reportHref} className="text-sm text-accent underline-offset-4 hover:underline">Open complete GE Analyze report</Link>
+      <Link href={reportHref} className="text-sm text-accent underline-offset-4 hover:underline">Open complete {ANALYZE_NAME} report</Link>
     </header>
     <article className="paper paper-report report space-y-6 rounded-xl border px-6 py-6">
       {rows.length ? <>

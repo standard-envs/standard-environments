@@ -1,9 +1,10 @@
 import { DEFAULT_APP_PATH } from "./app-path";
+import { SITE_SHORT_NAME } from "./site";
 
 export function workosEnabled(): boolean {
   const backend = process.env.GE_IDENTITY__BACKEND ?? "dev_header";
   if (backend !== "dev_header" && backend !== "oidc") {
-    throw new Error("Unsupported GE identity backend");
+    throw new Error(`Unsupported ${SITE_SHORT_NAME} identity backend`);
   }
   if (backend === "dev_header" && (process.env.GE_ENVIRONMENT_NAME ?? "local") !== "local") {
     throw new Error("Development identity is local-only");

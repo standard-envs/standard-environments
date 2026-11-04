@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>General Environments System Design</title>
+<title>Standard Environments System Design</title>
 <style>
 /* Layout: one reading column for prose, a wide scrollable figure for the system map,
    then a numbered run sequence, the trust boundary, and where each piece runs.
@@ -142,10 +142,10 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
 
 <div class="wrap">
   <header class="prose">
-    <p class="eyebrow">General Environments · system design</p>
+    <p class="eyebrow">Standard Environments · system design</p>
     <h1>An open market for verifiable agent tasks</h1>
     <p class="lede">People author tasks or import whole benchmarks, run any agent harness and model against them on isolated cloud machines, grade the results with each task's own verifier, and compare runs across harnesses, models and credentials.</p>
-    <p class="muted">Execution and grading run on Harbor, the evaluation runtime we build on. General Environments owns everything around it: the marketplace and catalog, credentials and model routing, run coordination, the stored evidence, and the analysis on top.</p>
+    <p class="muted">Execution and grading run on Harbor, the evaluation runtime we build on. Standard Environments owns everything around it: the marketplace and catalog, credentials and model routing, run coordination, the stored evidence, and the analysis on top.</p>
   </header>
 
   <div class="facts" role="list">
@@ -391,7 +391,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <thead><tr><th>Layer</th><th>Owns</th></tr></thead>
           <tbody>
             <tr><td>Harbor</td><td>Running agents, grading (RewardKit) and its metrics, benchmark adapters, container providers</td></tr>
-            <tr><td>General Environments</td><td>Marketplace and catalog, authoring, credentials and model routing, run coordination and stored evidence, leaderboards and pass@k, analysis, review and campaigns</td></tr>
+            <tr><td>Standard Environments</td><td>Marketplace and catalog, authoring, credentials and model routing, run coordination and stored evidence, leaderboards and pass@k, analysis, review and campaigns</td></tr>
           </tbody>
         </table>
       </div>

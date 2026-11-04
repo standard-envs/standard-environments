@@ -1,4 +1,5 @@
 ---
+import { SITE_NAME } from "../lib/brand";
 /** Page frame for one article or lab note: header, body, end matter (R5–R10, R19, R20). */
 import BlogFooter from "../components/BlogFooter.astro";
 import { existsSync } from "node:fs";
@@ -51,7 +52,7 @@ const sectionTree = headings.reduce<{ heading: MarkdownHeading; children: Markdo
 const tocSections = isArticle && h2s.length >= 4 ? sectionTree : [];
 const hasToc = tocSections.length > 0;
 ---
-<Base title={`${data.title} · General Environments`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={isDraft ? false : post.href}>
+<Base title={`${data.title} · ${SITE_NAME}`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={isDraft ? false : post.href}>
   <Fragment slot="head">
     <meta property="article:published_time" content={post.date.toISOString()} />
     {post.updated && <meta property="article:modified_time" content={post.updated.toISOString()} />}

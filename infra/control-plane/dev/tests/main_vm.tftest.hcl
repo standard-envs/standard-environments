@@ -419,7 +419,7 @@ run "every_production_alert_reaches_the_operator" {
     condition = (
       google_monitoring_uptime_check_config.public["site"].http_check[0].path == "/health"
       && google_monitoring_uptime_check_config.public["api"].http_check[0].path == "/health/api"
-      && google_monitoring_uptime_check_config.public["api"].monitored_resource[0].labels.host == "dev.general-environments.ai"
+      && google_monitoring_uptime_check_config.public["api"].monitored_resource[0].labels.host == "dev.standardenvs.com"
     )
     error_message = "The uptime checks probe the public site and the API readiness route."
   }

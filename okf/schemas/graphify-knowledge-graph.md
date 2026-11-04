@@ -38,7 +38,7 @@ supersedes: []
 
 ## Data Models for Graphify Structural Knowledge Graph
 
-The `ge-okf` graph extraction engine is an optional General Environments
+The `ge-okf` graph extraction engine is an optional Standard Environments
 enhancement over OKF v0.2. Canonical relationships remain untyped Markdown
 links; this profile additionally converts typed GE frontmatter relations into a
 rich topological graph. The core entities are defined in

@@ -23,6 +23,7 @@ import {
   previewDraftAuthoring,
 } from "@/data/authoring-client";
 import { draftMutationKeys, queryKeys, useAuthoringTaskSchema } from "@/data/hooks";
+import { SITE_NAME } from "@/lib/site";
 
 type JsonObject = Record<string, JsonValue>;
 
@@ -165,7 +166,7 @@ export function HarborAuthoringEditor({
   };
   const downloadYamlTemplate = () => {
     const blob = new Blob([
-      `# General Environments Harbor task authoring template\n# Upload this file to merge its fields into the current draft.\n${stringify(displayConfig, { lineWidth: 100 })}`,
+      `# ${SITE_NAME} Harbor task authoring template\n# Upload this file to merge its fields into the current draft.\n${stringify(displayConfig, { lineWidth: 100 })}`,
     ], { type: "application/yaml" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");

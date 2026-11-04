@@ -6,7 +6,7 @@ import { dynamic, generateMetadata } from "./layout";
 afterEach(() => { vi.unstubAllEnvs(); });
 
 it("names the product in the browser tab", () => {
-  expect(generateMetadata().title).toBe("General Environments");
+  expect(generateMetadata().title).toBe("Standard Environments");
 });
 
 it("resolves link-preview images against the deployment's own origin", () => {

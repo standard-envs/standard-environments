@@ -11,7 +11,7 @@ const KEY = "worker-test-key-that-is-at-least-32-bytes";
 const TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZXYtYWRtaW4iLCJhdWQiOiJnZS1ibG9nLWRyYWZ0cyIsImlzcyI6ImdlLWFwaSIsImlhdCI6MTc5MjYwMjg3OSwiZXhwIjoxNzkyNjQ2MDc5LCJqdGkiOiIxM2VjM2NiNy1hYTMyLTRmYTgtYWMxZC0zYTM1NjNhZTlmYTAifQ.pXVgv88zQQ8Avn5v0EFlkRbTt_tcgkBeCLMG8QmRQgM";
 const ISSUED = 1792602879;
 const EXPIRES = 1792646079;
-const SITE = "https://general-environments.ai";
+const SITE = "https://standardenvs.com";
 
 /** An env whose assets binding records what it was asked to serve. */
 function envWith(overrides = {}) {
@@ -20,7 +20,7 @@ function envWith(overrides = {}) {
     served,
     env: {
       BLOG_DRAFT_SECRET: KEY,
-      APP_ORIGIN: "https://dev.general-environments.ai",
+      APP_ORIGIN: "https://dev.standardenvs.com",
       ASSETS: {
         /** Records the path it was asked for and answers a stand-in draft page. */
         async fetch(request) { served.push(new URL(request.url).pathname); return new Response("draft page", { headers: { "content-type": "text/html" } }); } },
@@ -41,7 +41,7 @@ test("a draft request with no cookie is sent to the app to sign in, and nothing 
   const { env, served } = envWith();
   const res = await handleDrafts(get("/blog/drafts/evaluation-refinement-loops/"), env, at(ISSUED + 60));
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), "https://dev.general-environments.ai/blog/draft-access?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F");
+  assert.equal(res.headers.get("location"), "https://dev.standardenvs.com/blog/draft-access?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F");
   assert.deepEqual(served, []);
 });
 
@@ -118,7 +118,7 @@ test("every /blog/drafts path runs the Worker first and reaches the gate; other 
   const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
   assert.ok(config.assets.run_worker_first.includes("/blog/drafts"));
   assert.ok(config.assets.run_worker_first.includes("/blog/drafts/*"));
-  assert.equal(config.vars.APP_ORIGIN, "https://dev.general-environments.ai");
+  assert.equal(config.vars.APP_ORIGIN, "https://dev.standardenvs.com");
   for (const path of ["/blog/drafts", "/blog/drafts/", "/blog/drafts/notes/a/"]) {
     const { env, served } = envWith();
     const res = await worker.fetch(get(path), env);
