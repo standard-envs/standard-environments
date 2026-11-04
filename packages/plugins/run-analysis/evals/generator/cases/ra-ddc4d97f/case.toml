@@ -1,0 +1,7 @@
+# Written by snapshot.py beside inputs.cas.toml and scan.json; regenerate them together.
+target = "run_group"
+target_ids = ["9ae5957c-3ef1-4b5b-ae97-e70712cfdafc"]
+# previous: none staged
+report = "ddc4d97f-fd74-4e15-80e1-d6822717060b"  # claude-code anthropic/claude-sonnet-5-5
+# The skill version that wrote the report: its check is the one the report passed.
+report_producer = "run-analysis@0.4.1"

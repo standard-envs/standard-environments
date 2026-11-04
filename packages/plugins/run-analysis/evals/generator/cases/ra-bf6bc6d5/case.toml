@@ -1,0 +1,8 @@
+# Written by snapshot.py beside inputs.cas.toml and scan.json; regenerate them together.
+target = "run_group"
+target_ids = ["7b2cad37-3763-47e1-88a8-2910fce3dba8"]
+# previous: none staged
+report = "bf6bc6d5-6f6b-4bef-9382-ce52fe82913e"  # codex openai/gpt-6.1-sol
+# The skill version that wrote the report: its check is the one the report passed.
+report_producer = "run-analysis@0.6.0"
+split = "holdout"  # a label: do not tune the skill against this case

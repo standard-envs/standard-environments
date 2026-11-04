@@ -182,6 +182,13 @@ def test_criteria_apply_by_what_the_case_stages() -> None:
     assert "verdicts" in names("recommendations", previous=True)
 
 
+def test_every_case_grades_whether_a_shared_cause_is_filed_once() -> None:
+    """The recommendations judge of a case that stages nothing extra still scores shared-cause."""
+    judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)
+    assert 'name = "shared-cause"' in judge["rubric/recommendations/judge.toml"]
+    assert ROWS["shared-cause"]["dimension"] == "recommendations"
+
+
 # --- generated rubric -----------------------------------------------------------------------
 
 
