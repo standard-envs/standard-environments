@@ -327,12 +327,13 @@ export function fmt(unit: string, v: number | null | undefined): string {
   }
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
-  if (unit === "tokens") return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
+  if (unit === "tokens") return v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
   if (unit === "tokens_per_second") return `${v < 10 ? v.toFixed(1) : v.toFixed(0)} tok/s`;
   if (unit === "ratio") return `${v.toFixed(1)}×`;
   if (unit === "count") return v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0);
   if (unit === "p") return v < 0.001 ? "<0.001" : v.toFixed(3);
-  return String(Math.round(v * 1000) / 1000);
+  // One precision per value, so an interval reads 1.00 to 2.37, not 1 to 2.365.
+  return Math.abs(v) < 100 ? v.toFixed(2) : String(Math.round(v));
 }
 
 /** A p-value. */
@@ -340,7 +341,7 @@ export const fp = (v: number | null | undefined) => fmt("p", v);
 /** A p-value as it reads inline: `p = 0.031`, `p < 0.001` below the printed precision, `p –` when missing. */
 export const pIs = (v: number | null | undefined) => { const s = fp(v); return s === "–" ? "p –" : s.startsWith("<") ? `p < ${s.slice(1)}` : `p = ${s}`; };
 /** A signed gap to two decimals. */
-export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
+export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.abs(v) < 0.005 ? "0.00" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
 /** What a paired test with identical differences shows in place of a p-value. */
 export const ALL_EQUAL = "all differences equal";
 /** Whether every difference of a pair is equal and not zero, which leaves its t statistic undefined. */

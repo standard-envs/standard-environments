@@ -107,11 +107,13 @@ const groupNames = (v: View) => ({
   tooltip: { show: true, formatter: (p: { value: string }) => tip(v, v.m.byLabel[p.value], []) },
 });
 
-interface AxisOpts { log?: boolean; min?: number; max?: number; scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
+interface AxisOpts { log?: boolean; min?: number | ((e: { min: number; max: number }) => number); max?: number | ((e: { min: number; max: number }) => number); scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
 /** Units whose ticks print as plain numbers; the rest carry a sign or suffix (`$`, `s`, `k`, `×`). */
 const PLAIN_TICKS = new Set(["fraction", "count", "plain", "reward"]);
 /** An axis tick to three significant digits, so ticks at 0.010 and 0.015 no longer both print "0.01". */
 export const tick = (n: number) => String(Number(n.toPrecision(3)));
+/** A time tick in the unit a reader counts in: 1 min and 1 h, not 100 s printed as 1.7 min. */
+export const timeTick = (n: number) => (n >= 3600 ? `${Number((n / 3600).toPrecision(2))} h` : n >= 60 ? `${Number((n / 60).toPrecision(2))} min` : `${Number(n.toPrecision(2))} s`);
 /** A task axis's names cut at `NAME_WIDTH` as run group names are, each uncut on hover; RandomBench's
     longest task name left Task discrimination an 85 px plot (2026-11-02). */
 const taskNames = { triggerEvent: true, tooltip: { show: true }, axisLabel: { width: NAME_WIDTH, overflow: "truncate" } };
@@ -119,8 +121,10 @@ const taskNames = { triggerEvent: true, tooltip: { show: true }, axisLabel: { wi
 function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
   const u = x.unit ?? unit;
   return {
-    type: x.log ? "log" : "value", min: x.min, max: x.max, scale: x.scale,
-    axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true, formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : fmt(u, n)) },
+    // A log time axis steps by 60, so its ticks land on 1 s, 1 min and 1 h.
+    type: x.log ? "log" : "value", logBase: x.log && u === "seconds" ? 60 : undefined, min: x.min, max: x.max, scale: x.scale,
+    axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true,
+      formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : u === "seconds" ? timeTick(n) : fmt(u, n)) },
     splitLine: { lineStyle: { color: v.T.rule } }, axisLine: { show: false }, axisTick: { show: false }, splitNumber: x.splitNumber,
     name: x.name, nameLocation: x.nameEnd ? "end" : "middle", nameGap: x.nameEnd ? 10 : (x.nameGap ?? 28),
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
@@ -465,7 +469,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
   return { h: 440, skipped, missing, opt: { ...base(v),
     grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true },
-    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: "Mean reward", nameEnd: true }),
+    // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
+    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
+      max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);

@@ -1,0 +1,82 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { alone } from "./analyze-board";
+import { buildModel, fmt, signed } from "./board-model";
+import { timeTick, type View } from "./board-charts";
+import { DuplicatePairs, TaskTable, WeakTasks } from "./board-tables";
+import type { Card } from "./board-cards";
+import stored from "./fixtures/stored-board.json";
+import type { Board } from "@/data/analyze-board";
+
+afterEach(cleanup);
+
+/** A view over the stored fixture with every run group in the lineup, optionally patched. */
+function view(patch: Partial<Board> = {}): View {
+  const m = buildModel({ ...(stored as unknown as Board), ...patch });
+  return { m, lineup: m.order, T: {} as View["T"], tau: "0.5", colorOf: () => "#3fa7d6" };
+}
+
+it("prints a billion tokens as 1.0B, not 1000.0M", () => {
+  expect(fmt("tokens", 1.2e9)).toBe("1.2B");
+  expect(fmt("tokens", 327_537_969)).toBe("327.5M");
+});
+
+it("prints a gap that rounds to zero without a sign", () => {
+  expect(signed(-0.001)).toBe("0.00");
+  expect(signed(0.09)).toBe("+0.09");
+});
+
+it("prints plain values at one precision", () => {
+  expect(fmt("plain", 1)).toBe("1.00");
+  expect(fmt("plain", 2.365)).toBe("2.37");
+});
+
+it("ticks time in minutes and hours", () => {
+  expect(timeTick(60)).toBe("1 min");
+  expect(timeTick(3600)).toBe("1 h");
+  expect(timeTick(216000)).toBe("60 h");
+});
+
+it("spans a half-width card that has no neighbour in its row", () => {
+  const card = (id: string, wide = false) => ({ id, wide }) as Card;
+  const cards = [card("a"), card("b"), card("c"), card("w", true), card("d")];
+  expect(cards.map((_, i) => alone(cards, i))).toEqual([false, false, true, false, true]);
+});
+
+it("opens a task table on the task where the run groups differ most", () => {
+  const v = view();
+  const ids = v.m.order;
+  const gap = (t: string) => { const xs = ids.flatMap((id) => v.m.cell("reward", id, t)?.mean ?? []); return Math.max(...xs) - Math.min(...xs); };
+  const widest = [...v.m.tasks].filter((t) => ids.filter((id) => v.m.cell("reward", id, t)).length > 1).sort((a, b) => gap(b) - gap(a))[0];
+  render(<TaskTable v={v} metric="reward" ids={ids} />);
+  const [, first] = screen.getAllByRole("row");
+  expect(within(first).getAllByRole("cell")[0].getAttribute("title")).toBe(v.m.taskName(widest));
+});
+
+it("finds a task by name and shows every task on request", () => {
+  const v = view();
+  render(<TaskTable v={v} metric="reward" ids={v.m.order} />);
+  const target = v.m.tasks[v.m.tasks.length - 1];
+  fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: v.m.taskName(target) } });
+  expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].getAttribute("title"))).toContain(v.m.taskName(target));
+});
+
+it("says when no task's discrimination can be significant at this group count", () => {
+  const v = view();
+  const tasks = v.m.tasks.map((task) => ({ task, field_mean: 0.5, spread: 0.2, discrimination: 0.5, discrimination_significant: false, saturated: false }));
+  const w = view({ stats: { ...v.m.d.stats, tasks } });
+  render(<WeakTasks v={w} />);
+  expect(screen.getByText(/None is significant/)).toBeTruthy();
+});
+
+it("lists task pairs at the duplicate line, strongest first", () => {
+  const v = view();
+  const [a, b, c] = v.m.tasks;
+  const w = view({ stats: { ...v.m.d.stats, task_corr: [{ a, b, r: 0.91 }, { a, b: c, r: 0.97 }, { a: b, b: c, r: 0.2 }],
+    task_corr_marks: { threshold: 0.9, groups: 5, pairs: 3, chance: 0.4, marks: [[a, c]] } } });
+  render(<DuplicatePairs v={w} />);
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getAllByRole("cell")[1].textContent).toBe("0.97");
+  expect(within(rows[0]).getAllByRole("cell")[2].textContent).toBe("yes");
+});
