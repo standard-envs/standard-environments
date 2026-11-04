@@ -7,6 +7,7 @@ import contextvars
 import os
 import threading
 import time
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -459,13 +460,14 @@ def test_a_cancel_waits_for_an_install_in_flight(
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
 
 
-async def test_cancelling_does_not_block_the_event_loop_during_an_install(
+def test_cancelling_does_not_block_the_event_loop_during_an_install(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A cancel arriving mid-install must not stall every other activity's beat."""
     monkeypatch.setattr(activity, "in_activity", lambda: True)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
     flags: list[_CancelFlag] = []
+    outcome: list[bool] = []
 
     @_heartbeating
     async def work() -> None:
@@ -475,19 +477,33 @@ async def test_cancelling_does_not_block_the_event_loop_during_an_install(
         flags.append(flag)
         await asyncio.Event().wait()
 
-    task = asyncio.create_task(work())
-    while not flags:
-        await asyncio.sleep(0.01)
-    flags[0].install_guard.acquire()  # an install in flight holds this
-    try:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=2)
-        assert not flags[0].is_set()
-    finally:
-        flags[0].install_guard.release()
-    for _ in range(100):
-        if flags[0].is_set():
-            break
-        await asyncio.sleep(0.01)
-    assert flags[0].is_set()
+    async def scenario() -> None:
+        """Cancel while the install lock is held and report the loop stayed free."""
+        task = asyncio.create_task(work())
+        while not flags:
+            await asyncio.sleep(0.01)
+        flags[0].install_guard.acquire()  # an install in flight holds this
+        try:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2)
+            outcome.append(not flags[0].is_set())
+        finally:
+            flags[0].install_guard.release()
+        for _ in range(100):
+            if flags[0].is_set():
+                break
+            await asyncio.sleep(0.01)
+        outcome.append(flags[0].is_set())
+
+    # A blocked loop never returns, so the scenario runs where it can be abandoned.
+    runner = threading.Thread(target=lambda: asyncio.run(scenario()), daemon=True)
+    runner.start()
+    runner.join(timeout=5)
+    if runner.is_alive():
+        with suppress(RuntimeError):
+            flags[0].install_guard.release()  # unwedge the abandoned loop
+        runner.join(timeout=5)
+        pytest.fail("cancelling blocked the event loop while an install held the lock")
+
+    assert outcome == [True, True]
