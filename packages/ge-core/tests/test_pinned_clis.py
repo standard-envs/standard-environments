@@ -696,21 +696,31 @@ def test_plugin_binary_prefers_base_only_for_one_shot(tmp_path, monkeypatch):
     assert pinned_clis.plugin_binary("claude-code", conversational=True) is None
 
 
-def test_judge_minimum_is_the_pinned_row_and_routed_judges_have_none():
-    """A CLI judge's minimum is its pinned row's version; a routed judge has none."""
-    from ge_core.pinned_clis import judge_minimum_version, pinned_cli
+def test_judge_minimum_env_is_the_pinned_row_and_its_artifact():
+    """A CLI judge's verifier env carries its pinned version and the one artifact, with
+    its digest, it may be installed from; a routed judge carries nothing."""
+    from ge_core.pinned_clis import judge_minimum_env, pinned_cli
 
     for judge in ("claude-code", "codex", "agy"):
-        assert judge_minimum_version(judge) == pinned_cli(judge).version
-    assert judge_minimum_version("openrouter/some-model") is None
-    assert judge_minimum_version("") is None
+        row = pinned_cli(judge)
+        artifact = row.artifacts["linux-x86_64"]
+        assert judge_minimum_env(judge) == {
+            "REWARDKIT_JUDGE_MIN_VERSION": row.version,
+            "REWARDKIT_JUDGE_MIN_ARTIFACT_URL": artifact.url,
+            "REWARDKIT_JUDGE_MIN_DIGEST": artifact.digest,
+            "REWARDKIT_JUDGE_MIN_MEMBER": artifact.member,
+        }
+        assert artifact.digest.split(":")[0] in ("sha256", "sha512")
+        assert artifact.url.startswith("https://")
+    assert judge_minimum_env("openrouter/some-model") == {}
+    assert judge_minimum_env("") == {}
 
 
 def test_every_cli_judge_selector_has_a_pinned_minimum():
     """Every CLI judge the API accepts has a pinned row to read its minimum from."""
     from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
-    from ge_core.pinned_clis import judge_minimum_version
+    from ge_core.pinned_clis import judge_minimum_env
 
     for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
         if "/" not in judge:
-            assert judge_minimum_version(judge), f"{judge} has no pinned row"
+            assert judge_minimum_env(judge), f"{judge} has no pinned row"

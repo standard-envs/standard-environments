@@ -18,7 +18,7 @@ from ge_core.harbor.harness_registry import (
     refresh_harness_registry,
     smoke_provider_for,
 )
-from ge_core.pinned_clis import UPDATE_OFF, pinned_cli
+from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRouteRequest,
@@ -187,7 +187,7 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
         "ANTHROPIC_API_KEY": "sk-virtual",
         "ANTHROPIC_BASE_URL": "http://localhost:4000",
         "REWARDKIT_JUDGE": "codex",
-        "REWARDKIT_JUDGE_MIN_VERSION": pinned_cli("codex").version,
+        **judge_minimum_env("codex"),
         **_JUDGE_SWITCHES,
     }
 

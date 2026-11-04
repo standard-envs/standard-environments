@@ -53,7 +53,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
-from ge_core.pinned_clis import UPDATE_OFF, pinned_cli
+from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env, pinned_cli
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -2244,7 +2244,11 @@ def test_a_cli_judge_carries_the_pinned_minimum_into_the_verifier(
 
     _, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
-    assert verifier.env["REWARDKIT_JUDGE_MIN_VERSION"] == pinned_cli(judge).version
+    assert {
+        name: value
+        for name, value in verifier.env.items()
+        if name.startswith("REWARDKIT_JUDGE_MIN_")
+    } == judge_minimum_env(judge)
     assert verifier.env["LITELLM_DROP_PARAMS"] == "true"
 
 

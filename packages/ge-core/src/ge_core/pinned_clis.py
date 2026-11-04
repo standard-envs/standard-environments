@@ -332,14 +332,32 @@ def pinned_cli(name: str) -> PinnedCli | None:
 
 #: Env the runner adds to every verifier, never to an agent: litellm drops params an API
 #: judge rejects, and a CLI judge's minimum version. Neither changes what a trial measures.
-VERIFIER_RUNNER_ENV = frozenset({"LITELLM_DROP_PARAMS", "REWARDKIT_JUDGE_MIN_VERSION"})
+VERIFIER_RUNNER_ENV = frozenset(
+    {
+        "LITELLM_DROP_PARAMS",
+        "REWARDKIT_JUDGE_MIN_VERSION",
+        "REWARDKIT_JUDGE_MIN_ARTIFACT_URL",
+        "REWARDKIT_JUDGE_MIN_DIGEST",
+        "REWARDKIT_JUDGE_MIN_MEMBER",
+    }
+)
 
 
-def judge_minimum_version(judge: str) -> str | None:
-    """The version the grading container must hold for the CLI judge *judge*, from its
-    pinned row; None for a routed judge, which runs no CLI."""
+def judge_minimum_env(judge: str) -> dict[str, str]:
+    """The verifier env that holds the CLI judge *judge* to its pinned release: the
+    minimum version and the one artifact, with its digest, a grading container may
+    install it from. Empty for a routed judge."""
     row = next((row for row in PINNED_CLIS if row.name == judge), None)
-    return row.version if row else None
+    if row is None:
+        return {}
+    env = {"REWARDKIT_JUDGE_MIN_VERSION": row.version}
+    if (artifact := row.artifacts.get("linux-x86_64")) and artifact.member:
+        env |= {
+            "REWARDKIT_JUDGE_MIN_ARTIFACT_URL": artifact.url,
+            "REWARDKIT_JUDGE_MIN_DIGEST": artifact.digest,
+            "REWARDKIT_JUDGE_MIN_MEMBER": artifact.member,
+        }
+    return env
 
 
 def plugin_harnesses() -> tuple[str, ...]:
