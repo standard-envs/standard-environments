@@ -2842,11 +2842,20 @@ async def follow_owner(
     boards: per (family, digests) of *changes*, only the configurations holding a digest
     and only the cells of the families."""
     listed = list(changes)
-    follow = Follow(
-        digests=frozenset(d for _, _, digests in listed for d in digests),
-        families=frozenset((org, name) for org, name, _ in listed),
-    )
-    if not follow.digests:
+    digests = frozenset(d for _, _, found in listed for d in found)
+    if not digests:
         return
+    async with sessions() as session:
+        stored = await session.scalars(
+            sa.select(AnalyzeBoardConfig.digests).where(
+                AnalyzeBoardConfig.digests.overlap(sorted(digests))
+            )
+        )
+        narrowing = digests.union(*stored)
+    follow = Follow(
+        digests=digests,
+        families=frozenset((org, name) for org, name, _ in listed),
+        narrowing=narrowing,
+    )
     [owner] = [row for row in BOARD_OWNERS if row.kind == kind]
     await owner.follow(sessions, owner_id, follow)

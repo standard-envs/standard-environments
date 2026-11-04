@@ -19,6 +19,9 @@ class Follow:
 
     digests: frozenset[str]
     families: frozenset[tuple[str, str]]
+    #: The changed digests and every other digest of a stored configuration holding
+    #: one, so a model group whose sample left one digest is rebuilt from the rest.
+    narrowing: frozenset[str] = frozenset()
     found: list[tuple[UUID, Any]] = field(default_factory=list)
 
 
@@ -27,13 +30,14 @@ FOLLOW: ContextVar[Follow | None] = ContextVar("analyze_follow", default=None)
 
 def narrowed(samples: sa.CTE) -> sa.CTE:
     """*samples* limited, while a follow runs, to the configurations holding a changed
-    digest, whole: a configuration's rounds need every sample of all its digests."""
+    digest now or when last stored, whole: a configuration's rounds need every sample
+    of all its digests."""
     follow = FOLLOW.get()
     if follow is None:
         return samples
     held = (
         sa.select(samples.c.config_key)
-        .where(samples.c.config_digest.in_(sorted(follow.digests)))
+        .where(samples.c.config_digest.in_(sorted(follow.narrowing or follow.digests)))
         .distinct()
     )
     return (

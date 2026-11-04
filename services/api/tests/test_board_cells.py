@@ -395,8 +395,8 @@ async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
 async def test_a_follow_builds_only_the_setups_holding_a_changed_task(
     session, users, monkeypatch
 ):
-    """A model setup whose saved tasks hold no changed family is not rebuilt for it, as a
-    group board comparing none of them is not; one holding it is."""
+    """A model setup whose saved tasks hold no changed family is not rebuilt for it, as
+    a group board comparing none of them is not; one holding it is."""
     from test_analyze_board import THREE
     from test_custom_benchmark_rounds_api import OWNER
 
@@ -436,6 +436,83 @@ async def test_a_follow_builds_only_the_setups_holding_a_changed_task(
     inside = await _first(session, tasks, run, "model-a", tasks[1], 0.5, 91)
     await _follow_kind(session, "benchmark", benchmark.benchmark_id, inside)
     assert len(built) == 1
+
+
+async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
+    session, users
+):
+    """A model group holds several digests; when the one sample at a changed digest
+    stops counting, the follow rebuilds the group from its samples at the others."""
+    from uuid import uuid4
+
+    from test_analyze_board import THREE
+    from test_custom_benchmark_rounds_api import OWNER, _digest
+
+    from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
+    from ge_api.leaderboard_model_schemas import (
+        LeaderboardModelGroupDefinition,
+        LeaderboardModelSettingsWrite,
+    )
+    from ge_api.services import leaderboard_model_groups as groups
+    from ge_api.testing import stored_setup
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, run = await _scored(session, THREE)
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    group_id = uuid4()
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=group_id,
+                    name="model-a",
+                    model_name="model-a",
+                    model_provider="openai",
+                    reasoning_effort="high",
+                    task_version_from=1,
+                    task_version_to=1,
+                    harness_versions={"codex": ["1.0.0", "1.1.0"]},
+                )
+            ],
+        ),
+    )
+    # model-a's run on the first task moves to the newer harness version, so that
+    # digest's one sample is the group's only run on that task.
+    [newer] = await session.scalars(
+        sa.select(Trial).where(
+            Trial.model_name == "model-a", Trial.task_id == tasks[0].task_id
+        )
+    )
+    newer.evaluation_config = {**newer.evaluation_config, "harness_version": "1.1.0"}
+    newer.evaluation_config_digest = _digest("config-model-a-1.1.0")
+    session.add(ScoreRefreshQueue(task_org=tasks[0].org, task_name=tasks[0].name))
+    await session.flush()
+    await drain_score_queue(session)
+    board = (await stored_setup(session, context.row)).board_id
+    key = f"group:{group_id.hex}"
+    configs, members, _ = await _stored(session, board)
+    assert newer.evaluation_config_digest in configs[key].digests
+    assert len(configs[key].digests) == 2 and newer.trial_id in members[key]
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id == newer.trial_id)
+    )
+    session.add(ScoreRefreshQueue(task_org=tasks[0].org, task_name=tasks[0].name))
+    await drain_score_queue(session, rebuild=False)
+    await _follow_kind(session, "benchmark", benchmark.benchmark_id, newer)
+    configs, members, _ = await _stored(session, board)
+    assert key in configs
+    assert newer.trial_id not in members[key] and len(members[key]) == 2
 
 
 async def test_a_board_with_no_stored_inputs_is_left_for_its_rebuild(session, users):
