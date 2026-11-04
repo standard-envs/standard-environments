@@ -330,6 +330,13 @@ def pinned_cli(name: str) -> PinnedCli | None:
     )
 
 
+def judge_minimum_version(judge: str) -> str | None:
+    """The version the grading container must hold for the CLI judge *judge*, from its
+    pinned row; None for a routed judge, which runs no CLI."""
+    row = next((row for row in PINNED_CLIS if row.name == judge), None)
+    return row.version if row else None
+
+
 def plugin_harnesses() -> tuple[str, ...]:
     """Offer catalog harness identities backed by installed plugin instructions."""
     return tuple(

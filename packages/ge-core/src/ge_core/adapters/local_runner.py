@@ -103,7 +103,7 @@ from ge_core.models.model_shapes import (
     names_self_hosted_model,
 )
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
-from ge_core.pinned_clis import UPDATE_OFF
+from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_version
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -984,6 +984,11 @@ class LocalHarborRunner:
         verifier_env.update(
             {k: v for k, v in spec.extra_env.items() if k in JOB_ENV_SELECTOR_NAMES}
         )
+        # A bare drop-params keeps API judges that reject `reasoning_effort` working,
+        # and the minimum makes the grader hold its CLI judge to the pinned release.
+        verifier_env["LITELLM_DROP_PARAMS"] = "true"
+        if minimum := judge_minimum_version(verifier_env.get("REWARDKIT_JUDGE", "")):
+            verifier_env["REWARDKIT_JUDGE_MIN_VERSION"] = minimum
         fills, blank = verifier_fills(
             job_required_host_vars(spec.harbor_job_config),
             verifier_env,

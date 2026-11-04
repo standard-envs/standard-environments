@@ -556,3 +556,12 @@ def test_the_pin_admits_the_host_an_allowlisted_srv_record_names() -> None:
     )
 
     assert snoop.parse_srv_targets(response) == ["debian.map.fastly.net"]
+
+
+def test_the_pin_holds_judge_clis_to_the_minimum() -> None:
+    """A baked judge CLI older than the pinned release must be upgraded or refused by
+    name; fail on the pin move if the installed rewardkit lost that."""
+    from rewardkit import agents
+
+    assert callable(agents.enforce_judge_minimum)
+    assert issubclass(agents.JudgeCliStale, RuntimeError)

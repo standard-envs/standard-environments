@@ -1,0 +1,48 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin d8fa519c and judge CLI; the lock moves only the three Harbor packages to 8082ca5a, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin d8fa519c and judge CLI; the lock moves only the three Harbor packages to 8082ca5a, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin d8fa519c and judge CLI; the lock moves only the three Harbor packages to 8082ca5a, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin d8fa519c and judge CLI; the lock moves only the three Harbor packages to 8082ca5a, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change adds two verifier env names (LITELLM_DROP_PARAMS, REWARDKIT_JUDGE_MIN_VERSION) in _credential_channels and a pinned_clis resolver; searched the note for verifier env, judge selectors and update switches. The note was not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change adds two verifier env names (LITELLM_DROP_PARAMS, REWARDKIT_JUDGE_MIN_VERSION) in _credential_channels and a pinned_clis resolver; searched the note for verifier env, judge selectors and update switches. The note was not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change adds two verifier env names (LITELLM_DROP_PARAMS, REWARDKIT_JUDGE_MIN_VERSION) in _credential_channels and a pinned_clis resolver; searched the note for verifier env, judge selectors and update switches. The note was not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-04T22:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change adds two verifier env names (LITELLM_DROP_PARAMS, REWARDKIT_JUDGE_MIN_VERSION) in _credential_channels and a pinned_clis resolver; searched the note for verifier env, judge selectors and update switches. The note was not read in full."

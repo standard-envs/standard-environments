@@ -220,6 +220,19 @@ environments keep the old behavior.
 `packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
 this fails at the pin move.
 
+## 2026-11-04 pin move for the judge CLI minimum
+
+The pin moved from `d8fa519c` to `8082ca5a`, the head of `patched/v0.24.0` after harbor-patches PRs
+71 and 72 merged (the branch also carries `93b63825`, the sldbench scoring change). rewardkit's
+`enforce_judge_minimum` reads `REWARDKIT_JUDGE_MIN_VERSION` and installs the judge CLI at that
+version when it is absent or older, then raises `JudgeCliStale` (`judge_cli_stale: <cli> <found> is
+below the minimum <min>`) when it still is not at it. SE sets the variable from `pinned_clis.toml`
+for every CLI judge, so a grader image that baked an old CLI no longer judges with it. A verifier
+with no network keeps a baked CLI that already meets the minimum and otherwise fails by name.
+`LITELLM_DROP_PARAMS=true` is injected for every verifier alongside it.
+`test_the_pin_holds_judge_clis_to_the_minimum` in `packages/ge-core/tests/test_harbor_pin.py`
+reads the installed rewardkit, so a later replay that loses this fails at the pin move.
+
 ## 2026-11-02 pin move for SRV targets
 
 The pin moved from `4402459d` to `d8fa519c`, the head of `patched/v0.24.0` after harbor-patches PR

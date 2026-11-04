@@ -694,3 +694,21 @@ def test_plugin_binary_prefers_base_only_for_one_shot(tmp_path, monkeypatch):
     assert pinned_clis.plugin_binary("claude-code", conversational=True) == pinned
     pinned.unlink()
     assert pinned_clis.plugin_binary("claude-code", conversational=True) is None
+
+
+def test_judge_minimum_is_the_pinned_row_and_routed_judges_have_none():
+    from ge_core.pinned_clis import judge_minimum_version, pinned_cli
+
+    for judge in ("claude-code", "codex", "agy"):
+        assert judge_minimum_version(judge) == pinned_cli(judge).version
+    assert judge_minimum_version("openrouter/some-model") is None
+    assert judge_minimum_version("") is None
+
+
+def test_every_cli_judge_selector_has_a_pinned_minimum():
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+    from ge_core.pinned_clis import judge_minimum_version
+
+    for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
+        if "/" not in judge:
+            assert judge_minimum_version(judge), f"{judge} has no pinned row"
