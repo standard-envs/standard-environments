@@ -552,7 +552,7 @@ async def test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout() -
 
 
 async def test_workflow_outlasts_repeated_worker_restarts_on_one_activity() -> None:
-    """Each release restart fails the running attempt; six in a row must not fail the run."""
+    """Six release restarts in a row must not fail the run."""
 
     class RestartedActivities(SuccessfulActivities):
         attempts = 0
