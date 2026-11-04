@@ -2751,12 +2751,15 @@ async def test_activity_heartbeats_while_blocking_thread_work_runs(
     beats: list[int] = []
 
     async def load_context(request: DatasetWorkflowInput):
+        """Return the fixed context."""
         return context
 
     async def record_update(run_id: str, **values: object) -> None:
+        """Discard the run update."""
         del run_id, values
 
     def slow_curate(source_root, out_root, **kwargs):
+        """Block a worker thread, as a long copy does."""
         del source_root, kwargs
         time.sleep(0.3)
         return _curated_fixture(Path(out_root))
@@ -2791,12 +2794,15 @@ async def test_curate_rebuilds_after_a_killed_attempt_left_its_work_dirs(
     (curating / "tasks" / "half-copied").write_bytes(b"x")
 
     async def load_context(request: DatasetWorkflowInput):
+        """Return the fixed context."""
         return context
 
     async def record_update(run_id: str, **values: object) -> None:
+        """Discard the run update."""
         del run_id, values
 
     def curate(source_root, out_root, **kwargs):
+        """Build the fixture envelope at the attempt root."""
         del source_root, kwargs
         assert not Path(out_root).exists()
         return _curated_fixture(Path(out_root))

@@ -14,11 +14,16 @@ from temporalio.exceptions import ActivityError, ApplicationError, CancelledErro
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
+from temporalio.worker.workflow_sandbox import (
+    SandboxedWorkflowRunner,
+    SandboxRestrictions,
+)
 
 from ge_api.services.harbor_dataset_import import ImportDiagnostic, ImportReport
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_orchestrator import dataset_workflow
 from ge_orchestrator.dataset_activities import _pinned_definition, _publication_failure
 from ge_orchestrator.dataset_workflow import (
     HEARTBEAT_TIMEOUT,
@@ -555,10 +560,13 @@ async def test_workflow_outlasts_repeated_worker_restarts_on_one_activity() -> N
     """Six release restarts in a row must not fail the run."""
 
     class RestartedActivities(SuccessfulActivities):
+        """Publish fails on its first six attempts."""
+
         attempts = 0
 
         @activity.defn(name="dataset_publish")
         async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
+            """Fail like an attempt cut by a worker restart, then succeed."""
             self.attempts += 1
             if self.attempts <= 6:
                 raise RuntimeError("Worker is shutting down")
@@ -570,3 +578,53 @@ async def test_workflow_outlasts_repeated_worker_restarts_on_one_activity() -> N
 
     assert result.status == "succeeded"
     assert activities.attempts == 7
+
+
+async def test_workflow_retries_an_attempt_that_stops_heartbeating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost attempt never heartbeats again; the timeout must hand it to a retry."""
+
+    class LostAttemptActivities(SuccessfulActivities):
+        """Publish hangs silently on its first attempt, as a killed worker would."""
+
+        attempts = 0
+
+        @activity.defn(name="dataset_publish")
+        async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
+            """Hang without heartbeating once, then succeed."""
+            self.attempts += 1
+            if self.attempts == 1:
+                await asyncio.Event().wait()
+            return PublishResult(status="accepted", dataset_id=str(uuid4()))
+
+    activities = LostAttemptActivities()
+    # Time does not skip while an activity runs, so shrink the real timeout; the
+    # workflow module passes through the sandbox so the patched value is read.
+    monkeypatch.setattr(dataset_workflow, "HEARTBEAT_TIMEOUT", timedelta(seconds=1))
+    runner = SandboxedWorkflowRunner(
+        restrictions=SandboxRestrictions.default.with_passthrough_modules(
+            "ge_orchestrator.dataset_workflow"
+        )
+    )
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        task_queue = f"dataset-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            activities=activities.all(),
+            workflow_runner=runner,
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=task_queue,
+                execution_timeout=timedelta(hours=1),
+            )
+            result = await asyncio.wait_for(handle.result(), timeout=60)
+
+    assert result.status == "succeeded"
+    assert activities.attempts == 2
