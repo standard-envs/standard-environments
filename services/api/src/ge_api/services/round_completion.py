@@ -1086,6 +1086,9 @@ async def _source_job(
                 job_tier,
                 fit,
             )
+    # Review 1444: no refusal for a source that misses the shown judge or route; the
+    # owner judged that case impossible (2026-11-03), as the round's own trials are
+    # graded by the judges it shows, so the closest source is returned.
     if fallback is not None:
         return fallback
     if unloadable:
