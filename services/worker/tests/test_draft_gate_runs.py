@@ -64,6 +64,7 @@ from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
     harbor_content_digest,
     ingest_bundle,
+    lock_task_identity,
 )
 from ge_api.services.gate import (
     GATE_KIND,
@@ -1076,7 +1077,8 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
-    """Approval waits on Task before Draft, so a sealed edit cannot deadlock it."""
+    """Approval takes identity, Task, then Draft, as an edit does, so a sealed edit
+    cannot deadlock it."""
     from alembic import command
     from alembic.config import Config
 
@@ -1181,6 +1183,7 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
             await claim(setup, submission, reviewer)
             await setup.refresh(base)
             base_task_id = base.task_id
+            base_identity = (base.org, base.name)
             draft_id = draft.draft_id
             revision_id = draft.current_revision_id
             submission_id = submission.submission_id
@@ -1189,6 +1192,8 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
         async with factory() as editor, factory() as approver, factory() as observer:
             await editor.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
             await approver.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+            # An edit's order: the task identity, then its Task row.
+            await lock_task_identity(editor, *base_identity)
             await editor.execute(
                 sa.select(Task).where(Task.task_id == base_task_id).with_for_update()
             )
@@ -1215,7 +1220,7 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
                 if wait_event == "Lock":
                     break
                 await asyncio.sleep(0.01)
-            assert wait_event == "Lock", "approval never waited on the base Task"
+            assert wait_event == "Lock", "approval never waited on the edit's locks"
 
             with pytest.raises(AuthoringConflict, match="sealed"):
                 await write_draft_file(

@@ -218,6 +218,8 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     service._services = replace(service._services, runners={"gcpbatch": h.runner})
     monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
     monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
+    # The harness names a task bundle it never stores; this task declares no secrets.
+    monkeypatch.setattr(service, "_task_secret_names", AsyncMock(return_value=set()))
     await select_runner_policy(session, service.deployment, request, reference)
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     if unavailable:
@@ -349,8 +351,11 @@ def _evaluate_admission_predicate(expression, environment, **overrides):
 
 
 @pytest.mark.parametrize("requests", [None, {"gcpbatch": "current"}])
-def test_admission_sql_keeps_host_vm_out_of_image_proof_gate(requests):
+def test_admission_sql_keeps_host_vm_out_of_image_proof_gate(requests, monkeypatch):
     """Host-lane admission needs no image marker; GCP still needs current proof."""
+    # The campaign and pause gates read run group tables this row-only SQL lacks.
+    monkeypatch.setattr(store, "_pledged_to_a_filling_campaign", sa.false)
+    monkeypatch.setattr(store, "_held_by_a_paused_group", sa.false)
     expression = sa.and_(
         *store.claim_readiness_conditions(datetime.now(UTC), runner_requests=requests)
     )

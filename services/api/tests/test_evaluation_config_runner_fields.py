@@ -548,6 +548,8 @@ def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
 
     payload = _payload("claude_code_byo_oauth")
     setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    if not with_companion and companion in setup:
+        pytest.skip("the runner lists this companion itself, so no list lacks it")
     # Supply the offered-parent policy for this registry row; the captured
     # payload does not include a harness offering for every installer.
     if installer not in setup:
@@ -556,8 +558,9 @@ def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
         monkeypatch.setattr(module, "offered_setup_hosts", lambda: offered)
         setup.append(installer)
     expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
-    assert expected is not None and companion not in setup
-    if with_companion:
+    assert expected is not None
+    # A companion may be a host the runner needs itself (claude-code's nodejs.org).
+    if with_companion and companion not in setup:
         index = setup.index(installer) + 1 if installer in setup else len(setup)
         setup.insert(index, companion)
     if unrelated:
@@ -565,6 +568,20 @@ def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
 
     actual = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
     assert actual == (None if unrelated else expected)
+
+
+def test_a_companion_the_runner_needs_itself_still_counts(monkeypatch) -> None:
+    """claude-code's own nodejs.org resolves beside its parent deb.nodesource.com."""
+    from importlib import import_module
+
+    payload = _payload("claude_code_byo_oauth")
+    setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    assert "nodejs.org" in setup and "deb.nodesource.com" not in setup
+    module = import_module("ge_api.services.evaluation_config")
+    offered = module.offered_setup_hosts() | {"deb.nodesource.com"}
+    monkeypatch.setattr(module, "offered_setup_hosts", lambda: offered)
+    setup.append("deb.nodesource.com")
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
 
 
 @pytest.mark.parametrize(
