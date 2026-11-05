@@ -61,7 +61,8 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 
 ## 3. Choose the fixed version for each major line
 
-- Take the lowest release that fixes every advisory on that line, and keep the major line the copy already uses.
+- The floor for each line is the lowest release that fixes every advisory on it; keep the major line the copy already uses.
+  The pin may be a newer release on that line that the repository already locks: #1439's floor for 8.x is 8.12.2, but it pinned landing's 8.x copy to 8.12.3, the version web already locked.
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
   Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved.
 - A fix newer than 14 days needs the principal's approval and the advisories recorded beside the exception:
@@ -77,7 +78,9 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 
 - A direct dependency gets an exact pin: `==` in `pyproject.toml`, an exact version in `package.json`.
   `scripts/check_dependency_policy.py` refuses anything looser.
-- A transitive copy gets an exact override in the root's `package.json`:
+- A transitive Python copy gets no pin: move it in the lockfile with `uv lock --upgrade-package <package>` (and `--project infra/litellm` for that lock), and the floor row in step 6 keeps it there.
+  When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
+- A transitive Node copy gets an exact override in the root's `package.json`:
   - pnpm roots (`web`, `landing`, `ramp-up`) keep overrides under `pnpm.overrides`;
   - `services/zero` (npm) keeps them under top-level `overrides`.
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.

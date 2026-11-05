@@ -12,3 +12,10 @@
   status: pass
   method: "Checked only the new index line: its link resolves to okf/runbooks/aikido-findings.md and its text matches that note's title; strict validation passes. The rest of the index was not re-read."
   details: "Runbooks list gains Runbook: Aikido Findings."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T19:28:47Z"
+  kind: reread
+  status: pass
+  method: "Read step 3 against okf/research/aikido-undici-2026-11-03.md (before/after table, publish dates) and landing/package.json's undici@^8 override; read step 4 against pyproject.toml and infra/litellm/pyproject.toml (certifi appears only as a cutoff, no dependency pin), okf/research/aikido-2026-10-23.md (the cutoff takes 2026.10.19, not 2026.10.23) and the floor test's urllib3 and huggingface-hub rows; checked uv lock --help lists --upgrade-package and --project. The rest of the runbook was not re-read."
+  details: "Review round 1: step 3 separates each line's floor from the pin (#1439 pinned 8.12.3 above the 8.12.2 floor); step 4 adds the path for transitive Python copies (uv lock --upgrade-package, with the exclude-newer-package cutoff placed after the chosen release)."
