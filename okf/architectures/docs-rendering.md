@@ -25,7 +25,9 @@ remain supported. Invalid diagrams retain their source as a readable fallback.
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
-Narrow screens use a modal reader. Navigation starts open and its manual collapse
+Narrow screens use a modal reader and make the app header and workspace inert.
+Navigation starts open and its manual collapse
 state is saved locally. Search, hierarchy and section links remain in the pane;
 explicit missing guides show an error and an unspecified entry selects an available
-guide. The reader uses its own paper palette and receives published live updates.
+guide. Search accepts 2 to 200 characters, and Back restores the selection in its
+URL. The reader uses its own paper palette and receives published live updates.

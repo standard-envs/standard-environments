@@ -60,6 +60,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const { identity } = useIdentity();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  const [searchError, setSearchError] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(() => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
   const treeKey = [...docsKeys.pages(), identity.userId];
@@ -91,11 +92,12 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
         {navigationCollapsed ? <ChevronRight aria-hidden="true" size={16} /> : <ChevronLeft aria-hidden="true" size={16} />}
       </button>
       <div id="docs-guide-navigation" className={styles.sidebarContent} hidden={navigationCollapsed}>
-      <form className="flex items-center gap-2 rounded-lg border border-border-soft bg-panel px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent" role="search" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); }}>
+      <form className="flex items-center gap-2 rounded-lg border border-border-soft bg-panel px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent" role="search" onSubmit={(event) => { event.preventDefault(); const value = query.trim(); const length = Array.from(value).length; if (length < 2 || length > 200) { setSearch(""); setSearchError(true); } else { setSearchError(false); setSearch(value); } }}>
         <Search aria-hidden="true" size={15} className="shrink-0 text-muted" />
-        <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search documentation…" value={query} onChange={(event) => { setQuery(event.target.value); if (!event.target.value) setSearch(""); }} />
+        <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search documentation…" value={query} onChange={(event) => { setQuery(event.target.value); setSearchError(false); if (!event.target.value) setSearch(""); }} />
         <button type="submit" aria-label="Search" className="rounded px-1 text-xs text-muted hover:text-accent">↵</button>
       </form>
+      {searchError && <p role="alert" className="text-xs text-err">Enter 2 to 200 characters to search.</p>}
       {search ? <div className="space-y-2" aria-label="Documentation search results">
         {results.isPending && <p className="text-xs text-muted">Searching…</p>}
         {results.error && <p role="alert" className="text-xs text-err">{results.error.message}</p>}

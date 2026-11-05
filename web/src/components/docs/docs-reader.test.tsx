@@ -38,3 +38,11 @@ it("searches and selects a metadata-only match", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Guide Matching content" }));
   expect(state.select).toHaveBeenCalledWith("guide", undefined);
 });
+
+it.each(["a", "x".repeat(201)])("rejects out-of-range search input without making an API request", async (query) => {
+  mount();
+  fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: query } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter 2 to 200 characters");
+  expect(state.request).not.toHaveBeenCalled();
+});

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -69,4 +69,17 @@ it("keeps an explicitly requested missing guide as a not-found error", async () 
   openWorkspace();
   expect(await screen.findByRole("alert")).toHaveTextContent("Documentation not found.");
   expect(screen.queryByRole("heading", { name: "Custom guide" })).not.toBeInTheDocument();
+});
+
+it("restores the default guide and passage when Back removes the docs query", async () => {
+  const second = { ...metadata, id: "second", slug: "second", title: "Second guide", position: 1 };
+  requests.pages.mockResolvedValue({ items: [metadata, second], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "second" ? { ...second, blocks: [] } : guide);
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "Second guide" }));
+  expect(await screen.findByRole("heading", { name: "Second guide" })).toBeVisible();
+  window.history.replaceState(null, "", "/benchmarks");
+  fireEvent.popState(window);
+  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("getting-started:");
 });

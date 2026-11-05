@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
 type DocsState = {
@@ -17,6 +17,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [open, updateOpen] = useState(false);
+  const initialized = useRef(false);
   const [selection, setSelection] = useState<{ slug: string; blockId?: string }>({ slug: "" });
   const setOpen = useCallback((value: boolean) => {
     updateOpen(value);
@@ -36,11 +37,17 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   }, [setOpen]);
   useEffect(() => {
     /** Restore a passage or the previously saved dock state. */
-    function restore() {
+    function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href);
       const slug = url.searchParams.get("docs");
       if (slug !== null) { setSelection({ slug, blockId: url.searchParams.get("docsBlock") || undefined }); updateOpen(true); }
-      else { try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); } }
+      else if (event?.type === "popstate") {
+        setSelection({ slug: "" });
+        try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); }
+      } else if (!initialized.current) {
+        try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); }
+      }
+      initialized.current = true;
     }
     restore(); window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);

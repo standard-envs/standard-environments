@@ -106,3 +106,18 @@ describe("AppShell narrow-screen controls", () => {
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 });
+
+it("makes the header inert for the narrow docs modal and restores focus on close", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  localStorage.clear();
+  const user = userEvent.setup();
+  renderShell();
+  const trigger = screen.getByRole("button", { name: "Open documentation" });
+  await user.click(trigger);
+  expect(trigger.closest("header")).toHaveAttribute("inert");
+  expect(screen.getByRole("dialog", { name: "Documentation" })).toHaveAttribute("aria-modal", "true");
+  await user.click(screen.getByRole("button", { name: "Close documentation" }));
+  expect(trigger.closest("header")).not.toHaveAttribute("inert");
+  expect(trigger).toHaveFocus();
+  vi.unstubAllGlobals();
+});
