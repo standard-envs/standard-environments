@@ -344,9 +344,9 @@ authorization and durable evidence rules.
     `timerless-waits-v1`, `task-qa-timerless-v1` and `plugin-run-timerless-v1`, and the
     supported reset/replay windows, have drained. This is replay debt, not a permanent
     exemption.
-15. `services/zero/src/launcher.ts` rereads the publication fingerprint every 60 s.
-    The publication owner must wake Zero or restart it after a committed publication
-    change before this check can be removed.
+15. `services/zero/src/launcher.ts` subscribes before its first publication fingerprint
+    and rereads on committed publication notifications and listener reconnect, with no
+    periodic publication read. External publication DDL must notify or restart Zero.
 16. `cli/src/ge_cli/_gateway_smoke.py` checks runner status every 1 s and repeats
     cancellation every 250 ms inside a bounded smoke run. Preserve its cancellation
     acknowledgement and timeout result.
