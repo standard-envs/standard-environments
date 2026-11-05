@@ -619,7 +619,7 @@ async def test_owner_demotion_restricts_activity_but_keeps_operator_subjects(
 async def test_owner_only_stream_reauthenticates_revoked_credentials(
     isolated_engine, monkeypatch
 ) -> None:
-    """An owner-only subscription stops when its original credential is revoked."""
+    """An owner-only subscription stops when the account becomes inactive."""
     factory, wakes, frames = await _stream(
         isolated_engine, monkeypatch, Role.ADMIN, subjects=["activity"]
     )
