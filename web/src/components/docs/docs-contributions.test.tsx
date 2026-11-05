@@ -8,18 +8,18 @@ import { DocsFeedbackQueue, DocsProposals } from "./docs-feedback";
 import { DocsReader, selectedDocsAnchor } from "./docs-reader";
 import type { DocsComment, DocsProposal } from "./docs-discussions-client";
 
-const state = vi.hoisted(() => ({
+const state = vi.hoisted(/** Create the request test state. */ () => ({
   admin: true, request: vi.fn(), page: vi.fn(), pages: vi.fn(), push: vi.fn(), select: vi.fn(), showInApp: vi.fn(),
   selectedSlug: "guide", blockId: undefined as string | undefined,
   contextTarget: undefined as string | undefined,
   contextValue: undefined as Record<string, unknown> | undefined,
   follow: false,
 }));
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
-vi.mock("@/lib/live-events", () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.push }), usePathname: () => "/benchmarks" }));
-vi.mock("@/lib/docs-context", () => ({ useDocs: () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp, follow: state.follow }) }));
-vi.mock("@/data/docs-client", async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), docsRequest: state.request, fetchDocsPage: state.page, fetchDocsPageById: state.page, fetchDocsPages: state.pages }));
+vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
+vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => ({ push: state.push }), usePathname: /** Return the mocked pathname. */ () => "/benchmarks" }));
+vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp, follow: state.follow }) }));
+vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), docsRequest: state.request, fetchDocsPage: state.page, fetchDocsPageById: state.page, fetchDocsPages: state.pages }));
 
 /** Keep fixtures identical to the persisted API envelopes. */
 function page(revision = "revision-current"): DocsPage {
@@ -52,19 +52,19 @@ function mount(children: React.ReactNode) {
   return { client, ...render(<QueryClientProvider client={client}>{children}</QueryClientProvider>) };
 }
 const clients: QueryClient[] = [];
-afterEach(() => { clients.splice(0).forEach((client) => client.clear()); });
+afterEach(/** Release contributions fixtures after each test. */ () => { clients.splice(0).forEach(/** Clear each query client. */ (client) => client.clear()); });
 
-beforeEach(() => {
+beforeEach(/** Reset contributions fixtures before each test. */ () => {
   vi.resetAllMocks(); state.admin = true; state.selectedSlug = "guide"; state.blockId = undefined; state.contextTarget = undefined; state.contextValue = undefined; state.follow = false;
   state.page.mockResolvedValue(page());
   state.pages.mockResolvedValue({ items: [summary()], total: 1, limit: 100, offset: 0 });
-  state.request.mockImplementation(async (path: string) => path.endsWith("/accept") ? page() : ({ items: path.startsWith("/proposals") ? [proposal()] : [], total: path.startsWith("/proposals") ? 1 : 0, limit: 30, offset: 0 }));
+  state.request.mockImplementation(/** Return the accepted page or the contribution list. */ async (path: string) => path.endsWith("/accept") ? page() : ({ items: path.startsWith("/proposals") ? [proposal()] : [], total: path.startsWith("/proposals") ? 1 : 0, limit: 30, offset: 0 }));
   window.history.replaceState(null, "", "/docs/guide");
   Element.prototype.scrollIntoView = vi.fn();
 });
 
-describe("passage selection", () => {
-  it("anchors selected Unicode text without counting Discuss controls", () => {
+describe("passage selection", /** Group passage selection checks. */ () => {
+  it("anchors selected Unicode text without counting Discuss controls", /** Anchors selected Unicode text without counting Discuss controls. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "p", type: "paragraph", content: [{ type: "text", text: "🙂 Repeat repeat" }] }]} onBlockClick={vi.fn()} />);
     const text = container.querySelector("p")!.firstChild!;
     const range = document.createRange(); range.setStart(text, 10); range.setEnd(text, 16);
@@ -73,7 +73,7 @@ describe("passage selection", () => {
     selection.removeAllRanges();
   });
 
-  it("rejects a selection spanning multiple blocks", () => {
+  it("rejects a selection spanning multiple blocks", /** Rejects a selection spanning multiple blocks. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "one", type: "paragraph", content: [{ type: "text", text: "One" }] }, { id: "two", type: "paragraph", content: [{ type: "text", text: "Two" }] }]} />);
     const paragraphs = container.querySelectorAll("p");
     const range = document.createRange(); range.setStart(paragraphs[0].firstChild!, 0); range.setEnd(paragraphs[1].firstChild!, 3);
@@ -83,8 +83,8 @@ describe("passage selection", () => {
 
 });
 
-describe("documentation contributions", () => {
-  it("keeps earlier text explicit and replies against the original thread revision", async () => {
+describe("documentation contributions", /** Group documentation contributions checks. */ () => {
+  it("keeps earlier text explicit and replies against the original thread revision", /** Keeps earlier text explicit and replies against the original thread revision. */ async () => {
     state.admin = false;
     state.request.mockResolvedValue({ items: [comment()], total: 1, offset: 0, limit: 30 });
     mount(<DocsDiscussion page={page()} onLocate={vi.fn()} />);
@@ -95,22 +95,22 @@ describe("documentation contributions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reply" }));
     fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "My reply" } });
     fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
-    await waitFor(() => expect(state.request).toHaveBeenCalledWith("/pages/page-id/comments", expect.objectContaining({ method: "POST" })));
-    const posted = state.request.mock.calls.find((call) => call[1]?.method === "POST");
+    await waitFor(/** Wait for the reply request. */ () => expect(state.request).toHaveBeenCalledWith("/pages/page-id/comments", expect.objectContaining({ method: "POST" })));
+    const posted = state.request.mock.calls.find(/** Find the posted reply request. */ (call) => call[1]?.method === "POST");
     expect(JSON.parse(posted![1].body)).toEqual({ revision_id: "revision-earlier", body: "My reply", parent_id: "comment-id" });
   });
 
-  it("opens the comment composer only after its section icon is activated", async () => {
+  it("opens the comment composer only after its section icon is activated", /** Opens the comment composer only after its section icon is activated. */ async () => {
     mount(<DocsReader slug="guide" compact />);
     expect(await screen.findByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("textbox", { name: "Comment on this page" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));
     expect(screen.getByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("textbox", { name: "Comment on selected section" })).toBeVisible();
-    expect(state.request.mock.calls.filter((call) => call[1]?.method === "POST")).toEqual([]);
+    expect(state.request.mock.calls.filter(/** Select requests that post comments. */ (call) => call[1]?.method === "POST")).toEqual([]);
   });
 
-  it("blocks accepting a suggestion when the draft has changed", async () => {
+  it("blocks accepting a suggestion when the draft has changed", /** Blocks accepting a suggestion when the draft has changed. */ async () => {
     state.page.mockResolvedValue(page("revision-newer"));
     mount(<DocsProposals page={page()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Review suggestion" }));
@@ -118,36 +118,36 @@ describe("documentation contributions", () => {
     expect(screen.getByRole("button", { name: "Accept into draft" })).toBeDisabled();
   });
 
-  it("accepts with the reviewed draft revision and invalidates published/draft readers", async () => {
+  it("accepts with the reviewed draft revision and invalidates published/draft readers", /** Accepts with the reviewed draft revision and invalidates published/draft readers. */ async () => {
     const { client } = mount(<DocsProposals page={page()} />);
     const invalidate = vi.spyOn(client, "invalidateQueries");
     fireEvent.click(await screen.findByRole("button", { name: "Review suggestion" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Accept into draft" })).toBeEnabled());
+    await waitFor(/** Wait until accepting the reviewed draft is enabled. */ () => expect(screen.getByRole("button", { name: "Accept into draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Accept into draft" }));
-    await waitFor(() => expect(state.request).toHaveBeenCalledWith("/proposals/proposal-id/accept", expect.objectContaining({ body: JSON.stringify({ expected_revision_id: "revision-current" }) })));
-    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["docs"] }));
+    await waitFor(/** Wait for the guarded acceptance request. */ () => expect(state.request).toHaveBeenCalledWith("/proposals/proposal-id/accept", expect.objectContaining({ body: JSON.stringify({ expected_revision_id: "revision-current" }) })));
+    await waitFor(/** Wait until documentation queries are invalidated. */ () => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["docs"] }));
   });
 
-  it("requires an explanation when rejecting a suggestion", async () => {
+  it("requires an explanation when rejecting a suggestion", /** Requires an explanation when rejecting a suggestion. */ async () => {
     mount(<DocsProposals page={page()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Review suggestion" }));
     expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Reason for rejecting"), { target: { value: "This section already covers the setup." } });
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    await waitFor(() => expect(state.request).toHaveBeenCalledWith("/proposals/proposal-id/reject", expect.objectContaining({ body: JSON.stringify({ reason: "This section already covers the setup." }) })));
+    await waitFor(/** Wait for the rejection request. */ () => expect(state.request).toHaveBeenCalledWith("/proposals/proposal-id/reject", expect.objectContaining({ body: JSON.stringify({ reason: "This section already covers the setup." }) })));
   });
 
-  it("opens the returned private draft after accepting a new-page suggestion", async () => {
+  it("opens the returned private draft after accepting a new-page suggestion", /** Opens the returned private draft after accepting a new-page suggestion. */ async () => {
     const newPage = { ...proposal(), kind: "new_page", page_id: null, base_revision_id: null, target_block_id: null, title: "New guide", slug: "new-guide" };
-    state.request.mockImplementation(async (path: string) => path.endsWith("/accept") ? { ...page(), slug: "accepted-guide" } : { items: [newPage], total: 1, limit: 30, offset: 0 });
+    state.request.mockImplementation(/** Return the accepted draft or new-page suggestion. */ async (path: string) => path.endsWith("/accept") ? { ...page(), slug: "accepted-guide" } : { items: [newPage], total: 1, limit: 30, offset: 0 });
     mount(<DocsProposals />);
     fireEvent.click(await screen.findByRole("button", { name: "Review suggestion" }));
     fireEvent.click(screen.getByRole("button", { name: "Accept into draft" }));
-    await waitFor(() => expect(state.push).toHaveBeenCalledWith("/docs/page-id/edit"));
+    await waitFor(/** Wait for navigation to the accepted draft. */ () => expect(state.push).toHaveBeenCalledWith("/docs/page-id/edit"));
     expect(state.page).not.toHaveBeenCalled();
   });
 
-  it("exposes unpublished imported drafts through explicit editor links", async () => {
+  it("exposes unpublished imported drafts through explicit editor links", /** Exposes unpublished imported drafts through explicit editor links. */ async () => {
     state.request.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 30 });
     mount(<DocsFeedbackQueue pages={[{ ...summary(), slug: "imported-guide", title: "Imported guide", published_revision_id: null }]} />);
     expect(screen.getByRole("link", { name: "Edit Imported guide" })).toHaveAttribute("href", "/docs/page-id/edit");
@@ -156,8 +156,8 @@ describe("documentation contributions", () => {
   });
 });
 
-it("drops cached private proposals when the same viewer loses operator access", async () => {
-  state.request.mockImplementation(async () => ({ items: state.admin ? [{ ...proposal(), blocks: [{ id: "private", type: "paragraph", content: [{ type: "text", text: "Operator-only suggestion" }] }] }] : [], total: state.admin ? 1 : 0, limit: 30, offset: 0 }));
+it("drops cached private proposals when the same viewer loses operator access", /** Drops cached private proposals when the same viewer loses operator access. */ async () => {
+  state.request.mockImplementation(/** Show private suggestions only to the operator fixture. */ async () => ({ items: state.admin ? [{ ...proposal(), blocks: [{ id: "private", type: "paragraph", content: [{ type: "text", text: "Operator-only suggestion" }] }] }] : [], total: state.admin ? 1 : 0, limit: 30, offset: 0 }));
   const view = mount(<DocsProposals />);
   expect(await screen.findByText("Operator-only suggestion")).toBeInTheDocument();
   state.admin = false;

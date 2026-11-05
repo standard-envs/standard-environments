@@ -23,28 +23,28 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
   const [slug, setSlug] = useState("");
   const client = useQueryClient();
   const submit = useMutation({
-    mutationFn: () => docsDiscussionMutation("/proposals", {
+    mutationFn: /** Submit the feedback mutation. */ () => docsDiscussionMutation("/proposals", {
       kind, ...(kind === "new_page" ? { title: title.trim(), slug: slug.trim(), parent_id: page?.id ?? null } : {
         page_id: page!.id, base_revision_id: page!.revision_id, target_block_id: blockId,
       }),
       blocks: proposalBlocks(body, kind === "replace" ? blockId : undefined),
     }),
-    onSuccess: async () => { setBody(""); setTitle(""); setSlug(""); await client.invalidateQueries({ queryKey: ["docs", "proposals"] }); },
+    onSuccess: /** Update feedback after the request succeeds. */ async () => { setBody(""); setTitle(""); setSlug(""); await client.invalidateQueries({ queryKey: ["docs", "proposals"] }); },
   });
   return <details className="rounded border border-border-soft p-3">
     <summary className="cursor-pointer text-sm font-medium">Suggest a change or new page</summary>
-    <form className="mt-3 space-y-3" onSubmit={(event) => { event.preventDefault(); submit.mutate(); }}>
+    <form className="mt-3 space-y-3" onSubmit={/** Submit the suggestion without navigating. */ (event) => { event.preventDefault(); submit.mutate(); }}>
       <p className="text-xs text-muted">Suggestions enter the review queue. An operator can accept them into a draft before publication.</p>
-      <label className="block text-sm">Suggestion type<select className={field} value={kind} onChange={(event) => setKind(event.target.value as DocsProposal["kind"])}>
+      <label className="block text-sm">Suggestion type<select className={field} value={kind} onChange={/** Choose the suggestion type. */ (event) => setKind(event.target.value as DocsProposal["kind"])}>
         {page && <><option value="insert">Insert after selected section</option><option value="replace">Replace selected section</option></>}
         <option value="new_page">New page</option>
       </select></label>
       {kind !== "new_page" && <p className="text-xs text-muted">{blockId ? `Selected section: ${blockId}` : "Select a document section before suggesting a change."}</p>}
       {kind === "new_page" && <>
-        <label className="block text-sm">Page title<input className={field} required value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-        <label className="block text-sm">Page slug<input className={field} required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="my-guide" value={slug} onChange={(event) => setSlug(event.target.value)} /></label>
+        <label className="block text-sm">Page title<input className={field} required value={title} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label>
+        <label className="block text-sm">Page slug<input className={field} required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="my-guide" value={slug} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>
       </>}
-      <label className="block text-sm">Suggested text<textarea className={field} rows={5} required value={body} onChange={(event) => setBody(event.target.value)} /></label>
+      <label className="block text-sm">Suggested text<textarea className={field} rows={5} required value={body} onChange={/** Update the suggested text. */ (event) => setBody(event.target.value)} /></label>
       {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
       {submit.isSuccess && <p role="status" className="text-sm text-ok">Suggestion submitted for review.</p>}
       <Button type="submit" disabled={submit.isPending || !body.trim() || (kind === "new_page" ? !title.trim() || !slug.trim() : !blockId)}>{submit.isPending ? "Submitting…" : "Submit suggestion"}</Button>
@@ -62,16 +62,16 @@ function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsP
   const draftKey = ["docs", "proposal-draft", proposal.id];
   const draft = useQuery({
     queryKey: draftKey,
-    queryFn: () => fetchDocsPageById(proposal.page_id!, "draft"),
+    queryFn: /** Read the selected documentation page. */ () => fetchDocsPageById(proposal.page_id!, "draft"),
     enabled: reviewing && capabilities.isAdmin && proposal.kind !== "new_page" && Boolean(proposal.page_id),
   });
   useLiveSubjects([capabilities.isAdmin && "docs_drafts"], draftKey);
   const decision = useMutation({
-    mutationFn: async (accept: boolean) => {
+    mutationFn: /** Submit the feedback mutation. */ async (accept: boolean) => {
       const response = await docsDiscussionMutation(`/proposals/${proposal.id}/${accept ? "accept" : "reject"}`, accept ? proposal.kind !== "new_page" ? { expected_revision_id: draft.data!.revision_id } : {} : { reason: reason.trim() });
       return accept ? docsPageSchema.parse(response) : undefined;
     },
-    onSuccess: async (acceptedDraft) => {
+    onSuccess: /** Update feedback after the request succeeds. */ async (acceptedDraft) => {
       await client.invalidateQueries({ queryKey: ["docs"] });
       if (acceptedDraft) router.push(`/docs/${encodeURIComponent(acceptedDraft.id)}/edit`);
     },
@@ -86,17 +86,17 @@ function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsP
     {proposal.decided_by && <p className="text-xs text-muted">Decided by {proposal.decided_by_name || proposal.decided_by}{proposal.decided_by_name && ` (${proposal.decided_by})`}{proposal.decided_at && ` · ${new Date(proposal.decided_at).toLocaleString()}`}</p>}
     {proposal.decision_note && <p className="whitespace-pre-wrap border-l-2 border-border pl-3 text-sm text-muted">Review decision: {proposal.decision_note}</p>}
     {capabilities.isAdmin && proposal.status === "pending" && <>
-      {!reviewing && <Button size="sm" onClick={() => setReviewing(true)}>Review suggestion</Button>}
+      {!reviewing && <Button size="sm" onClick={/** Open the suggestion review controls. */ () => setReviewing(true)}>Review suggestion</Button>}
       {reviewing && <div className="space-y-2">
         {draft.isPending && proposal.kind !== "new_page" && proposal.page_id && <p>Loading current draft…</p>}
         {draft.error && <p role="alert" className="text-err">{draft.error.message}</p>}
         {draft.data && <details><summary className="cursor-pointer">Compare current draft</summary><DocsBlocks blocks={draft.data.blocks} idPrefix={`compare-${proposal.id}-`} /></details>}
         {stale && <p role="alert" className="text-warn">The draft has changed since this suggestion. Review it in the editor before applying an updated suggestion.</p>}
-        <label className="block text-sm">Reason for rejecting<textarea className={field} rows={2} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+        <label className="block text-sm">Reason for rejecting<textarea className={field} rows={2} maxLength={2000} value={reason} onChange={/** Update the rejection reason. */ (event) => setReason(event.target.value)} /></label>
         {decision.error && <p role="alert" className="text-err">{decision.error.message}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button disabled={decision.isPending || (proposal.kind !== "new_page" && (!draft.data || stale))} onClick={() => decision.mutate(true)}>Accept into draft</Button>
-          <Button variant="ghost" disabled={decision.isPending || !reason.trim()} onClick={() => decision.mutate(false)}>Reject</Button>
+          <Button disabled={decision.isPending || (proposal.kind !== "new_page" && (!draft.data || stale))} onClick={/** Accept the suggestion into a draft. */ () => decision.mutate(true)}>Accept into draft</Button>
+          <Button variant="ghost" disabled={decision.isPending || !reason.trim()} onClick={/** Reject the suggestion with the entered reason. */ () => decision.mutate(false)}>Reject</Button>
           {(draft.data || page) && <Link className="self-center text-accent" href={`/docs/${encodeURIComponent(draft.data?.id ?? page!.id)}/edit`}>Open editor</Link>}
         </div>
       </div>}
@@ -111,19 +111,19 @@ export function DocsProposals({ page, pages }: { page?: DocsPageSummary; pages?:
   const queryKey = ["docs", "proposals", identity.userId, capabilities.isAdmin ? "operator" : "reader", page?.id ?? "all", status];
   const proposals = useInfiniteQuery({
     queryKey, initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => fetchDocsProposals(page?.id, status, pageParam, signal),
-    getNextPageParam: (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
+    queryFn: /** Read one page of suggestions. */ ({ pageParam, signal }) => fetchDocsProposals(page?.id, status, pageParam, signal),
+    getNextPageParam: /** Return the next page offset when more results exist. */ (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
   });
   useLiveSubjects(["docs", capabilities.isAdmin && "docs_drafts"], queryKey);
   return <section className="space-y-3" aria-label="Documentation suggestions">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Suggestions</h3>
-      <label className="text-xs">Status <select className="rounded border border-border-soft bg-panel p-1" value={status} onChange={(event) => setStatus(event.target.value)}><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label>
+      <label className="text-xs">Status <select className="rounded border border-border-soft bg-panel p-1" value={status} onChange={/** Filter suggestions by decision status. */ (event) => setStatus(event.target.value)}><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label>
     </div>
     {proposals.isPending && <p className="text-sm text-muted">Loading suggestions…</p>}
     {proposals.error && <p role="alert" className="text-sm text-err">{proposals.error.message}</p>}
-    {proposals.data?.pages.flatMap((part) => part.items).map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} page={page ?? pages?.find((item) => item.id === proposal.page_id)} />)}
+    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
     {proposals.data?.pages[0].total === 0 && <p className="text-sm text-muted">No {status} suggestions.</p>}
-    {proposals.hasNextPage && <Button disabled={proposals.isFetchingNextPage} onClick={() => proposals.fetchNextPage()}>Load more suggestions</Button>}
+    {proposals.hasNextPage && <Button disabled={proposals.isFetchingNextPage} onClick={/** Load more suggestions. */ () => proposals.fetchNextPage()}>Load more suggestions</Button>}
   </section>;
 }
 
@@ -133,8 +133,8 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
   const queryKey = ["docs", "comments", "queue", identity.userId, capabilities.isAdmin ? "operator" : "reader"];
   const comments = useInfiniteQuery({
     queryKey, initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => fetchDocsComments(undefined, pageParam, signal),
-    getNextPageParam: (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
+    queryFn: /** Read one page of unresolved comments. */ ({ pageParam, signal }) => fetchDocsComments(undefined, pageParam, signal),
+    getNextPageParam: /** Return the next page offset when more results exist. */ (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
   });
   useLiveSubjects(["docs", "docs_drafts"], queryKey);
   return <section className="space-y-5" aria-label="Documentation feedback queue">
@@ -142,7 +142,7 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
     <nav aria-label="Documentation drafts" className="space-y-2 rounded border border-border-soft p-3">
       <h3 className="font-semibold">Drafts</h3>
       {pages.length === 0 && <p className="text-sm text-muted">No draft pages yet.</p>}
-      {pages.map((page) => <div key={page.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+      {pages.map(/** Show an editable draft in the queue. */ (page) => <div key={page.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
         <Link className="text-accent" href={`/docs/${encodeURIComponent(page.id)}/edit`}>Edit {page.title}</Link>
         <span className="text-xs text-muted">{page.published_revision_id === null ? "Never published" : page.revision_id === page.published_revision_id ? "Published" : "Unpublished changes"}</span>
       </div>)}
@@ -151,15 +151,15 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
     <h3 className="font-semibold">Unresolved comments</h3>
     {comments.error && <p role="alert" className="text-err">{comments.error.message}</p>}
     {comments.isPending && <p className="text-sm text-muted">Loading comments…</p>}
-    {comments.data?.pages.flatMap((part) => part.items).map((comment) => {
-      const page = pages.find((item) => item.id === comment.page_id);
-      const published = publishedPages.find((item) => item.id === comment.page_id);
+    {comments.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one unresolved comment and its page links. */ (comment) => {
+      const page = pages.find(/** Find the page associated with this comment. */ (item) => item.id === comment.page_id);
+      const published = publishedPages.find(/** Find the page associated with this comment. */ (item) => item.id === comment.page_id);
       return <div key={comment.id} className="space-y-1">
         {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={`/docs/${encodeURIComponent(published.slug)}${comment.block_id ? `#${encodeURIComponent(comment.block_id)}` : ""}`}>Read published</Link>}<Link className="text-accent" href={`/docs/${encodeURIComponent(page.id)}/edit`}>Edit draft</Link></div>}
         <DocsCommentCard comment={comment} />
       </div>;
     })}
     {comments.data?.pages[0].total === 0 && <p className="text-sm text-muted">No unresolved comments.</p>}
-    {comments.hasNextPage && <Button disabled={comments.isFetchingNextPage} onClick={() => comments.fetchNextPage()}>Load more comments</Button>}
+    {comments.hasNextPage && <Button disabled={comments.isFetchingNextPage} onClick={/** Load more unresolved comments. */ () => comments.fetchNextPage()}>Load more comments</Button>}
   </section>;
 }

@@ -19,15 +19,15 @@ function CommentForm({ page, anchor, parentId, revisionId, onDone }: {
   const [body, setBody] = useState("");
   const client = useQueryClient();
   const submit = useMutation({
-    mutationFn: () => docsDiscussionMutation(`/pages/${page.id}/comments`, {
+    mutationFn: /** Submit the discussion mutation. */ () => docsDiscussionMutation(`/pages/${page.id}/comments`, {
       revision_id: revisionId ?? page.revision_id, ...anchor, body: body.trim(), ...(parentId ? { parent_id: parentId } : {}),
     }),
-    onSuccess: async () => { setBody(""); onDone?.(); await client.invalidateQueries({ queryKey: ["docs", "comments"] }); },
+    onSuccess: /** Update discussion after the request succeeds. */ async () => { setBody(""); onDone?.(); await client.invalidateQueries({ queryKey: ["docs", "comments"] }); },
   });
-  return <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); submit.mutate(); }}>
+  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); submit.mutate(); }}>
     {anchor?.quote && <blockquote className="border-l-2 border-accent pl-3 text-xs text-muted">{anchor.quote}</blockquote>}
     <label className="block text-sm">{parentId ? "Reply" : anchor?.block_id ? "Comment on selected section" : "Comment on this page"}
-      <textarea className={`${field} mt-1`} value={body} rows={3} onChange={(event) => setBody(event.target.value)} required />
+      <textarea className={`${field} mt-1`} value={body} rows={3} onChange={/** Update the comment text. */ (event) => setBody(event.target.value)} required />
     </label>
     {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
     <Button type="submit" disabled={!body.trim() || submit.isPending}>{submit.isPending ? "Posting…" : parentId ? "Post reply" : "Post comment"}</Button>
@@ -43,8 +43,8 @@ export function DocsCommentCard({ comment, page, onLocate, children }: {
   const { capabilities } = useIdentity();
   const client = useQueryClient();
   const resolve = useMutation({
-    mutationFn: () => docsDiscussionMutation(`/comments/${comment.id}/resolve`, { resolved: !comment.resolved }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["docs", "comments"] }),
+    mutationFn: /** Submit the discussion mutation. */ () => docsDiscussionMutation(`/comments/${comment.id}/resolve`, { resolved: !comment.resolved }),
+    onSuccess: /** Update discussion after the request succeeds. */ () => client.invalidateQueries({ queryKey: ["docs", "comments"] }),
   });
   return <article className="space-y-2 rounded border border-border-soft p-3 text-sm">
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -60,12 +60,12 @@ export function DocsCommentCard({ comment, page, onLocate, children }: {
     {comment.anchor_status === "current" && comment.quote && <blockquote className="border-l-2 border-border pl-3 text-xs text-muted">{comment.quote}</blockquote>}
     <p className="whitespace-pre-wrap break-words">{comment.body}</p>
     <div className="flex flex-wrap gap-1">
-      {comment.block_id && comment.anchor_status === "current" && onLocate && <Button size="sm" variant="ghost" onClick={() => onLocate(comment.block_id!)}>Go to section</Button>}
-      {page && !comment.parent_id && <Button size="sm" variant="ghost" onClick={() => setReplying(!replying)}>Reply</Button>}
-      {capabilities.isAdmin && !comment.parent_id && <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={() => resolve.mutate()}>{comment.resolved ? "Reopen" : "Resolve"}</Button>}
+      {comment.block_id && comment.anchor_status === "current" && onLocate && <Button size="sm" variant="ghost" onClick={/** Navigate to the comment’s anchored section. */ () => onLocate(comment.block_id!)}>Go to section</Button>}
+      {page && !comment.parent_id && <Button size="sm" variant="ghost" onClick={/** Toggle the reply form. */ () => setReplying(!replying)}>Reply</Button>}
+      {capabilities.isAdmin && !comment.parent_id && <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={/** Resolve or reopen this comment thread. */ () => resolve.mutate()}>{comment.resolved ? "Reopen" : "Resolve"}</Button>}
     </div>
     {resolve.error && <p role="alert" className="text-err">{resolve.error.message}</p>}
-    {replying && page && <CommentForm page={page} parentId={comment.id} revisionId={comment.revision_id} onDone={() => setReplying(false)} />}
+    {replying && page && <CommentForm page={page} parentId={comment.id} revisionId={comment.revision_id} onDone={/** Close the reply form after posting. */ () => setReplying(false)} />}
     {children}
   </article>;
 }
@@ -80,20 +80,20 @@ export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, chi
   const queryKey = ["docs", "comments", page.id];
   const comments = useInfiniteQuery({
     queryKey, initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => fetchDocsComments(page.id, pageParam, signal),
-    getNextPageParam: (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
+    queryFn: /** Read comments for the published page. */ ({ pageParam, signal }) => fetchDocsComments(page.id, pageParam, signal),
+    getNextPageParam: /** Return the next page offset when more results exist. */ (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
   });
   useLiveSubjects(["docs"], queryKey);
-  const rows = comments.data?.pages.flatMap((part) => part.items) ?? [];
-  const ids = new Set(rows.map((row) => row.id));
+  const rows = comments.data?.pages.flatMap(/** Flatten the loaded comment pages. */ (part) => part.items) ?? [];
+  const ids = new Set(rows.map(/** Collect the loaded comment IDs. */ (row) => row.id));
   /** Attach loaded replies to their parent, leaving partial-page replies visible. */
   function thread(comment: DocsComment): React.ReactNode {
     return <DocsCommentCard key={comment.id} comment={comment} page={page} onLocate={onLocate}>
-      {rows.filter((row) => row.parent_id === comment.id).map(thread)}
+      {rows.filter(/** Keep children of the selected parent. */ (row) => row.parent_id === comment.id).map(thread)}
     </DocsCommentCard>;
   }
   return <section aria-label="Documentation discussion" className="border-t border-border-soft pt-4">
-    <button type="button" aria-expanded={expanded} aria-controls={`docs-discussion-${page.id}`} className="flex w-full items-center gap-2 rounded py-2 text-sm font-medium text-muted hover:text-text" onClick={() => (onOpenChange ?? setLocalOpen)(!expanded)}>
+    <button type="button" aria-expanded={expanded} aria-controls={`docs-discussion-${page.id}`} className="flex w-full items-center gap-2 rounded py-2 text-sm font-medium text-muted hover:text-text" onClick={/** Toggle the discussion panel. */ () => (onOpenChange ?? setLocalOpen)(!expanded)}>
       <MessageSquare aria-hidden="true" size={16} /><span>Discussion ({comments.data?.pages[0]?.total ?? 0})</span><ChevronDown aria-hidden="true" size={15} className={`ml-auto transition-transform ${expanded ? "rotate-180" : ""}`} />
     </button>
     <div id={`docs-discussion-${page.id}`} hidden={!expanded} className="mt-4 space-y-4">
@@ -101,8 +101,8 @@ export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, chi
     <CommentForm key={`${page.revision_id}:${anchor?.block_id ?? ""}:${anchor?.quote ?? ""}`} page={page} anchor={anchor} />
     {comments.isPending && <p className="text-sm text-muted">Loading discussion…</p>}
     {comments.error && <p role="alert" className="text-sm text-err">{comments.error.message}</p>}
-    {rows.filter((row) => !row.parent_id || !ids.has(row.parent_id)).map(thread)}
-    {comments.hasNextPage && <Button disabled={comments.isFetchingNextPage} onClick={() => comments.fetchNextPage()}>Load more comments</Button>}
+    {rows.filter(/** Keep roots and replies whose parent is not loaded. */ (row) => !row.parent_id || !ids.has(row.parent_id)).map(thread)}
+    {comments.hasNextPage && <Button disabled={comments.isFetchingNextPage} onClick={/** Load more discussion comments. */ () => comments.fetchNextPage()}>Load more comments</Button>}
     {children}
     </div>
   </section>;
