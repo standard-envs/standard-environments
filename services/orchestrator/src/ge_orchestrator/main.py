@@ -13,6 +13,7 @@ from ge_core.config import get_settings
 from ge_core.process_logging import configure_process_logging
 
 from .dataset_activities import DatasetActivities
+from .dataset_attempts import track_attempt_threads
 from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow
 from .image_activities import ImageActivities
 from .image_workflow import DatasetImagesWorkflow, ImageLivenessWorkflow
@@ -33,6 +34,8 @@ async def run() -> None:
         )
     settings = configured.temporal
     configure_process_logging()
+    # Before any thread exists, so every dataset attempt's threads hold its run lock.
+    track_attempt_threads(asyncio.get_running_loop())
     client = await connect_temporal(settings)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

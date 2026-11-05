@@ -521,7 +521,10 @@ async def test_prepare_revalidates_admission_before_side_effects(
         definition=persisted,
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
 
     async def load_context(request: DatasetWorkflowInput):
@@ -632,7 +635,10 @@ async def test_prepare_force_add_preserves_findings_and_continues(
         run=SimpleNamespace(force_add=True),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     updates: list[dict[str, object]] = []
     published_at = datetime(2025, 4, 1, tzinfo=UTC)
@@ -699,7 +705,10 @@ async def test_prepare_force_add_does_not_bypass_receipt_tampering(
         run=SimpleNamespace(force_add=True),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
 
     async def load_context(request: DatasetWorkflowInput):
@@ -949,7 +958,10 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     updates: list[tuple[bool, dict[str, object]]] = []
 
@@ -1003,7 +1015,10 @@ async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
         run=SimpleNamespace(source_published_at=resolved),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     updates: list[dict[str, object]] = []
 
@@ -1056,7 +1071,8 @@ async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
     updates: list[dict[str, object]] = []
@@ -1096,7 +1112,8 @@ async def test_curate_reuses_prepares_persisted_report_without_revalidating(
     persisted_definition = SimpleNamespace(**definition.model_dump(mode="json"))
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
     validations = 0
@@ -1222,7 +1239,10 @@ async def test_curate_revalidates_when_the_persisted_report_body_is_tampered(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     validations = 0
     real_validate = validate_dataset_admission
@@ -1292,7 +1312,10 @@ async def test_prepare_reuses_a_persisted_report_on_a_retried_attempt(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     validations = 0
     real_validate = validate_dataset_admission
@@ -1344,7 +1367,10 @@ async def test_curate_persists_a_fallback_validation_for_publish_to_reuse(
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     validations = 0
     real_validate = validate_dataset_admission
@@ -1426,7 +1452,8 @@ async def test_curate_rejects_replaced_complete_envelope(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
 
@@ -1470,7 +1497,8 @@ async def test_curate_retains_exact_admission_report_before_atomic_rename(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=tmp_path / "catalog"
+            dataset_catalog_root=tmp_path / "catalog",
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
 
@@ -1531,7 +1559,10 @@ async def test_force_add_curate_then_publish_retains_blocked_report(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     publication_id = uuid4()
 
@@ -1631,7 +1662,9 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(
-            dataset_catalog_root=catalog_root, dataset_max_task_bytes=16 * 1024**3
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+            dataset_max_task_bytes=16 * 1024**3,
         )  # type: ignore[arg-type]
     )
     limits: list[ImportLimits] = []
@@ -1726,7 +1759,10 @@ async def test_publish_refusal_names_its_code_and_detail_in_the_failure(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
 
     async def load_context(request: DatasetWorkflowInput):
@@ -1986,7 +2022,8 @@ async def test_curate_refuses_untrusted_retained_admission_report(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
     updates: list[dict[str, object]] = []
@@ -2075,6 +2112,7 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
             dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
             dataset_max_task_bytes=16 * 1024**3,
         )
     )
@@ -2136,7 +2174,8 @@ async def test_curate_retries_after_a_transient_partial_attempt(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
     output_roots: list[Path] = []
@@ -2216,7 +2255,8 @@ async def test_curate_cleans_up_an_interrupted_report_write(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
 
@@ -2320,7 +2360,8 @@ async def test_publish_and_replay_revalidate_retained_admission_before_import(
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
         )
     )
 
@@ -2381,7 +2422,10 @@ async def test_curate_revalidates_when_the_persisted_report_is_another_receipts(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     validations = 0
     real_validate = validate_dataset_admission
@@ -2454,7 +2498,10 @@ async def test_curate_revalidates_when_a_cached_license_path_is_foreign(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     validations = 0
     real_validate = validate_dataset_admission
@@ -2513,7 +2560,10 @@ async def test_prepare_persists_a_fresh_report_before_anything_else(
         ),
     )
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
     updates: list[dict[str, object]] = []
 
@@ -2619,7 +2669,10 @@ async def test_curate_revalidates_when_a_cached_report_has_an_empty_title(
     report = _edited_report(catalog_root, definition, blank_title)
     context = _cached_run_context(tmp_path, definition, catalog_root, report)
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
 
     assert await _curate_counting_validations(activities, context, monkeypatch) == 1
@@ -2639,7 +2692,10 @@ async def test_curate_revalidates_when_a_cached_pass_report_has_no_metadata(
     report = _edited_report(catalog_root, definition, drop_metadata)
     context = _cached_run_context(tmp_path, definition, catalog_root, report)
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
 
     assert await _curate_counting_validations(activities, context, monkeypatch) == 1
@@ -2659,7 +2715,10 @@ async def test_curate_revalidates_when_a_cached_license_path_is_nested(
     report = _edited_report(catalog_root, definition, nest_license)
     context = _cached_run_context(tmp_path, definition, catalog_root, report)
     activities = DatasetActivities(
-        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
     )
 
     assert await _curate_counting_validations(activities, context, monkeypatch) == 1

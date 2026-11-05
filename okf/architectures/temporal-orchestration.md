@@ -241,6 +241,11 @@ Every `DatasetPublishWorkflow` activity scheduled through `_activity` (all but t
 heartbeat timeout, so a killed attempt is retried on the live worker in minutes, not after its
 24-hour deadline; a restart still spends one of the twenty attempts (Temporal cannot exclude a shutdown failure from the count), and publish retries are safe
 because uploads are content-addressed and the publication commits in one transaction.
+A retry can start while its timed-out attempt's thread still runs, since Python cannot
+interrupt a thread, so each pipeline activity holds its run's attempt lock (`_exclusive_attempt`),
+which that attempt's threads keep until their work returns: at most one attempt's work per run
+runs at once, and a retry waits, heartbeating, up to 30 minutes before failing with
+`dataset_attempt_lock_timeout` ([dataset loading pipeline](dataset-loading-pipeline.md)).
 Job and plugin activities share the independent `activity_heartbeat` helper; plugin
 imports do not initialize the job service stack.
 Already scheduled activities retain the timeouts recorded in their history. Launch

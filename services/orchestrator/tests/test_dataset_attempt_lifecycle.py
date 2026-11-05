@@ -12,14 +12,15 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 from test_dataset_activities import (
     _curated_fixture,
     _workflow_input,
@@ -28,6 +29,8 @@ from test_dataset_activities import (
 
 from ge_api.services.dataset_admission import validate_dataset_admission
 from ge_api.services.harbor_dataset_curate import CurationRefused
+from ge_api.services.harbor_dataset_import import ImportLimits, _offload
+from ge_core.ports.identity import Role
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
     _curate_atomically,
@@ -38,6 +41,7 @@ from ge_orchestrator.dataset_attempts import (
     _attempt_dir,
     _heartbeating,
     _sweep_abandoned_attempts,
+    _try_run_lock,
 )
 from ge_orchestrator.dataset_attempts import (
     _HEARTBEAT_INTERVAL as _PRODUCTION_INTERVAL,
@@ -60,7 +64,8 @@ def _heartbeat_context(tmp_path: Path):
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
-            dataset_catalog_root=catalog_root
+            dataset_catalog_root=catalog_root,
+            dataset_envelope_root=final_root.parent,
         )
     )
     return activities, context, final_root
@@ -92,6 +97,7 @@ async def test_activity_heartbeats_while_blocking_thread_work_runs(
         timedelta(milliseconds=20),
     )
     monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "wait_for_cancelled", asyncio.Event().wait)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
@@ -450,6 +456,7 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
 ) -> None:
     """The wrapper tells thread work, which cannot be interrupted, to stop."""
     monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "wait_for_cancelled", asyncio.Event().wait)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
     flags: list[threading.Event | None] = []
     started = asyncio.Event()
@@ -470,6 +477,40 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
 
     # The wrapper sets the flag on the loop; the bound only guards a regression.
     assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
+
+
+async def test_a_cancel_request_raises_the_flag_while_work_waits_out_its_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The importer waits out its thread on a cancel, so the cancel reaches the
+    wrapper only after that thread ends; the request itself must raise the flag."""
+    requested = asyncio.Event()
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    monkeypatch.setattr(activity, "wait_for_cancelled", requested.wait)
+    started = threading.Event()
+    stopped: list[bool] = []
+
+    def copy() -> None:
+        """Copy until the attempt's flag says stop, as the snapshot reader does."""
+        flag = _ATTEMPT_CANCELLED.get()
+        assert flag is not None
+        started.set()
+        stopped.append(flag.wait(5))
+
+    @_heartbeating
+    async def work() -> None:
+        """Offload the copy the way the importer does."""
+        await _offload(copy)
+
+    task = asyncio.create_task(work())
+    assert await asyncio.to_thread(started.wait, 30)
+    requested.set()  # Temporal records the request, then cancels the task
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert stopped == [True]
 
 
 def test_a_sweep_survives_another_sweep_removing_a_dir_first(
@@ -588,6 +629,7 @@ async def test_a_cancel_just_before_the_install_never_installs(
     at_barrier = threading.Event()
     proceed = threading.Event()
     monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "wait_for_cancelled", asyncio.Event().wait)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
 
     def curate(source_root, out_root, **kwargs):
@@ -652,3 +694,230 @@ def test_a_failing_sweep_still_removes_the_attempts_own_work_dir(
         _curate_atomically(context, report)
 
     assert not list(final_root.parent.glob(".run-id.*"))
+
+
+def _stale_attempt_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[DatasetActivities, Path, list[int], list[int], threading.Event, object]:
+    """A curate activity whose curation thread runs until the returned event is set,
+    with its heartbeats and context loads recorded."""
+    activities, context, final_root = _heartbeat_context(tmp_path)
+    beats: list[int] = []
+    loads: list[int] = []
+    release = threading.Event()
+    started = threading.Event()
+
+    async def load_context(request: DatasetWorkflowInput):
+        """Count the load, which an attempt makes only once it holds the run lock."""
+        loads.append(1)
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Discard the run update."""
+        del run_id, values
+
+    def blocked_curate(source_root, out_root, **kwargs):
+        """Run until released, as a long copy does; a cancel cannot interrupt it."""
+        del source_root, kwargs
+        started.set()
+        release.wait(30)
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._ATTEMPT_LOCK_POLL",
+        timedelta(milliseconds=10),
+    )
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "wait_for_cancelled", asyncio.Event().wait)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset", blocked_curate
+    )
+    return activities, final_root, beats, loads, release, started
+
+
+async def _cancel_once_its_thread_runs(
+    activities: DatasetActivities, started: threading.Event
+) -> None:
+    """Start a curate attempt, then cancel it while its curation thread runs on."""
+    stale = asyncio.create_task(
+        activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
+    )
+    assert await asyncio.to_thread(started.wait, 30)
+    stale.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stale
+
+
+async def test_a_retry_waits_for_a_stale_attempts_thread_then_proceeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled attempt's thread keeps the run lock until it exits; the retry
+    heartbeats while it waits, then runs."""
+    activities, final_root, beats, loads, release, started = _stale_attempt_setup(
+        tmp_path, monkeypatch
+    )
+    lock_path = final_root.parent / ".run-id.attempt.lock"
+    await _cancel_once_its_thread_runs(activities, started)
+
+    retry = asyncio.create_task(
+        activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
+    )
+    beats_before = len(beats)
+    await asyncio.sleep(0.3)
+
+    assert not retry.done()
+    assert loads == [1]  # the retry has not started its work
+    assert len(beats) - beats_before >= 5
+    assert lock_path.exists()
+
+    release.set()
+    await asyncio.wait_for(retry, timeout=30)
+
+    assert loads == [1, 1]
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    assert not lock_path.exists()
+
+
+async def test_a_retry_whose_stale_attempt_never_ends_fails_with_a_named_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait is bounded: past it the retry fails, final, naming the lock wait."""
+    activities, final_root, _, loads, release, started = _stale_attempt_setup(
+        tmp_path, monkeypatch
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._ATTEMPT_LOCK_WAIT",
+        timedelta(milliseconds=200),
+    )
+    lock_path = final_root.parent / ".run-id.attempt.lock"
+    await _cancel_once_its_thread_runs(activities, started)
+
+    try:
+        with pytest.raises(ApplicationError) as caught:
+            await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
+    finally:
+        release.set()
+
+    assert caught.value.type == "dataset_attempt_lock_timeout"
+    assert caught.value.non_retryable
+    assert loads == [1]
+    for _ in range(300):  # the stale thread ends once released, and unlocks
+        if not lock_path.exists():
+            break
+        await asyncio.sleep(0.1)
+    assert not lock_path.exists()
+
+
+def test_a_sweep_removes_a_killed_workers_run_lock_but_not_a_held_one(
+    tmp_path: Path,
+) -> None:
+    """A run lock outlives only a killed worker; one an attempt holds stays."""
+    left = tmp_path / ".run-a.attempt.lock"
+    held = tmp_path / ".run-b.attempt.lock"
+    left.write_bytes(b"")
+    held.write_bytes(b"")
+    descriptor = os.open(held, os.O_RDWR)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _sweep_abandoned_attempts(tmp_path)
+    finally:
+        os.close(descriptor)
+
+    assert not left.exists()
+    assert held.exists()
+
+
+def test_an_attempt_that_locked_a_released_lock_file_defers_to_its_successor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between opening the lock file and locking it, its holder released and
+    unlinked it and another attempt locked a new one: the new one decides."""
+    lock_path = tmp_path / ".run-id.attempt.lock"
+    lock_path.write_bytes(b"")
+    real_flock = fcntl.flock
+    successor: list[int] = []
+
+    def flock_after_a_handover(descriptor: int, operation: int) -> None:
+        """Hand the run over to a successor just before the first lock lands."""
+        if not successor:
+            os.unlink(lock_path)
+            successor.append(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600))
+            real_flock(successor[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+        real_flock(descriptor, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock_after_a_handover)
+    try:
+        assert _try_run_lock(lock_path, create=True) is None
+    finally:
+        os.close(successor[0])
+    monkeypatch.undo()
+
+    descriptor = _try_run_lock(lock_path, create=True)
+    assert descriptor is not None
+    os.close(descriptor)
+
+
+async def test_the_publish_import_reads_through_the_attempts_cancel_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled publish waits out its snapshot copy, which polls the same flag
+    curation polls."""
+    activities, context, _ = _heartbeat_context(tmp_path)
+    context.run = SimpleNamespace(
+        manifest_digest="sha256:" + "0" * 64, requested_by="admin"
+    )
+    handed: list[object] = []
+
+    class _Built(Exception):
+        """Stop the publish once the importer has been built."""
+
+    def importer(**kwargs: object) -> None:
+        """Record the stop callback the reader was given."""
+        handed.append(kwargs["reader"]._should_stop)  # type: ignore[attr-defined]
+        raise _Built
+
+    async def nothing(*args: object, **kwargs: object) -> None:
+        """Skip the admission report checks this test is not about."""
+        del args, kwargs
+
+    class Session:
+        """A session whose one user is an admin."""
+
+        async def get(self, model: object, identity: object) -> SimpleNamespace:
+            """Return the admin."""
+            del model, identity
+            return SimpleNamespace(user_id="admin", role=Role.ADMIN, display_name="A")
+
+    @asynccontextmanager
+    async def session_scope(settings: object) -> AsyncIterator[Session]:
+        """Hand out the admin session."""
+        del settings
+        yield Session()
+
+    module = "ge_orchestrator.dataset_activities"
+    monkeypatch.setattr(activities, "_load_admission_report", nothing)
+    monkeypatch.setattr(activities, "_require_retained_report", nothing)
+    monkeypatch.setattr(f"{module}.session_scope", session_scope)
+    monkeypatch.setattr(f"{module}.get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(f"{module}.build_object_storage", lambda settings: None)
+    monkeypatch.setattr(f"{module}.PostgresDatasetPublisher", lambda **kwargs: None)
+    monkeypatch.setattr(f"{module}.HarborDatasetImporter", importer)
+    monkeypatch.setattr(
+        f"{module}.ImportLimits.from_settings", lambda settings: ImportLimits()
+    )
+    flag = threading.Event()
+    token = _ATTEMPT_CANCELLED.set(flag)
+    try:
+        with pytest.raises(_Built):
+            await activities._publish_once(context, "run-id", at_stage="publish")  # type: ignore[arg-type]
+    finally:
+        _ATTEMPT_CANCELLED.reset(token)
+
+    assert handed == [flag.is_set]

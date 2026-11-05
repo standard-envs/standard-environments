@@ -945,6 +945,8 @@ def _stop_if_asked(opened: _OpenedRegular | None = None) -> None:
 
 
 def _read_opened(opened: _OpenedRegular) -> bytes | None:
+    """The opened file's bytes from its start, polling the stop request per chunk;
+    None when a read fails."""
     chunks: list[bytes] = []
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
@@ -1833,6 +1835,7 @@ def _directory_names(
     unsafe = False
     try:
         for name in os.listdir(directory_fd):
+            _stop_if_asked()
             entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
             if stat.S_ISLNK(entry.st_mode):
                 unsafe = True
@@ -1862,6 +1865,8 @@ def _directory_resources(
             directory_fd, relative_directory = pending.pop()
             try:
                 for name in os.listdir(directory_fd):
+                    # Per entry, not only per read chunk: a zero-byte file has none.
+                    _stop_if_asked()
                     entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                     if stat.S_ISLNK(entry.st_mode):
                         return None
@@ -2113,6 +2118,7 @@ def _task_tree_stat_index(
             directory_fd, relative_directory = pending.pop()
             try:
                 for name in os.listdir(directory_fd):
+                    _stop_if_asked()
                     entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                     if stat.S_ISLNK(entry.st_mode):
                         return None

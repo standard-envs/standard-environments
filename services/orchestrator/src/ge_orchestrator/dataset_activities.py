@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -85,6 +86,7 @@ from ge_core.taxonomy_report import TaskTaxonomyResult
 from .dataset_attempts import (
     _ATTEMPT_CANCELLED,
     _attempt_dir,
+    _exclusive_attempt,
     _heartbeating,
     _install_envelope,
     _sweep_abandoned_attempts,
@@ -440,6 +442,21 @@ def _contained(root: Path, relative: PurePosixPath) -> Path:
     return candidate
 
 
+def _one_attempt_per_run[R](
+    work: Callable[[DatasetActivities, DatasetWorkflowInput], Awaitable[R]],
+) -> Callable[[DatasetActivities, DatasetWorkflowInput], Awaitable[R]]:
+    """Hold the run lock around a pipeline activity, so at most one attempt's work
+    per run runs at once: a retry waits there while a stale attempt's thread runs."""
+
+    @functools.wraps(work)
+    async def wrapper(self: DatasetActivities, request: DatasetWorkflowInput) -> R:
+        """Run the activity once its run lock is held."""
+        async with _exclusive_attempt(self._run_lock_path(request.run_id)):
+            return await work(self, request)
+
+    return wrapper
+
+
 def _task_total(manifest: Path) -> int:
     try:
         document = tomllib.loads(manifest.read_text())
@@ -498,6 +515,19 @@ class DatasetActivities:
                 timeout_seconds=settings.taxonomy_subscription_timeout_seconds,
             )
         return self._taxonomy_subscription
+
+    def _run_lock_path(self, run_id: str) -> Path:
+        """The run's attempt lock, a sibling of its envelope under the envelope root."""
+        if not run_id or PurePosixPath(run_id).name != run_id:
+            raise ApplicationError(
+                "pipeline_identity_invalid",
+                type="pipeline_identity_invalid",
+                non_retryable=True,
+            )
+        return _contained(
+            self._settings.dataset_envelope_root,
+            PurePosixPath(f".{run_id}.attempt.lock"),
+        )
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
         try:
@@ -620,6 +650,8 @@ class DatasetActivities:
                 raise
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
+        """Hash the whole dataset tree once for admission, stopping at the attempt's
+        cancel; a block fails the activity unless force-add covers its findings."""
         admission_definition = _admission_contract(context.definition)
         cancelled = _ATTEMPT_CANCELLED.get()
         report = await asyncio.to_thread(
@@ -740,6 +772,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_prepare")
     @_heartbeating
+    @_one_attempt_per_run
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         """Validate the dataset once, persist the report and mark the run running."""
         context = await self._context(request)
@@ -780,6 +813,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_convert")
     @_heartbeating
+    @_one_attempt_per_run
     async def convert(self, request: DatasetWorkflowInput) -> int:
         """Record the convert stage; the bundle is already Harbor-shaped."""
         context = await self._context(request)
@@ -788,6 +822,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_curate")
     @_heartbeating
+    @_one_attempt_per_run
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         """Curate the envelope, or revalidate one a previous attempt finished."""
         context = await self._context(request)
@@ -878,6 +913,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_classify")
     @_heartbeating
+    @_one_attempt_per_run
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
         """Classify every curated task, reusing tasks a previous attempt finished."""
         context = await self._context(request)
@@ -1067,6 +1103,8 @@ class DatasetActivities:
     async def _publish_once(
         self, context: _Context, run_id: str, *, at_stage: str
     ) -> PublishResult:
+        """Import the curated envelope through the publisher; `at_stage` is the
+        writing stage (publish or replay) that fences its run-row writes."""
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
             raise ApplicationError(
@@ -1145,9 +1183,13 @@ class DatasetActivities:
         if snapshot_parent is not None:
             await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
         default_limits = ImportLimits.from_settings(self._settings)
+        cancelled = _ATTEMPT_CANCELLED.get()
         importer = HarborDatasetImporter(
             principal=principal,
-            reader=LocalManifestReader(),
+            # A cancelled import waits for its snapshot copy, which polls this.
+            reader=LocalManifestReader(
+                should_stop=None if cancelled is None else cancelled.is_set
+            ),
             publisher=publisher,
             limits=replace(
                 default_limits,
@@ -1178,6 +1220,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_publish")
     @_heartbeating
+    @_one_attempt_per_run
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         """Publish the envelope and record the publication on the run."""
         context = await self._context(request)
@@ -1192,6 +1235,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_verify")
     @_heartbeating
+    @_one_attempt_per_run
     async def verify(self, request: DatasetWorkflowInput) -> None:
         """Check the publication's task counts against the curated total."""
         context = await self._context(request)
@@ -1236,6 +1280,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_replay")
     @_heartbeating
+    @_one_attempt_per_run
     async def replay(self, request: DatasetWorkflowInput) -> None:
         """Publish again and require the duplicate of the first publication."""
         context = await self._context(request)
@@ -1254,6 +1299,7 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_cleanup")
     @_heartbeating
+    @_one_attempt_per_run
     async def cleanup(self, request: DatasetWorkflowInput) -> None:
         """Mark the run succeeded; the envelope is kept as evidence."""
         # Ticket 124 owns envelope reclamation. Retaining successful evidence is

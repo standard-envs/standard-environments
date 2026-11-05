@@ -316,15 +316,31 @@ def _make_directory(root: Path, target: Path) -> None:
         current = current.parent
 
 
-def _hash_file(path: Path) -> tuple[str, int]:
-    """`sha256:<hex>` and size of one file, streamed by `sha256_file`."""
-    hexdigest, size = sha256_file(path)
-    return f"sha256:{hexdigest}", size
+def _hash_file(path: Path, poll: Callable[[], None] | None = None) -> tuple[str, int]:
+    """`sha256:<hex>` and size of one file, streamed by `sha256_file`; with `poll`,
+    which may raise, streamed here so it runs before every chunk."""
+    if poll is None:
+        hexdigest, size = sha256_file(path)
+        return f"sha256:{hexdigest}", size
+    hasher = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while True:
+            poll()
+            chunk = handle.read(_CHUNK)
+            if not chunk:
+                break
+            hasher.update(chunk)
+            size += len(chunk)
+    return f"sha256:{hasher.hexdigest()}", size
 
 
-def _verify_object(target: Path, digest: str, size: int) -> None:
-    """Read a stored object back before agreeing it is the one we wanted."""
-    actual_digest, actual_size = _hash_file(target)
+def _verify_object(
+    target: Path, digest: str, size: int, poll: Callable[[], None] | None = None
+) -> None:
+    """Read a stored object back before agreeing it is the one we wanted; `poll`
+    runs before every chunk read."""
+    actual_digest, actual_size = _hash_file(target, poll)
     if actual_digest != digest or actual_size != size:
         raise CurationRefused(
             "object_corrupt",
@@ -493,6 +509,11 @@ def prune_pool(pool_root: Path, referenced: set[str]) -> int:
     return removed
 
 
+def _is_cancel(error: BaseException) -> bool:
+    """Whether `error` is a curation stopped on request rather than a bad object."""
+    return isinstance(error, CurationRefused) and error.code == "cancelled"
+
+
 class _ObjectStore:
     """Digest-keyed object store whose objects are also the envelope's files."""
 
@@ -609,6 +630,10 @@ class _ObjectStore:
             raise CurationRefused(
                 "cancelled", f"curation attempt was cancelled: {display}"
             )
+
+    def _verify(self, target: Path, digest: str, size: int) -> None:
+        """`_verify_object`, polling `should_stop` before every hashed chunk."""
+        _verify_object(target, digest, size, lambda: self._stop_if_asked(target.name))
 
     def _copy_object(self, source: Path, target: Path, display: str) -> None:
         """Copy a stored object to a new `target` chunk by chunk, polling `should_stop`;
@@ -781,7 +806,7 @@ class _ObjectStore:
             staging.unlink()
             return
         if target.exists():
-            _verify_object(target, digest, size)
+            self._verify(target, digest, size)
             staging.unlink()
         else:
             _make_directory(self.root, target.parent)
@@ -834,8 +859,10 @@ class _ObjectStore:
                 or pool_stat.st_size != path_stat.st_size
             ):
                 raise CurationRefused("pool_entry_invalid", str(pool_path))
-            _verify_object(pool_path, digest, path_stat.st_size)
-        except (OSError, CurationRefused):
+            self._verify(pool_path, digest, path_stat.st_size)
+        except (OSError, CurationRefused) as exc:
+            if _is_cancel(exc):
+                raise  # a stopped hash proves nothing against the entry
             #: Best-effort self-heal: this entry is confirmed bad, so the next
             #: successful placement can repair it instead of failing forever.
             with contextlib.suppress(OSError):
@@ -843,7 +870,9 @@ class _ObjectStore:
             return None
         try:
             self._place_from_pool(digest, path_stat.st_size, pool_path)
-        except (OSError, CurationRefused):
+        except (OSError, CurationRefused) as exc:
+            if _is_cancel(exc):
+                raise
             #: `pool_path` just verified good; a failure here is unrelated to
             #: it (a race, or this run's own target failing verification).
             return None
@@ -856,7 +885,7 @@ class _ObjectStore:
         if digest in self.blobs:
             return
         if target.exists():
-            _verify_object(target, digest, size)
+            self._verify(target, digest, size)
         else:
             _make_directory(self.root, target.parent)
             os.link(pool_path, target)
@@ -868,6 +897,8 @@ class _ObjectStore:
         self._links[(digest, REGULAR_MODE)] = target
 
     def _materialise(self, digest: str, mode: int, target: Path, display: str) -> None:
+        """Put the stored object at `target` with `mode`: a polled copy for its first
+        file at that mode, a hardlink to that copy for every later one."""
         source = self._links.get((digest, mode))
         if source is None:
             # First file of this content at this mode. The stored object is

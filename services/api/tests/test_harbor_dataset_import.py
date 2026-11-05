@@ -4,6 +4,7 @@ import asyncio
 import builtins
 import dataclasses
 import errno
+import hashlib
 import importlib
 import json
 import os
@@ -1508,6 +1509,86 @@ def test_snapshot_entries_are_bounded_and_lexical_independent_of_scandir_order(
     assert paths == sorted(paths)
     assert len(paths) == 8
     assert snapshot.resources.file_count == 5
+
+
+def test_a_stopped_reader_quits_a_snapshot_at_any_poll_with_nothing_left_open(
+    tmp_path: Path,
+) -> None:
+    """The reader polls per copied entry and per read chunk, so a snapshot stops at
+    whichever poll first says so, and closes every descriptor it opened."""
+    module = harbor_dataset_module()
+    source = tmp_path / "source"
+    bundle = source / "bundle"
+    (bundle / "empty-dir" / "deeper").mkdir(parents=True)
+    (bundle / "empty.txt").write_bytes(b"")
+    (bundle / "large.bin").write_bytes(b"x" * (3 * 1024 * 1024))
+    polls: list[int] = []
+    unstopped = module.LocalManifestReader(
+        should_stop=lambda: polls.append(1) is None and False
+    )
+    root_fd = unstopped.open_root(source)
+    try:
+        whole = tmp_path / "whole"
+        whole.mkdir(mode=0o700)
+        unstopped.snapshot_tree(
+            root_fd, "bundle", whole, module.ImportLimits(), module._JobCounters()
+        )
+        open_before = len(os.listdir("/proc/self/fd"))
+        for stop_at in range(1, len(polls) + 1):
+            asked: list[int] = []
+
+            def stop_here(stop_at: int = stop_at, asked: list[int] = asked) -> bool:
+                """Ask the snapshot to stop on poll `stop_at`."""
+                asked.append(1)
+                return len(asked) >= stop_at
+
+            stopped = tmp_path / f"stopped-{stop_at}"
+            stopped.mkdir(mode=0o700)
+            with pytest.raises(module.ImportCancelled):
+                module.LocalManifestReader(should_stop=stop_here).snapshot_tree(
+                    root_fd,
+                    "bundle",
+                    stopped,
+                    module.ImportLimits(),
+                    module._JobCounters(),
+                )
+            assert len(asked) == stop_at
+            assert len(os.listdir("/proc/self/fd")) == open_before, f"poll {stop_at}"
+    finally:
+        os.close(root_fd)
+
+    # Four entries, the empty file's one read, and three 1 MiB chunks plus EOF.
+    assert len(polls) == 4 + 1 + 4
+
+
+def test_a_stopped_object_hash_raises_the_cancel_not_a_manifest_refusal(
+    tmp_path: Path,
+) -> None:
+    """`read_object` reports a bad object as a manifest refusal; a stop is not one."""
+    module = harbor_dataset_module()
+    data = b"y" * (2 * 1024 * 1024)
+    hexdigest = hashlib.sha256(data).hexdigest()
+    folder = tmp_path / "objects" / "sha256" / hexdigest[:2] / hexdigest[2:4]
+    folder.mkdir(parents=True)
+    (folder / hexdigest).write_bytes(data)
+    record = module.ObjectRecord(
+        digest=f"sha256:{hexdigest}",
+        size_bytes=len(data),
+        content_type=None,
+        kind="blob",
+    )
+    asked: list[int] = []
+    reader = module.LocalManifestReader(
+        should_stop=lambda: asked.append(1) is None and len(asked) >= 2
+    )
+    root_fd = reader.open_root(tmp_path)
+    try:
+        with pytest.raises(module.ImportCancelled):
+            reader.read_object(root_fd, record, module.ImportLimits())
+    finally:
+        os.close(root_fd)
+
+    assert len(asked) == 2
 
 
 @pytest.mark.parametrize(

@@ -57,8 +57,9 @@ from ge_orchestrator.taxonomy_classification import (
 )
 
 
-def _settings(bar: float = TAXONOMY_CONFIDENCE_BAR) -> SimpleNamespace:
+def _settings(envelopes: Path, bar: float = TAXONOMY_CONFIDENCE_BAR) -> SimpleNamespace:
     return SimpleNamespace(
+        dataset_envelope_root=envelopes,
         taxonomy_openrouter_api_key=None,
         taxonomy_primary_confidence_bar=bar,
         taxonomy_fallback_transport="openrouter",
@@ -98,7 +99,7 @@ def _retrying_activity(
         }
     )
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -541,7 +542,7 @@ async def test_activity_persists_and_reuses_the_report(
     primary = FakeClassifier(_accepted_response())
     fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=primary,
         taxonomy_fallback=fallback,
     )
@@ -585,7 +586,7 @@ async def test_activity_honors_provider_retry_after(
     _write_bundles(tmp_path)
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=FakeClassifier(
             ClassifierResponse(
                 error=ClassificationError.RATE_LIMIT,
@@ -623,7 +624,7 @@ async def test_activity_refuses_manifest_over_reserved_task_budget_before_calls(
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     primary = FakeClassifier(_accepted_response())
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -684,7 +685,7 @@ async def test_activity_reads_a_report_larger_than_the_fixed_bound_for_its_tasks
     )
     primary = FakeClassifier(_accepted_response())
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -753,6 +754,7 @@ async def test_activity_applies_a_raised_bar_on_the_openrouter_routes(
     )
     activities = DatasetActivities(
         SimpleNamespace(
+            dataset_envelope_root=tmp_path,
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_fallback_transport="openrouter",
@@ -797,6 +799,7 @@ async def test_activity_opts_its_openrouter_routes_into_request_retries(
     )
     activities = DatasetActivities(
         SimpleNamespace(
+            dataset_envelope_root=tmp_path,
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_fallback_transport="openrouter",
@@ -831,7 +834,7 @@ async def test_activity_names_the_missing_key_when_no_classifier_is_configured(
 ) -> None:
     _write_bundles(tmp_path)
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
-    activities = DatasetActivities(_settings())
+    activities = DatasetActivities(_settings(tmp_path))
 
     async def context(request):
         return SimpleNamespace(
@@ -979,7 +982,7 @@ async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
     primary = FakeClassifier(_accepted_response())
     fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=primary,
         taxonomy_fallback=fallback,
     )
@@ -1066,7 +1069,7 @@ async def test_activity_keeps_successes_of_a_batch_with_one_retryable_failure(
         | {"incident-7": ClassifierResponse(error=ClassificationError.RATE_LIMIT)}
     )
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=primary,
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -1231,7 +1234,7 @@ async def test_activity_counts_best_guesses_on_the_run_row(
     _write_bundles(tmp_path)
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     activities = DatasetActivities(
-        _settings(),
+        _settings(tmp_path),
         taxonomy_primary=FakeClassifier(_weak_response(0.51)),
         taxonomy_fallback=FakeClassifier(_weak_response(0.62)),
     )
@@ -1318,7 +1321,7 @@ async def test_activity_applies_the_configured_bar(
     (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
     fallback = FakeClassifier(_accepted_response())
     activities = DatasetActivities(
-        _settings(0.85),
+        _settings(tmp_path, 0.85),
         taxonomy_primary=FakeClassifier(_weak_response(0.80)),
         taxonomy_fallback=fallback,
     )
@@ -1392,7 +1395,7 @@ def _activity_with_cache(
     if not (tmp_path / "tasks").exists():
         _write_bundles(tmp_path)
     activities = DatasetActivities(
-        _settings(bar),
+        _settings(tmp_path, bar),
         taxonomy_primary=primary,  # type: ignore[arg-type]
         taxonomy_fallback=FakeClassifier(_accepted_response()),
     )
@@ -1668,6 +1671,7 @@ async def test_concurrent_activities_share_one_in_flight_limiter(
     )
     activities = DatasetActivities(
         SimpleNamespace(
+            dataset_envelope_root=tmp_path,
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_fallback_transport="openrouter",
@@ -1951,6 +1955,7 @@ async def test_subscription_transport_makes_no_paid_fallback_call(
     )
     activities = DatasetActivities(
         SimpleNamespace(
+            dataset_envelope_root=tmp_path,
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,

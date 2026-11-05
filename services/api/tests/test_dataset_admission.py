@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -16,12 +17,16 @@ from pydantic import ValidationError
 
 from ge_api.services import dataset_admission as admission_module
 from ge_api.services.dataset_admission import (
+    _SHOULD_STOP,
     AdmissionCancelled,
     AdmissionFinding,
     AdmissionReceipt,
     AdmissionReportCorrupt,
     AllowedNopExceptionPolicy,
     OracleCalibrationPolicy,
+    _directory_names,
+    _directory_resources,
+    _task_tree_stat_index,
     admission_report_from_document,
     build_admission_report,
     validate_dataset_admission,
@@ -951,6 +956,30 @@ def test_a_scan_cancelled_at_any_read_leaves_no_descriptor_open(
                 tmp_path, definition, mode="full", should_stop=stop_here
             )
         assert len(os.listdir("/proc/self/fd")) == open_before, f"poll {stop_at}"
+
+
+@pytest.mark.parametrize(
+    "walk", [_directory_names, _directory_resources, _task_tree_stat_index]
+)
+def test_a_tree_walk_of_empty_files_stops_on_request(
+    tmp_path: Path, walk: Callable[[int, PurePosixPath], object]
+) -> None:
+    """Each walk polls per entry, so a tree whose zero-byte files give no read chunk
+    to poll at still stops, and closes the directories it opened."""
+    tree = tmp_path / "task"
+    (tree / "nested").mkdir(parents=True)
+    (tree / "empty.txt").write_bytes(b"")
+    (tree / "nested" / "also-empty.txt").write_bytes(b"")
+    root_fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    open_before = len(os.listdir("/proc/self/fd"))
+    token = _SHOULD_STOP.set(lambda: True)
+    try:
+        with pytest.raises(AdmissionCancelled):
+            walk(root_fd, PurePosixPath("task"))
+        assert len(os.listdir("/proc/self/fd")) == open_before
+    finally:
+        _SHOULD_STOP.reset(token)
+        os.close(root_fd)
 
 
 def test_full_admission_report_projects_approved_metadata_and_task_trees(

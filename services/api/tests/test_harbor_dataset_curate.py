@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -33,6 +34,7 @@ from ge_api.services.harbor_dataset_curate import (
     _DigestCache,
     _license_candidates,
     _ObjectStore,
+    _pool_object_path,
     curate_dataset,
     digest_bytes,
     prune_pool,
@@ -1629,6 +1631,42 @@ def test_a_stop_request_ends_an_executable_materialisation_between_chunks(
     assert not list(envelope.rglob("tool.bin"))
 
 
+def test_a_stop_request_ends_a_pool_verification_and_keeps_the_pool_entry(
+    tmp_path: Path,
+) -> None:
+    """A cancel landing while a pooled object is re-hashed stops between chunks,
+    and the entry, which the stopped hash said nothing against, stays pooled."""
+    size = 6 * 1024 * 1024
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        extra_files={"environment/large.bin": (b"x" * size, 0o644)},
+    )
+    curate_dataset(source, tmp_path / "first")  # pools large.bin, caches its digest
+    pool_root = tmp_path / _POOL_DIRNAME
+    pool_entry = _pool_object_path(pool_root, digest_bytes(b"x" * size))
+    assert pool_entry.is_file()
+    polls: list[int] = []
+    store = _ObjectStore(
+        tmp_path / "second",
+        pool_root=pool_root,
+        cache=_DigestCache(tmp_path / _DIGEST_CACHE_FILENAME),
+        should_stop=lambda: polls.append(1) is None and len(polls) >= 2,
+    )
+    path_stat = os.stat(
+        source / "tasks/alpha/environment/large.bin", follow_symlinks=False
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        store._absorb_from_pool(path_stat)
+
+    assert caught.value.code == "cancelled"
+    assert len(polls) == 2  # one 1 MiB chunk hashed of six
+    assert pool_entry.is_file()
+
+
 # --- Round 2: origin, the gates' end-to-end tests, and app records -----------
 
 
@@ -2045,9 +2083,11 @@ def test_a_second_curation_verifies_each_shared_digest_at_most_once(
     calls: list[str] = []
     original_verify = hdc._verify_object
 
-    def counting_verify(target: Path, digest: str, size: int) -> None:
+    def counting_verify(
+        target: Path, digest: str, size: int, poll: Callable[[], None] | None = None
+    ) -> None:
         calls.append(digest)
-        original_verify(target, digest, size)
+        original_verify(target, digest, size, poll)
 
     monkeypatch.setattr(hdc, "_verify_object", counting_verify)
 
@@ -2120,9 +2160,14 @@ def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
     verified: list[str] = []
     original_verify = hdc._verify_object
 
-    def counting_verify(target: Path, verified_digest: str, size: int) -> None:
+    def counting_verify(
+        target: Path,
+        verified_digest: str,
+        size: int,
+        poll: Callable[[], None] | None = None,
+    ) -> None:
         verified.append(verified_digest)
-        original_verify(target, verified_digest, size)
+        original_verify(target, verified_digest, size, poll)
 
     monkeypatch.setattr(hdc, "_verify_object", counting_verify)
 

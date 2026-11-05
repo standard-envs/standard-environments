@@ -6,6 +6,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -81,9 +82,12 @@ async def _run_at(
 
 
 def _activities(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    envelopes: Path | None = None,
 ) -> DatasetActivities:
-    """Dataset activities whose run-row writes go to the test's own session."""
+    """Dataset activities whose run-row writes go to the test's own session; a
+    pipeline activity also needs `envelopes`, where its run lock goes."""
 
     @asynccontextmanager
     async def test_session_scope(settings) -> AsyncIterator[AsyncSession]:
@@ -95,7 +99,9 @@ def _activities(
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.session_scope", test_session_scope
     )
-    return DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    return DatasetActivities(
+        settings=SimpleNamespace(dataset_envelope_root=envelopes)  # type: ignore[arg-type]
+    )
 
 
 async def _status_and_stage(session: AsyncSession, run_id: UUID) -> tuple[str, str]:
@@ -282,12 +288,13 @@ async def test_a_finalizer_keeps_the_status_a_run_already_finished_with(
     session: AsyncSession,
     users: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     status: str,
     finalizer: str,
 ) -> None:
     """A run finished another way stays so, and the finalizer does not raise."""
     run_id = await _run_at(session, users, status, "complete")
-    activities = _activities(session, monkeypatch)
+    activities = _activities(session, monkeypatch, tmp_path)
 
     if finalizer == "mark_failed":
         await activities.mark_failed(

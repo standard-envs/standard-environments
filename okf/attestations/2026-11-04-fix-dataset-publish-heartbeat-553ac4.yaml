@@ -138,3 +138,45 @@
   status: pass
   method: "Read the rewritten fence and admission-scan sentences against _attempt_fence(values, at_stage), DatasetActivities._update/_finalize and every call site's at_stage, cleanup/mark_failed/mark_cancelled, _full_admission_report's should_stop, and dataset_admission.validate_dataset_admission/_stop_if_asked; test_dataset_run_fence.py (stage-less late writes at verify/replay/classify, the finalizer error-code case) and test_a_stop_request_ends_a_full_admission_scan_at_its_next_read fail on the previous code. The rest of the note was not re-read."
   details: "Fence carries the writer's stage; finalizers never overwrite a finished row; the admission scan stops on cancel."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T11:47:59Z"
+  kind: reread
+  status: pass
+  method: "Read the new run-lock sentences against dataset_attempts._exclusive_attempt, _AttemptThreads, _RunLock, _wait_for_run_lock (_ATTEMPT_LOCK_WAIT 30 min, dataset_attempt_lock_timeout), _reclaim_run_lock and _heartbeating's cancel watch, and dataset_activities._one_attempt_per_run on prepare through cleanup; the curate row's pool sentence against harbor_dataset_curate._ObjectStore._verify and _absorb_from_pool; the reader sentence against LocalManifestReader._stop_if_asked. test_a_retry_waits_for_a_stale_attempts_thread_then_proceeds, test_a_retry_whose_stale_attempt_never_ends_fails_with_a_named_error, test_a_cancel_request_raises_the_flag_while_work_waits_out_its_thread and the pool, reader and walk stop tests fail with their guard removed and pass with it. The rest of both notes was not re-read."
+  details: "At most one attempt's work per run runs at once: a per-run attempt lock its threads keep; cancel flag raised at the request; importer, pool re-hash and admission walks poll it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T11:47:59Z"
+  kind: reread
+  status: pass
+  method: "Read the new run-lock sentences against dataset_attempts._exclusive_attempt, _AttemptThreads, _RunLock, _wait_for_run_lock (_ATTEMPT_LOCK_WAIT 30 min, dataset_attempt_lock_timeout), _reclaim_run_lock and _heartbeating's cancel watch, and dataset_activities._one_attempt_per_run on prepare through cleanup; the curate row's pool sentence against harbor_dataset_curate._ObjectStore._verify and _absorb_from_pool; the reader sentence against LocalManifestReader._stop_if_asked. test_a_retry_waits_for_a_stale_attempts_thread_then_proceeds, test_a_retry_whose_stale_attempt_never_ends_fails_with_a_named_error, test_a_cancel_request_raises_the_flag_while_work_waits_out_its_thread and the pool, reader and walk stop tests fail with their guard removed and pass with it. The rest of both notes was not re-read."
+  details: "At most one attempt's work per run runs at once: a per-run attempt lock its threads keep; cancel flag raised at the request; importer, pool re-hash and admission walks poll it."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T11:48:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for heartbeat, attempt, cancel, LocalManifestReader, snapshot and worker executor; no claim found names the run lock, the cancel watch or the reader's stop poll. The rest of each note was not read."
+  details: "dataset_attempts.py gains a per-run attempt lock and a cancel watch; main.py installs the attempt executor; LocalManifestReader takes an optional should_stop polled per entry and chunk."
+- note: "okf/datasets/benchmark-suites.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T11:48:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for heartbeat, attempt, cancel, LocalManifestReader, snapshot and worker executor; no claim found names the run lock, the cancel watch or the reader's stop poll. The rest of each note was not read."
+  details: "dataset_attempts.py gains a per-run attempt lock and a cancel watch; main.py installs the attempt executor; LocalManifestReader takes an optional should_stop polled per entry and chunk."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T11:48:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for heartbeat, attempt, cancel, LocalManifestReader, snapshot and worker executor; no claim found names the run lock, the cancel watch or the reader's stop poll. The rest of each note was not read."
+  details: "dataset_attempts.py gains a per-run attempt lock and a cancel watch; main.py installs the attempt executor; LocalManifestReader takes an optional should_stop polled per entry and chunk."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T11:48:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for heartbeat, attempt, lock and dataset orchestrator; no claim found names the per-run attempt lock. The rest of the note was not read."
+  details: "temporal-orchestration.md gained a paragraph on the dataset per-run attempt lock."

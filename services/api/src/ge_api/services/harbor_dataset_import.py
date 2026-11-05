@@ -443,6 +443,10 @@ class _Refusal(Exception):
         super().__init__(code)
 
 
+class ImportCancelled(Exception):
+    """An import stopped because its caller asked it to; it reports nothing."""
+
+
 @dataclass(slots=True)
 class _JobCounters:
     entries: int = 0
@@ -458,6 +462,16 @@ class _Snapshot:
 
 
 class LocalManifestReader:
+    def __init__(self, should_stop: Callable[[], bool] | None = None) -> None:
+        """Read through descriptors; `should_stop`, polled before every read chunk
+        and copied entry, makes the read in progress raise `ImportCancelled`."""
+        self._should_stop = should_stop
+
+    def _stop_if_asked(self) -> None:
+        """Raise `ImportCancelled` once the caller has asked the import to stop."""
+        if self._should_stop is not None and self._should_stop():
+            raise ImportCancelled
+
     def open_root(self, root: Path | str) -> int:
         raw = os.fspath(root)
         if _URI_RE.match(raw):
@@ -619,6 +633,7 @@ class LocalManifestReader:
             chunks: list[bytes] = []
             remaining = limits.max_manifest_bytes + 1
             while remaining:
+                self._stop_if_asked()
                 if time.monotonic() - started > limits.manifest_timeout_seconds:
                     raise _Refusal("resource_limit")
                 chunk = os.read(fd, min(_CHUNK, remaining))
@@ -658,6 +673,7 @@ class LocalManifestReader:
             if not stat.S_ISREG(before.st_mode) or not _same_stat(before, before_path):
                 raise _Refusal("path_forbidden")
             while True:
+                self._stop_if_asked()
                 if time.monotonic() - started > timeout_seconds:
                     raise _Refusal("resource_limit")
                 chunk = os.read(fd, min(_CHUNK, max_bytes + 1 - size))
@@ -697,6 +713,7 @@ class LocalManifestReader:
                     raise _Refusal("resource_limit")
                 names.append(item.name)
         for name in sorted(names):
+            self._stop_if_asked()
             relative = f"{prefix}/{name}" if prefix else name
             _relative_parts(relative, limits)
             try:
@@ -785,6 +802,7 @@ class LocalManifestReader:
             if not stat.S_ISREG(before.st_mode) or not _same_stat(before, path_stat):
                 raise _Refusal("member_replaced")
             while True:
+                self._stop_if_asked()
                 if time.monotonic() - started > limits.file_timeout_seconds:
                     raise _Refusal("resource_limit")
                 chunk = os.read(source, _CHUNK)
