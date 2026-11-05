@@ -101,20 +101,26 @@ Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection through its
 own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
 of plain pytest processes on four lanes within 4 GB and four cores, each lane under
-an xdist worker identity and so on its own fresh worker database. On Linux each lane
-runs in a `systemd-run --user` scope of its own that holds it, and everything it
-starts, to its share (1 GB with no swap and one core, `OOMPolicy=continue`). The
-lane's main process names its scope for the runner and reads the scope's
-`memory.events` once pytest exits: an OOM at the scope's own limit ends the chunk as
-over its share, and a kill by the host's OOM killer below the share keeps pytest's
-result and says so in the chunk's log. The runner, outside the scope, then ends all
-it still holds by writing `1` to its `cgroup.kill`: the kernel kills every member at
-once, a process still forking and a child that left the lane's session included. On
-a kernel without `cgroup.kill` (before 5.14) it kills each member in turn, reading
-them again until none is left, and after 5 seconds names in the log any still there.
-A systemd before 253 refuses `OOMPolicy` for a scope, so a second probe asks for it:
-where it is refused, the run keeps its own capped scope and samples each lane inside
-it, as below. A chunk never
+an xdist worker identity and so on its own fresh worker database. On Linux the run
+holds itself in a slice of its own capped at the whole budget (4 GB with no swap and
+four cores): one `StartTransientUnit` call on the user bus starts the runner's scope
+and that slice together, and systemd stops the slice once nothing in it runs. Each
+lane runs in that slice in a `systemd-run --user` scope of its own that holds it, and
+everything it starts, to its share (1 GB with no swap and one core,
+`OOMPolicy=continue`), so the kernel holds the lanes and the runner to the total as
+well as each lane to its share. The lane's main process names its scope for the runner
+and reads the scope's `memory.events` once pytest exits: an OOM at the scope's own
+limit ends the chunk as over its share, and a kill below the share, at the run's total
+or the host's, keeps pytest's result and says so in the chunk's log. The runner,
+outside the lane's scope, then ends all it still holds by writing `1` to its
+`cgroup.kill`: the kernel kills every member at once, a process still forking and a
+child that left the lane's session included. On a kernel without `cgroup.kill` (before
+5.14) it kills each member in turn, reading them again until none is left, and after 5
+seconds names in the log any still there. A systemd before 253 refuses `OOMPolicy` for
+a scope, so a second probe asks for it: where it is refused, the run keeps its capped
+slice and samples each lane inside it, as below. The process that runs the lanes,
+after a recording's exec to its lower priority, makes that probe itself, so a lane
+gets a scope or a share, never neither. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
@@ -127,7 +133,7 @@ started outlives the run, save a member the older-kernel fallback still finds at
 deadline and names in the log. A runner killed outright cannot, so each lane's main
 process has the kernel send it `SIGUSR1` when its runner dies, and then ends its own
 scope, itself last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays
-ignored. Where no cgroup scope holds (the probe checks the scope's own `memory.max`,
+ignored. Where no slice holds (the probe checks a probe slice's own `memory.max`,
 `memory.swap.max` and `cpu.max`), the lane count is the CPU bound: the gate runs at
 `nice 10`, thread pools are held to a lane's share of the cores, and an xdist worker
 count in `PYTEST_ADDOPTS` is dropped from every lane.
@@ -147,8 +153,8 @@ surface. Repository-wide test runs remain disabled.
 Only `make coverage-map` records the map (`scripts/coverage_map.py record`, from
 `origin/main`, so fetch first); no hook or timer starts one. It runs every test root
 in five-file chunks on two lanes inside the recording budget of 2 GB and two cores:
-on Linux each lane in a scope of its own with 1 GB, no swap and one core, as the gate's
-are, at `nice 19` and `ionice` idle; on macOS `nice 19` and
+on Linux each lane in a scope of its own with 1 GB, no swap and one core, in the run's
+2 GB slice, as the gate's are, at `nice 19` and `ionice` idle; on macOS `nice 19` and
 `taskpolicy -b`, with `scripts/lanes/rss_budget.py` and the runner ending any lane whose process
 tree passes 1 GB while a test runs, as the runner reads the process table once a
 second (`/proc` on Linux, one `ps` on macOS) and kills only that lane's tree, and

@@ -58,10 +58,18 @@ SKIPPED = frozenset(
 )
 #: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
 LOGS = Path.home() / ".cache" / "ge-bounded-suite"
-#: How long the scope probe may wait on a user bus before the run goes uncapped.
+#: How long a probe, or holding the run, may wait on the user bus before giving up.
 PROBE_SECONDS = 30
 #: Where this process's cgroup v2 is named, and where that hierarchy is mounted.
 CGROUP = ("/proc/self/cgroup", "/sys/fs/cgroup")
+#: Set on a capped run, naming the slice that holds it and its lanes to the budget.
+SLICE = "GE_BOUNDED_SUITE_SLICE"
+#: Asks the user manager for a scope and the slice it starts in, as one transaction.
+START_UNITS = (
+    *("busctl", "--user", "call", "org.freedesktop.systemd1"),
+    *("/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager"),
+    *("StartTransientUnit", "ssa(sv)a(sa(sv))"),
+)
 #: Set on each lane, naming the runner whose death ends the lane's scope.
 RUNNER = "GE_BOUNDED_SUITE_RUNNER"
 #: What the kernel sends a lane's main process once its runner dies; a signal of
@@ -71,19 +79,25 @@ ORPHANED = signal.SIGUSR1
 PR_SET_PDEATHSIG = 1
 #: How long ending a scope member by member may take before the run says what is left.
 EMPTY_SECONDS = 5
-#: The limits the probe scope asks for, and its cgroup's files once they hold.
-PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
+#: The limits the probe scope and slice ask for, and their cgroups' files once held.
+PROBE = Budget("probe", lanes=1, memory_mb=64, cpus=1, background=False)
+PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=100%")
 #: What a lane's scope adds: an OOM kill that leaves the scope running, which systemd
 #: refuses for scopes before 253; there the run keeps its cap and samples each lane.
 LANE_POLICY = ("-p", "OOMPolicy=continue")
-PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
-#: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
-PROBE_READ = (
-    "import pathlib\n"
+PROBE_SHOWS = ["67108864", "100000", "100000", "0"]
+#: Both probes' scripts end by printing one cgroup's limits.
+_CGROUP_LIMITS = (
     "line = next(l for l in open('/proc/self/cgroup') if l.startswith('0::'))\n"
-    "path = pathlib.Path('/sys/fs/cgroup' + line[3:].strip())\n"
+    "path = pathlib.Path('/sys/fs/cgroup' + line[3:].strip()){}\n"
     "names = ('memory.max', 'cpu.max', 'memory.swap.max')\n"
     "print(*((path / name).read_text().strip() for name in names))\n"
+)
+#: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
+PROBE_READ = "import pathlib\n" + _CGROUP_LIMITS.format("")
+#: Run before the probe slice holds it: prints those of its slice once told it does.
+PROBE_HELD = "import pathlib, sys\nsys.stdin.readline()\n" + _CGROUP_LIMITS.format(
+    ".parent"
 )
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
@@ -108,9 +122,53 @@ class Lock(Protocol):
 
 @functools.cache
 def capped() -> bool:
-    """Whether a user scope here holds its memory, swap and CPU limits: one asked for
-    them must show them in its own cgroup, or the run takes the per-lane share."""
-    return _probe(PROBE_LIMITS)
+    """Whether a slice here holds its memory, swap and CPU limits: one asked for them
+    must show them in its own cgroup, or the run takes the per-lane share."""
+    if platform.system() != "Linux" or not all(
+        map(shutil.which, ("busctl", "systemd-run"))
+    ):
+        return False
+    probe = subprocess.Popen(
+        [sys.executable, "-c", PROBE_HELD],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        if hold(probe.pid, PROBE, f"probe_{os.getpid()}_{os.urandom(3).hex()}"):
+            shown, _ = probe.communicate("\n", timeout=PROBE_SECONDS)
+            return shown.split() == PROBE_SHOWS
+        return False
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        probe.kill()
+        probe.communicate()
+
+
+def hold(pid: int, budget: Budget, name: str) -> str | None:
+    """Move process *pid* into a new scope in a new slice that holds *budget*, and that
+    systemd stops once nothing in it runs; the slice, or None if *pid* is not there."""
+    held, scope = f"app-ge_bounded_{name}.slice", f"ge-bounded-{name}.scope"
+    start = [
+        *(*START_UNITS, scope, "fail", "3", "PIDs", "au", "1", str(pid)),
+        *("Slice", "s", held, "CollectMode", "s", "inactive-or-failed", "1", held),
+        *("4", "MemoryMax", "t", str(budget.memory_mb << 20), "MemorySwapMax", "t"),
+        *("0", "CPUQuotaPerSecUSec", "t", str(budget.cpus * 1_000_000)),
+        # One transaction with the scope that needs it: never stopped before it starts.
+        *("StopWhenUnneeded", "b", "true"),
+    ]
+    deadline = time.monotonic() + PROBE_SECONDS
+    try:
+        done = subprocess.run(start, capture_output=True, timeout=PROBE_SECONDS)
+        while done.returncode == 0 and time.monotonic() < deadline:
+            rows = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+            if any(row.endswith(f"/{scope}") for row in rows):
+                return held
+            time.sleep(0.01)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
 
 
 @functools.cache
@@ -137,16 +195,10 @@ def _probe(limits: tuple[str, ...]) -> bool:
     return done.returncode == 0 and done.stdout.split() == PROBE_SHOWS
 
 
-def wrapper(budget: Budget) -> list[str]:
-    """The command prefix that runs a command inside *budget*: a capped scope on
-    Linux, and the lowest priority the OS offers for a background run."""
+def priority(budget: Budget) -> list[str]:
+    """The command prefix that runs a command at *budget*'s priority: the lowest the OS
+    offers for a background run, and `nice 10` for an uncapped one."""
     prefix: list[str] = []
-    if capped():
-        prefix = [
-            *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
-            *("-p", f"MemoryMax={budget.memory_mb}M", "-p", "MemorySwapMax=0"),
-            *("-p", f"CPUQuota={budget.cpus * 100}%", "--"),
-        ]
     if budget.background:
         prefix += ["nice", "-n", "19"]
         if platform.system() == "Darwin":
@@ -159,14 +211,16 @@ def wrapper(budget: Budget) -> list[str]:
 
 
 def lane_scope(budget: Budget, record: Path) -> list[str]:
-    """The prefix running a lane under `supervise` in a scope named as *record*, held
-    with all it starts to its share of *budget*; nothing where no scope holds limits."""
+    """The prefix running a lane under `supervise` in a scope named as *record* in the
+    run's slice, held with all it starts to its share of *budget*, or nothing."""
     if not lane_scopes():
         return []
     share, cores = budget.memory_mb // budget.lanes, budget.cpus * 100 // budget.lanes
+    held = os.environ.get(SLICE)
     return [
         *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
         f"--unit={record.name}",
+        *([f"--slice={held}"] if held else []),
         *("-p", f"MemoryMax={share}M", "-p", "MemorySwapMax=0"),
         # The kernel kills only past the share; `supervise` reads that on exit.
         *("-p", f"CPUQuota={cores}%", *LANE_POLICY, "--"),
@@ -240,8 +294,8 @@ def supervise(record: Path, command: list[str]) -> int:
         return OVER_BUDGET
     if events.get("oom_kill"):
         print(
-            f"bounded-suite: the host ran out of memory and ended "
-            f"{events['oom_kill']} of this lane's processes below its share",
+            f"bounded-suite: an OOM kill below this lane's share, at the run's total "
+            f"or the host's, ended {events['oom_kill']} of its processes",
             file=sys.stderr,
             flush=True,
         )
@@ -295,18 +349,24 @@ def end_scope(record: Path) -> None:
 
 
 def enter(budget: Budget) -> None:
-    """Run this process again inside *budget* unless it already is; without a cap,
-    each lane gets an even share that `rss_budget` holds it to."""
-    if os.environ.get(INSIDE) == budget.name:
-        return
-    os.environ[INSIDE] = budget.name
+    """Hold this process inside *budget* unless it already is; the process that runs
+    the lanes gives each an even share `rss_budget` holds where no scope holds one."""
+    if os.environ.get(INSIDE) != budget.name:
+        os.environ[INSIDE] = budget.name
+        if capped():
+            name = f"{os.getpid()}_{os.urandom(3).hex()}"
+            if (held := hold(os.getpid(), budget, name)) is None:
+                print("bounded-suite: systemd did not hold the run", file=sys.stderr)
+                raise SystemExit(2)
+            os.environ[SLICE] = held
+        if prefix := priority(budget):
+            sys.stdout.flush()
+            os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
+    # Decided after the exec, by the probes `lane_scope` reads, so the two agree.
     if not lane_scopes():
         os.environ[SHARE] = str(budget.memory_mb // budget.lanes)
         for pool in POOLS:
             os.environ[pool] = str(max(1, budget.cpus // budget.lanes))
-    if prefix := wrapper(budget):
-        sys.stdout.flush()
-        os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
 
 
 def serial_options(options: str) -> str:

@@ -57,31 +57,44 @@ def test_files_sharing_a_module_name_never_share_a_chunk(
     ]
 
 
-def test_a_capped_machine_runs_inside_a_scope_without_swap(
+def test_a_capped_machine_holds_the_run_and_its_lanes_in_one_slice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Linux holds the whole run to the budget; only a recording yields its cores."""
+    """Linux holds the runner and every lane to the budget in one slice, the gate at its
+    own priority in place; only a recording yields its cores."""
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
+    monkeypatch.setattr(bounded_suite, "lane_scopes", lambda: True)
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
-    scope = [
-        *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
-        *("-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%"),
-        "--",
-    ]
-    recording = bounded_suite.wrapper(bounded_suite.BUDGETS["recording"])
-    assert recording[: len(scope)] == scope
-    assert recording[len(scope) : len(scope) + 3] == ["nice", "-n", "19"]
-    gate = bounded_suite.wrapper(GATE)
-    assert "MemoryMax=4096M" in gate and "CPUQuota=400%" in gate
-    assert "nice" not in gate
+    held: list[tuple[int, bounded_suite.Budget]] = []
+
+    def hold(pid: int, budget: bounded_suite.Budget, name: str) -> str:
+        """Record whom the run asked to hold, within which budget."""
+        held.append((pid, budget))
+        return f"app-ge_bounded_{name}.slice"
+
+    monkeypatch.setattr(bounded_suite, "hold", hold)
+    started: list[list[str]] = []
+    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
+    for name in (bounded_suite.INSIDE, bounded_suite.SHARE, bounded_suite.SLICE):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    bounded_suite.enter(GATE)
+    assert held == [(os.getpid(), GATE)] and not started
+    assert bounded_suite.SHARE not in os.environ
+    lane = bounded_suite.lane_scope(GATE, Path("logs", "ge-lane-1-2.scope"))
+    assert f"--slice={os.environ[bounded_suite.SLICE]}" in lane
+    recording = bounded_suite.priority(bounded_suite.BUDGETS["recording"])
+    assert recording[:3] == ["nice", "-n", "19"]
+    assert bounded_suite.priority(GATE) == []
 
 
 def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A `systemd-run` that never answers falls back to the per-lane share."""
-    (tmp_path / "systemd-run").write_text("#!/bin/sh\nexec sleep 30\n")
-    (tmp_path / "systemd-run").chmod(0o755)
+    """A user bus that never answers falls back to the per-lane share."""
+    for tool in ("busctl", "systemd-run"):
+        (tmp_path / tool).write_text("#!/bin/sh\nexec sleep 30\n")
+        (tmp_path / tool).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     monkeypatch.setattr(bounded_suite, "PROBE_SECONDS", 0.5)
@@ -96,17 +109,21 @@ def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
 
 @pytest.mark.parametrize(
     ("shows", "holds"),
-    [("67108864 50000 100000 0", True), ("max 50000 100000 0", False), ("", False)],
+    [("67108864 100000 100000 0", True), ("max 100000 100000 0", False), ("", False)],
 )
-def test_a_scope_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
+def test_a_slice_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shows: str, holds: bool
 ) -> None:
-    """A user manager without the memory controller still starts a scope asked for
-    `MemoryMax`, so only the scope's own cgroup files say the limit holds."""
-    (tmp_path / "systemd-run").write_text(f"#!/bin/sh\necho '{shows}'\n")
-    (tmp_path / "systemd-run").chmod(0o755)
+    """A user manager without the memory controller still starts a slice asked for
+    `MemoryMax`, so only the slice's own cgroup files say the limit holds."""
+    for tool in ("busctl", "systemd-run"):
+        (tmp_path / tool).write_text("#!/bin/sh\nexit 1\n")
+        (tmp_path / tool).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(bounded_suite, "hold", lambda *_: "app-ge_bounded_1.slice")
+    shown = f"import sys\nsys.stdin.readline()\nprint({shows!r})\n"
+    monkeypatch.setattr(bounded_suite, "PROBE_HELD", shown)
     bounded_suite.capped.cache_clear()
     try:
         assert bounded_suite.capped() is holds
@@ -122,7 +139,7 @@ def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
     monkeypatch.setattr(bounded_suite, "lane_scopes", lambda: False)
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Darwin")
     budget = bounded_suite.BUDGETS["recording"]
-    assert bounded_suite.wrapper(budget) == ["nice", "-n", "19", "taskpolicy", "-b"]
+    assert bounded_suite.priority(budget) == ["nice", "-n", "19", "taskpolicy", "-b"]
     started: list[list[str]] = []
     monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
     for name in (bounded_suite.INSIDE, bounded_suite.SHARE, *bounded_suite.POOLS):
@@ -143,7 +160,7 @@ def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
     monkeypatch.setattr(bounded_suite, "capped", lambda: False)
     monkeypatch.setattr(bounded_suite, "lane_scopes", lambda: False)
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
-    assert bounded_suite.wrapper(GATE) == ["nice", "-n", "10"]
+    assert bounded_suite.priority(GATE) == ["nice", "-n", "10"]
     monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: None)
     for name in (bounded_suite.INSIDE, bounded_suite.SHARE, *bounded_suite.POOLS):
         monkeypatch.setenv(name, "")
