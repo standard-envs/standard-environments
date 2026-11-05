@@ -88,4 +88,12 @@ describe("documentation blocks", () => {
     expect(screen.getByRole("rowheader", { name: "Next header" })).toHaveAttribute("scope", "row");
     expect(screen.getByRole("cell", { name: "Next data" })).toBeInTheDocument();
   });
+  it("exposes checked and unchecked checklist states to assistive technology", () => {
+    render(<DocsBlocks blocks={[
+      { id: "done", type: "checkListItem", props: { checked: true }, content: [{ type: "text", text: "Finished task" }] },
+      { id: "todo", type: "checkListItem", props: { checked: false }, content: [{ type: "text", text: "Remaining task" }] },
+    ]} />);
+    expect(screen.getByRole("checkbox", { name: "Finished task" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Remaining task" })).not.toBeChecked();
+  });
 });

@@ -95,8 +95,10 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
     body = <hr className="border-border" />;
   } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
     body = <Table content={block.content} />;
-  } else if (block.type === "bulletListItem" || block.type === "numberedListItem" || block.type === "checkListItem") {
-    body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "checkListItem" ? (block.props?.checked ? "☑" : "☐") : block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+  } else if (block.type === "checkListItem") {
+    body = <div className="flex gap-3"><input type="checkbox" disabled checked={Boolean(block.props?.checked)} aria-label={Array.isArray(block.content) ? inlineText(block.content) : "Checklist item"} /><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+  } else if (block.type === "bulletListItem" || block.type === "numberedListItem") {
+    body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else {
     body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
   }
