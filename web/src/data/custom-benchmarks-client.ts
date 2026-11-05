@@ -132,7 +132,7 @@ export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly canLaunch?: boolean;
   /** An admin, who may publish or unpublish it. */
   readonly canPublish?: boolean;
-  /** Published and the caller no admin: its fields and members stay as published. */
+  /** Published, and the caller is not an admin, so its fields and members cannot change. */
   readonly locked?: boolean;
   /** When an admin published it to Community; null while private. */
   readonly publishedAt?: string | null;

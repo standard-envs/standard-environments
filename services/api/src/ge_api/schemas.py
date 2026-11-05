@@ -2354,7 +2354,7 @@ class CustomBenchmarkRead(BaseModel):
     can_launch: bool = False
     #: Whether the caller is an admin who may publish or unpublish it.
     can_publish: bool = False
-    #: Published, and the caller no admin: its fields and members stay as published.
+    #: Published, and the caller is not an admin: its fields and members cannot change.
     locked: bool = False
     #: A repository keeps it, so whoever reads it can open Prompts; a share may be View.
     has_prompts: bool = False

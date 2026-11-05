@@ -1,0 +1,91 @@
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, Alembic head, invalidation and share: no passage names the runtime revision or the listener's scopes. Not re-read otherwise."
+  details: "Attestation only (ALEMBIC_HEAD, 2026-11-05): schema_revision.py names cbcb6d8445ff, the custom benchmark publication migration; task_share_invalidation gains an every-account scope."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, Alembic head, invalidation and share: no passage names the runtime revision or the listener's scopes. Not re-read otherwise."
+  details: "Attestation only (ALEMBIC_HEAD, 2026-11-05): schema_revision.py names cbcb6d8445ff, the custom benchmark publication migration; task_share_invalidation gains an every-account scope."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, security_approved_at, share and publish: the approval gate it describes is the one publishing reuses unchanged. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): ALEMBIC_HEAD moves to cbcb6d8445ff, and the threat model and custom benchmarks note gain Publishing; publishing refuses unapproved generated members like a share does."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for Run again, rerun, Edit, benchmark grant, credential retry and ALEMBIC_HEAD: the rerun paragraph says it goes through POST /run-groups' checks, which still hold; no passage states Edit as the custom launch rule. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): run_group_retries' Run again projection takes launch_access, Edit or a published benchmark; ALEMBIC_HEAD moves to cbcb6d8445ff."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for Run again, rerun, Edit, benchmark grant, credential retry and ALEMBIC_HEAD: the rerun paragraph says it goes through POST /run-groups' checks, which still hold; no passage states Edit as the custom launch rule. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): run_group_retries' Run again projection takes launch_access, Edit or a published benchmark; ALEMBIC_HEAD moves to cbcb6d8445ff."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for Run again, rerun, Edit, benchmark grant, credential retry and ALEMBIC_HEAD: the rerun paragraph says it goes through POST /run-groups' checks, which still hold; no passage states Edit as the custom launch rule. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): run_group_retries' Run again projection takes launch_access, Edit or a published benchmark; ALEMBIC_HEAD moves to cbcb6d8445ff."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for Run again, rerun, Edit, benchmark grant, credential retry and ALEMBIC_HEAD: the rerun paragraph says it goes through POST /run-groups' checks, which still hold; no passage states Edit as the custom launch rule. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): run_group_retries' Run again projection takes launch_access, Edit or a published benchmark; ALEMBIC_HEAD moves to cbcb6d8445ff."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the API stream section naming TaskShareAuthorizationListener: it says live changes join that listener and resync on reconnect, still true. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): task_share_invalidation's listener also applies an every-account scope that publishing sends."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board for share, grant, owner and who may read, and benchmark-builder for private and publish: the builder still makes private benchmarks and names no publish tool; board reads still check every covered trial. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): custom-benchmarks.md gains Publishing; a published board is read through the same benchmark_access and trial checks as a View share."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board for share, grant, owner and who may read, and benchmark-builder for private and publish: the builder still makes private benchmarks and names no publish tool; board reads still check every covered trial. Not re-read otherwise."
+  details: "Attestation only (2026-11-05): custom-benchmarks.md gains Publishing; a published board is read through the same benchmark_access and trial checks as a View share."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the intro, Sharing, Membership and the new Publishing section against task_access.public_member, benchmark_access.launch_access, custom_benchmarks.require_unpublished, benchmark_publishing.set_published and the router; the visibility refusal line now points at Publish."
+  details: "Publishing (2026-11-05): admins publish and unpublish; a published benchmark is a View grant to every signed-in account plus run and fork; the owner's field and member changes refuse with 409 while published; the Community list and page."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Explicit benchmark grants section and the new section against benchmark_access.py, task_access.py and task_share_invalidation.invalidate_all_share_authorization."
+  details: "Published custom benchmarks (2026-11-05): who reaches a published benchmark, what stays private, and why owner requests will need a scan."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T18:09:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Custom benchmarks stay out of discovery' section against list_published and site_counts; nothing else in the note changes."
+  details: "Custom benchmarks stay out of discovery (2026-11-05): a published one lists on Community, filtered on its own keys, never in /datasets or site_counts."

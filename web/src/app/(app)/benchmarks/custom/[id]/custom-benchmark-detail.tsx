@@ -237,7 +237,7 @@ function CustomBenchmarkDetailView({
   const mayPublish = authorizedData?.canPublish === true;
   // Leaderboard, Analyze and Prompts settings follow Edit access; publishing does not freeze them.
   const settingsEditable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
-  // Fields and members: a published benchmark changes only through an admin.
+  // Only an admin changes a published benchmark's fields and members.
   const editable = settingsEditable && authorizedData?.locked !== true;
   const launchable = !!authorizedData && (authorizedData.canLaunch ?? settingsEditable) && !archived;
 

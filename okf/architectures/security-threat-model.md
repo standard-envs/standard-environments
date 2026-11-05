@@ -870,12 +870,12 @@ Benchmark-derived authoring writes lock the task family identity, task/draft row
 
 ## Published custom benchmarks (2026-11-05)
 
-An admin's publish acts as a View grant to every signed-in account plus run and fork rights over the members
-(`okf/datasets/custom-benchmarks.md`, Publishing). Anyone signed in can then run another user's tasks on their
-own credentials, so a malicious member could try to read what the agent environment holds; only admins publish
-today, and an owner's request will need a security scan before approval. Publishing refuses unapproved
-generated members, owner-only and draft groups stay private, signed-out visitors get nothing, and publish or
-unpublish clears cached stream grants on every replica.
+Publishing gives every signed-in account a View grant on the benchmark, plus run and fork rights over its
+members (`okf/datasets/custom-benchmarks.md`, Publishing). Anyone signed in can then run another user's tasks
+on their own credentials, so a malicious member could try to read what the agent environment holds. Only admins
+publish today; an owner's request will need a security scan before approval. Publishing refuses unapproved
+generated members, and owner-only and draft groups stay private. Signed-out visitors get nothing. Publish and
+unpublish clear cached stream grants on every replica.
 
 ## Zero pilot replica privilege (2026-10-18)
 

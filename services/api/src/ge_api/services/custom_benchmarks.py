@@ -656,8 +656,8 @@ async def _mark_member_boards(
 async def repoint_members(
     session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """Move the task owner's live benchmarks only where the caller may edit. Archived,
-    deleting and (but for an admin) published benchmarks keep their pinned versions."""
+    """Move the owner's live benchmarks where the caller may edit. Archived and deleting
+    ones keep their pinned versions, and published ones do unless an admin saves."""
     moved = (
         await session.scalars(
             sa.select(CustomBenchmark.benchmark_id)

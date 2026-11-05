@@ -32,8 +32,8 @@ def benchmark_grant(
 
 
 def public_benchmark() -> sa.ColumnElement[bool]:
-    """Whether the selected benchmark is published: any signed-in account reads and
-    runs it, as a View grant reads it."""
+    """Whether the selected benchmark is published, so any signed-in account may read
+    and run it."""
     return CustomBenchmark.visibility == "public"
 
 
@@ -51,8 +51,8 @@ def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
 
 
 def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
-    """A member of a published benchmark, unless an unapproved generated task; one
-    uncorrelated set, so a task list reads it once rather than per row."""
+    """Whether the task is in a published benchmark and is no unapproved generated task.
+    The set is uncorrelated, so a task list computes it once, not once per row."""
     return task_id.in_(
         sa.select(CustomBenchmarkTask.task_id)
         .join(

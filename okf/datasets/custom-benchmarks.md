@@ -285,7 +285,7 @@ and makes it private again with `POST .../unpublish`. Both are idempotent and ru
 grants (`invalidate_all_share_authorization`). It is refused for an archived or deleting benchmark (409), and,
 with the share dialog's message, while a member is a generated task awaiting security approval (422).
 
-A published benchmark acts as a View grant to every signed-in account, plus launch rights, on every lane:
+Publishing gives every signed-in account a View grant on the benchmark, plus launch rights, on every lane:
 
 - **Read**: `benchmark_access(edit=False)` admits it, so its detail, members, leaderboard, Run scores,
   Analyze and Zero leaderboard pages open; `shared_group` opens its ordinary groups, jobs, trials and
@@ -297,22 +297,23 @@ A published benchmark acts as a View grant to every signed-in account, plus laun
 - **Not granted**: Edit. Leaderboard settings, comparison and model groups, group watches, Prompts drafts,
   sharing and Task QA keep their owner, editor and operator rules.
 
-While published, the owner and editors cannot change its fields or members: rename, reorder, remove,
-append, fork into it, archive and linking a repository all refuse with 409 ("this benchmark is published;
-only an admin changes it now"), and a private save of a member leaves the published pin where it was.
-Admins can. Deleting stays admin-only (`can_delete`). A signed-out visitor still reaches none of it.
+While the benchmark is published, the API refuses its owner's and editors' changes to its fields or
+members with 409 ("this benchmark is published; only an admin changes it now"). The refused changes are
+rename, reorder, remove, append, fork into it, archive and linking a repository. A private save of a
+member task leaves the published benchmark pinned to the version it held. Admins can make every one of
+these changes. Deleting stays admin-only (`can_delete`). A signed-out visitor still reaches none of it.
 
 `GET /custom-benchmarks?public=true` lists published live benchmarks, newest published first, with `q`
 (name or description), `domain` and `capability` (one key each); `shared=true` keeps matching explicit
 grants only, and the two together are a 422. Reads carry `owner_name`, `published_at`, `can_launch`,
-`can_publish` and `locked` (published, and the caller no admin).
+`can_publish` and `locked` (published, and the caller is not an admin).
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
 Library and above the Community list. The detail page shows a `community` chip, the owner, and a band
 saying anyone signed in can read, run and fork it; an admin's menu holds Publish to Community or Unpublish
 from Community. A locked owner keeps Share and loses Edit, Archive and the member table's reorder and
-remove; a reader without Edit gets the selection and launcher from `can_launch`. Community benchmarks
+remove. A reader without Edit can still select members and launch runs, because `can_launch` is true. Community benchmarks
 count nowhere in the Library or the landing site's benchmark number.
 
 ## Forking
