@@ -96,7 +96,8 @@ if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
   ids="$(in_flight)" || exit 70
   if [[ -n "${ids}" ]]; then
     [[ -z "${GE_RELEASE_APPLYING:-}" ]] || exit 75
-    echo "${commit}" >"${pending}.new" && mv "${pending}.new" "${pending}"
+    echo "${commit}" >"${pending}.new"
+    mv "${pending}.new" "${pending}"
     # The unit runs a copy: the runner's checkout is rewritten by its next job.
     cp "$0" "${state}/release-apply.sh.new" && mv "${state}/release-apply.sh.new" "${state}/release-apply.sh"
     if ! unit_alive; then
