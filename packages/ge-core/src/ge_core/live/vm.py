@@ -203,7 +203,7 @@ class VmLivePublication:
                     break
                 changed = asyncio.create_task(changes.changed.wait())
                 try:
-                    # Review: only a failed publish arms this approved retry backoff.
+                    # Only failed publication arms a retry backoff.
                     # Successful snapshots wait indefinitely for native changes or Stop.
                     await asyncio.wait(
                         [changed, stopped],

@@ -124,9 +124,11 @@ async def main():
             }
         )
     )
+    cache = Path.home() / ".cache" / "general-environments"
+    cache.mkdir(parents=True, exist_ok=True)
     for repeat in range(3):
         with tempfile.TemporaryDirectory(
-            prefix="native-files-", dir=Path.home() / ".cache"
+            prefix="native-files-", dir=cache
         ) as directory:
             root = Path(directory)
             before, old_steps = await vm_sample(baseline_vm, root / "before-vm")

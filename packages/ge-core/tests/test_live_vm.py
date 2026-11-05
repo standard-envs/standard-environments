@@ -138,9 +138,12 @@ def test_one_drain_reaches_verifier_output_after_an_empty_agent(
     assert len(calls) == 3 and len(agent_calls) == 2
 
 
-@pytest.mark.parametrize("source", ["raw", "codex-exec", "codex-session"])
+@pytest.mark.parametrize(
+    "source", ["raw", "codex-exec", "codex-session", "codex-fallback-empty"]
+)
+@pytest.mark.parametrize("arrival", ["startup", "event"])
 async def test_a_single_event_drains_the_current_transcript_burst(
-    tmp_path: Path, monkeypatch, source: str
+    tmp_path: Path, monkeypatch, source: str, arrival: str
 ) -> None:
     """Bounded tail chunks cannot leave an otherwise quiet burst unpublished."""
     from ge_core.live import native_tail, vm
@@ -155,7 +158,7 @@ async def test_a_single_event_drains_the_current_transcript_burst(
     expected = ["a" * (256 * 1024), "b" * (256 * 1024), "tail"]
     transcript = trial / "agent" / f"{agent}.txt"
     if source == "raw":
-        transcript.write_text("".join(expected))
+        contents = "".join(expected)
     else:
         expected = ["first message", "second message", "third message"]
         monkeypatch.setattr(native_tail, "MAX_RAW_BYTES_PER_POLL", 128)
@@ -164,8 +167,10 @@ async def test_a_single_event_drains_the_current_transcript_burst(
             transcript = trial / "agent" / "sessions" / "rollout.jsonl"
             transcript.parent.mkdir()
         records = []
+        if source == "codex-fallback-empty":
+            records.append({"type": "thread.started", "thread_id": "x" * 200})
         for index, message in enumerate(expected):
-            if source == "codex-exec":
+            if source != "codex-session":
                 records.append(
                     {
                         "type": "item.completed",
@@ -191,7 +196,7 @@ async def test_a_single_event_drains_the_current_transcript_burst(
                 records.append(
                     {"type": "event_msg", "payload": {"type": "task_complete"}}
                 )
-        transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+        contents = "".join(json.dumps(record) + "\n" for record in records)
 
     changes = SimpleNamespace(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
@@ -220,12 +225,33 @@ async def test_a_single_event_drains_the_current_transcript_burst(
         scrub=lambda text: text,
         poll_seconds=0.01,
     )
+    first_chunks = []
+    tail_agent = publication._watcher._publisher._tail_agent
+
+    def observed_tail(*args, **kwargs):
+        """Record the first bounded fallback chunk after the source appears."""
+        result = tail_agent(*args, **kwargs)
+        if transcript.exists():
+            first_chunks.append((len(result.projection.steps), result.has_unread_input))
+        return result
+
+    monkeypatch.setattr(publication._watcher._publisher, "_tail_agent", observed_tail)
+    if arrival == "startup":
+        transcript.write_text(contents)
     stop = asyncio.Event()
     runner = asyncio.create_task(publication.run(stop))
     try:
+        if arrival == "event":
+            assert await asyncio.wait_for(snapshots.get(), 2) == []
+            transcript.write_text(contents)
+            changes.changed.set()
         steps = await asyncio.wait_for(snapshots.get(), 2)
         assert "".join(step["message"] for step in steps) == "".join(expected)
-        assert not changes.changed.is_set()
+        if source == "codex-fallback-empty":
+            assert first_chunks[0] == (0, True)
+            assert len(first_chunks) <= math.ceil(len(contents.encode()) / 128) + 2
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(snapshots.get(), 0.05)
     finally:
         stop.set()
         await asyncio.wait_for(runner, 2)

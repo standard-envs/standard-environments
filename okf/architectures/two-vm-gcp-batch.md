@@ -631,6 +631,8 @@ subscribes before its startup scan, then Linux inotify or macOS FSEvents wake
 `TrialWatcher` for output and Harbor log changes. Existing ancestors cover output
 created later; parent subscriptions cover atomic replacement and file content.
 Generated `.ge-live` writes are excluded, so idle phases cause no timed scans.
+Strict preimplementation performance verification is unverified: the retained baseline
+was measured after the draft, using preserved main source.
 Each publication writes every trial's `.ge-live/` as the worker does, then
 `LiveRelayPush` mirrors what changed to `jobs/<job>/agent/live/` in the named
 object store: one object per durable step batch, `meta.json` on change and a
