@@ -2,14 +2,15 @@
 # a detached worktree reset to origin/main, then publishes it as ge-coverage-map.
 [Unit]
 Description=GE nightly coverage map
-After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/ge-coverage-map
 # uv, and gh, which signs the publish push in as the owner.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStartPre=/usr/bin/git fetch --quiet origin main
+# A user unit cannot wait for the system's network, and a run caught up at boot may
+# start before it: the fetch tries again for 3.5 minutes before the night is skipped.
+ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; git fetch --quiet origin main && exit 0; done; exit 1'
 ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main
 ExecStart=/usr/bin/make coverage-map
 # Only after a recording that wrote a map, or found one already running.

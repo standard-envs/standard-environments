@@ -501,6 +501,7 @@ def test_a_remote_that_does_not_answer_is_given_up_on(
     """A hung fetch ends at its timeout rather than holding the push."""
 
     def hangs(command: list[str], **kwargs: Any) -> None:
+        """Stand in for a fetch that never answers."""
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
     monkeypatch.setattr(coverage_map.subprocess, "run", hangs)
@@ -668,6 +669,7 @@ def test_a_publish_whose_push_hangs_fails_at_its_timeout(
     real = subprocess.run
 
     def stalls(command: list[str], **kwargs: Any) -> Any:
+        """Stand in for a push that never finishes; run anything else as it is."""
         if command[:2] == ["git", "push"]:
             assert kwargs["timeout"] == coverage_map.PUSH_SECONDS
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
@@ -771,7 +773,8 @@ def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
     service = (REPO / "infra/beast/ge-coverage-map.service").read_text()
     steps = [line for line in service.splitlines() if line.startswith("Exec")]
     assert steps == [
-        "ExecStartPre=/usr/bin/git fetch --quiet origin main",
+        "ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; "
+        "git fetch --quiet origin main && exit 0; done; exit 1'",
         "ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main",
         "ExecStart=/usr/bin/make coverage-map",
         "ExecStartPost=%h/.local/bin/uv run python scripts/coverage_map.py publish",
