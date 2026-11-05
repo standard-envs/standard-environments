@@ -151,6 +151,65 @@ def test_doc_history_is_immutable_and_pointers_stay_on_their_page(
             engine.dispose()
 
 
+@pytest.mark.parametrize("kind", ["comment", "proposal"])
+def test_contributions_require_their_own_pages_revision(
+    database_url: str,
+    kind: str,
+) -> None:
+    """Comments and proposals reject another page's revision but admit owned bases."""
+    with temporary_migrated_database(
+        database_url, purpose="docs-owned-revision"
+    ) as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        page_id, other_page_id, revision_id = uuid4(), uuid4(), uuid4()
+        if kind == "comment":
+            contribution = sa.insert(DocComment).values(
+                revision_id=revision_id,
+                body="Anchored",
+                author_id="docs-foundation",
+            )
+            constraint = "fk_doc_comments_owned_revision"
+        else:
+            contribution = sa.insert(DocProposal).values(
+                base_revision_id=revision_id,
+                kind="replace",
+                blocks="[]",
+                author_id="docs-foundation",
+            )
+            constraint = "fk_doc_proposals_owned_base_revision"
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+                connection.execute(
+                    sa.insert(DocPage),
+                    [
+                        {"id": page_id},
+                        {"id": other_page_id},
+                    ],
+                )
+                connection.execute(_revision(page_id, revision_id))
+                connection.execute(contribution.values(page_id=page_id))
+                if kind == "proposal":
+                    connection.execute(
+                        sa.insert(DocProposal).values(
+                            kind="new_page",
+                            title="New guide",
+                            slug="new-guide",
+                            blocks="[]",
+                            author_id="docs-foundation",
+                        )
+                    )
+            with (
+                pytest.raises(sa.exc.IntegrityError, match=constraint),
+                engine.begin() as connection,
+            ):
+                connection.execute(contribution.values(page_id=other_page_id))
+        finally:
+            engine.dispose()
+
+
 def test_comment_audience_backfill_preserves_legacy_threads(database_url: str) -> None:
     """Publication time sets root visibility; replies keep their root's audience."""
     with temporary_migrated_database(database_url, purpose="docs-audience") as url:

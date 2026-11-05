@@ -75,6 +75,13 @@ class DocComment(Base):
     """A page or block thread whose original text never follows later edits."""
 
     __tablename__ = "doc_comments"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["page_id", "revision_id"],
+            ["doc_revisions.page_id", "doc_revisions.id"],
+            name="fk_doc_comments_owned_revision",
+        ),
+    )
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
     page_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("doc_pages.id"), index=True
@@ -107,6 +114,11 @@ class DocProposal(Base):
     __table_args__ = (
         sa.CheckConstraint(
             "status IN ('pending', 'accepted', 'rejected')", name="status"
+        ),
+        sa.ForeignKeyConstraint(
+            ["page_id", "base_revision_id"],
+            ["doc_revisions.page_id", "doc_revisions.id"],
+            name="fk_doc_proposals_owned_base_revision",
         ),
     )
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)

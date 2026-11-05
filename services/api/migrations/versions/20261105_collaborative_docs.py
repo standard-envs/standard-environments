@@ -78,6 +78,8 @@ users (user_id)
 (id),
     CONSTRAINT fk_doc_comments_revision_id FOREIGN KEY(revision_id) REFERENCES
 doc_revisions (id),
+    CONSTRAINT fk_doc_comments_owned_revision FOREIGN KEY(page_id, revision_id)
+REFERENCES doc_revisions (page_id, id),
     CONSTRAINT fk_doc_comments_parent_id FOREIGN KEY(parent_id) REFERENCES
 doc_comments (id),
     CONSTRAINT fk_doc_comments_author_id FOREIGN KEY(author_id) REFERENCES users
@@ -111,6 +113,8 @@ doc_comments (id),
 doc_pages (id),
     CONSTRAINT fk_doc_proposals_base_revision_id FOREIGN KEY(base_revision_id)
 REFERENCES doc_revisions (id),
+    CONSTRAINT fk_doc_proposals_owned_base_revision FOREIGN KEY
+(page_id, base_revision_id) REFERENCES doc_revisions (page_id, id),
     CONSTRAINT fk_doc_proposals_parent_id FOREIGN KEY(parent_id) REFERENCES
 doc_pages (id),
     CONSTRAINT fk_doc_proposals_author_id FOREIGN KEY(author_id) REFERENCES

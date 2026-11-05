@@ -29,14 +29,17 @@ snapshots, including blocks, navigation metadata, search text and source referen
 Database triggers refuse updates and deletes of revisions and publication records.
 `doc_publications` records who published a revision and when, separately from its content.
 
-Comments retain their revision, block and selection anchors. Their `public` audience
+Comments retain their revision, block and selection anchors. A composite foreign key
+requires the anchored revision to belong to the comment's page. Their `public` audience
 defaults to false, and a trigger refuses any later audience change. The visibility
 migration backfills a root as public only if its revision was published by the comment's
 creation time; direct replies inherit their root's audience. Publishing later therefore
 keeps a draft-created thread private. Other comment fields may still change.
 
 Proposals store their base revision, suggested content, audience and pending, accepted or
-rejected status. Image rows store CAS metadata; this change writes no image bytes.
+rejected status. A composite foreign key requires a named page and base revision to
+belong together; new-page proposals may leave both unset. Image rows store CAS metadata;
+this change writes no image bytes.
 
 ## Live subjects
 
@@ -55,5 +58,5 @@ removes the audience column and guard, retaining comments and restoring the earl
 revision-based notification rule.
 
 Focused database tests cover this round trip, model/schema parity, immutable records,
-page pointer ownership, legacy audience backfill and committed notification audiences.
+page and contribution revision ownership, legacy backfill and notification audiences.
 Documentation API authorization and browser behavior belong to later rollout steps.
