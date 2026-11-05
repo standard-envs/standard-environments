@@ -24,6 +24,15 @@ import yaml
 
 from ge_okf.graph import GRAPH_EXPORTS
 
+#: Tooling files shared by every synthetic pre-push repository.
+HOOK_TOOLING_FILES = (
+    "run_touched_tests.py",
+    "coverage_map.py",
+    "import_cache.py",
+    "review_receipt.py",
+    "suite_lock.py",
+)
+
 
 def _load_suite_lock():
     path = Path(__file__).parents[2] / "scripts" / "suite_lock.py"
@@ -725,13 +734,7 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    for script in (
-        "run_touched_tests.py",
-        "coverage_map.py",
-        "import_cache.py",
-        "review_receipt.py",
-        "suite_lock.py",
-    ):
+    for script in HOOK_TOOLING_FILES:
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
@@ -1726,12 +1729,7 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in (
-        "run_touched_tests.py",
-        "coverage_map.py",
-        "review_receipt.py",
-        "suite_lock.py",
-    ):
+    for script in HOOK_TOOLING_FILES:
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     repo = tmp_path / "repo"
@@ -1864,12 +1862,7 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in (
-        "run_touched_tests.py",
-        "coverage_map.py",
-        "review_receipt.py",
-        "suite_lock.py",
-    ):
+    for script in HOOK_TOOLING_FILES:
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
