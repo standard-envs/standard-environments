@@ -236,6 +236,14 @@ class LiveTrialPublisher:
             if result.has_unread_input:
                 # Consume known bytes; a fully read unfinished turn needs another event.
                 self._retry_trials.add(trial)
+            if (
+                result.source_exhausted
+                and result.cursor is not None
+                and result.cursor.source.startswith("agent/")
+                and (published is None or published.cursor != result.cursor)
+            ):
+                # An exhausted new agent cursor still needs its verifier handoff.
+                self._retry_trials.add(trial)
             projected = result.projection.steps
             if task_dir is not None and last_step_id == 0 and result.cursor is not None:
                 projected = _open_on_the_request(task_dir, projected)

@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
   details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T21:15:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the Live publication from the agent VM section against VmLivePublication.tick/run, TrialWatcher.watch_job and LiveTrialPublisher drain/tail handoff. Other sections were not re-read. Applied ce-noslop to added comments, docstrings and documentation."
+  details: "Local trial failures are reported after siblings finish and successful relay output flushes before failure-only backoff. Newly committed exhausted agent cursors receive one verifier handoff; pending Codex input still waits for an event. Three original-source red cases, fourteen focused candidate cases, scoped Ruff and three-source mypy recorded; no new provider or deployed evidence."

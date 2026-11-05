@@ -69,8 +69,9 @@ class TrialWatcher:
         job_id: UUID | str,
         scrub: Callable[[str], str] = shape_scrub,
         drain: bool = False,
+        raise_on_error: bool = False,
     ) -> list[LiveStreamMeta]:
-        """Publish trials, draining current input for event-driven callers."""
+        """Publish trials, optionally draining input and reporting isolated failures."""
         output_dir = Path(os.path.abspath(output_dir))
         previously_tracked = self._tracked_by_output.get(output_dir, set())
         try:
@@ -95,6 +96,7 @@ class TrialWatcher:
             self._tracked_by_output.pop(output_dir, None)
 
         results: list[LiveStreamMeta] = []
+        failures = 0
         for candidate in candidates:
             if candidate.agent_name is None:
                 try:
@@ -107,6 +109,7 @@ class TrialWatcher:
                         publish_if_empty=candidate.publish_when_unavailable,
                     )
                 except Exception:  # noqa: BLE001 -- telemetry cannot sink a job
+                    failures += 1
                     logger.warning(
                         "degraded live trial metadata could not be published",
                         exc_info=True,
@@ -126,9 +129,12 @@ class TrialWatcher:
                     task_dir=candidate.task_dir,
                 )
             except Exception:  # noqa: BLE001 -- isolate one untrusted trial
+                failures += 1
                 logger.warning("live trial publication failed safely", exc_info=True)
                 continue
             results.append(meta)
+        if failures and raise_on_error:
+            raise RuntimeError(f"Live publication failed for {failures} trial(s)")
         return results
 
     def reconcile_job(

@@ -639,8 +639,13 @@ bounded `harbor.log.tail`. The first pushed batch opens on the task instruction
 lives in the publisher, see the worker-loop runbook). Only failed publication
 attempts schedule a retry using the legacy interval argument; phase exit still
 flushes final output (`test_a_failing_tick_does_not_end_the_publication_loop`).
+The watcher processes every trial before reporting a local publication failure to
+the VM. Successful trials reach the relay on that tick; the failed trial retries
+without another source write. Other watcher callers retain isolated-failure results.
 Each wake drains the current bounded transcript input before waiting again; a fully
 read unfinished turn waits for new input rather than repeating projection work.
+An empty exhausted agent source receives one follow-up to select verifier output;
+an empty verifier then waits for its next native change.
 Native subscriptions retry a disappearing parent against its surviving ancestor.
 Unsupported or failed native subscriptions log that live publication is unavailable
 and cannot fail a completed Harbor phase; the final snapshot remains authoritative.

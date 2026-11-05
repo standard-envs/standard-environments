@@ -19,6 +19,125 @@ from ge_core.live.vm import VmLivePublication
 pytestmark = pytest.mark.usefixtures("private_umask")
 
 
+async def test_a_trial_append_failure_retries_without_another_source_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Retry one quiet failed trial while relaying another trial on the same tick."""
+    from ge_core.live import publisher, vm
+    from ge_core.live_relay import LiveRelayReader
+
+    job_id = uuid4()
+    output = tmp_path / "out"
+    for name, text in (("a__trial", "retry me"), ("b__trial", "healthy")):
+        trial = output / name
+        (trial / "agent").mkdir(parents=True)
+        (trial / "config.json").write_text(
+            json.dumps({"agent": {"name": "terminus-2"}})
+        )
+        (trial / "agent" / "terminus-2.txt").write_text(text)
+    append = publisher.append_step_batch
+    failures = 0
+
+    def fail_once(trial, batch):
+        """Fail the real durable append once, leaving the native source unchanged."""
+        nonlocal failures
+        if trial.name == "a__trial" and not failures:
+            failures += 1
+            raise OSError("transient append failure")
+        return append(trial, batch)
+
+    monkeypatch.setattr(publisher, "append_step_batch", fail_once)
+    changes = SimpleNamespace(
+        changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
+    )
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+    snapshots: asyncio.Queue[list[list[str]]] = asyncio.Queue()
+
+    class Observed(VmLivePublication):
+        """Record relay visibility after failed and successful publication attempts."""
+
+        async def tick(self) -> int:
+            """Observe the real watcher and relay even when local publication fails."""
+            try:
+                return await super().tick()
+            finally:
+                snapshot = []
+                for name in ("a__trial", "b__trial"):
+                    steps, _ = await reader.steps(name, after_sequence=0, after_step=0)
+                    snapshot.append([step["message"] for step in steps])
+                snapshots.put_nowait(snapshot)
+
+    publication = Observed(
+        store,
+        job_id=job_id,
+        phase="agent",
+        output_dir=output,
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    stop = asyncio.Event()
+    runner = asyncio.create_task(publication.run(stop))
+    try:
+        assert await asyncio.wait_for(snapshots.get(), 2) == [[], ["healthy"]]
+        assert await asyncio.wait_for(snapshots.get(), 2) == [["retry me"], ["healthy"]]
+        assert failures == 1 and not changes.changed.is_set()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(snapshots.get(), 0.05)
+    finally:
+        stop.set()
+        await asyncio.wait_for(runner, 2)
+
+
+@pytest.mark.parametrize("agent", ["terminus-2", "codex"])
+@pytest.mark.parametrize("verifier_text", ["verifier output\n", ""])
+def test_one_drain_reaches_verifier_output_after_an_empty_agent(
+    tmp_path: Path, monkeypatch, agent: str, verifier_text: str
+) -> None:
+    """An empty selected source still hands off to existing verifier output."""
+    from ge_core.live.publisher import LiveTrialPublisher
+    from ge_core.live.watcher import TrialWatcher
+    from ge_core.live_trajectory import read_latest_step_batch, read_steps
+
+    output = tmp_path / "out"
+    trial = output / "task__trial"
+    source = trial / "agent" / f"{agent}.txt"
+    if agent == "codex":
+        source = trial / "agent" / "sessions" / "rollout.jsonl"
+    source.parent.mkdir(parents=True)
+    source.write_text("")
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": agent}}))
+    verifier = trial / "verifier" / "test-stdout.txt"
+    verifier.parent.mkdir()
+    verifier.write_text(verifier_text)
+    publisher = LiveTrialPublisher()
+    publish = publisher.publish
+    tail_agent = publisher._tail_agent
+    calls = []
+    agent_calls = []
+
+    def counted_publish(*args, **kwargs):
+        """Count the source handoff and stop without another filesystem wake."""
+        calls.append(True)
+        return publish(*args, **kwargs)
+
+    def counted_agent(*args, **kwargs):
+        """Verify the empty agent is left after its single verifier handoff."""
+        agent_calls.append(True)
+        return tail_agent(*args, **kwargs)
+
+    monkeypatch.setattr(publisher, "publish", counted_publish)
+    monkeypatch.setattr(publisher, "_tail_agent", counted_agent)
+    TrialWatcher(publisher=publisher).watch_job(output, job_id=uuid4(), drain=True)
+
+    expected = ["Verifier started.", *([verifier_text] if verifier_text else [])]
+    assert [step["message"] for step in read_steps(trial)] == expected
+    assert read_latest_step_batch(trial).cursor.source == "verifier/test-stdout.txt"
+    assert len(calls) == 3 and len(agent_calls) == 2
+
+
 @pytest.mark.parametrize("source", ["raw", "codex-exec", "codex-session"])
 async def test_a_single_event_drains_the_current_transcript_burst(
     tmp_path: Path, monkeypatch, source: str

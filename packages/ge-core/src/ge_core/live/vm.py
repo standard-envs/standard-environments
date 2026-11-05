@@ -166,16 +166,20 @@ class VmLivePublication:
 
     async def tick(self) -> int:
         """Tail, fold, publish locally, then push the delta; objects written."""
-        await asyncio.to_thread(
-            self._watcher.watch_job,
-            self._output_dir,
-            job_id=self._job_id,
-            scrub=self._scrub,
-            drain=True,
-        )
-        return await self._push.sync(
-            self._output_dir, harbor_log=self._harbor_log, scrub=self._scrub
-        )
+        try:
+            await asyncio.to_thread(
+                self._watcher.watch_job,
+                self._output_dir,
+                job_id=self._job_id,
+                scrub=self._scrub,
+                drain=True,
+                raise_on_error=True,
+            )
+        finally:
+            written = await self._push.sync(
+                self._output_dir, harbor_log=self._harbor_log, scrub=self._scrub
+            )
+        return written
 
     async def run(self, stop: asyncio.Event) -> None:
         """Publish at startup and on native changes, retrying only failed attempts."""
