@@ -1,11 +1,12 @@
-"""Custom benchmarks: owner-only collections of the owner's exact task versions.
-Every read and write goes through `load_owned`, so a foreign id reads as missing."""
+"""Custom benchmarks: owner-only collections of the owner's exact task versions; an
+admin's publish opens one to every signed-in account. Reads go through `load_owned`."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,11 +16,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, RepoBenchmark, Task
-from ge_api.services.benchmark_access import benchmark_access, benchmark_grant
+from ge_api.db.tables.identity import User
+from ge_api.services.benchmark_access import (
+    benchmark_access,
+    benchmark_grant,
+    launch_access,
+    may_launch,
+)
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     task_graded_counts,
 )
+from ge_api.services.task_access import is_published, public_benchmark
+from ge_api.services.task_share_invalidation import invalidate_all_share_authorization
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -62,6 +71,12 @@ class OwnedBenchmark:
     task_count: int
     edit_granted: bool = False
     kept_by_repository: bool = False
+    owner_name: str | None = None
+
+    @property
+    def launch_granted(self) -> bool:
+        """Whether the caller may launch runs: Edit access, or a published benchmark."""
+        return may_launch(self.benchmark, can_edit=self.edit_granted)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +113,9 @@ def validate_fields(fields: BenchmarkFields) -> BenchmarkFields:
     if not name:
         raise CustomBenchmarkInvalid("name is required")
     if fields.visibility != "private":
-        raise CustomBenchmarkInvalid("public custom benchmarks are not available yet")
+        raise CustomBenchmarkInvalid(
+            "an admin makes a benchmark public with Publish, not with this field"
+        )
     return BenchmarkFields(
         name=name,
         description=fields.description.strip(),
@@ -163,13 +180,16 @@ async def load_owned(
     for_update: bool = False,
     for_share: bool = False,
     edit: bool | None = None,
+    launch: bool = False,
 ) -> CustomBenchmark:
-    """Load for owners/admins by default; explicit edit opts in to shared access.
-    Anyone without the required access gets not found, never forbidden."""
+    """Load for owners/admins by default; explicit edit or launch opts in to shared
+    access. Anyone without the required access gets not found, never forbidden."""
     query = sa.select(CustomBenchmark).where(
         CustomBenchmark.benchmark_id == benchmark_id
     )
-    if edit is not None:
+    if launch:
+        query = query.where(launch_access(principal))
+    elif edit is not None:
         query = query.where(benchmark_access(principal, edit=edit))
     elif not principal.is_admin:
         # Fork targets use this owner-only default; Edit grants require explicit opt-in.
@@ -192,6 +212,16 @@ def require_live(benchmark: CustomBenchmark) -> None:
         raise CustomBenchmarkConflict("this custom benchmark deletion has started")
     if benchmark.archived_at is not None:
         raise CustomBenchmarkConflict("this custom benchmark is archived")
+
+
+#: Why a published benchmark refuses its owner's and editors' changes.
+PUBLISHED_LOCKED = "this benchmark is published; only an admin changes it now"
+
+
+def require_unpublished(benchmark: CustomBenchmark, principal: Principal) -> None:
+    """Refuse a non-admin change to a published benchmark's fields or members."""
+    if is_published(benchmark) and not principal.is_admin:
+        raise CustomBenchmarkConflict(PUBLISHED_LOCKED)
 
 
 #: Benchmarks holding a selection's first version that one match compares, newest
@@ -227,6 +257,16 @@ def _kept_by_repository() -> sa.Exists:
     return sa.exists().where(RepoBenchmark.benchmark_id == CustomBenchmark.benchmark_id)
 
 
+def _owner_name() -> sa.ScalarSelect[str | None]:
+    """The selected benchmark's owner's display name."""
+    return (
+        sa.select(User.display_name)
+        .where(User.user_id == CustomBenchmark.owner_id)
+        .correlate(CustomBenchmark)
+        .scalar_subquery()
+    )
+
+
 async def list_owned(
     session: AsyncSession,
     principal: Principal,
@@ -246,25 +286,81 @@ async def list_owned(
         if shared
         else _live_owned(principal)
     )
+    return await _benchmark_page(
+        session,
+        principal,
+        live,
+        (CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc()),
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def list_published(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    limit: int,
+    offset: int,
+    q: str | None = None,
+    domain: str | None = None,
+    capability: str | None = None,
+) -> tuple[list[OwnedBenchmark], int]:
+    """One page of published live benchmarks, newest published first, matching the
+    name or description and each key given."""
+    where: list[sa.ColumnElement[bool]] = [public_benchmark()]
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        where.append(
+            sa.or_(
+                CustomBenchmark.name.ilike(pattern),
+                CustomBenchmark.description.ilike(pattern),
+            )
+        )
+    if domain:
+        where.append(CustomBenchmark.domain_keys.contains([domain]))
+    if capability:
+        where.append(CustomBenchmark.capability_keys.contains([capability]))
+    return await _benchmark_page(
+        session,
+        principal,
+        where,
+        (CustomBenchmark.published_at.desc(), CustomBenchmark.benchmark_id.asc()),
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def _benchmark_page(
+    session: AsyncSession,
+    principal: Principal,
+    where: Sequence[sa.ColumnElement[bool]],
+    order: Sequence[sa.UnaryExpression[Any]],
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[OwnedBenchmark], int]:
+    """One page of the benchmarks *where* selects, in *order*, and their total."""
     rows = await session.execute(
         sa.select(
             CustomBenchmark,
             _task_count(principal),
             benchmark_access(principal, edit=True),
             _kept_by_repository(),
+            _owner_name(),
         )
-        .where(*live)
-        .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
+        .where(*where)
+        .order_by(*order)
         .limit(limit)
         .offset(offset)
     )
     total = await session.scalar(
-        sa.select(sa.func.count()).select_from(CustomBenchmark).where(*live)
+        sa.select(sa.func.count()).select_from(CustomBenchmark).where(*where)
     )
     return (
         [
-            OwnedBenchmark(benchmark, count or 0, edit_granted, kept)
-            for benchmark, count, edit_granted, kept in rows.all()
+            OwnedBenchmark(benchmark, count or 0, edit_granted, kept, owner)
+            for benchmark, count, edit_granted, kept, owner in rows.all()
         ],
         total or 0,
     )
@@ -352,16 +448,17 @@ async def owned_detail(
 ) -> OwnedBenchmark:
     """The caller's benchmark with its member count."""
     benchmark = await load_owned(session, principal, benchmark_id, edit=False)
-    count, edit_granted, kept = (
+    count, edit_granted, kept, owner = (
         await session.execute(
             sa.select(
                 _task_count(principal),
                 benchmark_access(principal, edit=True),
                 _kept_by_repository(),
+                _owner_name(),
             ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
     ).one()
-    return OwnedBenchmark(benchmark, count or 0, edit_granted, kept)
+    return OwnedBenchmark(benchmark, count or 0, edit_granted, kept, owner)
 
 
 async def update_custom_benchmark(
@@ -375,6 +472,7 @@ async def update_custom_benchmark(
         session, principal, benchmark_id, for_update=True, edit=True
     )
     require_live(benchmark)
+    require_unpublished(benchmark, principal)
     valid = validate_fields(fields)
     benchmark.name = valid.name
     benchmark.description = valid.description
@@ -396,8 +494,12 @@ async def archive_custom_benchmark(
         session, principal, benchmark_id, for_update=True, edit=True
     )
     require_live(benchmark)
+    require_unpublished(benchmark, principal)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
+    if is_published(benchmark):
+        # Archiving closes the publication to every reader, as an unpublish does.
+        await invalidate_all_share_authorization(session)
     await session.flush()
     return benchmark
 
@@ -469,6 +571,7 @@ async def set_member_order(
         session, principal, benchmark_id, for_update=True, edit=True
     )
     require_live(benchmark)
+    require_unpublished(benchmark, principal)
     if len(set(task_ids)) != len(task_ids):
         raise CustomBenchmarkInvalid("a task may appear only once")
     current = await require_members(session, benchmark_id, expected_task_ids)
@@ -514,6 +617,14 @@ async def _append_members(
     ).one()
     if count + len(tasks) > CUSTOM_BENCHMARK_MEMBER_LIMIT:
         raise CustomBenchmarkInvalid("the benchmark member limit would be exceeded")
+    if is_published(benchmark):
+        # Publish admits only approved members, so an admin's append must keep that.
+        # Local: sharing imports this module.
+        from ge_api.services.benchmark_sharing import require_approved_members
+
+        await require_approved_members(
+            session, benchmark.benchmark_id, adding=[task.task_id for task in tasks]
+        )
     session.add_all(
         CustomBenchmarkTask(
             benchmark_id=benchmark.benchmark_id,
@@ -555,8 +666,8 @@ async def _mark_member_boards(
 async def repoint_members(
     session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """Move the task owner's live benchmarks only where the caller may edit.
-    Archived and deleting benchmarks retain their pinned versions."""
+    """Move the owner's live benchmarks where the caller may edit. Archived and deleting
+    ones keep their pinned versions, and published ones do unless an admin saves."""
     moved = (
         await session.scalars(
             sa.select(CustomBenchmark.benchmark_id)
@@ -569,6 +680,8 @@ async def repoint_members(
                 benchmark_access(principal, edit=True),
                 CustomBenchmark.archived_at.is_(None),
                 CustomBenchmark.deletion_started_at.is_(None),
+                # A published benchmark keeps the version it was published with.
+                sa.true() if principal.is_admin else ~public_benchmark(),
                 CustomBenchmarkTask.task_id == old.task_id,
             )
             # By id, whatever the plan, so saves sharing benchmarks lock them alike.
@@ -693,10 +806,12 @@ async def _append_owned(
     returns the benchmark and the task ids it added."""
     benchmark = await load_owned(session, principal, benchmark_id)
     require_live(benchmark)
+    require_unpublished(benchmark, principal)
     tasks = await _owned_versions(session, benchmark.owner_id, references)
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     await session.refresh(benchmark)
     require_live(benchmark)
+    require_unpublished(benchmark, principal)
     current = {
         row.task_id: row.task_digest
         for row in await session.scalars(

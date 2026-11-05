@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
 
-#: Only `private` is user-settable; `public` exists so publishing needs no migration.
+#: Only `private` is user-settable; `public` is set by an admin's publish.
 CUSTOM_BENCHMARK_VISIBILITIES = ("private", "public")
 
 
@@ -24,6 +24,15 @@ class CustomBenchmark(Base):
         sa.CheckConstraint("length(btrim(name)) > 0", name="name_nonblank"),
         sa.CheckConstraint(
             "visibility IN ('private', 'public')", name="visibility_closed"
+        ),
+        sa.CheckConstraint(
+            "(visibility = 'public') = (published_at IS NOT NULL)",
+            name="published_when_public",
+        ),
+        sa.Index(
+            "ix_custom_benchmarks_published_at",
+            "published_at",
+            postgresql_where=sa.text("visibility = 'public'"),
         ),
         sa.Index(
             "uq_custom_benchmarks_owner_name_live",
@@ -47,6 +56,11 @@ class CustomBenchmark(Base):
     description: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
     visibility: Mapped[str] = mapped_column(
         sa.Text, nullable=False, server_default="private"
+    )
+    #: Set with `public` by an admin's publish and cleared by unpublish.
+    published_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    published_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL")
     )
     #: Ordered controlled-registry keys; the first of each axis is its primary.
     domain_keys: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)

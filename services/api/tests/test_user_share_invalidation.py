@@ -82,3 +82,58 @@ async def test_user_invalidation_clears_local_and_committed_replica_grants(
             assert await local.authorize(keys[0], deny)
     finally:
         await listener.close()
+
+
+async def test_publication_invalidation_clears_every_account_on_each_replica(
+    isolated_engine, monkeypatch
+):
+    """Publishing changes what every account reads, so its notice clears each
+    replica's cached grants for all of them, once the transaction commits."""
+    local = TrialStreamAuthorizationCache(ttl_seconds=60)
+    remote = TrialStreamAuthorizationCache(ttl_seconds=60)
+    monkeypatch.setattr(
+        invalidation, "trial_stream_authorization_cache", local, raising=False
+    )
+    keys = [("first", uuid4()), ("second", uuid4())]
+
+    async def allow():
+        """Model a previously authorized stream."""
+        return True
+
+    async def deny():
+        """Model authorization after the benchmark was unpublished."""
+        return False
+
+    for cache in (local, remote):
+        for key in keys:
+            assert await cache.authorize(key, allow)
+    received = asyncio.Event()
+    original_invalidate = remote.invalidate
+
+    def receive_all():
+        """Record the listener's delivery and clear its replica."""
+        original_invalidate()
+        received.set()
+
+    monkeypatch.setattr(remote, "invalidate", receive_all)
+    listener = invalidation.TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False), remote
+    )
+    await listener.start()
+    try:
+        factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+        async with factory() as session:
+            await invalidation.invalidate_all_share_authorization(session)
+            for key in keys:
+                assert not await local.authorize(key, deny)
+                assert await remote.authorize(key, deny)
+            # A grant cached again during the transaction is cleared at commit.
+            local.invalidate()
+            assert await local.authorize(keys[0], allow)
+            await session.commit()
+            assert not await local.authorize(keys[0], deny)
+            await asyncio.wait_for(received.wait(), timeout=1)
+            for key in keys:
+                assert not await remote.authorize(key, deny)
+    finally:
+        await listener.close()

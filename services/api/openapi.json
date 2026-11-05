@@ -7298,6 +7298,16 @@
             "title": "Can Edit",
             "type": "boolean"
           },
+          "can_launch": {
+            "default": false,
+            "title": "Can Launch",
+            "type": "boolean"
+          },
+          "can_publish": {
+            "default": false,
+            "title": "Can Publish",
+            "type": "boolean"
+          },
           "can_share": {
             "default": false,
             "title": "Can Share",
@@ -7338,6 +7348,11 @@
             "title": "Has Prompts",
             "type": "boolean"
           },
+          "locked": {
+            "default": false,
+            "title": "Locked",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -7345,6 +7360,29 @@
           "owner_id": {
             "title": "Owner Id",
             "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "tags": {
             "items": {
@@ -35702,7 +35740,7 @@
     },
     "/custom-benchmarks": {
       "get": {
-        "description": "Page owned live benchmarks, or recipient benchmarks when shared=true.",
+        "description": "Page owned live benchmarks, recipient benchmarks when shared=true, or the\npublished Community benchmarks when public=true.",
         "operationId": "listCustomBenchmarks",
         "parameters": [
           {
@@ -35737,6 +35775,75 @@
               "description": "Select benchmarks shared with the caller.",
               "title": "Shared",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Select published benchmarks, newest published first.",
+            "in": "query",
+            "name": "public",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Select published benchmarks, newest published first.",
+              "title": "Public",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "With public: name or description text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With public: name or description text.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "With public: a domain key.",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With public: a domain key.",
+              "title": "Domain"
+            }
+          },
+          {
+            "description": "With public: a capability key.",
+            "in": "query",
+            "name": "capability",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With public: a capability key.",
+              "title": "Capability"
             }
           }
         ],
@@ -37952,6 +38059,49 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/publish": {
+      "post": {
+        "description": "Opens a live benchmark to every signed-in account: read, run and fork its\nmembers; refused while a generated member awaits security approval.",
+        "operationId": "publishBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Publish a custom benchmark to every signed-in account (admins)",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/rounds": {
       "get": {
         "description": "Scored rounds of the owner's run groups, complete first; others get 404.",
@@ -38385,6 +38535,49 @@
           }
         },
         "summary": "Append Benchmark Tasks",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/unpublish": {
+      "post": {
+        "description": "Returns the benchmark to its owner, operators and named recipients.",
+        "operationId": "unpublishBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Make a published custom benchmark private again (admins)",
         "tags": [
           "custom-benchmarks"
         ]
@@ -52321,7 +52514,7 @@
     },
     "/tasks": {
       "get": {
-        "description": "List task versions, filtered.\n\nYou see your own work, the curated benchmark corpus, anything published to\nthe catalog, and anything explicitly shared with you. Nothing else -- being\nreviewed no longer means being visible (D17, R1).\n\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree; and it\nis *the same* line in every read path, which is why it lives in\n`services.visibility` rather than being spelled out per route.",
+        "description": "List task versions, filtered.\n\nYou see your own work, the curated benchmark corpus, anything published to\nthe catalog, anything explicitly shared with you, and the member tasks of a\npublished Community benchmark. Nothing else -- being\nreviewed no longer means being visible (D17, R1).\n\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree; and it\nis *the same* line in every read path, which is why it lives in\n`services.visibility` rather than being spelled out per route.",
         "operationId": "listTasks",
         "parameters": [
           {
