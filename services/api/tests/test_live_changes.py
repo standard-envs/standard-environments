@@ -35,13 +35,21 @@ MIGRATION = (
 )
 
 
-def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The migration's table registry, read from the migration itself."""
-    spec = importlib.util.spec_from_file_location("live_changes_migration", MIGRATION)
+ACTIVITY_MIGRATION = MIGRATION.with_name("20261105_live_activity_notify.py")
+
+
+def _registry(path: Path, name: str):  # noqa: ANN202
+    """A table registry, read from the migration that declares it."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.LIVE_TABLES
+    return getattr(module, name)
+
+
+def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The migration's table registry, read from the migration itself."""
+    return _registry(MIGRATION, "LIVE_TABLES")
 
 
 @asynccontextmanager
@@ -208,8 +216,49 @@ async def test_every_table_row_names_real_columns_and_has_its_triggers(
     assert all(f"new.{column}" in watched.lower() for column in columns), watched
 
 
+@pytest.mark.parametrize(
+    ("table", "column"), _registry(ACTIVITY_MIGRATION, "ACTIVITY_TABLES")
+)
+async def test_every_activity_table_wakes_activity_on_its_state_column(
+    session: AsyncSession, table: str, column: str
+) -> None:
+    """Each counted table notifies on insert and delete, and on an update of its
+    state column alone."""
+    triggers = dict(
+        (
+            await session.execute(
+                sa.text(
+                    "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger "
+                    "WHERE tgrelid = CAST(:t AS regclass) "
+                    "AND tgname LIKE 'live_activity_%'"
+                ),
+                {"t": table},
+            )
+        ).all()
+    )
+    assert set(triggers) == {"live_activity_update", "live_activity_write"}
+    assert f"old.{column} is distinct from new.{column}" in (
+        triggers["live_activity_update"].lower()
+    )
+    assert "insert or delete" in triggers["live_activity_write"].lower()
+
+
+async def test_only_the_owner_hears_activity(session, users) -> None:
+    """`activity` names no row, so the owner check REST makes is made at subscribe."""
+    for who, expected in (
+        ("dev-admin", {"activity"}),
+        ("dev-dev", set()),
+        ("dev-contributor", set()),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        heard = await readable_subjects(session, viewer, ["activity", "activity:x"])
+        assert heard == expected, who
+
+
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
-    """A watched column notifies each subject once at commit; an unwatched one, none."""
+    """A watched column notifies each subject once at commit; an unwatched one, none.
+    A status change also wakes the owner's Settings > Activity (`activity`)."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -226,8 +275,8 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
-        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
+        assert subjects == {f"job:{job.job_id}", "user:owner", "activity"}
         async with factory() as writer:
             await writer.execute(
                 sa.update(JobSubmission)

@@ -17,6 +17,7 @@ sources:
   - resource: "web/src/lib/live-events.tsx"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
@@ -38,6 +39,9 @@ re-reading on a timer. The event path reuses what already runs: Postgres NOTIFY,
 one LISTEN connection per replica, and the SSE response shape of the Task QA stream.
 
 ## Rules this sets for users
+
+- Settings > Activity, owner only, re-reads its counts when work starts, ends or launches. A
+  non-owner who asks for the `activity` subject hears nothing.
 
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
@@ -97,6 +101,15 @@ columns gets only the insert-and-delete trigger.
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
+| `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
+bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on `job_submissions`,
+`analyses` and `task_qa_sessions` (`status`) and on `skill2env_generations` (`stage`). Each table
+fires on insert, delete and an update of that column. The 20261103 subject functions are left
+as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
+one notice. `activity` names no row, so the owner check its REST read makes
+(`/admin/activity`) is also made at subscribe.
 
 ## API: one stream per tab
 

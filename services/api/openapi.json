@@ -11,6 +11,133 @@
         "title": "AccessMode",
         "type": "string"
       },
+      "ActivityInFlightRead": {
+        "description": "Running work of one job kind (`jobs`) or plugin (`plugins`) in one status.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "jobs",
+              "plugins"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "status",
+          "count"
+        ],
+        "title": "ActivityInFlightRead",
+        "type": "object"
+      },
+      "ActivityPluginRead": {
+        "description": "One plugin's launches in the window and how many accounts launched it.",
+        "properties": {
+          "launches": {
+            "title": "Launches",
+            "type": "integer"
+          },
+          "plugin": {
+            "title": "Plugin",
+            "type": "string"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plugin",
+          "launches",
+          "users"
+        ],
+        "title": "ActivityPluginRead",
+        "type": "object"
+      },
+      "ActivityPluginUserRead": {
+        "description": "One account's launches of one plugin; names come from `/identity/names`.\n`user_id` is None for an account deleted since.",
+        "properties": {
+          "launches": {
+            "title": "Launches",
+            "type": "integer"
+          },
+          "plugin": {
+            "title": "Plugin",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "plugin",
+          "user_id",
+          "launches"
+        ],
+        "title": "ActivityPluginUserRead",
+        "type": "object"
+      },
+      "ActivityRead": {
+        "description": "The owner's activity view: work in flight now, plugin launches since `since`.",
+        "properties": {
+          "in_flight": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityInFlightRead"
+            },
+            "title": "In Flight",
+            "type": "array"
+          },
+          "plugin_use": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityPluginRead"
+            },
+            "title": "Plugin Use",
+            "type": "array"
+          },
+          "plugin_use_by_user": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityPluginUserRead"
+            },
+            "title": "Plugin Use By User",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "in_flight",
+          "plugin_use",
+          "plugin_use_by_user"
+        ],
+        "title": "ActivityRead",
+        "type": "object"
+      },
       "AgentAvailability": {
         "enum": [
           "available",
@@ -17373,6 +17500,21 @@
         "title": "PageSelection",
         "type": "object"
       },
+      "PageViewWrite": {
+        "description": "A page a signed-in user opened: its path alone, with no query or fragment.",
+        "properties": {
+          "path": {
+            "pattern": "^/[^?#]*$",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "PageViewWrite",
+        "type": "object"
+      },
       "Page_CampaignRead_": {
         "properties": {
           "items": {
@@ -31989,6 +32131,57 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/activity": {
+      "get": {
+        "description": "Counts only: no task, run or trajectory leaves this route (runs.py ruling).",
+        "operationId": "getActivity",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Activity",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/compute-usage/months": {
       "get": {
         "description": "Every month the books hold, marked open or closed and whether it has ended,\nand the current markup.",
@@ -55756,6 +55949,41 @@
         "summary": "Where to send the upload's missing files",
         "tags": [
           "bundles"
+        ]
+      }
+    },
+    "/usage/page-views": {
+      "post": {
+        "description": "Log the page path and the viewer's user id as one `page_view` line.",
+        "operationId": "recordPageView",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageViewWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Page View",
+        "tags": [
+          "usage"
         ]
       }
     }

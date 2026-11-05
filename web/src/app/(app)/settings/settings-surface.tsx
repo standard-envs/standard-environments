@@ -25,6 +25,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { roleLabel, useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
+import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
 import { ComputeUsage } from "./compute-usage";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
@@ -58,6 +59,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   "skill-revisions": () => <SkillActivations />,
   people: () => <People />,
   "compute-usage": () => <ComputeUsage />,
+  activity: () => <Activity />,
 };
 
 export function SettingsSurface({ section }: { section: SettingsSection }) {
@@ -103,7 +105,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
           SECTION_BODY[section]()
         ) : (
           <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
-            {current.label} are not available for this identity.
+            {current.label}: not available for this identity.
           </p>
         )}
       </div>

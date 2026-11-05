@@ -1,0 +1,63 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:20Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the api_request sentence against performance.py (record_user, the user field), deps.py (both dependencies, _READ_POSTS), routers/usage.py, routers/activity.py, services/activity.py (PLUGIN_USE_SOURCES), dashboard.tf and main_vm.tftest.hcl, and the 2026-11-05 probe dashboard and linked-dataset query output. The rest of the note was not re-read."
+  details: "Usage observability (2026-11-05): api_request carries user; page_view line; _Default Log Analytics bucket; six SQL charts; Settings > Activity; covers the new routers, service and web files."
+- note: "okf/architectures/live-events.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:21Z"
+  kind: reread
+  status: pass
+  method: "Read the kinds table row, the migration paragraph and the users rule against live_changes.py (LIVE_KINDS, readable_subjects), 20261105_live_activity_notify.py and test_live_changes.py's activity tests. The rest of the note was not re-read."
+  details: "activity subject (2026-11-05): the owner kind, the live_activity() function and ACTIVITY_TABLES, a users rule."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against services/activity.py's task_qa_sessions source and settings-sections.ts; schemas.py gains only the Activity and PageView models, which this note does not describe. The rest of the note was not re-read."
+  details: "Settings > Activity counts conversational sessions (2026-11-05)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:24Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against app-shell.tsx and page-views-client.ts; no session, cookie or role code changed. The rest of the runbook was not re-read."
+  details: "The shell posts each signed-in page view (2026-11-05)."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:55:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against dashboard.tf (the usage rows, usage_lines, the _Default bucket config) and the 2026-11-05 upgrade time from gcloud logging buckets describe. The rest of the runbook was not re-read."
+  details: "Dashboard section: the Usage group and an ad-hoc Log Analytics recipe (2026-11-05)."

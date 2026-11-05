@@ -38,6 +38,7 @@ from ge_api.db.session import (
 )
 from ge_api.performance import TimedFastAPI
 from ge_api.routers import (
+    activity,
     agents,
     analyses,
     authoring,
@@ -83,6 +84,7 @@ from ge_api.routers import (
     tasks,
     trials,
     uploads,
+    usage,
 )
 from ge_api.routers import (
     endpoints as endpoints_router,
@@ -639,6 +641,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(identity.router)
     app.include_router(sync_reads.router)
     app.include_router(live.router)
+    app.include_router(usage.router)
     app.include_router(blog_drafts.router)
     app.include_router(blog_reviews.router)
     app.include_router(blog_comments.router)
@@ -676,6 +679,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(compute_usage.router)
+    app.include_router(activity.router)
     app.include_router(owned_run_deletion.router)
     app.include_router(task_deletion.router)
     app.include_router(draft_deletion.router)

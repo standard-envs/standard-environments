@@ -462,6 +462,44 @@ run "the_dashboard_sends_what_monitoring_keeps" {
   }
 }
 
+run "the_usage_charts_read_log_analytics" {
+  command = plan
+
+  assert {
+    condition = (
+      google_logging_project_bucket_config.default.bucket_id == "_Default"
+      && google_logging_project_bucket_config.default.enable_analytics
+      && google_logging_project_bucket_config.default.retention_days == 30
+    )
+    error_message = "The usage charts' SQL runs only on a Log Analytics bucket; retention stays 30 days."
+  }
+
+  assert {
+    condition = length([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles :
+      tile if can(tile.widget.xyChart.dataSets[0].timeSeriesQuery.opsAnalyticsQuery.sql)
+    ]) == 6
+    error_message = "Six usage charts read Log Analytics: online, areas, people, busiest, slowest, 5xx."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles : [
+        for measure in try(tile.widget.xyChart.dataSets[0].measures, []) : lookup(measure, "column", "x") != ""
+      ]
+    ]))
+    error_message = "Monitoring drops an empty measure column (2026-11-05 probe), so a count sends none."
+  }
+
+  assert {
+    condition = (
+      strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "api_request (")
+      && strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "page_view (")
+    )
+    error_message = "The usage charts parse the api_request and page_view lines the API writes."
+  }
+}
+
 run "the_dashboard_reads_the_lines_the_code_writes" {
   command = plan
 

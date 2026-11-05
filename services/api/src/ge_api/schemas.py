@@ -5247,3 +5247,44 @@ class TraceMetricsRead(BaseModel):
     revision: str
     projection: TraceProjectionRead | None = None
     reason: Literal["projection_limit"] | None = None
+
+
+class PageViewWrite(BaseModel):
+    """A page a signed-in user opened: its path alone, with no query or fragment."""
+
+    path: str = Field(pattern=r"^/[^?#]*$")
+
+
+class ActivityInFlightRead(BaseModel):
+    """Running work of one job kind (`jobs`) or plugin (`plugins`) in one status."""
+
+    source: Literal["jobs", "plugins"]
+    name: str
+    status: str
+    count: int
+
+
+class ActivityPluginRead(BaseModel):
+    """One plugin's launches in the window and how many accounts launched it."""
+
+    plugin: str
+    launches: int
+    users: int
+
+
+class ActivityPluginUserRead(BaseModel):
+    """One account's launches of one plugin; names come from `/identity/names`.
+    `user_id` is None for an account deleted since."""
+
+    plugin: str
+    user_id: str | None
+    launches: int
+
+
+class ActivityRead(BaseModel):
+    """The owner's activity view: work in flight now, plugin launches since `since`."""
+
+    since: datetime
+    in_flight: list[ActivityInFlightRead]
+    plugin_use: list[ActivityPluginRead]
+    plugin_use_by_user: list[ActivityPluginUserRead]
