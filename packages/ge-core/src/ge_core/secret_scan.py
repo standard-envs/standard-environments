@@ -64,6 +64,9 @@ _EXTRA_SHAPES = (
 #: Registry shapes whose search time grows with the square of hostile input, replaced
 #: by linear forms: a PEM key's BEGIN line alone, and `_has_jwt` for the JWT.
 _QUADRATIC_SHAPES = frozenset({"private-key", "oauth-jwt"})
+#: Registry shapes whose match holds whitespace, so none lies inside a base64url run;
+#: the scan keeps their `\b`, and a `-Bearer <token>` diff line is still a finding.
+_SPACED_SHAPES = frozenset({"bearer"})
 
 
 def _scan_shape(shape: re.Pattern[str]) -> re.Pattern[str]:
@@ -75,7 +78,11 @@ def _scan_shape(shape: re.Pattern[str]) -> re.Pattern[str]:
 
 
 _UPLOAD_SHAPES = (
-    tuple(_scan_shape(shape) for name, shape in SHAPES if name not in _QUADRATIC_SHAPES)
+    tuple(
+        shape if name in _SPACED_SHAPES else _scan_shape(shape)
+        for name, shape in SHAPES
+        if name not in _QUADRATIC_SHAPES
+    )
     + _EXTRA_SHAPES
 )
 

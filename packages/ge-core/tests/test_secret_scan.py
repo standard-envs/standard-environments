@@ -418,8 +418,8 @@ def test_literal_first_shapes_preserve_matches_and_word_boundaries(
 def test_a_vendor_token_shape_inside_an_opaque_blob_is_not_a_credential(
     token: str,
 ) -> None:
-    """A base64url blob can hold a token's characters by chance (it refused 1 of 27
-    folders of a run-analysis import, 2026-11-04), so such a match is no finding."""
+    """A base64url blob can hold a token's characters by chance, so a token glued to a
+    base64url character is no finding."""
     line = rollout_line(blob_around(token)).encode()
     assert not secret_scan._leaks(
         "sessions/rollout-2026-10-13T18-08-56.jsonl", line, PLATFORM
@@ -435,6 +435,13 @@ def test_a_vendor_token_after_a_separator_is_still_a_credential(
     space, quote, `=`, `:` or a URL's `/` is still found."""
     text = f"HF_TOKEN{before}{token} rest".encode()
     assert secret_scan._leaks("notes.txt", text, PLATFORM)
+
+
+def test_a_bearer_credential_on_a_removed_diff_line_is_still_a_finding() -> None:
+    """`Bearer` needs whitespace after it, so no match lies inside a base64url run and
+    the scan keeps the policy's `\\b` for it."""
+    diff = b"--- a/client.py\n+++ b/client.py\n-Bearer abcdefghijklmnopqrstuvwxyz\n"
+    assert secret_scan._leaks("change.diff", diff, PLATFORM)
 
 
 def test_a_dash_glued_run_at_the_overlap_start_is_judged_with_its_neighbour() -> None:
