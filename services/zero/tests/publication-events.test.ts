@@ -154,6 +154,26 @@ test('startup fingerprints a publication change committed before subscription', 
   assert.equal(await watcher.start(), fingerprint(await readPublication(f.name, {url: f.url})));
 });
 
+test('a failed first snapshot rejects startup without invoking the failure callback', async t => {
+  const f = await fixture(t);
+  if (!f) return;
+  const error = new Error('initial read unavailable');
+  let reads = 0;
+  let failures = 0;
+  const sql = new Proxy(f.sql, {
+    /** Reject the first publication snapshot after the listener connects. */
+    apply(target, receiver, args) {
+      if (String(args[0]).includes('pg_publication_tables')) { reads++; return Promise.reject(error); }
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  const watcher = watchPublication(f.name, sql, () => assert.fail('a failed snapshot cannot establish a change'), () => { failures++; });
+  t.after(() => watcher.close());
+  await assert.rejects(watcher.start(), received => received === error);
+  assert.equal(reads, 1);
+  assert.equal(failures, 0);
+});
+
 test('a failed event read invokes the restart path once and issues no quiet retries', async t => {
   const f = await fixture(t);
   if (!f) return;
