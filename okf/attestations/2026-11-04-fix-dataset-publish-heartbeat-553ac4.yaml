@@ -82,3 +82,24 @@
   status: pass
   method: "Read the Stage 5 opening sentence on the finalizers against dataset_workflow._FINALIZER_RETRY_POLICY (maximum_attempts=5), used by _finalize_cancel and the three dataset_mark_failed call sites; test_cancellation_finalizer_keeps_the_short_retry_ceiling and test_failure_finalizer_keeps_the_short_retry_ceiling pass. The rest of the note was not re-read."
   details: "Re-stamps the finalizer five-attempt sentence; superseded stamps that named the removed marker helpers were dropped."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T03:07:46Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cap sentence in each note against dataset_workflow._PAID_MODEL_RETRY_POLICY (maximum_attempts=5), its one use for dataset_classify, and _FINALIZER_RETRY_POLICY; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout now pins each activity's ceiling by name and fails with the previous dataset_workflow.py. The rest of both notes was not re-read."
+  details: "dataset_classify keeps a five-attempt ceiling; the other long stages keep twenty."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T03:07:46Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cap sentence in each note against dataset_workflow._PAID_MODEL_RETRY_POLICY (maximum_attempts=5), its one use for dataset_classify, and _FINALIZER_RETRY_POLICY; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout now pins each activity's ceiling by name and fails with the previous dataset_workflow.py. The rest of both notes was not re-read."
+  details: "dataset_classify keeps a five-attempt ceiling; the other long stages keep twenty."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T03:27:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against dataset_workflow._PAID_MODEL_RETRY_POLICY (maximum_attempts=5) and its one use for dataset_classify; test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout pins classify at 5 and fails at 20. The rest of the note was not re-read."
+  details: "The classify activity keeps five attempts, not the twenty the other stages get for worker restarts."

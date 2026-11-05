@@ -35,6 +35,8 @@ _RETRY_POLICY = RetryPolicy(
 )
 #: A 30 s finalizer is not cut by a release the way a long publish is.
 _FINALIZER_RETRY_POLICY = replace(_RETRY_POLICY, maximum_attempts=5)
+#: Each classify retry asks the paid taxonomy model again, so it keeps main's ceiling.
+_PAID_MODEL_RETRY_POLICY = replace(_RETRY_POLICY, maximum_attempts=5)
 
 
 @dataclass(frozen=True)
@@ -194,7 +196,10 @@ class DatasetPublishWorkflow:
                 )
             if workflow.patched("dataset-controlled-taxonomy-v1"):
                 classified = await _activity(
-                    "dataset_classify", request, ClassificationResult
+                    "dataset_classify",
+                    request,
+                    ClassificationResult,
+                    _PAID_MODEL_RETRY_POLICY,
                 )
                 if classified.task_total != curated.task_total:
                     await _activity(

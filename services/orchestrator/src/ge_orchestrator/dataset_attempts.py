@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import fcntl
 import functools
+import logging
 import os
 import re
 import shutil
@@ -20,6 +22,8 @@ from uuid import uuid4
 from temporalio import activity
 
 from ge_api.services.harbor_dataset_curate import MANIFEST_NAME, CurationRefused
+
+_log = logging.getLogger(__name__)
 
 #: Well inside the workflow's heartbeat timeout, so a live attempt never lapses.
 _HEARTBEAT_INTERVAL = timedelta(seconds=30)
@@ -96,8 +100,16 @@ def _sweep_abandoned_attempts(envelopes: Path) -> None:
             continue
         try:
             descriptor = os.open(work_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except (FileNotFoundError, NotADirectoryError):
-            continue  # gone already, a symlink or a file: no attempt's work dir
+        except FileNotFoundError:
+            continue  # an overlapping sweep took it first
+        except OSError as error:
+            # Linux reports a symlink here as ENOTDIR or, per POSIX, ELOOP.
+            if error.errno not in (errno.ENOTDIR, errno.ELOOP):
+                raise
+            _log.warning(
+                "sweep skipped %s: a symlink or file, not a work dir", work_dir
+            )
+            continue
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

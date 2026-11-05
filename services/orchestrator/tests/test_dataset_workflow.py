@@ -556,8 +556,16 @@ async def test_every_pipeline_activity_is_scheduled_with_a_heartbeat_timeout() -
         item.activity_type.name: item.heartbeat_timeout.ToTimedelta()
         for item in attributes
     }
-    # Releases restart the worker mid-publish; the long activities ride out many.
-    assert {item.retry_policy.maximum_attempts for item in attributes} == {20}
+    # Releases restart the worker mid-publish; the long activities ride out many,
+    # but each classify retry asks the paid taxonomy model again.
+    ceilings = {
+        item.activity_type.name: item.retry_policy.maximum_attempts
+        for item in attributes
+    }
+    assert ceilings == {
+        name: 5 if name == "dataset_classify" else 20 for name in ceilings
+    }
+    assert "dataset_classify" in ceilings
     assert set(scheduled) == {f"dataset_{call}" for call in activities.calls}
     assert all(
         timeout == dataset_workflow._HEARTBEAT_TIMEOUT for timeout in scheduled.values()

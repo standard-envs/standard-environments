@@ -172,7 +172,8 @@ no other model: a parseable low-confidence Jev answer is committed as its
 `low_confidence_best_guess` (resolved model Jev), and an outright Jev failure, after the
 adapter's backoff retries, raises `taxonomy_provider_unavailable` or
 `taxonomy_primary_unusable` so the next activity attempt asks Jev again; after the
-workflow's five attempts the publish fails with that code, and a re-run keeps the tasks
+classify activity's five attempts (`_PAID_MODEL_RETRY_POLICY`, not the twenty the other
+stages get for worker restarts) the publish fails with that code, and a re-run keeps the tasks
 already classified. The controlled backfill leaves it unresolved for
 `--retry-unresolved`. Without a fallback the application ledger does not replay a paid
 Jev schema failure, so that retry asks Jev again. The OpenRouter adapter keeps an answer only when the provider names the model asked

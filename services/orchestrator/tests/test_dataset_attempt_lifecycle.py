@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import fcntl
+import logging
 import os
 import select
 import subprocess
@@ -441,6 +443,34 @@ def test_a_sweep_survives_another_sweep_removing_a_dir_first(
     monkeypatch.setattr(Path, "iterdir", lambda self: iter([ghost]))
 
     _sweep_abandoned_attempts(tmp_path)
+
+
+def test_a_symlink_named_like_a_work_dir_is_skipped_not_fatal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whichever errno the kernel gives a symlink, the sweep warns and goes on."""
+    envelopes = tmp_path / "envelopes"
+    dead = _work_dir(envelopes, ".run-id.curating-0123456789ab")
+    elsewhere = _work_dir(tmp_path, "elsewhere")
+    link = envelopes / ".linked.curating-aaaaaaaaaaaa"
+    link.symlink_to(elsewhere)
+    real_open = os.open
+
+    def eloop_on_the_link(path, flags, *args, **kwargs):
+        """Refuse the link the way POSIX spells O_NOFOLLOW on a symlink."""
+        if Path(path) == link:
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links", str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter([link, dead]))
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.open", eloop_on_the_link)
+
+    with caplog.at_level(logging.WARNING, logger="ge_orchestrator.dataset_attempts"):
+        _sweep_abandoned_attempts(envelopes)
+
+    assert not dead.exists()
+    assert elsewhere.joinpath("tasks", "half-copied").is_file()
+    assert link.name in caplog.text
 
 
 def test_a_late_attempt_with_a_different_manifest_is_refused(
