@@ -1,8 +1,5 @@
-"""Bake each CLI judge from its pinned artifact, digest-checked before it is unpacked.
-
-`JUDGE_CLIS` is the JSON `scripts/build_verifier_image.py` derives from
-`pinned_clis.toml` and RewardKit's judge registry; `TARGETARCH` picks the artifact.
-"""
+"""Bake each CLI judge in `JUDGE_CLIS` (from `scripts/build_verifier_image.py`) from
+its pinned artifact for `TARGETARCH`, digest-checked before it is unpacked."""
 
 from __future__ import annotations
 

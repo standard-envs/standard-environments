@@ -309,6 +309,21 @@ def test_the_build_default_tag_is_the_scaffold_default() -> None:
     assert parser_defaults.tag == DEFAULT_VERIFIER_IMAGE
 
 
+def _pinned_spec(artifact) -> dict:
+    """*artifact* as `pinned_clis.toml` holds it: url, digest, member, helpers and each
+    companion's own spec, read from the row rather than from the build script."""
+    return {
+        "url": artifact.url,
+        "digest": artifact.digest,
+        "member": artifact.member,
+        "helpers": list(artifact.helpers),
+        "companions": {
+            name: _pinned_spec(companion)
+            for name, companion in artifact.companions.items()
+        },
+    }
+
+
 def test_the_build_bakes_each_judge_cli_at_its_pinned_minimum() -> None:
     """`JUDGE_CLIS` is every offered CLI judge's `pinned_clis.toml` row per image arch,
     under RewardKit's command name, and `JUDGE_MINIMUMS` is the runner's minimum."""
@@ -327,14 +342,7 @@ def test_the_build_bakes_each_judge_cli_at_its_pinned_minimum() -> None:
             row.version,
         )
         for arch, target in (("AMD64", "linux-x86_64"), ("ARM64", "linux-arm64")):
-            artifact = row.artifacts[target]
-            spec = entry["artifacts"][arch]
-            assert (spec["url"], spec["digest"], spec["member"]) == (
-                artifact.url,
-                artifact.digest,
-                artifact.member,
-            )
-            assert set(spec["companions"]) == set(artifact.companions)
+            assert entry["artifacts"][arch] == _pinned_spec(row.artifacts[target])
     minimums = dict(pair.split("=") for pair in args["JUDGE_MINIMUMS"].split(","))
     assert minimums == {
         judge: judge_minimum_env(judge)["REWARDKIT_JUDGE_MIN_VERSION"]
