@@ -123,7 +123,8 @@ killed by a signal, stops it at once. Each lane leads its own session: whatever 
 finished lane's tests left running is ended with it, and a stop (a killed chunk,
 or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
 process group and ends each lane's scope the same way, so no test or child it
-started outlives the run. A runner killed outright cannot, so each lane's main
+started outlives the run, save a member the older-kernel fallback still finds at its
+deadline and names in the log. A runner killed outright cannot, so each lane's main
 process has the kernel send it `SIGUSR1` when its runner dies, and then ends its own
 scope, itself last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays
 ignored. Where no cgroup scope holds (the probe checks the scope's own `memory.max`,

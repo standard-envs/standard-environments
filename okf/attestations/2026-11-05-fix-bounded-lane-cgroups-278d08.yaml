@@ -26,3 +26,10 @@
   status: pass
   method: "Read the lane-scope and fallback sentences against bounded_suite.capped, lane_scopes, _probe, enter and end_cgroup, and against test_a_systemd_refusing_the_lane_policy_keeps_the_cap_and_samples_each_lane and test_a_scope_that_will_not_empty_is_reported_at_its_deadline, both failing on 75805039f's runner; the rest of the note was not re-read."
   details: "OOMPolicy is probed apart from the caps, so a systemd before 253 keeps the run's own cap and samples each lane inside it; without cgroup.kill the runner kills members until the scope is empty or 5 seconds pass, then names what is left."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T04:21:40Z"
+  kind: reread
+  status: pass
+  method: "Read the stop sentence against bounded_suite.end_cgroup (cgroup.kill, else the member loop with its 5-second deadline and report) and test_a_scope_that_will_not_empty_is_reported_at_its_deadline; the rest of the note was not re-read."
+  details: "The no-child-outlives-the-run sentence is qualified by the older-kernel fallback, which names any member still there at its deadline."
