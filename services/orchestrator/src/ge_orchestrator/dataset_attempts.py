@@ -9,6 +9,7 @@ import re
 import shutil
 import threading
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from contextvars import ContextVar
 from datetime import timedelta
@@ -33,6 +34,10 @@ class _CancelFlag(threading.Event):
         super().__init__()
         self.install_guard = threading.Lock()
 
+
+#: Marker refreshes get their own two threads: curation load cannot starve them and a
+#: stalled filesystem can strand at most these two.
+_MARKER_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="curating-marker")
 
 #: Set when the activity is cancelled, so its thread work stops at a safe point.
 _ATTEMPT_CANCELLED: ContextVar[_CancelFlag | None] = ContextVar(
@@ -62,11 +67,11 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
             now = _now()
             for marker in markers:
                 last = refreshed.setdefault(marker, now)
-                # Off the loop and bounded: a stalled filesystem must not freeze
+                # On the marker pool and bounded: a stalled filesystem must not freeze
                 # every activity's heartbeat; a late refresh counts as a failed one.
                 if marker not in pending:
-                    pending[marker] = asyncio.ensure_future(
-                        asyncio.to_thread(os.utime, marker)
+                    pending[marker] = asyncio.get_running_loop().run_in_executor(
+                        _MARKER_POOL, os.utime, marker
                     )
                 done, _ = await asyncio.wait({pending[marker]}, timeout=interval)
                 error: BaseException | None = TimeoutError("marker refresh stalled")

@@ -7,6 +7,7 @@ import contextvars
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
@@ -719,3 +720,85 @@ def test_a_stalled_marker_refresh_counts_toward_the_stale_stop(
         return None
 
     assert _run_bounded(scenario, release) == "curating_marker_stale"
+
+
+def test_busy_curation_threads_cannot_starve_the_marker_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refresh has its own pool, so a saturated default pool never delays it."""
+    release = threading.Event()
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+    marker_times: list[float] = []
+
+    @_heartbeating
+    async def work() -> None:
+        """Register an aged marker, then outlast several beats."""
+        root = _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
+        os.utime(_marker(root), (1, 1))
+        await asyncio.sleep(0.3)
+        marker_times.append(_marker(root).stat().st_mtime)
+
+    async def scenario() -> None:
+        """Fill the default pool with blocked curation work, then run the activity."""
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        busy = loop.run_in_executor(None, release.wait, 30)
+        try:
+            await work()
+        finally:
+            release.set()
+            await busy
+
+    _run_bounded(scenario, release)
+
+    assert marker_times[0] > time.time() - 60
+
+
+def test_stalled_marker_refreshes_strand_at_most_the_pool_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many hung refreshes across attempts never create more than two threads."""
+    release = threading.Event()
+    armed = threading.Event()
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+
+    def hang(path, times=None):
+        """Block like a stalled network filesystem, once the markers exist."""
+        if armed.is_set():
+            release.wait(timeout=30)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", hang)
+
+    @_heartbeating
+    async def work() -> None:
+        """Register five markers, then outlast many beats."""
+        for index in range(5):
+            _attempt_root(tmp_path / "envelopes" / f"run-{index}", "curating")
+        armed.set()
+        await asyncio.sleep(0.3)
+
+    async def scenario() -> None:
+        """Run the work with every refresh hanging, then release them."""
+        try:
+            await work()
+        finally:
+            release.set()
+
+    _run_bounded(scenario, release)
+
+    threads = [
+        thread.name
+        for thread in threading.enumerate()
+        if thread.name.startswith("curating-marker")
+    ]
+    assert len(threads) == 2
