@@ -16,12 +16,15 @@ covers:
   - "services/api/src/ge_api/services/docs_content.py"
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
+  - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/src/ge_api/routers/docs.py"
+  - "services/api/tests/test_docs_pages.py"
 ---
 
 # In-app documentation persistence
 
-This foundation adds documentation tables and live subjects. It adds no documentation
-API, reader, editor, seed import or published guides.
+The foundation added documentation tables and live subjects. The page and image API is
+now present; the reader, editor, seed import and published guides remain later layers.
 
 ## Stored documents
 
@@ -74,11 +77,20 @@ proposal base kinds, accepted result/status coupling, rejection reasons and noti
 audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
-Documentation API authorization and browser behavior belong to later rollout steps.
+Page API authorization is covered below; browser behavior belongs to later rollout steps.
 
 ## Content contracts
 
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. This layer defines contracts only; it adds no routes.
+the creation route slug. The page API uses these contracts for complete revisions.
+
+## Page and image API
+
+Signed-in readers can list, search and read published snapshots. Admin and Dev operators
+can create private drafts, edit against an expected revision, publish, restore and read
+history. Page and image lists have bounded inputs; hierarchy, slug ownership, target keys
+and image references are validated before writes. Image uploads use the shared CAS, with
+byte, frame and decoded-pixel limits. Readers can fetch an image only when a published
+snapshot references it; responses use private no-store caching.

@@ -1,0 +1,14 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-pages"
+  at: "2026-11-05T22:32:51Z"
+  kind: reread
+  status: pass
+  method: "Read the page, publication, snapshot and image code against the added API section; prior persistence details were not reverified."
+  details: "Added page and image route behavior."
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-pages"
+  at: "2026-11-05T22:33:00Z"
+  kind: reread
+  status: pass
+  method: "Read the documentation changes section against the foundation and page routes; the rest of the note was not re-read."
+  details: "Updated the page API availability boundary."

@@ -1,0 +1,392 @@
+"""Documentation page revisions, publication and private assets."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased, load_only
+
+from ge_api.db.tables.docs import DocImage, DocPage, DocPublication, DocRevision
+from ge_api.services.docs_content import (
+    Expected,
+    PageEdit,
+    PageIn,
+    RestoreIn,
+    View,
+    block_map,
+)
+from ge_core.ports.identity import Principal
+
+
+def operator(principal: Principal) -> None:
+    """Require the existing Admin and Dev operator boundary."""
+    if not principal.is_admin:
+        raise HTTPException(403, "documentation drafts require an admin or dev")
+
+
+def check_view(principal: Principal, view: View) -> None:
+    """Keep private draft metadata and content behind the operator boundary."""
+    if view == "draft":
+        operator(principal)
+
+
+async def write_lock(session: AsyncSession) -> None:
+    """Serialize the small documentation write domain, including hierarchy changes."""
+    await session.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('ge.docs'))"))
+
+
+async def page_revision(
+    session: AsyncSession, page_id: UUID, view: View
+) -> tuple[DocPage, DocRevision]:
+    """Resolve a page's selected immutable revision, never falling back to its draft."""
+    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    row = (
+        await session.execute(
+            sa.select(DocPage, DocRevision)
+            .join(DocRevision, DocRevision.id == pointer)
+            .where(DocPage.id == page_id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(404, "documentation page not found")
+    return row[0], row[1]
+
+
+def page_out(
+    page: DocPage, revision: DocRevision, view: View, include_content: bool = True
+) -> dict[str, Any]:
+    """Render only the chosen revision and hide unpublished identifiers from readers."""
+    data = {
+        "id": page.id,
+        "slug": revision.slug,
+        "title": revision.title,
+        "parent_id": revision.parent_id,
+        "position": revision.position,
+        "revision_id": revision.id,
+        "published_revision_id": page.published_revision_id,
+        "targets": json.loads(revision.targets),
+        "updated_at": revision.created_at,
+    }
+    if include_content:
+        data["blocks"] = json.loads(revision.blocks)
+        if view == "draft":
+            data["source_refs"] = json.loads(revision.source_refs)
+    return data
+
+
+def envelope(items: list[Any], total: int, limit: int, offset: int) -> dict[str, Any]:
+    """Use the same bounded list response for every documentation collection."""
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+async def pages(
+    session: AsyncSession,
+    principal: Principal,
+    view: View,
+    limit: int,
+    offset: int,
+    query: str | None = None,
+) -> dict[str, Any]:
+    """Read a stable page window; search filters only the selected audience's
+    revision."""
+    check_view(principal, view)
+    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    statement = sa.select(DocPage, DocRevision).join(
+        DocRevision, DocRevision.id == pointer
+    )
+    if query is not None:
+        statement = statement.where(
+            DocRevision.search_text.icontains(query, autoescape=True)
+        )
+    total = (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(statement.subquery())
+        )
+        or 0
+    )
+    statement = statement.options(
+        load_only(
+            DocRevision.id,
+            DocRevision.page_id,
+            DocRevision.slug,
+            DocRevision.title,
+            DocRevision.parent_id,
+            DocRevision.position,
+            DocRevision.targets,
+            DocRevision.created_at,
+        )
+    )
+    if query is not None:
+        statement = statement.add_columns(sa.func.left(DocRevision.search_text, 300))
+    rows = await session.execute(
+        statement.order_by(DocRevision.position, DocRevision.slug, DocPage.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    items = [
+        page_out(row[0], row[1], view, include_content=False)
+        | ({"excerpt": row[2]} if query is not None else {})
+        for row in rows
+    ]
+    return envelope(items, total, limit, offset)
+
+
+async def read_page(
+    session: AsyncSession, principal: Principal, slug: str, view: View
+) -> dict[str, Any]:
+    """Look up a slug against the selected snapshot, including published rename
+    history."""
+    check_view(principal, view)
+    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    row = (
+        await session.execute(
+            sa.select(DocPage, DocRevision)
+            .join(DocRevision, DocRevision.id == pointer)
+            .where(DocRevision.slug == slug)
+        )
+    ).first()
+    if row is None and view == "published":
+        previous = aliased(DocRevision)
+        row = (
+            await session.execute(
+                sa.select(DocPage, DocRevision)
+                .join(DocRevision, DocRevision.id == pointer)
+                .join(previous, previous.page_id == DocPage.id)
+                .join(DocPublication, DocPublication.revision_id == previous.id)
+                .where(previous.slug == slug)
+                .limit(1)
+            )
+        ).first()
+    if row is None:
+        raise HTTPException(404, "documentation page not found")
+    return page_out(row[0], row[1], view)
+
+
+async def validate_snapshot(
+    session: AsyncSession, page_id: UUID, body: PageIn, view: View = "draft"
+) -> None:
+    """Check slug uniqueness, global contextual targets, parent existence, and
+    cycles."""
+    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    rows = list(
+        await session.scalars(
+            sa.select(DocRevision)
+            .options(
+                load_only(
+                    DocRevision.id,
+                    DocRevision.page_id,
+                    DocRevision.slug,
+                    DocRevision.parent_id,
+                    DocRevision.targets,
+                )
+            )
+            .join(DocPage, pointer == DocRevision.id)
+            .where(DocPage.id != page_id)
+        )
+    )
+    historical_owner = await session.scalar(
+        sa.select(DocRevision.id)
+        .join(DocPublication, DocPublication.revision_id == DocRevision.id)
+        .where(DocRevision.page_id != page_id, DocRevision.slug == body.slug)
+        .limit(1)
+    )
+    if historical_owner is not None or any(r.slug == body.slug for r in rows):
+        raise HTTPException(409, "this documentation slug is already in use")
+    target_keys = {t.key for t in body.targets}
+    if any(target_keys & {t["key"] for t in json.loads(r.targets)} for r in rows):
+        raise HTTPException(
+            409, "a contextual help key already belongs to another page"
+        )
+    parents = {r.page_id: r.parent_id for r in rows}
+    cursor = body.parent_id
+    seen = {page_id}
+    while cursor is not None:
+        if cursor in seen:
+            raise HTTPException(409, "documentation hierarchy cannot contain a cycle")
+        if cursor not in parents:
+            raise HTTPException(409, f"parent page must have a {view} revision")
+        seen.add(cursor)
+        cursor = parents[cursor]
+    await validate_images(session, body.blocks)
+
+
+async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -> None:
+    """Require uploaded metadata for every validated document image reference."""
+    digests = {
+        block["props"]["url"].rsplit("/", 1)[-1]
+        for block in walk_blocks(blocks)
+        if block["type"] == "image"
+    }
+    if digests:
+        uploaded = set(
+            await session.scalars(
+                sa.select(DocImage.sha256).where(DocImage.sha256.in_(digests))
+            )
+        )
+        if digests - uploaded:
+            raise HTTPException(422, "image has not been uploaded")
+
+
+def walk_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flatten nested editor blocks while retaining the original objects."""
+    return [
+        item
+        for block in blocks
+        for item in [block, *walk_blocks(block.get("children", []))]
+    ]
+
+
+async def append_revision(
+    session: AsyncSession, page: DocPage, body: PageIn, principal: Principal
+) -> DocRevision:
+    """Append a complete immutable revision and advance only its draft pointer."""
+    await validate_snapshot(session, page.id, body)
+    revision = DocRevision(
+        page_id=page.id,
+        slug=body.slug,
+        title=body.title.strip(),
+        parent_id=body.parent_id,
+        position=body.position,
+        blocks=json.dumps(body.blocks),
+        targets=json.dumps([t.model_dump() for t in body.targets]),
+        source_refs=json.dumps(body.source_refs),
+        search_text=body.title + "\n" + "\n".join(block_map(body.blocks).values()),
+        created_by=principal.user_id,
+    )
+    session.add(revision)
+    await session.flush()
+    page.revision_id = revision.id
+    page.updated_at = datetime.now(UTC)
+    await session.flush()
+    return revision
+
+
+def expect(page: DocPage, expected: UUID) -> None:
+    """Refuse overwriting a draft advanced since this editor loaded it."""
+    if page.revision_id != expected:
+        raise HTTPException(409, "the draft changed; reload before applying this edit")
+
+
+async def create_page(
+    session: AsyncSession, principal: Principal, body: PageIn
+) -> dict[str, Any]:
+    """Create a private draft page without publishing it."""
+    operator(principal)
+    await write_lock(session)
+    page = DocPage()
+    session.add(page)
+    await session.flush()
+    revision = await append_revision(session, page, body, principal)
+    await session.commit()
+    return page_out(page, revision, "draft")
+
+
+async def edit_page(
+    session: AsyncSession, principal: Principal, page_id: UUID, body: PageEdit
+) -> dict[str, Any]:
+    """Advance a draft atomically only when its expected revision still matches."""
+    operator(principal)
+    await write_lock(session)
+    page, _ = await page_revision(session, page_id, "draft")
+    expect(page, body.expected_revision_id)
+    revision = await append_revision(
+        session,
+        page,
+        PageIn.model_validate(body.model_dump(exclude={"expected_revision_id"})),
+        principal,
+    )
+    await session.commit()
+    return page_out(page, revision, "draft")
+
+
+async def publish_page(
+    session: AsyncSession, principal: Principal, page_id: UUID, body: Expected
+) -> dict[str, Any]:
+    """Publish exactly the expected draft after checking the public hierarchy."""
+    operator(principal)
+    await write_lock(session)
+    page, revision = await page_revision(session, page_id, "draft")
+    expect(page, body.expected_revision_id)
+    snapshot = PageIn(
+        slug=revision.slug,
+        title=revision.title,
+        parent_id=revision.parent_id,
+        position=revision.position,
+        blocks=json.loads(revision.blocks),
+        targets=json.loads(revision.targets),
+        source_refs=json.loads(revision.source_refs),
+    )
+    await validate_snapshot(session, page.id, snapshot, "published")
+    page.published_revision_id = revision.id
+    if await session.get(DocPublication, revision.id) is None:
+        session.add(
+            DocPublication(revision_id=revision.id, created_by=principal.user_id)
+        )
+    await session.commit()
+    return page_out(page, revision, "draft")
+
+
+async def history(
+    session: AsyncSession, principal: Principal, page_id: UUID, limit: int, offset: int
+) -> dict[str, Any]:
+    """Read bounded private revision history with content and source references."""
+    operator(principal)
+    await page_revision(session, page_id, "draft")
+    condition = DocRevision.page_id == page_id
+    total = (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DocRevision).where(condition)
+        )
+        or 0
+    )
+    rows = await session.scalars(
+        sa.select(DocRevision)
+        .where(condition)
+        .order_by(DocRevision.created_at.desc(), DocRevision.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    items = [
+        {
+            "id": r.id,
+            "page_id": r.page_id,
+            "slug": r.slug,
+            "title": r.title,
+            "parent_id": r.parent_id,
+            "position": r.position,
+            "blocks": json.loads(r.blocks),
+            "targets": json.loads(r.targets),
+            "source_refs": json.loads(r.source_refs),
+            "created_by": r.created_by,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
+    return envelope(items, total, limit, offset)
+
+
+async def restore(
+    session: AsyncSession, principal: Principal, page_id: UUID, body: RestoreIn
+) -> dict[str, Any]:
+    """Copy a historical snapshot into a fresh draft revision without publishing."""
+    operator(principal)
+    revision = await session.get(DocRevision, body.revision_id)
+    if revision is None or revision.page_id != page_id:
+        raise HTTPException(404, "documentation revision not found")
+    edit = PageEdit(
+        expected_revision_id=body.expected_revision_id,
+        slug=revision.slug,
+        title=revision.title,
+        parent_id=revision.parent_id,
+        position=revision.position,
+        blocks=json.loads(revision.blocks),
+        targets=json.loads(revision.targets),
+        source_refs=json.loads(revision.source_refs),
+    )
+    return await edit_page(session, principal, page_id, edit)

@@ -52,6 +52,7 @@ from ge_api.routers import (
     dataset_pipelines,
     datasets,
     diagnostics,
+    docs,
     draft_deletion,
     forks,
     harnesses,
@@ -635,6 +636,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     ):
         app.add_exception_handler(error_type, _authoring_error_response)
 
+    app.include_router(docs.router)
     app.include_router(health.router)
     app.include_router(identity.router)
     app.include_router(sync_reads.router)
