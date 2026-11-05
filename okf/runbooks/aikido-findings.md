@@ -63,12 +63,14 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 
 - The floor for each line is the lowest release that fixes every advisory on it; keep the major line the copy already uses.
   The pin may be a newer release on that line that the repository already locks: #1439's floor for 8.x is 8.12.2, but it pinned landing's 8.x copy to 8.12.3, the version web already locked.
+- When the copy's major line has no fixed release, move to the lowest fixed release on the next major and run the tests for the code that calls the package (oauthlib moved from 3.3.1 to 4.0.0 on 2026-10-05, and its note records the OAuth URI construction and token-response parsing checks run on 4.0.0).
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
   Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved.
 - A fix newer than 14 days needs the principal's approval and the advisories recorded beside the exception:
   - uv: a cutoff under `[tool.uv.exclude-newer-package]` in `pyproject.toml` (and `infra/litellm/pyproject.toml` when it locks the package), with a comment naming the advisory and the approval date.
     Both files keep `exclude-newer = "2 weeks"`.
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
+    Exclude every package the fixed release needs that is also younger than 14 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
     `minimumReleaseAge` stays `20160`.
   - npm (`services/zero`): nothing in that root enforces the cooldown, so check the date by hand and record it in the research note.
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
@@ -78,9 +80,11 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 
 - A direct dependency gets an exact pin: `==` in `pyproject.toml`, an exact version in `package.json`.
   `scripts/check_dependency_policy.py` refuses anything looser.
-- A transitive Python copy gets no pin: move it in the lockfile with `uv lock --upgrade-package <package>` (and `--project infra/litellm` for that lock), and the floor row in step 6 keeps it there.
+- A transitive Python copy gets no pin: move it in the lockfile to the chosen release with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock), and the floor row in step 6 keeps it there.
+  A bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
   When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
-- A transitive Node copy gets an exact override in the root's `package.json`:
+- For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
+- An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
   - pnpm roots (`web`, `landing`, `ramp-up`) keep overrides under `pnpm.overrides`;
   - `services/zero` (npm) keeps them under top-level `overrides`.
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
@@ -88,8 +92,9 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 
 ## 5. Regenerate the lockfiles
 
-Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install` in each pnpm root, `npm install` in `services/zero`.
-Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile`, `npm ci`) and read the installed versions back.
+Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npm install --ignore-scripts` in `services/zero`.
+Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
+Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
 
 ## 6. Raise the floor test
 
@@ -112,7 +117,8 @@ Add `okf/research/aikido-<package or date>-<date>.md` with:
 - the deployment boundary: a merged fix changes future installs and builds, not running containers or an existing landing deployment;
 - what was verified, and what was not run.
 
-Then record the stamp in the PR's own attestation file:
+Then record the stamps in the PR's own attestation file: one for the new note, and one for every note that `uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main` names.
+Re-read a named note against the change, or stamp it `--dependency-only` saying what was searched (#1439 stamped `main-vm.md`, `zero-display-sync.md` and `task-qa.md` that way):
 
 ```bash
 uv run ge-okf attest okf/research/aikido-<...>.md --by "<agent>/<branch>" --method "<what was read and run, and what was not>"

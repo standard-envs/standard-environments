@@ -19,3 +19,10 @@
   status: pass
   method: "Read step 3 against okf/research/aikido-undici-2026-11-03.md (before/after table, publish dates) and landing/package.json's undici@^8 override; read step 4 against pyproject.toml and infra/litellm/pyproject.toml (certifi appears only as a cutoff, no dependency pin), okf/research/aikido-2026-10-23.md (the cutoff takes 2026.10.19, not 2026.10.23) and the floor test's urllib3 and huggingface-hub rows; checked uv lock --help lists --upgrade-package and --project. The rest of the runbook was not re-read."
   details: "Review round 1: step 3 separates each line's floor from the pin (#1439 pinned 8.12.3 above the 8.12.2 floor); step 4 adds the path for transitive Python copies (uv lock --upgrade-package, with the exclude-newer-package cutoff placed after the chosen release)."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T19:39:43Z"
+  kind: reread
+  status: pass
+  method: "Read each change against okf/research/aikido-2026-10-05.md (oauthlib 3.3.1 to 4.0.0), aikido-2026-10-20.md (no 16.3.x backport; the @next/* exclusions; solid-js 1.9.15 allows seroval ~1.5.4, 1.9.16 ~1.6.8), ramp-up/pnpm-workspace.yaml, aikido-undici-2026-11-03.md (frozen installs with lifecycle scripts disabled) and okf/attestations/2026-11-03-aikido-52083655-88cf54.yaml (three dependency-only records); ran uv lock --upgrade-package 'certifi==2025.10.5' in a scratch project and the lock moved to exactly that version. The rest of the runbook was not re-read."
+  details: "Review round 2 (Codex): moving to the next major when a line has no fix; excluding every young package the fixed release needs; uv upgrade to an exact version; upgrading the parent before an override; lifecycle scripts off; stamping every note ge-okf impact names."
