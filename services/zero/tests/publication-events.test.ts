@@ -14,6 +14,8 @@ function event<T>() {
 
 /** Own metadata-only publication fixtures without requiring logical replication. */
 async function fixture(t: TestContext) {
+  // Review: Git rule 9 records affected local checks; PR CI intentionally runs no tests.
+  // Run this integration fixture with an owned ZERO_TEST_DATABASE_URL.
   const url = process.env.ZERO_TEST_DATABASE_URL;
   if (!url) { t.skip('ZERO_TEST_DATABASE_URL must name an owned ge_test database'); return; }
   assert.match(new URL(url).pathname, /^\/ge_test/);

@@ -177,7 +177,7 @@ publication fingerprint now follows committed notifications and listener reconne
 client group and is not a production invalidation design: production must target
 affected subjects/resources without resetting unrelated benchmarks. Python expiry
 metadata must cover token refresh and demotion, which the fixed-token proof does
-not exercise. Durable demanded-owner Analyze rebuild retries and committed
-publication notifications with startup/reconnect fingerprints remain required
-before removal.
+not exercise. Durable demanded-owner Analyze rebuild retries remain required
+before removal, as does hosted acceptance of the implemented publication notifications
+and startup/reconnect fingerprints.
 The experiment does not verify Cloud SQL, Linux runtime images or browser delivery.
