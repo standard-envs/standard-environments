@@ -150,7 +150,7 @@ def parse_failures(text: str) -> dict[str, Any] | None:
         return None
     previous = payload.get("previous")
     if not _commit_id(payload.get("commit")) or not (
-        previous is None or _commit_id(previous)
+        "previous" in payload and (previous is None or _commit_id(previous))
     ):
         return None
     return (

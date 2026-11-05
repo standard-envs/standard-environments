@@ -239,12 +239,12 @@ def _is_metadata(path: str) -> bool:
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
     paths_file.write_text('{"version": 1, "groups": []}\n', encoding="utf-8")
-    # Before any step reads the map: the one the remote publishes, when it is newer.
-    if note := refresh(remote_name):
-        print(note, file=sys.stderr)
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
         return 1
+    # Before any step reads the map: the one the remote publishes, when it is newer.
+    if note := refresh(remote_name):
+        print(note, file=sys.stderr)
     grouped: dict[str, list[str]] = {}
     status = 0
     try:

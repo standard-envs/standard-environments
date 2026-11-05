@@ -216,6 +216,14 @@ def test_this_clone_s_map_drops_a_stray_reader_a_published_one_may_not_have(
     assert coverage_map.parse(text) is None
 
 
+def test_a_failures_file_must_say_which_recording_came_before(tmp_path: Path) -> None:
+    """`previous` is read by every push's note, so a file without it is refused rather
+    than failing that note."""
+    payload = {"version": 1, "commit": "a" * 40, "failed": ["t.py::x"], "new": []}
+    assert coverage_map.parse_failures(json.dumps(payload)) is None
+    assert coverage_map.parse_failures(json.dumps(payload | {"previous": None}))
+
+
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
     """The hook falls back to owning suites rather than misreading another format."""
     recorded = tmp_path / coverage_map.MAP_NAME

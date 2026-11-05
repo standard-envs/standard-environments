@@ -1145,8 +1145,13 @@ def test_the_collect_step_asks_for_the_shared_map_before_anything_reads_one(
 
     monkeypatch.setattr(gate, "refresh", refresh)
     monkeypatch.setattr(gate, "coverage_map", read)
+    monkeypatch.chdir(tmp_path)
     updates = tmp_path / "updates"
     updates.write_text("")
     assert gate.collect_paths("upstream", updates, tmp_path / "paths") == 1
+    assert asked == [], "a push with nothing to check asked the remote"
+    sha = "a" * 40
+    updates.write_text(f"refs/heads/x {sha} refs/heads/x {'0' * 40}\n")
+    gate.collect_paths("upstream", updates, tmp_path / "paths")
     assert asked == ["upstream"]
     assert capsys.readouterr().err == (f"{note}\n" if note else "")
