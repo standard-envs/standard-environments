@@ -32,7 +32,13 @@ EXEMPT = {
 STUBS = {
     "temporal": """#!/usr/bin/env bash
 echo "temporal $*" >>"$HOME/fake/calls"
+{ echo CALL; printf 'ARG:%s\n' "$@"; } >>"$HOME/fake/argv"
 case "$1 $2" in
+  "workflow describe")
+    [[ ! -e "$HOME/fake/describe-fails" ]] || exit 1
+    status="$(cat "$HOME/fake/describe-status" 2>/dev/null || echo RUNNING)"
+    jq -n --arg s "WORKFLOW_EXECUTION_STATUS_${status}" \
+      '{workflowExecutionInfo: {status: $s}}' ;;
   "workflow list")
     [[ ! -e "$HOME/fake/list-fails" ]] || exit 1
     n=$(( $(cat "$HOME/fake/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$HOME/fake/n"
@@ -125,6 +131,13 @@ class Box:
             check=False,
             env={**_env(self), **env},
         )
+
+    def argv(self, *lead: str) -> list[list[str]]:
+        """Each recorded temporal call's arguments, one list per call."""
+        path = self.fake / "argv"
+        blocks = path.read_text().split("CALL\n")[1:] if path.exists() else []
+        calls = [[a.removeprefix("ARG:") for a in b.splitlines()] for b in blocks]
+        return [c for c in calls if c[: len(lead)] == list(lead)]
 
     def calls(self, prefix: str = "") -> list[str]:
         """The stub tools' recorded calls that start with `prefix`."""
@@ -547,8 +560,10 @@ def test_a_workflow_id_with_spaces_reaches_the_wait_whole(box: Box) -> None:
     result = _apply(box)
 
     assert result.returncode == 0, result.stderr
-    (waited,) = box.calls("temporal workflow result")
-    assert "--workflow-id dataset-images/plain/my dataset --run-id" in waited
+    (waited,) = box.argv("workflow", "result")
+    assert (
+        waited[waited.index("--workflow-id") + 1] == "dataset-images/plain/my dataset"
+    )
     assert box.calls("systemctl --user restart ge-dataset-orchestrator")
 
 
@@ -573,3 +588,35 @@ def test_every_configured_tls_setting_reaches_the_cli_with_its_value(box: Box) -
         "--tls-server-name srv",
     ):
         assert flag in listing
+
+
+def test_a_run_that_ended_failed_is_awaited_and_does_not_stop_the_unit(
+    box: Box,
+) -> None:
+    """`result` fails for a failed workflow; describe says it is over, so go on."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    (box.fake / "result-fails").write_text("")
+    (box.fake / "describe-status").write_text("FAILED")
+
+    result = _apply(box)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow result")) == 1
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+
+
+def test_a_describe_that_fails_after_a_failed_wait_still_exits_for_a_restart(
+    box: Box,
+) -> None:
+    """With no word on the run's status the unit must not guess: exit 1."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    (box.fake / "result-fails").write_text("")
+    (box.fake / "describe-fails").write_text("")
+
+    result = _apply(box)
+
+    assert result.returncode == 1
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
