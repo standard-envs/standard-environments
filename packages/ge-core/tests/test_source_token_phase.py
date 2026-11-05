@@ -105,7 +105,10 @@ async def test_prebuilt_antigravity_batch_phase_does_not_require_source_setup(
     monkeypatch.setattr(LocalHarborRunner, "_render_config", antigravity_config)
     done = await run_phase(**options)
     assert done.status is RunStatus.SUCCEEDED
-    assert configs[0]["environment"]["import_path"] is None
+    # A prebuilt Docker task runs in the guarded environment, never the source one.
+    assert configs[0]["environment"]["import_path"] == (
+        "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+    )
     assert "source_build_state" not in configs[0]["environment"].get("kwargs", {})
 
 
