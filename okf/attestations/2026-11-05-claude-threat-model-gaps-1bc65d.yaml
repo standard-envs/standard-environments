@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Attestation only: named because security-threat-model.md changed (TM-13, TM-22, TM-31 to TM-35, the Degradation policy and the TM-01 lapse note). Searched this note for TM- row ids, audit, purge, session, revocation, sign-in, security headers, incident and degradation. Its owned-deletion paragraph describes owner-scoped hashed preview tokens (five per owner), which TM-35's corrected wording (admin previews carry no owner) agrees with; its sharing 'audit record' is not one TM-13 claims to list exhaustively. No sentence here rests on the changed rows. Not re-read otherwise."
   details: "Threat model rows TM-13, TM-22 and TM-31 to TM-35, a Degradation policy section and the TM-01 lapse note changed; nothing this note describes changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T16:57:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 1475: re-read TM-32's WorkOS deletion claim against identity_lifecycle.WorkOSDeletionFeed.fetch (limit=100, order asc), IdentityLifecycle.reconcile (one fetch per call) and services/api/scripts/reconcile_workos_identities.py (one page per pass), with the 300 s interval from workos-identity-lifecycle.md. Re-read TM-33's runbook claim against platform-gateway-cloud-run.md 'Rotate or tear down', temporal-server.md (CA replacement after a client-key leak), main-vm.md (Temporal client rotation) and relay-operations.md 'Leaked or stuck connector', after an rg of okf/runbooks for rotat/leak/compromis. The rest of the note was not re-read."
+  details: "TM-32 says a WorkOS deletion applies when a sync reaches its event, one page of up to 100 per 300 s pass, not at the next sync. TM-33 lists the per-component rotation and leak steps the runbooks already hold, and keeps the gap: no owner, session or job invalidation, log replay, notification, or end-to-end incident runbook."
