@@ -26,3 +26,10 @@
   status: pass
   method: "Read the two changed sentences against coverage_map.publish (an empty map refused) and _refresh (the install skipped while the recording lock is held), and against test_an_empty_map_never_replaces_the_published_one and test_a_recording_running_here_holds_the_published_map_back; the rest of the note was not re-read."
   details: "An empty map is never published; a published map arriving during a local recording waits for the next push."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T04:07:49Z"
+  kind: reread
+  status: pass
+  method: "Read the hook sentence against .githooks/pre-push (parent count and the two-file tree) and test_the_hook_lets_the_published_map_through_unchecked, and the lingering lines against loginctl on beast (Linger=yes); the rest of the note was not re-read."
+  details: "Only a parentless commit of the map's two files skips the hook on that branch; the install notes that the user timer needs lingering, which beast has."

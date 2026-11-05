@@ -154,9 +154,9 @@ recording still running (it takes the recording's lock), then writes the map and
 failures file, which must name the same commit, as the one commit of the orphan branch
 `ge-coverage-map`; an empty map is never published over the last one. The commit's
 message names the main commit it maps. It force-pushes that commit within 300 seconds,
-so main's history never grows. The pre-push hook lets a parentless commit pushed as that
-branch, which holds only data, through with no receipt, base or tests; history on that
-branch is checked like any other.
+so main's history never grows. The pre-push hook lets a parentless commit of just the
+map's two files, pushed as that branch, through with no receipt, base or tests; anything
+else on that branch is checked like any other push.
 
 Each push's collect step (`run_touched_tests.py --collect`) asks the push's remote for
 the published map: always when the clone has none, otherwise at most once an hour
@@ -188,10 +188,12 @@ systemctl --user link ~/ge-coverage-map/infra/beast/ge-coverage-map.service \
 systemctl --user enable --now ge-coverage-map.timer
 ```
 
-`journalctl --user -u ge-coverage-map` shows each night's recording and publish. Any
-other machine can still record on its own schedule (a user timer running `make
-coverage-map` after `git fetch origin main`, or a macOS LaunchAgent); the newer of its
-own map and the published one chooses its tests.
+A user timer runs while no one is logged in only for a user who lingers; beast's account
+does (`loginctl show-user "$USER" -p Linger` says `yes`), else run `loginctl
+enable-linger` once. `journalctl --user -u ge-coverage-map` shows each night's recording
+and publish. Any other machine can still record on its own schedule (a user timer
+running `make coverage-map` after `git fetch origin main`, or a macOS LaunchAgent); the
+newer of its own map and the published one chooses its tests.
 
 For performance work, apply the Evidence rules in `CLAUDE.md` before implementation
 and retain the baseline, trace, acceptance target and isolated experiment results

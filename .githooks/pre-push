@@ -49,13 +49,15 @@ trap 'exit 143' TERM
 # The classifier owns NUL-delimited git path parsing; shell sees only fixed labels.
 updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
-# The nightly publish pushes the coverage map as one parentless commit of data, which
-# has no review, PR base or tests; only such a commit on that branch skips them.
+# The nightly publish pushes the coverage map as one parentless commit of its two files,
+# which has no review, PR base or tests; only such a commit on that branch skips them.
+map_files="ge-coverage-map-failures.json ge-coverage-map.json "
 while read -r local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_ref" = refs/heads/ge-coverage-map ]; then
     parents=$(git rev-list --no-walk --count --min-parents=1 "$local_sha" \
       2>/dev/null || true)
-    [ "$parents" = 0 ] && continue
+    files=$(git ls-tree --name-only "$local_sha" 2>/dev/null | tr '\n' ' ' || true)
+    [ "$parents" = 0 ] && [ "$files" = "$map_files" ] && continue
   fi
   printf '%s %s %s %s\n' "$local_ref" "$local_sha" "$remote_ref" "$remote_sha"
 done >"$updates_file"

@@ -714,19 +714,24 @@ def test_a_published_map_at_a_commit_the_clone_lacks_is_not_installed(
 
 
 @pytest.mark.parametrize(
-    ("branch", "parented", "status"),
+    ("branch", "parented", "names", "status"),
     [
-        ("ge-coverage-map", False, 0),
-        ("ge-coverage-map", True, 1),
-        ("feature", False, 1),
+        ("ge-coverage-map", False, (), 0),
+        ("ge-coverage-map", True, (), 1),
+        ("ge-coverage-map", False, ("run.py",), 1),
+        ("feature", False, (), 1),
     ],
-    ids=["map", "map-with-history", "branch"],
+    ids=["map", "map-with-history", "map-with-code", "branch"],
 )
 def test_the_hook_lets_the_published_map_through_unchecked(
-    tmp_path: Path, branch: str, parented: bool, status: int
+    tmp_path: Path,
+    branch: str,
+    parented: bool,
+    names: tuple[str, ...],
+    status: int,
 ) -> None:
-    """A parentless commit pushed as the map branch, as publish makes, skips the
-    receipt, base and tests; history on that branch, or any other branch, does not."""
+    """A parentless commit of the two map files pushed as the map branch, as publish
+    makes, skips the receipt, base and tests; anything else on any branch does not."""
     tooling = tmp_path / "tooling"
     (tooling / "scripts").mkdir(parents=True)
     (tooling / ".githooks").mkdir()
@@ -739,11 +744,14 @@ def test_the_hook_lets_the_published_map_through_unchecked(
         (tooling / "scripts" / name).write_text(stub + "sys.exit(1)\n")
     repo = tmp_path / "repo"
     _git(tmp_path, "init", "-q", str(repo))
-    for name in ("first", "second"):
-        (repo / name).write_text(name)
-        _git(repo, "add", name)
-        _git(repo, "commit", "-qm", name)
-    head = _git(repo, "rev-parse", "HEAD" if parented else "HEAD~1")
+    rows = ""
+    for name in (coverage_map.MAP_NAME, coverage_map.FAILURES_NAME, *names):
+        blob = _git(repo, "hash-object", "-w", "--stdin", stdin="{}\n")
+        rows += f"100644 blob {blob}\t{name}\n"
+    tree = _git(repo, "mktree", stdin=rows)
+    head = _git(repo, "commit-tree", tree, "-m", "map")
+    if parented:
+        head = _git(repo, "commit-tree", tree, "-p", head, "-m", "again")
     result = subprocess.run(
         [str(hook), "origin", "unused"],
         cwd=repo,
