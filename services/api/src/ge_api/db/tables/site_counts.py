@@ -11,7 +11,8 @@ from ge_api.db.base import Base, Timestamp
 
 
 class SiteCounts(Base):
-    """Benchmarks and tasks recount after catalog writes; harnesses at API start."""
+    """Benchmarks and tasks recount after catalog writes; harnesses (the length of
+    `GET /agents/catalog`) at API start."""
 
     __tablename__ = "site_counts"
     __table_args__ = (sa.CheckConstraint("id", name="one_row"),)
@@ -21,7 +22,7 @@ class SiteCounts(Base):
     )
     benchmarks: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     tasks: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    #: NULL until an API process has started against this schema and counted its roster.
+    #: NULL until an API process has started against this schema and counted harnesses.
     harnesses: Mapped[int | None] = mapped_column(sa.Integer)
     updated_at: Mapped[datetime] = mapped_column(
         Timestamp, nullable=False, server_default=sa.func.now()

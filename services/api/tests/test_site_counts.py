@@ -24,6 +24,7 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.dataset_reads import list_publications
 from ge_api.settings import ApiSettings
+from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 
 pytestmark = pytest.mark.usefixtures("users")
@@ -225,22 +226,32 @@ async def _settle(publisher: site_counts_service.SiteCountsPublisher) -> None:
         await publisher._task
 
 
-async def test_api_start_records_the_roster_and_pushes_once(
+async def test_api_start_records_the_library_count_and_pushes_once(
     session: AsyncSession, monkeypatch
 ) -> None:
-    """An API start stores the roster's size and pushes the counts once."""
-
-    def three() -> tuple[str, ...]:
-        """A roster of three harnesses."""
-        return ("a", "b", "c")
-
-    monkeypatch.setattr(site_counts_service, "native_agent_definitions", three)
+    """An API start stores the library's size and pushes the counts once."""
+    monkeypatch.setattr(site_counts_service, "harness_library_count", lambda: 3)
     kv = _Kv()
     publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
     publisher.start()
     await _settle(publisher)
     assert await session.scalar(sa.select(SiteCounts.harnesses)) == 3
     assert [counts.harnesses for counts in kv.pushed] == [3]
+
+
+async def test_api_start_stores_the_count_the_harness_library_lists(
+    session: AsyncSession, client: httpx.AsyncClient
+) -> None:
+    """The landing's harness count is the length of `GET /agents/catalog`, which the
+    Harnesses page lists, not Harbor's native roster alone."""
+    kv = _Kv()
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
+    publisher.start()
+    await _settle(publisher)
+    response = await client.get("/agents/catalog", headers=as_user("dev-contributor"))
+    listed = len(response.json()["items"])
+    assert await session.scalar(sa.select(SiteCounts.harnesses)) == listed
+    assert [counts.harnesses for counts in kv.pushed] == [listed]
 
 
 async def test_an_unchanged_recount_pushes_nothing(session: AsyncSession) -> None:
@@ -282,25 +293,20 @@ async def test_a_burst_of_notifications_runs_one_more_recount(monkeypatch) -> No
     assert passes == [False, False]
 
 
-async def test_a_roster_failure_keeps_the_last_count(
+async def test_a_library_failure_keeps_the_last_count(
     session: AsyncSession, monkeypatch
 ) -> None:
-    """A roster that fails to load leaves the last stored count and still recounts."""
-
-    def two() -> tuple[str, ...]:
-        """A roster of two harnesses."""
-        return ("a", "b")
-
-    monkeypatch.setattr(site_counts_service, "native_agent_definitions", two)
+    """A library that fails to load leaves the last stored count and still recounts."""
+    monkeypatch.setattr(site_counts_service, "harness_library_count", lambda: 2)
     publisher = site_counts_service.SiteCountsPublisher(_lending(session), _Kv())
     publisher.start()
     await _settle(publisher)
 
-    def broken() -> tuple[str, ...]:
+    def broken() -> int:
         """Discovery failing at start."""
         raise RuntimeError("harbor import failed")
 
-    monkeypatch.setattr(site_counts_service, "native_agent_definitions", broken)
+    monkeypatch.setattr(site_counts_service, "harness_library_count", broken)
     kv = _Kv()
     publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
     publisher.start()

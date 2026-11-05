@@ -62,3 +62,8 @@ def list_agent_catalog() -> AgentCatalog:
             )
         maintained.append(item)
     return AgentCatalog(items=[*native, *maintained])
+
+
+def harness_library_count() -> int:
+    """How many harnesses the Harnesses page lists; the landing shows the same."""
+    return len(list_agent_catalog().items)

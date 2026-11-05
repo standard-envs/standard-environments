@@ -78,11 +78,11 @@ export function HarnessLibrary() {
   }
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-6 p-6">
-        <WorkspaceHeader
-          title="Harnesses"
-          description="Explore the code. Make it your own."
-        />
+      <WorkspaceHeader
+        title="Harnesses"
+        description="Explore the code. Make it your own."
+      />
+      <div className="mx-auto max-w-6xl space-y-6 p-5">
         <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">
           <button
             aria-pressed={!mine}

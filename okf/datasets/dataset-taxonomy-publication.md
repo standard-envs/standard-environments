@@ -429,7 +429,10 @@ transaction. The API recounts after the notification, at most twice per burst, a
 pushes the row to the landing's KV key when a count moved (`services/site_counts.py`),
 so the landing can lag a burst of writes by a few seconds. `tests/test_site_counts.py`
 checks the row against `list_publications` and `matching_members` after each kind of
-write.
+write. Its `harnesses` is the length of `GET /agents/catalog`, the list the Harnesses page
+shows, stored at each API start by `harness_library_count`: the roster and the maintained
+catalog only change with a deploy, so no notification feeds it, and the same test checks
+it against that route.
 
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;
@@ -816,6 +819,15 @@ excluded from the catalog count and filters.
 Owners can add [exact owned versions](custom-benchmarks.md#owned-generated-tasks) to these private benchmarks through the generated append route.
 
 Scored run counts exclude purged jobs explicitly; grade completeness alone does not establish retention. Owner audit history can include purged graded rows when requested.
+
+## Analyze reads task labels by sector (2026-11-04)
+
+The Analyze board's Sector section, its last, reads `task_taxonomy_assignments` on the registry's
+current version, for the newest task version among each task's counted trials
+(`analyze_sectors.LABELS`). It uses a task's primary term per axis, counts secondaries only as
+"also touches", and counts a primary below `TAXONOMY_CONFIDENCE_BAR` as low-confidence. A
+relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
+has the section and its rules.
 
 ## Catalog query work (2026-10-11)
 

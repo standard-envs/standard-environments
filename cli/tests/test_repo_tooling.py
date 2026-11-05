@@ -273,8 +273,9 @@ def test_the_suite_lock_makes_its_own_private_folder(
 
     assert suite_lock.main() == 0
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    (lock,) = folder.iterdir()
-    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+    locks = sorted(folder.iterdir())
+    assert [lock.suffix for lock in locks] == [".lock", ".turn"]
+    assert {stat.S_IMODE(lock.stat().st_mode) for lock in locks} == {0o600}
 
 
 def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
@@ -531,29 +532,87 @@ def test_full_python_suite_excludes_machine_local_markers() -> None:
 @pytest.mark.parametrize(
     ("target", "suite"),
     (
-        (
-            "test-api",
-            "services/api/tests -q -n auto --dist worksteal "
-            '-m "not docker and not apex and not gcs"',
-        ),
-        (
-            "test-worker",
-            'services/worker/tests -q -n auto --dist worksteal -m "not docker"',
-        ),
-        (
-            "test-orchestrator",
-            'services/orchestrator/tests -q -n auto --dist worksteal -m "not docker"',
-        ),
+        ("test-api", 'services/api/tests -- -m "not docker and not apex and not gcs"'),
+        ("test-worker", 'services/worker/tests -- -m "not docker"'),
+        ("test-orchestrator", 'services/orchestrator/tests -- -m "not docker"'),
     ),
 )
 def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite: str):
+    """Each runs under the suite lock on the gate's bounded lanes, never `-n auto`."""
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(
         ["make", "--no-print-directory", "-n", target], cwd=repo, text=True
     )
     assert command.strip() == (
-        f"uv run python scripts/suite_lock.py -- uv run pytest {suite}"
+        "uv run python scripts/suite_lock.py -- "
+        f"uv run python scripts/lanes/bounded_suite.py gate {suite}"
     )
+
+
+@pytest.mark.parametrize(
+    ("target", "suite"),
+    (
+        ("test-cli", 'cli -- -m "not docker"'),
+        ("test-criteria", 'packages/ge-criteria -- -m "not docker"'),
+        (
+            "test-adapter-apex",
+            'packages/ge-adapter-apex -- -m "not docker and not apex"',
+        ),
+    ),
+)
+def test_unlocked_suites_and_the_full_suite_run_on_the_bounded_runner(
+    target: str, suite: str
+) -> None:
+    """Each runs the gate's budget through the runner, not a bare `pytest`."""
+    repo = Path(__file__).parents[2]
+    command = subprocess.check_output(
+        ["make", "--no-print-directory", "-n", target], cwd=repo, text=True
+    )
+    assert (
+        command.strip() == f"uv run python scripts/lanes/bounded_suite.py gate {suite}"
+    )
+
+
+def test_the_full_suite_runs_on_the_bounded_runner_under_the_lock() -> None:
+    """`make test-py` holds the suite lock around the runner on every package."""
+    repo = Path(__file__).parents[2]
+    command = subprocess.check_output(
+        ["make", "--no-print-directory", "-n", "test-py"], cwd=repo, text=True
+    )
+    assert command.startswith(
+        "uv run python scripts/suite_lock.py -- "
+        "uv run python scripts/lanes/bounded_suite.py gate packages services cli -- "
+    )
+
+
+#: Targets that select one live marker and never run in CI or the gate.
+LIVE_TARGETS = frozenset({"test-okf-live", "test-docker", "test-apex", "test-gcs"})
+
+
+def test_no_ordinary_test_target_calls_bare_pytest() -> None:
+    """Every `make test-*` suite but the live-marker ones runs on the bounded runner."""
+    repo = Path(__file__).parents[2]
+    bare: list[str] = []
+    target = ""
+    for line in (repo / "Makefile").read_text().splitlines():
+        if re.match(r"^[\w-]+:", line):
+            target = line.split(":")[0]
+        elif (
+            line.startswith("\t")
+            and target.startswith("test-")
+            and "pytest" in line
+            and "bounded_suite.py" not in line
+        ):
+            bare.append(target)
+    assert sorted(set(bare) - LIVE_TARGETS) == []
+    assert set(bare) <= LIVE_TARGETS
+
+
+def test_no_make_target_runs_pytest_on_a_worker_per_core() -> None:
+    """`-n auto` gave the full suite one worker per core, 32 on beast."""
+    makefile = (Path(__file__).parents[2] / "Makefile").read_text()
+    recipes = [line for line in makefile.splitlines() if line.startswith("\t")]
+    assert not [line for line in recipes if "-n auto" in line]
 
 
 def _review_receipt(
@@ -615,6 +674,17 @@ def _review_receipt(
     )
 
 
+def _gate_run(tmp_path: Path, *targets: str) -> str:
+    """The call the hook makes to run *targets*: its own lock and bounded runner on
+    the gate budget."""
+    scripts = (tmp_path / "repo" / "scripts").resolve()
+    return (
+        f"uv <run> <python> <{scripts}/suite_lock.py> <--> <uv> <run> <python> "
+        f"<{scripts}/lanes/bounded_suite.py> <gate> "
+        + " ".join(f"<{t}>" for t in targets)
+    )
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],
@@ -663,6 +733,7 @@ def _hook_make_calls_for_change(
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
+    shutil.copytree(Path(__file__).parents[2] / "scripts/lanes", scripts_dir / "lanes")
     shutil.copy2(Path(__file__).parents[2] / "Makefile", repo / "Makefile")
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
@@ -871,10 +942,12 @@ def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
         "uv <run> <ruff> <format> <--check> <--> <cli/tests/test_commands.py> "
         "<packages/ge-core/tests/test_models.py> "
         "<services/api/tests/test_tasks_api.py>",
-        "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
-        "<-c> <pyproject.toml> "
-        "<cli/tests/test_commands.py> <packages/ge-core/tests/test_models.py> "
-        "<services/api/tests/test_tasks_api.py> <-q> <-n> <auto> <--dist> <worksteal>",
+        _gate_run(
+            tmp_path,
+            "cli/tests/test_commands.py",
+            "packages/ge-core/tests/test_models.py",
+            "services/api/tests/test_tasks_api.py",
+        ),
     ]
     assert "running 3 touched Python test files" in output
     assert "contracts check-py" not in output
@@ -893,9 +966,7 @@ def test_pre_push_runs_each_python_test_surface_by_exact_path(
 ):
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <worksteal>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, path)
     assert "running 1 touched Python test files" in output
 
 
@@ -928,11 +999,7 @@ def test_pre_push_scopes_test_only_first_push_against_remote_main(tmp_path: Path
         capture_all=True,
     )
 
-    assert calls[-1].startswith(
-        "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
-        "<-c> <pyproject.toml> "
-        "<services/worker/tests/test_service.py>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, "services/worker/tests/test_service.py")
     assert "running 1 touched Python test files" in output
 
 
@@ -956,10 +1023,7 @@ def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
         capture_all=True,
     )
 
-    assert calls[-1].endswith(
-        "<pytest> <-c> <pyproject.toml> <cli/tests/test_new.py> <-q> "
-        "<-n> <auto> <--dist> <worksteal>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, "cli/tests/test_new.py")
 
 
 def test_pre_push_keeps_the_source_surface_for_source_to_test_rename(
@@ -1007,9 +1071,8 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
         calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py>"
     )
-    assert calls[-1].endswith(
-        "<pytest> <-c> <pyproject.toml> <services/api/tests> "
-        "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <worksteal>"
+    assert calls[-1] == _gate_run(
+        tmp_path, "services/api/tests", "packages/ge-core/tests/test_models.py"
     )
     assert "services/worker/tests" not in output
 
@@ -1032,10 +1095,7 @@ def test_pre_push_runs_python_support_files_at_the_owning_test_root(
         extra_base_paths=(f"{owner}/test_owner.py",),
     )
 
-    assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{owner}> <-q> <-n> <auto> "
-        "<--dist> <worksteal>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, owner)
     assert f"<{path}>" not in calls[-1]
     assert "contracts check-py" not in output
 
@@ -1068,9 +1128,7 @@ def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path
         remove_paths_before_hook=(path,),
     )
 
-    assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <worksteal>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, path)
     assert "contracts check-py" not in output
 
 
@@ -1084,7 +1142,7 @@ def test_pre_push_keeps_paths_associated_with_each_pushed_sha(tmp_path: Path):
         second_ref_path=second,
     )
 
-    pytest_calls = [call for call in calls if "<pytest>" in call]
+    pytest_calls = [call for call in calls if "bounded_suite.py>" in call]
     assert len(pytest_calls) == 2
     assert any(f"<{first}>" in call for call in pytest_calls)
     assert any(f"<{second}>" in call for call in pytest_calls)
@@ -1110,9 +1168,7 @@ def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
     path = f"cli/tests/test_control{separator}character.py"
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <worksteal>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, path)
     assert "contracts check-py" not in output
 
 
@@ -1179,8 +1235,7 @@ def test_pre_push_runs_only_the_owning_python_surface(
     )
     assert calls == [
         f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>",
-        "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
-        f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <worksteal>",
+        _gate_run(tmp_path, root),
     ]
 
 
@@ -1247,9 +1302,8 @@ def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
         capture_all=True,
     )
     assert len(calls) == 2
-    assert calls[-1].endswith(
-        "<pyproject.toml> <services/api/tests> <services/worker/tests> <-q> "
-        "<-n> <auto> <--dist> <worksteal>"
+    assert calls[-1] == _gate_run(
+        tmp_path, "services/api/tests", "services/worker/tests"
     )
 
 
@@ -1267,7 +1321,7 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
         calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py> <lint-web>"
     )
-    assert len([call for call in calls if "<pytest>" in call]) == 1
+    assert len([call for call in calls if "bounded_suite.py>" in call]) == 1
     assert "<services/api/tests>" in calls[-2]
     assert calls[-1] == "pnpm <--dir> <web> <exec> <vitest> <run>"
 
@@ -1287,7 +1341,7 @@ def test_pre_push_shared_python_configuration_selects_only_readers(
         == f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>"
     )
     assert len(calls) == 1
-    assert not any("<pytest>" in call for call in calls)
+    assert not any("bounded_suite.py>" in call for call in calls)
 
 
 @pytest.mark.parametrize(
@@ -1311,9 +1365,7 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     if path.endswith(".py"):
         expected += " <lint-py> <type-py>"
     assert calls[0] == expected
-    assert calls[-1].endswith(
-        "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <worksteal>"
-    )
+    assert calls[-1] == _gate_run(tmp_path, "cli/tests")
 
 
 def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
@@ -1504,7 +1556,7 @@ def test_pre_push_selected_test_failure_rejects_push(tmp_path: Path):
         expect_success=False,
     )
     assert len(calls) == 2
-    assert "<pytest>" in calls[-1]
+    assert "bounded_suite.py>" in calls[-1]
 
 
 @pytest.mark.parametrize("stage", ("make", "uv"))
@@ -1669,6 +1721,7 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
         "suite_lock.py",
     ):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     repo = tmp_path / "repo"
     repo.mkdir()
     git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
@@ -1806,6 +1859,7 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
         "suite_lock.py",
     ):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -2855,55 +2909,11 @@ def test_overlapping_graph_refreshes_run_one_at_a_time_and_the_last_runs(
     assert runs == ["start", "end"] * (len(runs) // 2) and 1 <= len(runs) // 2 <= 3
 
 
-def _run_map_hook(tmp_path: Path, *, branch: str, plugin: bool = True) -> str:
-    """Run post-merge in a fresh clone on *branch* and return what `uv` was asked."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", branch], cwd=repo, check=True)
-    if plugin:
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "coverage_contexts.py").write_text("")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "uv.log"
-    (bin_dir / "uv").write_text(f'#!/bin/sh\necho "$PWD $*" >> {log}\n')
-    (bin_dir / "uv").chmod(0o755)
-    hook = Path(__file__).parents[2] / ".githooks" / "coverage-map-refresh"
-    env = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
-    subprocess.run([str(hook)], cwd=repo, check=True, env=env)
-    for _ in range(50):  # the recording starts in the background
-        if log.exists():
-            return log.read_text()
-        time.sleep(0.1)
-    return ""
-
-
-def test_main_moving_in_the_root_checkout_records_the_coverage_map(
-    tmp_path: Path,
-) -> None:
-    """The pre-push gate selects tests from this map, so a merge refreshes it."""
-    ran = _run_map_hook(tmp_path, branch="main")
-
-    tooling = Path(__file__).parents[2]
-    assert ran.split()[1:] == [
-        "run", "--project", str(tooling), "python",
-        f"{tooling}/scripts/coverage_map.py", "record", "--ref", "main",
-    ]  # fmt: skip
-
-
-@pytest.mark.parametrize(("branch", "plugin"), [("feature", True), ("main", False)])
-def test_a_branch_or_a_tree_without_the_plugin_records_no_map(
-    tmp_path: Path, branch: str, plugin: bool
-) -> None:
-    """Only merged main is mapped, and only a tree that carries the recording plugin."""
-    assert _run_map_hook(tmp_path, branch=branch, plugin=plugin) == ""
-
-
-def test_post_merge_refreshes_the_coverage_map_and_the_okf_graph() -> None:
-    """One hook git runs after a merge starts both background refreshes."""
+def test_post_merge_refreshes_only_the_okf_graph() -> None:
+    """A merge rebuilds the OKF graph; it never starts a test recording."""
     hook = (Path(__file__).parents[2] / ".githooks" / "post-merge").read_text()
 
-    assert "coverage-map-refresh" in hook and "okf-graph-refresh" in hook
+    assert "okf-graph-refresh" in hook and "coverage" not in hook
 
 
 def test_install_hooks_points_every_worktree_at_this_checkout() -> None:

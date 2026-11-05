@@ -2,15 +2,18 @@
 counts; the `BASE` queries share one set of binds, the others bind trial ids alone."""
 
 from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
+from ge_api.services.metric_registry import (
+    AGENT_FAILURE,
+    RETRIED_ATTEMPTS,
+    RETRIED_PREFIX,
+)
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too, void from none.
-BASE = """
-WITH m(config, trial_id, fclass) AS (
-  SELECT * FROM unnest(
-    CAST(:configs AS text[]), CAST(:trials AS uuid[]), CAST(:fclasses AS text[]))),
+RAW = """
+WITH {MEMBERS},
 o AS (
-  SELECT m.config, m.fclass, t.* FROM m
+  SELECT m.config, t.failure_class AS fclass, t.* FROM m
     JOIN trial_outcomes t ON t.trial_id = m.trial_id),
 counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
@@ -31,6 +34,9 @@ raw AS (
       ON x.trial_id IN (c.trial_id, c.root_trial_id) AND x.complete
      AND x.trial_id = CASE WHEN x.metric_key = ANY(CAST(:run_keys AS text[]))
                            THEN c.root_trial_id ELSE c.trial_id END
+     -- The projector's own inputs, stored beside the registry's keys, are no measure.
+     AND x.metric_key NOT IN ('{AGENT_FAILURE}', '{RETRIED_ATTEMPTS}')
+     AND NOT starts_with(x.metric_key, '{RETRIED_PREFIX}')
    WHERE c.outcome_class = 'scored'
   UNION ALL
   -- Rewards may share a local criterion id, so another reward's names its dimension.
@@ -41,8 +47,35 @@ raw AS (
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
    WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
      AND r.status = 'scored'
-     AND r.score IS NOT NULL),
--- A grader's own key stays only when a run group has it on two or more tasks, or on
+     AND r.score IS NOT NULL)
+"""
+
+#: The counted trials as three bound arrays, the page's own selection.
+MEMBERS_FROM_ARRAYS = """m(config, trial_id) AS (
+  SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[])))"""
+
+#: The counted trials of a stored board's configurations, optionally of some tasks.
+MEMBERS_FROM_TABLE = """m(config, trial_id) AS (
+  SELECT config_key, trial_id FROM analyze_board_trials
+   WHERE board_id = :board AND config_key = ANY(CAST(:config_keys AS text[]))
+     AND (CAST(:tasks AS text[]) IS NULL
+          OR task_org || '/' || task_name = ANY(CAST(:tasks AS text[]))))"""
+
+
+def _filled(body: str, members: str) -> str:
+    """*body* over this member source, with the stored inputs' keys named."""
+    return (
+        body.replace("{MEMBERS}", members)
+        .replace("{AGENT_FAILURE}", AGENT_FAILURE)
+        .replace("{RETRIED_ATTEMPTS}", RETRIED_ATTEMPTS)
+        .replace("{RETRIED_PREFIX}", RETRIED_PREFIX)
+    )
+
+
+#: The board-wide part: a grader's key kept or dropped by every run group's coverage,
+#: then the per-task cells of what is kept.
+SPANS = """
+, -- A grader's own key stays only when a run group has it on two or more tasks, or on
 -- every task the board covers; one graded on a single case compares no run groups.
 -- Review finding (PR 1251, count covered tasks from all outcomes) does not hold: void
 -- and platform-failed attempts never enter a board's trials, so each task the board
@@ -52,16 +85,39 @@ spans AS (
     SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s
    GROUP BY key
   HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM raw))),
+-- A criterion id is local to its task's rubric (RandomBench's r003 names 8 criteria
+-- on 8 tasks, 2026-11-04): one worded apart on two tasks is no one measure; dropped.
+mixed AS (
+  SELECT 'judge:'
+         || CASE WHEN r.dimension = :primary THEN '' ELSE r.dimension || '/' END
+         || r.criterion_id AS key
+    FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
+   WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
+     AND r.status = 'scored' AND r.score IS NOT NULL
+   GROUP BY 1
+  HAVING count(DISTINCT coalesce(r.description, r.criterion_name, '')) > 1),
 v AS (
   SELECT * FROM raw
-   WHERE key IN (SELECT key FROM spans)
-      OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
-                      WHERE starts_with(raw.key, g.prefix))),
+   WHERE (key IN (SELECT key FROM spans)
+          OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                          WHERE starts_with(raw.key, g.prefix)))
+     AND key NOT IN (SELECT key FROM mixed)),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
          max(value) AS hi, stddev_samp(value) AS sd
     FROM v GROUP BY config, task, key)
 """
+
+#: Cells before the grader-key rule, as the stored cells table holds them.
+STORED_CELLS = """
+, cells AS (
+  SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
+         max(value) AS hi, stddev_samp(value) AS sd
+    FROM raw GROUP BY config, task, key)
+SELECT config, task, key, mean, n, lo, hi, sd FROM cells
+"""
+
+BASE = _filled(RAW, MEMBERS_FROM_ARRAYS) + _filled(SPANS, MEMBERS_FROM_ARRAYS)
 
 #: Configuration × task × metric: mean, count, range and spread of the task's trials.
 CELLS = (
@@ -242,14 +298,6 @@ SELECT config, key, avg(sd) AS mean_task_sd, count(*) AS repeated_tasks,
 """
 )
 
-#: Each trial's job failure reason and outcome, for its failure class.
-REASONS = """
-SELECT t.trial_id, j.failure_reason, o.outcome_class FROM trials t
-  JOIN job_submissions j ON j.job_id = t.job_id
-  LEFT JOIN trial_outcomes o ON o.trial_id = t.trial_id
- WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
-"""
-
 #: Each task's grader reward dimensions before the measure rule, which name its grader
 #: when pairing graders even where the board keeps none of them.
 DIMENSIONS = (
@@ -272,6 +320,49 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
   JOIN tasks t ON t.task_id = o.task_id
  GROUP BY 1, 2, 3 ORDER BY 1
 """
+
+#: The trials a judge graded: one judge criterion scored, as the board's `judge:` keys.
+JUDGED = """
+SELECT DISTINCT trial_id::text FROM trial_criterion_results
+ WHERE trial_id = ANY(CAST(:trials AS uuid[]))
+   AND kind = ANY(CAST(:judge_kinds AS text[])) AND status = 'scored'
+"""
+
+#: Configuration × harness × tool name, and × MCP server: calls over the scored trials
+#: whose trace was read (a code-mode script's calls unpacked, `inner_tools`), how many
+#: trials made one, and `traced`, the configuration's count of read traces.
+TOOL_NAMES = _filled(
+    """
+WITH {MEMBERS},
+p AS (
+  SELECT m.config, tr.agent_name AS harness, x.document->'mcp_servers' AS servers,
+         COALESCE(NULLIF(x.document->'inner_tools', '{}'::jsonb), x.document->'tools')
+           AS tools
+    FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
+    -- The counted trial's trace, not root_trial_id's (Greptile, #1458): all 35
+    -- counted regrades on the 2026-11-04 production copy are traced, with their
+    -- run's exact tool counts.
+    JOIN trials tr ON tr.trial_id = m.trial_id
+    JOIN trial_metric_projections x ON x.trial_id = m.trial_id
+   WHERE o.outcome_class = 'scored'
+     AND x.document->>'trace_status' = 'available'),
+traced AS (SELECT config, count(*) AS traced FROM p GROUP BY config),
+k AS (
+  SELECT p.config, p.harness, 'tool' AS kind, e.name, e.n FROM p
+   CROSS JOIN LATERAL jsonb_each_text(
+     CASE WHEN jsonb_typeof(p.tools) = 'object' THEN p.tools END) AS e(name, n)
+  UNION ALL
+  SELECT p.config, p.harness, 'server', e.name, e.n FROM p
+   CROSS JOIN LATERAL jsonb_each_text(
+     CASE WHEN jsonb_typeof(p.servers) = 'object' THEN p.servers END) AS e(name, n))
+SELECT k.config, k.harness, k.kind, k.name, sum(k.n::numeric) AS calls,
+       count(*) AS trials, min(traced.traced) AS traced
+  FROM k JOIN traced USING (config)
+ GROUP BY k.config, k.harness, k.kind, k.name
+ ORDER BY k.config, k.harness, k.kind, k.name
+""",
+    MEMBERS_FROM_ARRAYS,
+)
 
 #: Configuration × task × usage key: what the counted runs' earlier, retried attempts
 #: spent, each once, from the receipts the projector stores on each run's outcome; an

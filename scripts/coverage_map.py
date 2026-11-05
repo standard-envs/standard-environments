@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Record and read the map from each source file to the test files that ran it.
-
-`record` runs every Python suite once on a commit under coverage contexts and writes
-the map into the clone's git directory, where every worktree's pre-push hook reads it.
-"""
+"""Record and read the map from each source file to the test files that ran it;
+`record` (`make coverage-map`) runs every suite within the recording budget."""
 
 from __future__ import annotations
 
 import argparse
-import ast
-import contextlib
 import fcntl
 import json
 import os
@@ -23,9 +18,11 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.coverage_map` it is not.
 try:
-    from suite_lock import make_gate_temp_dir
+    from lanes import bounded_suite
+    from suite_lock import SuiteLock, make_gate_temp_dir
 except ModuleNotFoundError:
-    from scripts.suite_lock import make_gate_temp_dir
+    from scripts.lanes import bounded_suite
+    from scripts.suite_lock import SuiteLock, make_gate_temp_dir
 
 MAP_NAME = "ge-coverage-map.json"
 #: Beside the map: the tests the last recording saw fail, and which were new then.
@@ -123,53 +120,24 @@ def _is_test_file(path: str) -> bool:
     return "/tests/" in path or path.startswith("tests/") or path == "conftest.py"
 
 
-def call_lines(source: bytes) -> set[int]:
-    """Lines inside function bodies: the ones that run only when the code is called."""
-    try:
-        module = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return set()
-    return {
-        line
-        for node in ast.walk(module)
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-        for statement in node.body
-        for line in range(statement.lineno, (statement.end_lineno or 0) + 1)
-    }
-
-
 def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
-    """Combine the per-process data in *data_dir* into source file to test files; a
-    body run while a test file is collected counts that file as a reader."""
-    import coverage
-
-    measurement = coverage.Coverage(
-        data_file=str(data_dir / ".coverage"), config_file=False
-    )
-    measurement.combine(data_paths=[str(data_dir)], keep=False)
-    data = measurement.get_data()
+    """Merge the calls each process in *data_dir* wrote into source file to test
+    files, keeping only first-party source files still in *tree*."""
     root = tree.resolve()
     files: dict[str, set[str]] = {}
-    for measured in data.measured_files():
-        path = Path(measured).resolve()
-        if not path.is_relative_to(root) or ".venv" in path.parts:
-            continue
-        relative = path.relative_to(root).as_posix()
-        if _is_test_file(relative):
-            continue
-        # A module first imported inside a test runs its top level under that test;
-        # only function bodies say which tests use the code.
-        called = call_lines(path.read_bytes())
-        contexts = {
-            context
-            for line, found in data.contexts_by_lineno(measured).items()
-            if line in called
-            for context in found
-            if context
-        }
-        if contexts:
-            tests = {context.split("::", 1)[0] for context in contexts}
-            files.setdefault(relative, set()).update(tests)
+    for listing in sorted(data_dir.glob("calls.*.json")):
+        for test, sources in json.loads(listing.read_text(encoding="utf-8")).items():
+            for source in sources:
+                path = Path(source)
+                # A test may write a module, run it and delete it before the map.
+                if not path.is_absolute() or not path.is_file():
+                    continue
+                path = path.resolve()
+                if not path.is_relative_to(root) or ".venv" in path.parts:
+                    continue
+                relative = path.relative_to(root).as_posix()
+                if not _is_test_file(relative):
+                    files.setdefault(relative, set()).add(test)
     return {src: sorted(tests) for src, tests in sorted(files.items())}
 
 
@@ -200,31 +168,8 @@ def test_roots(tree: Path) -> list[Path]:
     ]
 
 
-def _record_root(tree: Path, root: Path, environment: dict[str, str]) -> int | None:
-    """Run one root as the gate would (pyproject's markers), taking the full-suite lock
-    for that root alone; returns an exit status only when the recording must stop."""
-    # Measured 2026-10-29: `-n auto` put 18 workers on 18 cores (load average 26) for
-    # the whole recording; it runs in the background, so it takes a quarter of them.
-    workers = str(max(1, (os.cpu_count() or 4) // 4))
-    command = [
-        *("uv", "run", "python", str(Path(__file__).with_name("suite_lock.py")), "--"),
-        *("uv", "run", "python", "-m", "pytest", "-c", "pyproject.toml"),
-        *(str(root.relative_to(tree)), "-q", "-n", workers, "--dist", "worksteal"),
-        *("-p", "scripts.coverage_contexts"),
-    ]
-    result = subprocess.run(command, cwd=tree, env=environment, check=False)
-    # Review (#1280): exit 1 still maps: a failing test ran its code until it failed,
-    # and main carries red tests (99 at d818d7c4d), so refusing it would never write a
-    # map. A test that failed before reaching a file, red or flaky, misses it until the
-    # next recording; collection errors exit 2 and stop it; 5 is a root with no tests.
-    if result.returncode in (0, 1, 5):
-        return None
-    print(f"coverage-map: {root} exited {result.returncode}", file=sys.stderr)
-    return result.returncode
-
-
 def record(ref: str) -> int:
-    """Map *ref*, and map it again while it moved during the last recording."""
+    """Map *ref* inside the recording budget, or write nothing when it cannot."""
     destination = map_path()
     lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -232,44 +177,64 @@ def record(ref: str) -> int:
     except BlockingIOError:
         print("coverage-map: a recording is already running", file=sys.stderr)
         return 0
-    # The refresh hook appends to one log; the lock holder empties it, so the log holds
-    # one recording. A terminal or pipe cannot be truncated and is left alone.
-    with contextlib.suppress(OSError, ValueError):
-        os.ftruncate(sys.stdout.fileno(), 0)
-    # Review (#1280): a merge during a recording finds the lock held and exits, so the
-    # recording that holds it maps main again until main stops moving under it.
-    recorded = None
-    while (commit := _git("rev-parse", "--verify", f"{ref}^{{commit}}")) != recorded:
-        if status := _record_commit(commit, destination):
-            return status
-        recorded = commit
-    return 0
+    return _record_commit(
+        _git("rev-parse", "--verify", f"{ref}^{{commit}}"), destination
+    )
 
 
 def _record_commit(commit: str, destination: Path) -> int:
-    """Run every Python suite on *commit* under coverage contexts and write the map."""
+    """Run every Python suite on *commit* in bounded chunks and write the map; a
+    chunk that ends any way but passing or failing leaves the last map in place."""
     scratch = Path(make_gate_temp_dir("coverage-map"))
     with tempfile.TemporaryDirectory(prefix="ge-coverage-map-", dir=scratch) as parent:
         tree = Path(parent) / "tree"
         data_dir = Path(parent) / "data"
-        data_dir.mkdir()
+        failures = data_dir / "failures"
+        failures.mkdir(parents=True)
         _git("worktree", "add", "--detach", "--quiet", str(tree), commit)
         try:
             # Review (#1280): the recording keeps the session's environment, as the gate
             # does. Only the principal merges to main, and every gate and suite run on
             # this machine already runs main's tests with that same environment, so the
-            # post-merge run gives a merged test nothing it could not already read.
-            failures = data_dir / "failures"
-            failures.mkdir()
-            environment = os.environ | {
-                "GE_COVERAGE_MAP_DATA": str(data_dir / ".coverage"),
+            # recording gives a merged test nothing it could not already read.
+            environment = {
+                key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"
+            } | {
+                "GE_COVERAGE_MAP_DATA": str(data_dir),
                 "GE_COVERAGE_MAP_FAILURES": str(failures),
                 "GE_API_TEST_DATABASE_URL": RECORDING_DATABASE,
+                "TMPDIR": str(scratch),
             }
-            for root in test_roots(tree):
-                status = _record_root(tree, root, environment)
-                if status is not None:
-                    return status
+            sync = ["uv", "sync", "--frozen", "--quiet"]
+            subprocess.run(sync, cwd=tree, env=environment, check=True)
+            # Absolute paths: the tree is not this process's working directory.
+            planned = [
+                chunk
+                for root in test_roots(tree)
+                for chunk in bounded_suite.chunks([str(root)])
+            ]
+            budget = bounded_suite.BUDGETS["recording"]
+            # Exit 1 still maps: a failing test ran its code until it failed, and
+            # main carries red tests, so refusing it would never write a map.
+            suite = SuiteLock()
+            try:
+                suite.acquire()
+                status = bounded_suite.run(
+                    planned,
+                    budget,
+                    ["-p", "coverage_calls"],
+                    python=str(tree / ".venv/bin/python"),
+                    cwd=tree,
+                    environment=environment,
+                    lock=suite,
+                )
+            finally:
+                suite.close()
+            if status not in (0, 1):
+                print(
+                    f"coverage-map: no map written (status {status})", file=sys.stderr
+                )
+                return status
             files = build(data_dir, tree)
             failed = failed_tests(failures)
         finally:
@@ -290,6 +255,7 @@ def main() -> int:
     show_parser.add_argument("path")
     args = parser.parse_args()
     if args.command == "record":
+        bounded_suite.enter(bounded_suite.BUDGETS["recording"])
         return record(args.ref)
     current = load(map_path())
     if current is None:

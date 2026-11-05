@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/analyze-collapsible-lineup"
+  at: "2026-11-04T23:47:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for Analyze, lineup and analyze-board references; did not reread campaign orchestration or API implementation; shared board presentation only."
+  details: "The shared Analyze board adds a remembered collapse control and removes its footer; campaign behavior is unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/analyze-collapsible-lineup"
+  at: "2026-11-04T23:47:42Z"
+  kind: reread
+  status: pass
+  method: "Read the lineup presentation paragraphs against AnalyzeBoard, useCollapsedLineup, ResizeObserver offsets and added regression tests; remaining board calculation sections were not reread."
+  details: "Document the remembered collapsed bar, retained mounted controls, measured sticky offsets and removed footer."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/analyze-collapsible-lineup"
+  at: "2026-11-05T00:16:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read lineup presentation paragraphs against the merged AnalyzeBoard selector, measured offsets and cached-board rendering; remaining calculation sections were not reread."
+  details: "Merged main stored-board changes, retaining the collapse control and aligning observer readiness with the retained-board loading guard."

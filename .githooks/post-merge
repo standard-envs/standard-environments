@@ -1,3 +1,2 @@
 #!/bin/sh
-"$(dirname "$0")/coverage-map-refresh"
 exec "$(dirname "$0")/okf-graph-refresh"

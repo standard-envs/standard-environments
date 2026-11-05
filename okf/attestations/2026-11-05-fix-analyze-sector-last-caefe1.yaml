@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-sector-last"
+  at: "2026-11-05T01:09:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because it lists analyze-board.md as a resource. Searched campaigns.md for 'analyze', 'sector' and 'By sector': it names analyze-board.md only in its resource list and states nothing about the board's section names or order, which is all this PR changes. The rest of the note was not re-read."
+  details: "analyze-board.md: the taxonomy section is renamed Sector and listed last in the section order."
