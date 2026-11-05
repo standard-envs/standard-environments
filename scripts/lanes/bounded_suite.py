@@ -215,6 +215,8 @@ def supervise(record: Path, command: list[str]) -> int:
 
     signal.signal(ORPHANED, orphaned)
     on_parent_death(ORPHANED)
+    # Review (#1465): `systemd-run --scope` execs this process instead of staying as its
+    # parent (test_a_scoped_lane_s_parent_is_its_runner), so the parent is the runner.
     if (runner := os.environ.get(RUNNER)) and os.getppid() != int(runner):
         orphaned(ORPHANED, None)  # it died before the kernel could be asked to say
     code = subprocess.call(command)

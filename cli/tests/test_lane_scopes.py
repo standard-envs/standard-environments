@@ -323,6 +323,25 @@ def test_a_runner_killed_outright_takes_its_lanes_with_it(tmp_path: Path) -> Non
 
 
 @pytest.mark.usefixtures("capped_host")
+def test_a_scoped_lane_s_parent_is_its_runner(tmp_path: Path) -> None:
+    """`systemd-run --scope` becomes the lane's main process instead of staying as its
+    parent, so the runner check finds the runner and the lane runs."""
+    record = tmp_path / f"ge-lane-parent-{os.getpid()}-{os.urandom(3).hex()}.scope"
+    budget = bounded_suite.Budget("t", 1, 256, 1, background=False)
+    prefix = bounded_suite.lane_scope(budget, record)
+    lane = subprocess.Popen(
+        [*prefix, sys.executable, "-c", "import os; print(os.getppid())"],
+        env=os.environ | {bounded_suite.RUNNER: str(os.getpid())},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    printed, _ = lane.communicate(timeout=30)
+    assert lane.returncode == 0, "the runner check ended a lane whose runner lives"
+    # The command's parent is the main process this test started: no wrapper between.
+    assert int(printed) == lane.pid
+
+
+@pytest.mark.usefixtures("capped_host")
 def test_a_lane_whose_runner_died_before_it_started_ends_at_once(
     tmp_path: Path,
 ) -> None:
