@@ -9,7 +9,6 @@ import os
 import stat
 import tomllib
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -85,12 +84,10 @@ from ge_core.taxonomy_report import TaskTaxonomyResult
 
 from .dataset_attempts import (
     _ATTEMPT_CANCELLED,
-    _attempt_root,
-    _drop_attempt,
+    _attempt_dir,
     _heartbeating,
     _install_envelope,
-    _sweep_finished_run,
-    _sweep_stale_attempts,
+    _sweep_abandoned_attempts,
 )
 from .dataset_workflow import (
     CatalogSyncResult,
@@ -355,14 +352,11 @@ def _expected_manifest_digest(
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
 ) -> str:
-    attempt_root = _attempt_root(context.envelope_root, "revalidating")
-    try:
-        _sweep_finished_run(context.envelope_root)
+    with _attempt_dir(context.envelope_root, "revalidating") as attempt_root:
+        _sweep_abandoned_attempts(context.envelope_root.parent)
         return _curate_candidate(
             context, admission_report, attempt_root, limits
         ).manifest_digest
-    finally:
-        _drop_attempt(attempt_root)
 
 
 def _curate_atomically(
@@ -372,23 +366,17 @@ def _curate_atomically(
 ) -> CuratedEnvelope:
     """Build in a work dir of its own so overlapping attempts never touch each other."""
     final_root = context.envelope_root
-    attempt_root = _attempt_root(final_root, "curating")
     cancelled = _ATTEMPT_CANCELLED.get()
-    guard = nullcontext() if cancelled is None else cancelled.install_guard
-    try:
-        for kind in ("revalidating", "curating"):
-            _sweep_stale_attempts(final_root.parent, f".*.{kind}-*")
-            _sweep_stale_attempts(final_root.parent, f".*.{kind}")
+    with _attempt_dir(final_root, "curating") as attempt_root:
+        _sweep_abandoned_attempts(final_root.parent)
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
-        with guard:
-            if cancelled is not None and cancelled.is_set():
-                raise RuntimeError("curation attempt was cancelled")
-            _install_envelope(attempt_root, final_root)
-        _sweep_finished_run(final_root)
-    finally:
-        _drop_attempt(attempt_root)
+        # A cancel landing after this check finds a complete envelope, as one landing
+        # after the activity's own install would; neither leaves a partial tree.
+        if cancelled is not None and cancelled.is_set():
+            raise RuntimeError("curation attempt was cancelled")
+        _install_envelope(attempt_root, final_root)
     return CuratedEnvelope(
         root=final_root,
         manifest=envelope.manifest,
@@ -734,6 +722,9 @@ class DatasetActivities:
         context = await self._context(request)
         admission_report = await self._load_admission_report(context, request.run_id)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
+        # Looked at before the manifest: an overlapping attempt installing between the
+        # two checks then reads as no envelope yet, never as an incomplete one.
+        envelope_present = context.envelope_root.exists()
         if manifest_path.is_file():
             await self._require_retained_report(context, admission_report)
             try:
@@ -776,7 +767,7 @@ class DatasetActivities:
                 task_total=len(tasks),
                 failure_total=len(failures),
             )
-        if context.envelope_root.exists():
+        if envelope_present:
             raise ApplicationError(
                 "incomplete_envelope_requires_operator",
                 type="incomplete_envelope_requires_operator",

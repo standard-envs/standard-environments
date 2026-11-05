@@ -2166,7 +2166,7 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         )
         output = Path(out_root)
         output_roots.append(output)
-        output.mkdir(parents=True)
+        output.mkdir(parents=True, exist_ok=True)
         if len(output_roots) == 1:
             (output / "partial-object").write_bytes(b"partial")
             raise OSError("transient storage interruption")

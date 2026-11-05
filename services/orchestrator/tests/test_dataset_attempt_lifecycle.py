@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import contextvars
+import fcntl
 import os
+import subprocess
+import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 from test_dataset_activities import (
     _curated_fixture,
     _workflow_input,
@@ -32,11 +32,9 @@ from ge_orchestrator.dataset_activities import (
 )
 from ge_orchestrator.dataset_attempts import (
     _ATTEMPT_CANCELLED,
-    _attempt_root,
-    _CancelFlag,
+    _attempt_dir,
     _heartbeating,
-    _marker,
-    _sweep_stale_attempts,
+    _sweep_abandoned_attempts,
 )
 from ge_orchestrator.dataset_attempts import (
     _HEARTBEAT_INTERVAL as _PRODUCTION_INTERVAL,
@@ -108,30 +106,43 @@ async def test_activity_heartbeats_while_blocking_thread_work_runs(
     assert len(beats) == settled
 
 
-async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
+def _work_dir(envelopes: Path, name: str, *, age: timedelta = timedelta(0)) -> Path:
+    """A half-copied work dir called `name`, last modified `age` ago."""
+    work_dir = envelopes / name
+    (work_dir / "tasks").mkdir(parents=True)
+    (work_dir / "tasks" / "half-copied").write_bytes(b"x")
+    stamp = time.time() - age.total_seconds()
+    os.utime(work_dir, (stamp, stamp))
+    return work_dir
+
+
+@contextmanager
+def _held(work_dir: Path) -> Iterator[None]:
+    """Hold `work_dir`'s lock the way its still-running attempt does."""
+    descriptor = os.open(work_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+async def test_curate_sweeps_only_work_dirs_no_running_attempt_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A SIGKILLed attempt's dir goes after a day; a recent one may be live."""
+    """Liveness is the attempt's lock, not age: an old live dir stays, dead ones go."""
     activities, context, final_root = _heartbeat_context(tmp_path)
-    final_root.parent.mkdir(parents=True)
-    now = int(time.time())
-    dead = final_root.with_name(f".run-id.curating-{now - 3 * 86400}-deadbeef")
-    maybe_live = final_root.with_name(f".run-id.curating-{now - 60}-cafe0001")
-    other_run = final_root.with_name(
-        f".other-run.revalidating-{now - 3 * 86400}-ab12cd34"
-    )
-    other_run.mkdir()
-    orphan_marker = final_root.with_name(f".gone.curating-{now - 900}-0a0a0a0a.alive")
-    orphan_marker.touch()
-    os.utime(orphan_marker, (now - 900, now - 900))
-    legacy_dead = final_root.with_name(".legacy-run.curating")
-    legacy_recent = final_root.with_name(".legacy-run.revalidating")
-    for legacy in (legacy_dead, legacy_recent):
-        legacy.mkdir()
-    os.utime(legacy_dead, (now - 3 * 86400, now - 3 * 86400))
-    for leftover in (dead, maybe_live):
-        (leftover / "tasks").mkdir(parents=True)
-        (leftover / "tasks" / "half-copied").write_bytes(b"x")
+    envelopes = final_root.parent
+    envelopes.mkdir(parents=True)
+    days = timedelta(days=3)
+    dead = _work_dir(envelopes, ".run-id.curating-0123456789ab")
+    dead_old = _work_dir(envelopes, ".run-id.revalidating-0123456789ac", age=days)
+    other_run = _work_dir(envelopes, ".other-run.curating-ba9876543210")
+    live = _work_dir(envelopes, ".run-id.curating-cafecafecafe", age=days)
+    legacy_dead = _work_dir(envelopes, ".legacy-run.curating", age=days)
+    legacy_recent = _work_dir(envelopes, ".legacy-run.revalidating")
+    elsewhere = _work_dir(tmp_path, "elsewhere", age=days)
+    (envelopes / ".linked.curating-aaaaaaaaaaaa").symlink_to(elsewhere)
 
     async def load_context(request: DatasetWorkflowInput):
         """Return the fixed context."""
@@ -150,15 +161,140 @@ async def test_curate_sweeps_only_work_dirs_too_old_to_be_running(
     monkeypatch.setattr(activities, "_update", record_update)
     monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
 
-    await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
+    with _held(live):
+        await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
 
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
-    assert not dead.exists()
-    assert not other_run.exists()
-    assert not orphan_marker.exists()
-    assert not legacy_dead.exists()
+    assert not any(path.exists() for path in (dead, dead_old, other_run, legacy_dead))
     assert legacy_recent.exists()
-    assert maybe_live.joinpath("tasks", "half-copied").is_file()
+    assert live.joinpath("tasks", "half-copied").is_file()
+    assert elsewhere.joinpath("tasks", "half-copied").is_file()
+
+
+_HOLD_AN_ATTEMPT = """
+import sys, time
+from pathlib import Path
+from ge_orchestrator.dataset_attempts import _attempt_dir
+with _attempt_dir(Path(sys.argv[1]), "curating") as root:
+    (root / "half-copied").write_bytes(b"x")
+    print(root, flush=True)
+    time.sleep(120)
+"""
+
+
+def test_a_killed_workers_work_dir_is_swept_as_soon_as_its_process_is_gone(
+    tmp_path: Path,
+) -> None:
+    """The kernel drops a SIGKILLed attempt's lock, so the next sweep takes its dir."""
+    final_root = tmp_path / "envelopes" / "run-id"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", _HOLD_AN_ATTEMPT, str(final_root)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        work_dir = Path(holder.stdout.readline().strip())
+        assert work_dir.joinpath("half-copied").is_file()
+        _sweep_abandoned_attempts(final_root.parent)
+        assert work_dir.joinpath("half-copied").is_file()  # its attempt is alive
+    finally:
+        holder.kill()
+        holder.wait(timeout=30)
+
+    _sweep_abandoned_attempts(final_root.parent)
+
+    assert not work_dir.exists()
+
+
+def test_an_attempt_whose_new_dir_a_sweep_took_first_never_works_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sweep between the mkdir and the lock removes the dir: the attempt must stop."""
+    final_root = tmp_path / "envelopes" / "run-id"
+    real_flock = fcntl.flock
+    swept: list[bool] = []
+
+    def sweep_first(descriptor: int, operation: int) -> None:
+        """Let one overlapping sweep run before the attempt takes its lock."""
+        if not swept:
+            swept.append(True)
+            _sweep_abandoned_attempts(final_root.parent)
+        real_flock(descriptor, operation)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.fcntl.flock", sweep_first)
+
+    with pytest.raises(FileNotFoundError), _attempt_dir(final_root, "curating"):
+        pytest.fail("the attempt went on in a dir a sweep had removed")
+
+    assert not list(final_root.parent.iterdir())
+
+
+async def test_revalidation_reclaims_abandoned_work_dirs_legacy_names_included(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry that only revalidates still frees what killed attempts left behind."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    envelopes = final_root.parent
+    envelopes.mkdir(parents=True)
+    days = timedelta(days=3)
+    abandoned = [
+        _work_dir(envelopes, ".run-id.curating-0123456789ab"),
+        _work_dir(envelopes, ".run-id.curating", age=days),
+        _work_dir(envelopes, ".run-id.revalidating", age=days),
+    ]
+    live = _work_dir(envelopes, ".run-id.curating-cafecafecafe", age=days)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+
+    with _held(live):
+        _expected_manifest_digest(context, report)
+
+    assert not any(path.exists() for path in abandoned)
+    assert live.joinpath("tasks", "half-copied").is_file()
+    assert not list(envelopes.glob(".run-id.revalidating-*"))
+
+
+async def test_an_install_landing_between_the_envelope_checks_is_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An overlapping attempt that installs mid-check leaves an envelope to match."""
+    activities, context, final_root = _heartbeat_context(tmp_path)
+    manifest = final_root / "harbor-dataset-manifest.v1.json"
+    real_is_file = Path.is_file
+
+    def install_while_looking(self: Path) -> bool:
+        """The other attempt renames its envelope in just after this check reads."""
+        if self == manifest and not final_root.exists():
+            _curated_fixture(final_root)
+            return False
+        return real_is_file(self)
+
+    async def load_context(request: DatasetWorkflowInput):
+        """Return the fixed context."""
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Discard the run update."""
+        del run_id, values
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+    monkeypatch.setattr(Path, "is_file", install_while_looking)
+
+    await activities.curate(_workflow_input(run_id="run-id", definition_id="d"))
+
+    assert manifest.read_text() == "{}"
+    assert not list(final_root.parent.glob(".run-id.curating-*"))
 
 
 async def test_overlapping_curation_attempts_leave_one_correct_envelope(
@@ -206,7 +342,7 @@ async def test_cancelled_attempt_installs_nothing(
     report = validate_dataset_admission(
         tmp_path / "catalog", context.pipeline, mode="full"
     )
-    cancelled = _CancelFlag()
+    cancelled = threading.Event()
     cancelled.set()
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.curate_dataset",
@@ -249,88 +385,14 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
     assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
 
 
-def _attempt_dir(
-    final_root: Path, kind: str, started: int, *, beat_seconds_ago: int | None
-) -> Path:
-    """A work dir named for `started`, with a marker last touched as stated."""
-    root = final_root.with_name(f".run-id.{kind}-{started}-{uuid4().hex[:6]}")
-    (root / "tasks").mkdir(parents=True)
-    if beat_seconds_ago is not None:
-        marker = _marker(root)
-        marker.touch()
-        stamp = time.time() - beat_seconds_ago
-        os.utime(marker, (stamp, stamp))
-    return root
-
-
-async def test_a_finished_envelope_reclaims_only_attempts_that_stopped_beating(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Liveness is the marker, not the start time: a long-running retry survives."""
-    _, context, final_root = _heartbeat_context(tmp_path)
-    report = validate_dataset_admission(
-        tmp_path / "catalog", context.pipeline, mode="full"
-    )
-    final_root.parent.mkdir(parents=True)
-    now = int(time.time())
-    abandoned = [
-        _attempt_dir(final_root, "curating", now - 7200, beat_seconds_ago=1800),
-        _attempt_dir(final_root, "revalidating", now - 7200, beat_seconds_ago=1800),
-    ]
-    live_retry = _attempt_dir(final_root, "curating", now - 7200, beat_seconds_ago=20)
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.curate_dataset",
-        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
-    )
-
-    _curate_atomically(context, report)
-
-    assert not abandoned[0].exists()
-    assert not _marker(abandoned[0]).exists()
-    assert live_retry.exists()
-    abandoned[0].mkdir()
-    _marker(abandoned[0]).touch()
-    os.utime(_marker(abandoned[0]), (now - 1800, now - 1800))
-    _expected_manifest_digest(context, report)
-    assert not any(path.exists() for path in abandoned)
-    assert live_retry.exists()
-
-
-async def test_the_heartbeat_keeps_an_attempts_marker_fresh(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The marker a sweep reads is refreshed by the same loop that beats."""
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-    marked: list[Path] = []
-
-    @_heartbeating
-    async def work() -> None:
-        """Register an attempt dir, then outlast several beats."""
-        root = _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
-        marker = _marker(root)
-        os.utime(marker, (1, 1))
-        marked.append(marker)
-        await asyncio.sleep(0.2)
-
-    await work()
-
-    assert marked[0].stat().st_mtime > time.time() - 60
-
-
 def test_a_sweep_survives_another_sweep_removing_a_dir_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A dir gone between the listing and the age check is skipped, not an error."""
-    ghost = tmp_path / ".run-id.curating"
-    monkeypatch.setattr(Path, "glob", lambda self, pattern: iter([ghost]))
-    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+    ghost = tmp_path / ".run-id.curating-0123456789ab"
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter([ghost]))
 
-    _sweep_stale_attempts(tmp_path, ".*.curating")
+    _sweep_abandoned_attempts(tmp_path)
 
 
 def test_a_late_attempt_with_a_different_manifest_is_refused(
@@ -375,7 +437,7 @@ def test_a_cancelled_attempt_stops_curation_between_members(
         polled.append(should_stop())
         return _curated_fixture(Path(out_root))
 
-    cancelled = _CancelFlag()
+    cancelled = threading.Event()
     monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
     token = _ATTEMPT_CANCELLED.set(cancelled)
     try:
@@ -385,77 +447,6 @@ def test_a_cancelled_attempt_stops_curation_between_members(
         _ATTEMPT_CANCELLED.reset(token)
 
     assert polled == [False, True]
-
-
-async def test_a_failing_marker_refresh_does_not_stop_the_heartbeat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The marker is best effort; a utime error must not end the beating."""
-    beats: list[int] = []
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-
-    def refuse(path, times=None):
-        """Fail like a read-only or foreign-owned marker."""
-        raise PermissionError(path)
-
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", refuse)
-
-    @_heartbeating
-    async def work() -> str:
-        """Register a marker, then outlast several beats."""
-        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
-        await asyncio.sleep(0.2)
-        return "done"
-
-    assert await work() == "done"
-    assert len(beats) >= 4
-
-
-def test_a_cancel_during_an_install_is_immediate_and_the_install_completes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The flag is set without the lock; an install past its check still finishes."""
-    _, context, final_root = _heartbeat_context(tmp_path)
-    report = validate_dataset_admission(
-        tmp_path / "catalog", context.pipeline, mode="full"
-    )
-    installing = threading.Event()
-    release = threading.Event()
-    flag = _CancelFlag()
-
-    def slow_install(attempt_root: Path, target: Path) -> None:
-        """Hold the install open the way a slow rename would."""
-        installing.set()
-        assert release.wait(timeout=30)
-        attempt_root.rename(target)
-
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.curate_dataset",
-        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
-    )
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities._install_envelope", slow_install
-    )
-    token = _ATTEMPT_CANCELLED.set(flag)
-    try:
-        worker = threading.Thread(
-            target=contextvars.copy_context().run,
-            args=(_curate_atomically, context, report),
-        )
-        worker.start()
-        assert installing.wait(timeout=30)
-        flag.set()  # returns at once although the install holds the lock
-        release.set()
-        worker.join(timeout=30)
-    finally:
-        _ATTEMPT_CANCELLED.reset(token)
-
-    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
 
 
 async def test_a_cancel_just_before_the_install_never_installs(
@@ -510,108 +501,21 @@ async def test_a_cancel_just_before_the_install_never_installs(
     assert not list(final_root.parent.glob(".run-id.curating-*"))
 
 
-def test_cancelling_does_not_block_the_event_loop_during_an_install(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A cancel arriving mid-install must not stall every other activity's beat."""
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
-    flags: list[_CancelFlag] = []
-    outcome: list[bool] = []
-
-    @_heartbeating
-    async def work() -> None:
-        """Expose the flag a worker thread would hold, then wait to be cancelled."""
-        flag = _ATTEMPT_CANCELLED.get()
-        assert flag is not None
-        flags.append(flag)
-        await asyncio.Event().wait()
-
-    async def scenario() -> None:
-        """Cancel while the install lock is held and report the loop stayed free."""
-        task = asyncio.create_task(work())
-        while not flags:
-            await asyncio.sleep(0.01)
-        flags[0].install_guard.acquire()  # an install in flight holds this
-        try:
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, timeout=2)
-            outcome.append(flags[0].is_set())
-        finally:
-            flags[0].install_guard.release()
-        outcome.append(True)
-
-    # A blocked loop never returns, so the scenario runs where it can be abandoned.
-    runner = threading.Thread(target=lambda: asyncio.run(scenario()), daemon=True)
-    runner.start()
-    runner.join(timeout=5)
-    if runner.is_alive():
-        with suppress(RuntimeError):
-            flags[0].install_guard.release()  # unwedge the abandoned loop
-        runner.join(timeout=5)
-        pytest.fail("cancelling blocked the event loop while an install held the lock")
-
-    assert outcome == [True, True]
-
-
-async def test_an_attempt_that_cannot_refresh_its_marker_stops_with_a_named_error(
+def test_a_failing_sweep_still_removes_the_attempts_own_work_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Never keep working in a dir a sweep may remove once the marker has gone stale."""
-    clock = [1_000_000.0]
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts._now", lambda: clock[0])
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-
-    def refuse(path, times=None):
-        """Fail like a marker on a read-only or foreign-owned file."""
-        raise PermissionError(path)
-
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", refuse)
-    flags: list[_CancelFlag] = []
-
-    @_heartbeating
-    async def work() -> None:
-        """Register a marker, then run while the fake clock passes the half window."""
-        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
-        flag = _ATTEMPT_CANCELLED.get()
-        assert flag is not None
-        flags.append(flag)
-        for _ in range(100):
-            clock[0] += 120
-            await asyncio.sleep(0.03)
-
-    with pytest.raises(ApplicationError) as caught:
-        await work()
-
-    assert caught.value.type == "curating_marker_stale"
-    assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
-    assert clock[0] < 1_000_000.0 + 100 * 120  # stopped well before the work ended
-
-
-def test_a_failing_sweep_still_drops_the_attempts_marker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Housekeeping that raises must not leave the attempt's own marker behind."""
+    """Housekeeping that raises must not leave the attempt's own work dir behind."""
     _, context, final_root = _heartbeat_context(tmp_path)
     report = validate_dataset_admission(
         tmp_path / "catalog", context.pipeline, mode="full"
     )
 
     def refuse(*args, **kwargs):
-        """Fail like a sweep that cannot stat a marker."""
-        raise PermissionError("marker")
+        """Fail like a sweep that cannot list the envelope root."""
+        raise PermissionError("envelopes")
 
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities._sweep_finished_run", refuse
-    )
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities._sweep_stale_attempts", refuse
+        "ge_orchestrator.dataset_activities._sweep_abandoned_attempts", refuse
     )
 
     with pytest.raises(PermissionError):
@@ -620,188 +524,3 @@ def test_a_failing_sweep_still_drops_the_attempts_marker(
         _curate_atomically(context, report)
 
     assert not list(final_root.parent.glob(".run-id.*"))
-
-
-def _run_bounded(scenario, release: threading.Event) -> object:
-    """Run an async scenario where a blocked loop can be abandoned, not hang CI."""
-    outcome: list[object] = []
-    runner = threading.Thread(
-        target=lambda: outcome.append(asyncio.run(scenario())), daemon=True
-    )
-    runner.start()
-    runner.join(timeout=5)
-    if runner.is_alive():
-        release.set()  # unwedge the abandoned loop
-        runner.join(timeout=5)
-        pytest.fail("a stalled marker refresh blocked the event loop")
-    return outcome[0]
-
-
-def test_a_stalled_marker_refresh_does_not_freeze_the_heartbeat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """utime hanging on the envelope filesystem must not stop other beats."""
-    release = threading.Event()
-    beats: list[int] = []
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-
-    armed = threading.Event()
-
-    def hang(path, times=None):
-        """Block like a stalled network filesystem, once the marker exists."""
-        if armed.is_set():
-            release.wait(timeout=30)
-
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", hang)
-
-    @_heartbeating
-    async def work() -> None:
-        """Register a marker, then outlast several beats."""
-        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
-        armed.set()
-        await asyncio.sleep(0.3)
-
-    async def scenario() -> int:
-        """Run the work with the refresh hanging, then let the refresh go."""
-        try:
-            await work()
-        finally:
-            release.set()
-        return len(beats)
-
-    assert _run_bounded(scenario, release) >= 4  # type: ignore[operator]
-
-
-def test_a_stalled_marker_refresh_counts_toward_the_stale_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A refresh that never returns is a failed refresh: the attempt stops, named."""
-    release = threading.Event()
-    clock = [1_000_000.0]
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts._now", lambda: clock[0])
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-
-    armed = threading.Event()
-
-    def hang(path, times=None):
-        """Block like a stalled network filesystem, once the marker exists."""
-        if armed.is_set():
-            release.wait(timeout=30)
-
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", hang)
-
-    @_heartbeating
-    async def work() -> None:
-        """Register a marker, then run while the fake clock passes the half window."""
-        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
-        armed.set()
-        for _ in range(100):
-            clock[0] += 120
-            await asyncio.sleep(0.03)
-
-    async def scenario() -> str | None:
-        """Report the error type the stalled attempt stopped with."""
-        try:
-            await work()
-        except ApplicationError as exc:
-            return exc.type
-        finally:
-            release.set()
-        return None
-
-    assert _run_bounded(scenario, release) == "curating_marker_stale"
-
-
-def test_busy_curation_threads_cannot_starve_the_marker_refresh(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The refresh has its own pool, so a saturated default pool never delays it."""
-    release = threading.Event()
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-    marker_times: list[float] = []
-
-    @_heartbeating
-    async def work() -> None:
-        """Register an aged marker, then outlast several beats."""
-        root = _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
-        os.utime(_marker(root), (1, 1))
-        await asyncio.sleep(0.3)
-        marker_times.append(_marker(root).stat().st_mtime)
-
-    async def scenario() -> None:
-        """Fill the default pool with blocked curation work, then run the activity."""
-        loop = asyncio.get_running_loop()
-        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
-        busy = loop.run_in_executor(None, release.wait, 30)
-        try:
-            await work()
-        finally:
-            release.set()
-            await busy
-
-    _run_bounded(scenario, release)
-
-    assert marker_times[0] > time.time() - 60
-
-
-def test_stalled_marker_refreshes_strand_at_most_the_pool_size(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Many hung refreshes across attempts never create more than two threads."""
-    release = threading.Event()
-    armed = threading.Event()
-    monkeypatch.setattr(activity, "in_activity", lambda: True)
-    beats: list[int] = []
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
-        timedelta(milliseconds=20),
-    )
-
-    def hang(path, times=None):
-        """Block like a stalled network filesystem, once the markers exist."""
-        if armed.is_set():
-            release.wait(timeout=30)
-
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", hang)
-
-    @_heartbeating
-    async def work() -> None:
-        """Register five markers, then outlast many beats."""
-        for index in range(5):
-            _attempt_root(tmp_path / "envelopes" / f"run-{index}", "curating")
-        armed.set()
-        await asyncio.sleep(0.4)
-
-    async def scenario() -> None:
-        """Run the work with every refresh hanging, then release them."""
-        try:
-            await work()
-        finally:
-            release.set()
-
-    _run_bounded(scenario, release)
-
-    threads = [
-        thread.name
-        for thread in threading.enumerate()
-        if thread.name.startswith("curating-marker")
-    ]
-    assert len(threads) == 2
-    # One bounded wait covers all five markers, so beats stay about one interval apart.
-    assert len(beats) >= 7
