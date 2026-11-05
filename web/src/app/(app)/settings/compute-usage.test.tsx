@@ -221,6 +221,16 @@ describe("ComputeUsage", () => {
     expect(within(platform).getByText("no person")).toBeInTheDocument();
   });
 
+  it("shows a dash, never Unnamed, for a person when the names lookup fails", async () => {
+    const fetchMock = serve(base());
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) =>
+      input.startsWith(apiUrl("/identity/names")) ? new Response(null, { status: 500 }) : fetchMock(input, init)));
+    mount();
+    expect(await screen.findAllByRole("button", { name: /^—/ })).toHaveLength(2);
+
+    await expect(screen.findAllByText("Unnamed", {}, { timeout: 300 })).rejects.toThrow();
+  });
+
   it("shows platform, always-on by service, unattributed and the gap", async () => {
     serve(base());
     mount();
