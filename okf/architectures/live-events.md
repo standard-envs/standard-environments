@@ -278,10 +278,10 @@ authorization and durable evidence rules.
    channel-failure cancellation paths.
 3. `packages/ge-core/src/ge_core/plugin_session.py` posts `/next` every 2 s while a
    Task QA turn runs and while it waits idle. `services/api/src/ge_api/routers/task_qa.py`
-   reads and returns `idle` immediately when no turn is queued. Current event notifications
-   wake the SSE stream; the `/next` route does not subscribe to them, and a running
-   interrupt only updates its flag. A held request needs a command wake for both cases.
-   This inventory adds no database publication, trigger or permission change.
+   returns `idle` immediately when no turn is queued. The browser event stream does
+   not carry runtime commands. An authenticated command stream must wake idle work
+   and running Stop requests; `/next` stays a short claim/replay after an actionable
+   event, preserving generation, credential, lifetime and usage fences.
 4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
    database every 2 s until endpoint use ends or its 900 s deadline expires.
 5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
@@ -297,8 +297,8 @@ authorization and durable evidence rules.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
    Linux Cloud Run gVisor probe showed that host writes do
-   not notify inside the current sandbox boundary; the files became readable after a
-   2 s barrier. The native-watch prototype was reverted. A supported cross-boundary
+   not notify inside the current sandbox boundary; the response was readable when
+   the 2 s wait expired. The native-watch prototype was reverted. A supported cross-boundary
    event hook is still needed; no filesystem watcher is proven across this boundary.
    Keep the current capability boundary.
 9. `packages/ge-core/src/ge_core/adapters/local_runner.py` checks the supervisor exit
