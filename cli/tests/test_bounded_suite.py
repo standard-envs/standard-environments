@@ -82,11 +82,16 @@ def test_each_lane_runs_in_a_scope_of_its_own_share(
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
     record = Path("logs", "ge-lane-1-2.scope")
     prefix = bounded_suite.lane_scope(GATE, record)
-    assert prefix[:5] == [
-        *("systemd-run", "--user", "--scope", "--quiet", "--unit=ge-lane-1-2.scope")
+    assert prefix[:6] == [
+        *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
+        "--unit=ge-lane-1-2.scope",
     ]
     limits = {"MemoryMax=1024M", "MemorySwapMax=0", "CPUQuota=100%"}
     assert limits | {"OOMPolicy=continue"} <= set(prefix)
+    # The probe asks for every property a lane sets: one refused leaves runs uncapped.
+    pairs = zip(prefix, prefix[1:], strict=False)
+    named = {arg.split("=")[0] for flag, arg in pairs if flag == "-p"}
+    assert named == {arg.split("=")[0] for arg in bounded_suite.PROBE_LIMITS[1::2]}
     assert prefix[-3:] == ["lane", str(record), "--"]
     monkeypatch.setattr(bounded_suite, "capped", lambda: False)
     assert bounded_suite.lane_scope(GATE, record) == []

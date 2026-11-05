@@ -68,8 +68,13 @@ RUNNER = "GE_BOUNDED_SUITE_RUNNER"
 ORPHANED = signal.SIGUSR1
 #: `prctl`'s option asking for a signal on the parent's death.
 PR_SET_PDEATHSIG = 1
-#: The limits the probe scope asks for, and its cgroup's files once they hold.
-PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
+#: What the probe scope asks for: the limits and OOM policy a lane's scope sets, so a
+#: systemd refusing any of them leaves the run uncapped; then what its cgroup's files
+#: show once the limits hold.
+PROBE_LIMITS = (
+    *("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%"),
+    *("-p", "OOMPolicy=continue"),
+)
 PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
 #: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
 PROBE_READ = (
@@ -148,7 +153,8 @@ def lane_scope(budget: Budget, record: Path) -> list[str]:
         return []
     share, cores = budget.memory_mb // budget.lanes, budget.cpus * 100 // budget.lanes
     return [
-        *("systemd-run", "--user", "--scope", "--quiet", f"--unit={record.name}"),
+        *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
+        f"--unit={record.name}",
         *("-p", f"MemoryMax={share}M", "-p", "MemorySwapMax=0"),
         # The kernel kills only past the share; `supervise` reads that on exit.
         *("-p", f"CPUQuota={cores}%", "-p", "OOMPolicy=continue", "--"),
