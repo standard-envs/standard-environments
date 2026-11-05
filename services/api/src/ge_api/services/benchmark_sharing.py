@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -43,13 +44,21 @@ async def require_grant_change(
     return await require_share_manager(session, principal, benchmark_id)
 
 
-async def require_approved_members(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Refuse sharing while a member is a generated task awaiting security approval."""
+async def require_approved_members(
+    session: AsyncSession, benchmark_id: UUID, *, adding: Sequence[UUID] = ()
+) -> None:
+    """Refuse sharing while a member, or a version *adding* makes one, is a generated
+    task awaiting security approval."""
+    members = sa.select(CustomBenchmarkTask.task_id).where(
+        CustomBenchmarkTask.benchmark_id == benchmark_id
+    )
     unapproved = await session.scalar(
         sa.select(
             sa.exists().where(
-                CustomBenchmarkTask.benchmark_id == benchmark_id,
-                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
+                sa.or_(
+                    Skill2EnvTaskOrigin.task_id.in_(members),
+                    Skill2EnvTaskOrigin.task_id.in_(list(adding)),
+                ),
                 Skill2EnvTaskOrigin.security_approved_at.is_(None),
             )
         )

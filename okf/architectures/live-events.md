@@ -89,7 +89,9 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger.
+columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
+migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -99,6 +101,7 @@ columns gets only the insert-and-delete trigger.
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
+| `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 
 ## API: one stream per tab
 
@@ -129,7 +132,8 @@ Before composition, a listener availability check defers an unstarted build with
 charging its launch attempt. Listener loss or worker shutdown during a Docker wait
 stops and reaps the subprocess, then uses the charged attempt's normal retry budget.
 An exhausted attempt fails both the job and its build spec; the original start time
-is retained. Reconnection subscribes every channel before waking remaining waits.
+is retained. Reconnection subscribes every channel before enabling retries to read
+fresh state, including changes committed while the listener was disconnected.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
 

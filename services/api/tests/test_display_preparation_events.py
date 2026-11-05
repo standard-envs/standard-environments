@@ -84,6 +84,7 @@ async def queue(isolated_engine, monkeypatch):
         reads=0,
         notices=asyncio.Queue(),
         waits=asyncio.Queue(),
+        deadline_expired=None,
     )
     original_prepare = preparation.prepare_one_display
     original_wait = preparation._wait_for_display_change
@@ -107,6 +108,11 @@ async def queue(isolated_engine, monkeypatch):
         state.delay = delay
         state.waits.put_nowait((delay, asyncio.get_running_loop().time()))
         state.idle.set()
+        if delay is not None and state.deadline_expired is not None:
+            # Expire the production timeout after the fixture makes its row due.
+            await state.deadline_expired.wait()
+            assert not event.is_set()
+            delay = 0
         await original_wait(event, stop, delay)
 
     def executed(_connection, _cursor, statement, *_args):
@@ -226,12 +232,42 @@ async def test_source_trigger_insert_and_generation_update_notify_only_on_commit
 
 @pytest.mark.parametrize("lease", [False, True])
 async def test_future_retry_or_foreign_lease_uses_actual_deadline(queue, lease):
-    """Future requests and expired foreign leases run without another notification."""
-    await enqueue(queue, delay=0.3, lease=lease)
+    """Retry and foreign-lease deadlines claim real due rows after controlled expiry."""
+    queue.deadline_expired = asyncio.Event()
+    _, request_id = await enqueue(queue, delay=60, lease=lease)
+    assert (
+        await asyncio.wait_for(queue.notices.get(), 2)
+        == preparation.DISPLAY_QUEUE_SUBJECT
+    )
     start(queue)
-    await asyncio.wait_for(queue.idle.wait(), 2)
-    assert 0 < queue.delay <= 0.3
-    assert not queue.worked.is_set()
+    try:
+        delay, _ = await asyncio.wait_for(queue.waits.get(), 2)
+        assert delay is not None and 0 < delay <= 60
+        assert not queue.worked.is_set()
+        reads = queue.reads
+        async with queue.factory() as session, session.begin():
+            await session.execute(
+                sa.text(
+                    "ALTER TABLE display_projection_jobs "
+                    "DISABLE TRIGGER display_preparation_update"
+                )
+            )
+            await session.execute(
+                sa.update(DisplayProjectionJob)
+                .where(DisplayProjectionJob.job_id == request_id)
+                .values(available_at=sa.func.clock_timestamp())
+            )
+            await session.execute(
+                sa.text(
+                    "ALTER TABLE display_projection_jobs "
+                    "ENABLE TRIGGER display_preparation_update"
+                )
+            )
+        assert queue.notices.empty()
+        assert queue.reads == reads
+        assert not queue.worked.is_set()
+    finally:
+        queue.deadline_expired.set()
     await asyncio.wait_for(queue.worked.wait(), 2)
 
 

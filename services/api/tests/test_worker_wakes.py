@@ -245,3 +245,70 @@ async def test_listener_disconnect_interrupts_active_child(monkeypatch) -> None:
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
         await listener.close()
+
+
+async def test_listener_reconnect_restores_waits_and_reads_gap_changes(
+    monkeypatch,
+) -> None:
+    """A replacement LISTEN connection restores retries after a missed change."""
+    first = _FakeListenerConnection()
+    replacement = _FakeListenerConnection()
+    reconnecting = asyncio.Event()
+    allow_reconnect = asyncio.Event()
+    reconnected = asyncio.Event()
+    wakes = WorkerWakes()
+    calls = 0
+
+    async def connect(*_args, **_kwargs):
+        """Hold the replacement connection until the disconnected change is made."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return first
+        reconnecting.set()
+        await allow_reconnect.wait()
+        return replacement
+
+    def resync() -> None:
+        """Expose completion of the listener's registered reconnect callback."""
+        wakes.resync()
+        reconnected.set()
+
+    monkeypatch.setattr(invalidation_module, "connect_one", connect)
+    monkeypatch.setattr(invalidation_module, "TASK_SHARE_RECONNECT_DELAYS", (0,))
+    listener = TaskShareAuthorizationListener(
+        "unused",
+        TrialStreamAuthorizationCache(),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    changed = False
+    reads = 0
+
+    async def ready() -> bool:
+        """Read state changed during the gap without delivering a notification."""
+        nonlocal reads
+        reads += 1
+        return changed
+
+    try:
+        await listener.start()
+        wakes.resync()
+        first.terminate()
+        await asyncio.wait_for(reconnecting.wait(), timeout=1)
+        with pytest.raises(WorkerWakesUnavailable):
+            await wakes.wait_until(["job:one"], ready)
+        assert reads == 0
+        changed = True
+        allow_reconnect.set()
+        await asyncio.wait_for(reconnected.wait(), timeout=1)
+        assert listener.connected
+        await asyncio.wait_for(wakes.wait_until(["job:one"], ready), timeout=1)
+        assert reads == 1
+        assert calls == 2
+        assert not wakes._waiters
+    finally:
+        await listener.close()
+    with pytest.raises(WorkerWakesUnavailable):
+        wakes.require_available()

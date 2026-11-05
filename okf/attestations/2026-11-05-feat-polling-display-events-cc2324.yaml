@@ -12,3 +12,10 @@
   status: pass
   method: "Read only the preparation lifecycle and deadline paragraphs against prepare_one_display, _next_display_delay, run_display_preparation and the existing real-PostgreSQL locked-row regression. Temporarily replayed that exact test with a plain read, SKIP LOCKED and restored NOWAIT. Other display reads, storage, Zero and remaining note passages were not re-verified."
   details: "Retained NOWAIT: the real lock test fails with delay 0 for a plain deadline read and delay None for SKIP LOCKED; restored NOWAIT passes and resumes after an unchanged unlock. Added the reason at the flagged query and in the lifecycle note; no behavior changed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/display-deadline-fixture"
+  at: "2026-11-05T21:25:51Z"
+  kind: reread
+  status: pass
+  method: "Read only the display consumer, queue notification and deadline paragraphs against run_display_preparation, _wait_for_display_change, the queue update trigger and the committed-event test fixture. Other prepared reads, storage, Zero and the rest of the note were not re-verified."
+  details: "Replaced the 0.3-second fixture race with a captured positive database deadline and controlled expiry of the real persisted row without a scheduling notification. Both retry and foreign-lease cases passed; all 17 Display event cases passed, including sole-future-request deletion. This fixture does not measure native-clock timing; production code is unchanged."
