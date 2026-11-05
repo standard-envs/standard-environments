@@ -202,6 +202,35 @@ def test_a_trial_with_the_runners_update_switches_stays_comparable(tmp_path) -> 
     )
 
 
+def test_a_verifier_with_the_runners_litellm_and_minimum_version_env_is_retained() -> (
+    None
+):
+    """A verifier carrying the runner's `VERIFIER_RUNNER_ENV` names keeps its
+    configuration; an agent carrying them does not."""
+    judge = {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-haiku-5-5"}
+    trial = payload()
+    trial["config"]["verifier"] = {
+        "env": {
+            **judge,
+            "LITELLM_DROP_PARAMS": "true",
+            "REWARDKIT_JUDGE_MIN_VERSION": "2.1.296",
+            "REWARDKIT_JUDGE_MIN_ARTIFACTS": json.dumps(
+                {"x86_64": {"url": "https://example.test/claude.tgz"}}
+            ),
+        }
+    }
+    options = {
+        "judge_env": judge,
+        "judge_credential_source": CredentialSource.BYO_API_KEY,
+    }
+
+    assert resolved_config(trial, **options) is not None
+
+    on_agent = json.loads(json.dumps(trial))
+    on_agent["config"]["agent"].setdefault("env", {})["LITELLM_DROP_PARAMS"] = "true"
+    assert resolved_config(on_agent, **options) is None
+
+
 def test_non_default_agent_controls_leave_configuration_unresolved() -> None:
     controls = (
         ("skills", ["reviewer"]),

@@ -51,7 +51,7 @@ The APEX adapter (`packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py`) con
    - `instruction.md` from the APEX prompt, plus the deliverable path. A file-producing task must save to `/app/outputs/<gold filename>`; every task writes its answer to `/app/response.md`.
    - `task.toml` with `[agent] timeout_sec` (3600 s for file outputs, 2700 s otherwise), a difficulty derived from the rubric criterion count, APEX provenance in `[metadata]`, and `[verifier] environment_mode = "separate"`. The `artifacts` list names `/app/response.md`, the output file when there is one, and `/logs/agent/trajectory.json`.
    - `tests/rubric/rubric.toml` with one binary `[[criterion]]` per APEX rubric item. Each criterion `id` is the upstream `verifier_id`. The judge defaults to `anthropic/claude-sonnet-4-6`.
-   - `tests/test.sh`, which runs `ge-rewardkit /tests --workspace /app --output /logs/verifier/reward.json`, and `tests/Dockerfile`, which builds on `ge-verifier:0.4.5` (the scaffold's `DEFAULT_VERIFIER_IMAGE`, which `test_verifier_environment.py` holds it to).
+   - `tests/test.sh`, which runs `ge-rewardkit /tests --workspace /app --output /logs/verifier/reward.json`, and `tests/Dockerfile`, which builds on `ge-verifier:0.4.6` (the scaffold's `DEFAULT_VERIFIER_IMAGE`, which `test_verifier_environment.py` holds it to).
    - `solution/` from the gold response and gold files.
 3. **Environment**: `environment/Dockerfile` starts from `python:3.13-slim`. It installs `unzip`, `ripgrep`, `poppler-utils`, `tmux` and a pinned Python document toolchain (openpyxl, python-docx, python-pptx, pypdf, pandas, odfpy). It does not install MCP servers.
 4. **World Data**: 480 tasks reference 33 worlds, so `--world-source` picks how a world reaches the image.

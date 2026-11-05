@@ -16,6 +16,7 @@ thing that would weaken it, and is refused by name.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -556,3 +557,91 @@ def test_the_pin_admits_the_host_an_allowlisted_srv_record_names() -> None:
     )
 
     assert snoop.parse_srv_targets(response) == ["debian.map.fastly.net"]
+
+
+def _codex_cli(directory: Path, version: str) -> Path:
+    """A codex that prints its version line the way the real one does."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "codex"
+    path.write_text(f"#!/bin/sh\necho 'codex-cli {version}'\n")
+    path.chmod(0o755)
+    return directory
+
+
+@pytest.mark.parametrize(
+    ("baked", "refused"), [("0.150.1", True), ("0.159.2", False), (None, False)]
+)
+def test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, baked: str | None, refused: bool
+) -> None:
+    """With no artifact to install, the installed rewardkit refuses a stale CLI by name,
+    leaves a current one alone and an absent one to its backend's installer."""
+    from rewardkit import agents, judge_minimum
+
+    # Each test is its own grading process: no earlier failed install is remembered.
+    monkeypatch.setattr(judge_minimum, "_FAILED", {})
+    bin_dir = _codex_cli(tmp_path / "bin", baked) if baked else tmp_path / "empty"
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
+    monkeypatch.setenv("REWARDKIT_JUDGE_MIN_VERSION", "0.159.2")
+    monkeypatch.delenv("REWARDKIT_JUDGE_MIN_ARTIFACTS", raising=False)
+
+    if refused:
+        with pytest.raises(
+            agents.JudgeCliStale, match="judge_cli_stale: codex 0.150.1"
+        ):
+            agents.enforce_judge_minimum("codex")
+    else:
+        agents.enforce_judge_minimum("codex")
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64", "arm64"])
+def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine: str
+) -> None:
+    """A stale CLI is replaced from the artifact pinned for the grader's machine, each
+    architecture served from its own local archive with a known digest, no network."""
+    import hashlib
+    import io
+    import tarfile
+
+    from rewardkit import agents, judge_minimum
+
+    pinned: dict[str, dict[str, str]] = {}
+    archives: dict[str, tuple[bytes, bytes]] = {}
+    for arch in ("x86_64", "aarch64"):
+        body = f"#!/bin/sh\necho 'codex-cli 0.159.2 ({arch})'\n".encode()
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo(f"codex-{arch}")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        url = f"https://artifacts.test/codex-{arch}.tar.gz"
+        archives[url] = (archive.getvalue(), body)
+        digest = "sha256:" + hashlib.sha256(archive.getvalue()).hexdigest()
+        pinned[arch] = {"url": url, "digest": digest, "member": f"codex-{arch}"}
+    served: list[str] = []
+
+    def serve(requested: str, *_args: object, **_kwargs: object) -> io.BytesIO:
+        """Answer each pinned URL from memory, recording that it was asked."""
+        served.append(requested)
+        return io.BytesIO(archives[requested][0])
+
+    monkeypatch.setattr(judge_minimum.urllib.request, "urlopen", serve)
+    monkeypatch.setattr(judge_minimum.platform, "machine", lambda: machine)
+    monkeypatch.setattr(judge_minimum, "_FAILED", {})
+    stale = _codex_cli(tmp_path / "bin", "0.150.1")
+    monkeypatch.setenv("PATH", f"{stale}:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("JUDGE_BIN_DIR", str(tmp_path / "installed"))
+    monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
+    monkeypatch.setenv("REWARDKIT_JUDGE_MIN_VERSION", "0.159.2")
+    monkeypatch.setenv("REWARDKIT_JUDGE_MIN_ARTIFACTS", json.dumps(pinned))
+
+    agents.enforce_judge_minimum("codex")
+
+    url = pinned["aarch64" if machine == "arm64" else machine]["url"]
+    assert served == [url]
+    assert agents.cli_version("codex") == "0.159.2"
+    assert (tmp_path / "installed" / "codex").read_bytes() == archives[url][1]

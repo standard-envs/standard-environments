@@ -74,12 +74,13 @@ def _fetcher(archives: dict[str, bytes], calls: list[str]):
     return fetch
 
 
-def test_every_row_pins_linux_amd64_only_by_https_and_digest() -> None:
-    """Beast's classifier (linux x86_64) is the one host these rows run on; no
-    laptop runs a vendor CLI, so no darwin build is pinned (plan U9)."""
+def test_every_row_pins_linux_builds_only_by_https_and_digest() -> None:
+    """Beast's classifier runs the linux x86_64 build and arm64 grading containers the
+    linux arm64 one; no laptop runs a vendor CLI, so no darwin build is pinned (U9)."""
     assert PINNED_CLIS
     for row in PINNED_CLIS:
-        assert set(row.artifacts) == {"linux-x86_64"}, row.name
+        assert "linux-x86_64" in row.artifacts, row.name
+        assert set(row.artifacts) <= {"linux-x86_64", "linux-arm64"}, row.name
         for artifact in row.artifacts.values():
             assert artifact.url.startswith("https://")
             assert artifact.digest.split(":")[0] in {"sha256", "sha512"}
@@ -694,3 +695,64 @@ def test_plugin_binary_prefers_base_only_for_one_shot(tmp_path, monkeypatch):
     assert pinned_clis.plugin_binary("claude-code", conversational=True) == pinned
     pinned.unlink()
     assert pinned_clis.plugin_binary("claude-code", conversational=True) is None
+
+
+def test_judge_minimum_env_is_the_pinned_row_and_its_artifacts():
+    """A CLI judge's verifier env carries its pinned version and, keyed by `uname -m`,
+    each Linux artifact it may be installed from; a routed judge carries nothing."""
+    import json
+
+    from ge_core.pinned_clis import judge_minimum_env, pinned_cli
+
+    for judge in ("claude-code", "codex", "agy"):
+        row = pinned_cli(judge)
+        env = judge_minimum_env(judge)
+        artifacts = json.loads(env.pop("REWARDKIT_JUDGE_MIN_ARTIFACTS"))
+        assert env == {"REWARDKIT_JUDGE_MIN_VERSION": row.version}
+        assert artifacts == {
+            machine: {
+                "url": row.artifacts[target].url,
+                "digest": row.artifacts[target].digest,
+                "member": row.artifacts[target].member,
+            }
+            for machine, target in (
+                ("x86_64", "linux-x86_64"),
+                ("aarch64", "linux-arm64"),
+            )
+        }
+    assert judge_minimum_env("openrouter/some-model") == {}
+    assert judge_minimum_env("") == {}
+
+
+def test_an_artifact_without_a_member_or_for_another_os_is_not_offered(monkeypatch):
+    """Only Linux archives with a named member can be installed in a grading
+    container, so a bare binary or a darwin build never reaches it."""
+    import json
+
+    from ge_core import pinned_clis
+
+    row = pinned_clis.pinned_cli("codex")
+    linux = row.artifacts["linux-x86_64"]
+    bare = pinned_clis.Artifact(url=linux.url, digest=linux.digest, member=None)
+    odd = pinned_clis.PinnedCli(
+        name="codex",
+        version=row.version,
+        artifacts={"linux-x86_64": linux, "linux-arm64": bare, "darwin-arm64": linux},
+    )
+    monkeypatch.setattr(pinned_clis, "PINNED_CLIS", (odd,))
+
+    artifacts = json.loads(
+        pinned_clis.judge_minimum_env("codex")["REWARDKIT_JUDGE_MIN_ARTIFACTS"]
+    )
+
+    assert list(artifacts) == ["x86_64"]
+
+
+def test_every_cli_judge_selector_has_a_pinned_minimum():
+    """Every CLI judge the API accepts has a pinned row to read its minimum from."""
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+    from ge_core.pinned_clis import judge_minimum_env
+
+    for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
+        if "/" not in judge:
+            assert judge_minimum_env(judge), f"{judge} has no pinned row"
