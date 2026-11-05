@@ -643,18 +643,30 @@ def test_a_pushed_tree_without_zero_needs_no_link(
     assert not (tmp_path / "services").exists()
 
 
-def test_an_older_trees_web_lint_runs_after_the_zero_link(
+@pytest.mark.parametrize(
+    ("lint_web", "linked_first"),
+    [
+        ("lint-web: web/node_modules\n", True),
+        ("lint-web: web/node_modules services/zero/node_modules\n", False),
+    ],
+)
+def test_only_a_tree_whose_web_lint_makes_no_zero_link_gets_the_hooks_first(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    lint_web: str,
+    linked_first: bool,
 ) -> None:
-    """`tsc` reads Zero's sources, and an older tree's lint-web does not link them."""
+    """`tsc` reads Zero's sources: an older tree's lint-web makes no link, so the hook
+    links first; a current one links itself, and a second pass would only repeat it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Makefile").write_text(lint_web + "\tpnpm type-check\n")
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
     monkeypatch.setattr(gate, "production_gate", lambda _: ("lint-web", "static"))
     gate.execute_gate([])
-    assert commands[:2] == [
-        ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"],
-        ["make", "lint-web"],
-    ]
+    link = ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"]
+    expected = [link, ["make", "lint-web"]] if linked_first else [["make", "lint-web"]]
+    assert commands == expected
 
 
 def test_full_cli_option_cannot_select_repository_wide_tests(

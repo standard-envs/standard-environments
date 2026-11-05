@@ -1290,7 +1290,6 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
         tmp_path, "web/src/screen.tsx", capture_all=True
     )
     assert calls == [
-        _zero_link(tmp_path),
         "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
         _zero_link(tmp_path),
@@ -1326,9 +1325,8 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
         ),
         capture_all=True,
     )
-    assert calls[0] == _zero_link(tmp_path)
     assert (
-        calls[1] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py> <lint-web>"
     )
     assert len([call for call in calls if "bounded_suite.py>" in call]) == 1
@@ -1374,7 +1372,8 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     )
     if path.endswith(".py"):
         expected += " <lint-py> <type-py>"
-    linked = [_zero_link(tmp_path)] if "<lint-web>" in expected else []
+    # The pushed Makefile here is a stand-in with no lint-web, so the hook links Zero.
+    linked = [_zero_link(tmp_path)] if path == "Makefile" else []
     assert calls[: len(linked) + 1] == [*linked, expected]
     assert calls[-1] == _gate_run(tmp_path, "cli/tests")
 
@@ -1408,10 +1407,7 @@ def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
         append_paths=("scripts/run_touched_tests.py",),
         capture_all=True,
     )
-    assert calls[:2] == [
-        _zero_link(tmp_path),
-        "make <contracts> <lint-py> <type-py> <lint-web>",
-    ]
+    assert calls[0] == "make <contracts> <lint-py> <type-py> <lint-web>"
     assert "<cli/tests>" in calls[-1]
 
 
@@ -1791,8 +1787,7 @@ def test_pre_push_validates_okf_notes_without_the_test_suites(
 ):
     calls, output = _hook_make_calls_for_change(tmp_path, paths, capture_all=True)
 
-    linked = [_zero_link(tmp_path)] if "<lint-web>" in first_call else []
-    assert calls[: len(linked) + 1] == [*linked, first_call]
+    assert calls[0] == first_call
     assert "no application test surface" not in output
     assert not any("ge-okf/tests" in call or "cli/tests" in call for call in calls)
 

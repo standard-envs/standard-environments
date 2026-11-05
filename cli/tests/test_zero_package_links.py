@@ -32,9 +32,16 @@ def _web_and_zero(tree: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("target", ["lint-web", "test-web", "build-web"])
+@pytest.mark.parametrize(
+    ("target", "check"),
+    [
+        ("lint-web", "pnpm type-check"),
+        ("test-web", "pnpm test"),
+        ("build-web", "pnpm build"),
+    ],
+)
 def test_web_checks_link_the_zero_sources_to_web_packages(
-    tmp_path: Path, target: str
+    tmp_path: Path, target: str, check: str
 ) -> None:
     """Each package Zero's sources need that web has links to web's copy before a web
     check, as images/web/Dockerfile resolves them, and git ignores the links."""
@@ -43,7 +50,7 @@ def test_web_checks_link_the_zero_sources_to_web_packages(
         ["make", "-n", target], cwd=tmp_path, capture_output=True, text=True
     )
     assert planned.returncode == 0, planned.stderr
-    assert "services/zero/node_modules" in planned.stdout
+    assert 0 <= planned.stdout.find("ln -sfn") < planned.stdout.find(check)
     _link(tmp_path)
     linked = tmp_path / "services/zero/node_modules"
     assert not linked.is_symlink()
@@ -57,6 +64,22 @@ def test_web_checks_link_the_zero_sources_to_web_packages(
         ["git", "check-ignore", "-q", "--", "services/zero/node_modules/zod"], cwd=ROOT
     )
     assert ignored.returncode == 0
+
+
+def test_a_fresh_checkout_installs_web_before_linking(tmp_path: Path) -> None:
+    """The hook may link ahead of an older tree's own web lint, before anything is
+    installed, so the link target installs web's packages first."""
+    _web_and_zero(tmp_path)
+    shutil.rmtree(tmp_path / "web/node_modules")
+    planned = subprocess.run(
+        ["make", "-n", "services/zero/node_modules"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert planned.returncode == 0, planned.stderr
+    install = planned.stdout.find("cd web && pnpm install --frozen-lockfile")
+    assert 0 <= install < planned.stdout.find("ln -sfn")
 
 
 def test_a_zero_dependency_added_after_linking_links_on_the_next_check(

@@ -1195,8 +1195,11 @@ def execute_gate(paths: list[str]) -> None:
         )
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
-        if {"lint", "lint-web"}.intersection(targets.split()):
-            # `tsc` reads Zero's sources, and an older tree's lint-web makes no link.
+        # `tsc` reads Zero's sources; a lint-web that makes no link gets the hook's.
+        owns_link = makefile_text is not None and re.search(
+            r"^lint-web:.*services/zero/node_modules", makefile_text, re.MULTILINE
+        )
+        if {"lint", "lint-web"}.intersection(targets.split()) and not owns_link:
             link_zero_packages()
         run(["make", *targets.split()])
         if any(target.startswith("contracts") for target in targets.split()):
