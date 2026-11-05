@@ -84,7 +84,6 @@ from ge_api.routers import (
     tasks,
     trials,
     uploads,
-    usage,
 )
 from ge_api.routers import (
     endpoints as endpoints_router,
@@ -641,7 +640,6 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(identity.router)
     app.include_router(sync_reads.router)
     app.include_router(live.router)
-    app.include_router(usage.router)
     app.include_router(blog_drafts.router)
     app.include_router(blog_reviews.router)
     app.include_router(blog_comments.router)

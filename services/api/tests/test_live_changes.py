@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import JobSubmission, User
 from ge_api.routers import live as live_router
 from ge_api.services import live_changes
+from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
@@ -35,21 +37,13 @@ MIGRATION = (
 )
 
 
-ACTIVITY_MIGRATION = MIGRATION.with_name("20261105_live_activity_notify.py")
-
-
-def _registry(path: Path, name: str):  # noqa: ANN202
-    """A table registry, read from the migration that declares it."""
-    spec = importlib.util.spec_from_file_location(path.stem, path)
+def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The migration's table registry, read from the migration itself."""
+    spec = importlib.util.spec_from_file_location("live_changes_migration", MIGRATION)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return getattr(module, name)
-
-
-def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The migration's table registry, read from the migration itself."""
-    return _registry(MIGRATION, "LIVE_TABLES")
+    return module.LIVE_TABLES
 
 
 @asynccontextmanager
@@ -216,31 +210,32 @@ async def test_every_table_row_names_real_columns_and_has_its_triggers(
     assert all(f"new.{column}" in watched.lower() for column in columns), watched
 
 
-@pytest.mark.parametrize(
-    ("table", "column"), _registry(ACTIVITY_MIGRATION, "ACTIVITY_TABLES")
-)
-async def test_every_activity_table_wakes_activity_on_its_state_column(
-    session: AsyncSession, table: str, column: str
-) -> None:
-    """Each counted table notifies on insert and delete, and on an update of its
-    state column alone."""
-    triggers = dict(
-        (
-            await session.execute(
-                sa.text(
-                    "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger "
-                    "WHERE tgrelid = CAST(:t AS regclass) "
-                    "AND tgname LIKE 'live_activity_%'"
-                ),
-                {"t": table},
-            )
-        ).all()
+async def test_activity_hears_every_table_it_counts(session: AsyncSession) -> None:
+    """The installed `activity` triggers match what Settings > Activity reads: a write
+    trigger on each counted table, and an update trigger on each in-flight status."""
+    counted: dict[str, str | None] = {
+        JobSubmission.__tablename__: JobSubmission.status.key
+    }
+    for source in PLUGIN_USE_SOURCES:
+        [read] = sa.select(source.created).get_final_froms()
+        counted[read.description] = None if source.status is None else source.status.key
+    rows = await session.execute(
+        sa.text(
+            "SELECT tgrelid::regclass::text, tgname, pg_get_triggerdef(oid) "
+            "FROM pg_trigger WHERE tgname LIKE 'live_activity_%'"
+        )
     )
-    assert set(triggers) == {"live_activity_update", "live_activity_write"}
-    assert f"old.{column} is distinct from new.{column}" in (
-        triggers["live_activity_update"].lower()
-    )
-    assert "insert or delete" in triggers["live_activity_write"].lower()
+    written: set[str] = set()
+    watched: dict[str, str] = {}
+    for table, name, definition in rows:
+        if name == "live_activity_write":
+            assert "insert or delete" in definition.lower(), definition
+            written.add(table)
+        else:
+            [column] = re.findall(r"old\.(\w+) is distinct from", definition.lower())
+            watched[table] = column
+    assert written == set(counted)
+    assert watched == {table: column for table, column in counted.items() if column}
 
 
 async def test_only_the_owner_hears_activity(session, users) -> None:

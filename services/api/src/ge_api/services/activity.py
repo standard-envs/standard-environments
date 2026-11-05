@@ -6,9 +6,11 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.sql.elements import ColumnElement
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -16,6 +18,8 @@ from ge_api.db.tables import Analysis, JobSubmission, Skill2EnvGeneration, TaskQ
 from ge_core.ports.runner import RunStatus
 
 _ACTIVE_JOBS = (RunStatus.PENDING, RunStatus.RUNNING)
+#: A mapped column or a SQL expression; a source row may name either.
+_Expr = ColumnElement[Any] | QueryableAttribute[Any]
 
 
 @dataclass(frozen=True)
@@ -23,10 +27,10 @@ class PluginUseSource:
     """One table that records a plugin launch: which plugin, who, when, and,
     when its own row says so, whether that launch is still running."""
 
-    plugin: ColumnElement[str]
-    user: ColumnElement[str | None]
-    created: ColumnElement[datetime]
-    status: ColumnElement[str] | None
+    plugin: _Expr
+    user: _Expr
+    created: _Expr
+    status: _Expr | None
     in_flight: ColumnElement[bool] | None
     launched: ColumnElement[bool] = sa.true()
 
@@ -100,8 +104,8 @@ class Activity:
 
 
 async def read_activity(session: AsyncSession, since: datetime) -> Activity:
-    """Count work in flight now and plugin launches since `since`, one grouped query
-    per source."""
+    """Count work in flight now and plugin launches since `since`: one grouped query for
+    jobs, and per source one for launches plus one for its in-flight status, if any."""
     count = sa.func.count().label("count")
     in_flight = [
         InFlight("jobs", kind, str(status), n)
@@ -111,7 +115,6 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
             .group_by(JobSubmission.kind, JobSubmission.status)
         )
     ]
-    users: defaultdict[str, set[str | None]] = defaultdict(set)
     by_user: defaultdict[tuple[str, str | None], int] = defaultdict(int)
     for source in PLUGIN_USE_SOURCES:
         plugin = source.plugin.label("plugin")
@@ -129,20 +132,18 @@ async def read_activity(session: AsyncSession, since: datetime) -> Activity:
             .where(source.launched, source.created >= since)
             .group_by(plugin, user)
         ):
-            users[name].add(user_id)
             by_user[(name, user_id)] += n
     launches: defaultdict[str, int] = defaultdict(int)
-    for (name, _), n in by_user.items():
+    users: defaultdict[str, int] = defaultdict(int)
+    for (name, user_id), n in by_user.items():
         launches[name] += n
+        users[name] += user_id is not None
     return Activity(
         in_flight=sorted(
             in_flight, key=lambda row: (row.source, -row.count, row.name, row.status)
         ),
         plugin_use=sorted(
-            (
-                PluginUse(name, n, len(users[name] - {None}))
-                for name, n in launches.items()
-            ),
+            (PluginUse(name, n, users[name]) for name, n in launches.items()),
             key=lambda row: (-row.launches, row.plugin),
         ),
         plugin_use_by_user=sorted(

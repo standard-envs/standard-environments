@@ -1,10 +1,7 @@
-"""Settings > Activity counts work in flight and plugin launches for the owner alone,
-and a page view is one log line with its path and viewer."""
+"""Settings > Activity counts work in flight and plugin launches for the owner alone."""
 
 from __future__ import annotations
 
-import json
-import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -111,6 +108,17 @@ async def test_activity_counts_work_in_flight_and_launches_in_the_window(
             unpacked_bytes=120,
         )
     )
+    # A deleted account's launch stays, its account id set to NULL by the foreign key.
+    session.add(
+        Analysis(
+            target_kind="run_group",
+            group_id=group.group_id,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            submitted_by=None,
+            status="failed",
+        )
+    )
     session.add_all([_chat(OWNER, "running"), _chat(STRANGER, "idle")])
     await session.flush()
 
@@ -130,7 +138,7 @@ async def test_activity_counts_work_in_flight_and_launches_in_the_window(
         {"source": "plugins", "name": "task-qa", "status": "running", "count": 1},
     ]
     assert body["plugin_use"] == [
-        {"plugin": "run-analysis", "launches": 2, "users": 2},
+        {"plugin": "run-analysis", "launches": 3, "users": 2},
         {"plugin": "task-qa", "launches": 2, "users": 2},
         {"plugin": "skill2env", "launches": 1, "users": 1},
     ]
@@ -139,6 +147,7 @@ async def test_activity_counts_work_in_flight_and_launches_in_the_window(
     } == {
         ("run-analysis", OWNER, 1),
         ("run-analysis", STRANGER, 1),
+        ("run-analysis", None, 1),
         ("task-qa", OWNER, 1),
         ("task-qa", STRANGER, 1),
         ("skill2env", OWNER, 1),
@@ -148,32 +157,6 @@ async def test_activity_counts_work_in_flight_and_launches_in_the_window(
     wider = await client.get(
         BASE, params={"since": since}, headers=as_user("dev-admin")
     )
-    assert {"plugin": "run-analysis", "launches": 3, "users": 2} in wider.json()[
+    assert {"plugin": "run-analysis", "launches": 4, "users": 2} in wider.json()[
         "plugin_use"
     ]
-
-
-async def test_a_page_view_logs_its_path_and_viewer(client, users, caplog) -> None:
-    """One `page_view` line per view; a query string or a missing session is refused."""
-    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.usage")
-    response = await client.post(
-        "/usage/page-views",
-        json={"path": "/runs/0b8e"},
-        headers=as_user("dev-contributor"),
-    )
-    assert response.status_code == 204
-    [record] = [r for r in caplog.records if r.name == "uvicorn.error.ge_api.usage"]
-    assert json.loads(record.message.removeprefix("page_view ")) == {
-        "path": "/runs/0b8e",
-        "user": "dev-contributor",
-    }
-    refused = await client.post(
-        "/usage/page-views",
-        json={"path": "/runs?tab=1"},
-        headers=as_user("dev-contributor"),
-    )
-    assert refused.status_code == 422
-    unknown = await client.post(
-        "/usage/page-views", json={"path": "/runs"}, headers=as_user("nobody-at-all")
-    )
-    assert unknown.status_code == 401

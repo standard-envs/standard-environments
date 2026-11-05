@@ -104,10 +104,13 @@ columns gets only the insert-and-delete trigger.
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
-bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on `job_submissions`,
-`analyses` and `task_qa_sessions` (`status`) and on `skill2env_generations` (`stage`). Each table
-fires on insert, delete and an update of that column. The 20261103 subject functions are left
-as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
+bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
+in `job_submissions`, `analyses`, `task_qa_sessions` and `skill2env_generations`, and on an
+update of `status` in the first three, the column Activity reads for work in flight. A
+skill2env generation's in-flight work is its job's row, so its `stage` wakes nothing.
+`test_activity_hears_every_table_it_counts` compares the installed triggers with
+`PLUGIN_USE_SOURCES`, so a later source needs its triggers in its own migration. The 20261103
+subject functions are left as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
 one notice. `activity` names no row, so the owner check its REST read makes
 (`/admin/activity`) is also made at subscribe.
 

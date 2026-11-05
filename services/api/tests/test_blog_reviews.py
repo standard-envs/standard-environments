@@ -3,6 +3,8 @@ opens only their own comments, and only the open round they belong to takes new 
 
 import csv
 import io
+import json
+import logging
 from uuid import uuid4
 
 import jwt
@@ -135,6 +137,23 @@ async def test_a_draft_token_is_checked_against_the_users_role_today(
     assert response.status_code == 403
     gone = await client.get("/blog/reviews/posts", headers=draft_bearer("dev-ghost"))
     assert gone.status_code == 401
+
+
+async def test_a_draft_token_request_line_names_its_author(
+    client, users, reviews_enabled, caplog
+):
+    """A draft-token call logs the author it resolves to, as a session's call does."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    response = await client.get(
+        "/blog/reviews/posts", headers=draft_bearer("dev-admin")
+    )
+    assert response.status_code == 200, response.text
+    [record] = [
+        r for r in caplog.records if r.name == "uvicorn.error.ge_api.performance"
+    ]
+    assert (
+        json.loads(record.message.removeprefix("api_request "))["user"] == "dev-admin"
+    )
 
 
 async def test_an_expired_or_foreign_draft_token_is_refused(

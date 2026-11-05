@@ -17500,21 +17500,6 @@
         "title": "PageSelection",
         "type": "object"
       },
-      "PageViewWrite": {
-        "description": "A page a signed-in user opened: its path alone, with no query or fragment.",
-        "properties": {
-          "path": {
-            "pattern": "^/[^?#]*$",
-            "title": "Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "title": "PageViewWrite",
-        "type": "object"
-      },
       "Page_CampaignRead_": {
         "properties": {
           "items": {
@@ -55949,41 +55934,6 @@
         "summary": "Where to send the upload's missing files",
         "tags": [
           "bundles"
-        ]
-      }
-    },
-    "/usage/page-views": {
-      "post": {
-        "description": "Log the page path and the viewer's user id as one `page_view` line.",
-        "operationId": "recordPageView",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PageViewWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Record Page View",
-        "tags": [
-          "usage"
         ]
       }
     }

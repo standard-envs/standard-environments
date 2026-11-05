@@ -305,13 +305,7 @@ async def get_current_user(request: Request) -> Principal:
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
 #: Lookups sent as POST only to carry an id list; they create nothing. Add new ones.
 _READ_POSTS = frozenset(
-    {
-        "/runs/by-tasks",
-        "/custom-benchmarks/match",
-        "/sync/token",
-        "/blog/draft-access",
-        "/usage/page-views",
-    }
+    {"/runs/by-tasks", "/custom-benchmarks/match", "/sync/token", "/blog/draft-access"}
 )
 
 
@@ -593,6 +587,7 @@ async def get_draft_author(request: Request) -> Principal:
         found = await get_services(request).identity.principal_for(subject)
         if found is None:
             raise HTTPException(401, "this account is no longer active")
+        record_user(found.user_id)
         require_complete_profile(request, found)
         principal = found
     else:

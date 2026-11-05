@@ -30,9 +30,8 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 
-#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its REST read in
-#: `REST_READS`, `self` only the viewer's own id, `open` names no row, `owner` the
-#: owner alone.
+#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its `REST_READS`
+#: read, `self` only the viewer's own id, `open` names no row, `owner` the owner alone.
 LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "owner"]] = {
     "job": "sync",
     "trial": "sync",

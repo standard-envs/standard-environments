@@ -5249,12 +5249,6 @@ class TraceMetricsRead(BaseModel):
     reason: Literal["projection_limit"] | None = None
 
 
-class PageViewWrite(BaseModel):
-    """A page a signed-in user opened: its path alone, with no query or fragment."""
-
-    path: str = Field(pattern=r"^/[^?#]*$")
-
-
 class ActivityInFlightRead(BaseModel):
     """Running work of one job kind (`jobs`) or plugin (`plugins`) in one status."""
 

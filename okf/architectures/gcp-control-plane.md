@@ -27,10 +27,10 @@ covers:
   - "services/api/src/ge_api/db/tables/tasks.py"
   - "services/api/migrations/versions/20261011_task_listing_indexes.py"
   - "web/src/lib/api-transport.ts"
-  - "services/api/src/ge_api/routers/usage.py"
   - "services/api/src/ge_api/routers/activity.py"
   - "services/api/src/ge_api/services/activity.py"
   - "web/src/data/page-views-client.ts"
+  - "web/src/app/api/usage/page-views/route.ts"
   - "web/src/data/activity-client.ts"
   - "web/src/data/activity-hooks.ts"
   - "web/src/app/(app)/settings/activity.tsx"
@@ -328,19 +328,24 @@ Who is on, which pages they open and which routes are busiest come from log line
 in `dashboard.tf`, 30-day retention). The upgrade is one-way. Upgrading and querying cost
 nothing. No log-based metric is added, because those bill per data point.
 
-- `get_current_user` and `get_optional_user` call `performance.record_user`, so every
-  `api_request` line carries `user`. Browser sessions, API keys and dev users are covered alike.
-- The shell (`web/src/components/app-shell.tsx`) posts each signed-in pathname to
-  `POST /usage/page-views` (`routers/usage.py`). That logs one
-  `page_view {"path", "user"}` line and writes no row. It is in `deps._READ_POSTS`, so an
-  account with no name is still counted. A path with a query string or fragment is refused (422).
+- `get_current_user`, `get_optional_user` and the blog draft-token path of `get_draft_author`
+  call `performance.record_user`, so every authenticated `api_request` line carries `user`.
+  Browser sessions, API keys, draft tokens and dev users are covered alike.
+- The shell (`web/src/components/app-shell.tsx`) posts each signed-in pathname to the web
+  server's own `POST /api/usage/page-views` (`web/src/app/api/usage/page-views/route.ts`),
+  not to the API. It logs one `page_view {"path", "user"}` line from the `web` container
+  and calls no API and no database. An API page-view route cost a full identity resolve per
+  navigation, about 14 queries (production `/sync/token` lines, 2026-11-05), on top of the
+  2 to 7 API calls a page already makes. `user` is the WorkOS user id the web session holds
+  (`identities.subject`), or the dev bridge's user locally. A path with a query string or
+  fragment is refused (400), and so is a call with no session (401).
 - Six SQL charts sit in the "GE control plane" dashboard's `dashboard_charts` rows, as a
   `sql` row beside the metric-filter rows:
   - users online (distinct `user` per 5 minutes; an idle Zero tab refreshes `/sync/token`
     every 4 minutes);
   - page views by area (first path segment), hourly;
   - people by area;
-  - busiest routes;
+  - busiest routes, requests per hour (the top 10 by count, as a breakdown);
   - slowest routes by p95 `headers_ms`;
   - 5xx responses by route.
   The route charts leave out `/health*`, which uptime probes hit every minute.
@@ -348,9 +353,9 @@ nothing. No log-based metric is added, because those bill per data point.
   2026-11-05 probe dashboard showed this, and `main_vm.tftest.hcl` holds it.
   Logs written before the upgrade are not in the view.
 
-Rules this sets for users: every API request and every signed-in page view is logged with the
-account's internal id (no name or email) for 30 days. Anyone with log read on the project can
-query it, and no third party receives it.
+Rules this sets for users: every API request is logged with the account's internal id and
+every signed-in page view with its WorkOS user id (no name or email), for 30 days. Anyone with
+log read on the project can query them, and no third party receives them.
 
 Work in flight and plugin launches are not log facts. Settings > Activity (owner only) reads
 them from the rows that already exist; `okf/architectures/live-events.md` describes its

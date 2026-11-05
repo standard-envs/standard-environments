@@ -492,11 +492,21 @@ run "the_usage_charts_read_log_analytics" {
   }
 
   assert {
+    condition = alltrue(flatten([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles : [
+        for dimension in try(tile.widget.xyChart.dataSets[0].dimensions, []) :
+        lookup(dimension, "columnType", "") != "STRING" || lookup(dimension, "sortColumn", "") != dimension.column
+      ]
+    ]))
+    error_message = "A top-N chart ranks its bins by a measure; sorting on its own label keeps the last N by name."
+  }
+
+  assert {
     condition = (
       strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "api_request (")
       && strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "page_view (")
     )
-    error_message = "The usage charts parse the api_request and page_view lines the API writes."
+    error_message = "The usage charts parse the API's api_request lines and the web's page_view lines."
   }
 }
 

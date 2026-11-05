@@ -61,3 +61,38 @@
   status: pass
   method: "Read the added paragraph against dashboard.tf (the usage rows, usage_lines, the _Default bucket config) and the 2026-11-05 upgrade time from gcloud logging buckets describe. The rest of the runbook was not re-read."
   details: "Dashboard section: the Usage group and an ad-hoc Log Analytics recipe (2026-11-05)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:38:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole Usage observability section after the page-view move against web/src/app/api/usage/page-views/route.ts and its test, page-views-client.ts, app-shell.tsx, deps.py (record_user in get_current_user, get_optional_user and get_draft_author; _READ_POSTS back to main), dashboard.tf (busiest-routes breakdown, docker_log_name from alerting.tf) and main_vm.tftest.hcl, and the covers list against the tree. The 14-query figure is the production /sync/token api_request median read on 2026-11-05; the 2-7 calls per page are the worktree walk's api_request lines between page views. The rest of the note was not re-read."
+  details: "Page views move to the web server (no API call, no query); page_view.user is the WorkOS user id; draft-token requests name their author; busiest routes ranks by count per hour; covers route.ts instead of routers/usage.py."
+- note: "okf/architectures/live-events.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the migration paragraph against the edited 20261105_live_activity_notify.py (ACTIVITY_TABLES with skill2env_generations carrying no update column), services/activity.py PLUGIN_USE_SOURCES, and test_activity_hears_every_table_it_counts, which passed on a freshly migrated test database. The rest of the note was not re-read."
+  details: "skill2env_generations wakes activity on insert and delete only; a test compares installed triggers with PLUGIN_USE_SOURCES."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the page-view sentence against web/src/app/api/usage/page-views/route.ts (withAuth for oidc, devUserFor on loopback) and page-views-client.ts; no session, cookie or role code changed. The rest of the runbook was not re-read."
+  details: "The shell's page view now goes to the web server's own route and logs the WorkOS user id."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Usage paragraph against dashboard.tf's usage_lines prefix and the web route's page_view line; the page_view user is identities.subject, the api_request user the internal id. The rest of the runbook was not re-read."
+  details: "Usage paragraph: page_view lines name the WorkOS user id; join on identities.subject."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Activity sentence against services/activity.py's task_qa_sessions source after the read_activity refactor; schemas.py now only gains the Activity models (PageViewWrite is gone), which this note does not describe. The rest of the note was not re-read."
+  details: "Settings > Activity counts conversational sessions (2026-11-05)."

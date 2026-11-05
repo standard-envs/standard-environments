@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
+import { liveSubject } from "@/lib/live-events";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 import { Activity } from "./activity";
@@ -62,11 +63,11 @@ describe("Activity", () => {
     const fetchMock = serve(activity(4), activity(5));
     renderActivity();
     await screen.findByRole("table", { name: "In flight" });
-    await waitFor(() => expect(streamSubjects()).toEqual(["activity"]));
+    await waitFor(() => expect(streamSubjects()).toEqual([liveSubject.activity]));
     const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith(apiUrl("/admin/activity")));
     expect(reads()).toHaveLength(1);
 
-    await act(async () => emitChange(["activity"]));
+    await act(async () => emitChange([liveSubject.activity]));
 
     await waitFor(() => expect(screen.getByText("harbor_run").closest("tr")).toHaveTextContent("running5"));
     expect(reads()).toHaveLength(2);

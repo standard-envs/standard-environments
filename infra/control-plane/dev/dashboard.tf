@@ -123,10 +123,11 @@ locals {
         plot       = "STACKED_BAR"
       },
       {
-        title      = "Busiest API routes (requests)"
-        sql        = "${local.usage_lines.api_request} SELECT JSON_VALUE(line.route) AS route FROM lines WHERE ${local.not_health}"
-        dimensions = [{ column = "route", columnType = "STRING", maxBinCount = 10, sortColumn = "route", sortOrder = "SORT_ORDER_DESCENDING" }]
+        title      = "Busiest API routes (requests per hour)"
+        sql        = "${local.usage_lines.api_request} SELECT timestamp, JSON_VALUE(line.route) AS route FROM lines WHERE ${local.not_health}"
+        dimensions = [{ column = "timestamp", columnType = "TIMESTAMP", timeBinSize = "3600s" }]
         measures   = [{ aggregationFunction = { type = "count" } }]
+        breakdowns = [{ column = "route", limit = 10, aggregationFunction = { type = "count" }, sortOrder = "SORT_ORDER_DESCENDING" }]
         plot       = "STACKED_BAR"
       },
       {
@@ -147,12 +148,12 @@ locals {
     ]
   }
   # The `_Default` bucket's Log Analytics view, and the JSON after each usage line's tag:
-  # `api_request` from ge_api/performance.py, `page_view` from ge_api/routers/usage.py.
+  # `api_request` from ge_api/performance.py, `page_view` from the web's api/usage route.
   log_view = "`${var.project_id}.global._Default._AllLogs`"
   usage_lines = {
     for tag in ["api_request", "page_view"] : tag => join(" ", [
       "WITH lines AS (SELECT timestamp, SAFE.PARSE_JSON(REGEXP_EXTRACT(JSON_VALUE(json_payload.message), r'${tag} (\\{.*\\})$')) AS line",
-      "FROM ${local.log_view} WHERE log_name = 'projects/${var.project_id}/logs/gcplogs-docker-driver'",
+      "FROM ${local.log_view} WHERE log_name = '${local.docker_log_name}'",
       "AND JSON_VALUE(json_payload.message) LIKE '%${tag} {%')",
     ])
   }

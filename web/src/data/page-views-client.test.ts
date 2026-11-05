@@ -1,20 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { apiUrl } from "./test-support";
-
 import { sendPageView } from "./page-views-client";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("sendPageView", () => {
-  it("posts the path to the usage route through the bridge and outlives the page", () => {
+  it("posts the path to the web server's own usage route and outlives the page", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
 
     sendPageView("/runs/0b8e");
 
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe(apiUrl("/usage/page-views"));
+    expect(url).toBe("/api/usage/page-views");
     expect(init).toMatchObject({ method: "POST", keepalive: true });
     expect(JSON.parse(init.body)).toEqual({ path: "/runs/0b8e" });
   });
