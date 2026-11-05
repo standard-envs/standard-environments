@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import sys
 import threading
@@ -38,18 +39,29 @@ class _NativeTreeChanges:
         roots = {}
         for target in self.paths:
             root = target.parent
-            while not root.exists():
-                root = root.parent
-            info = root.stat()
+            while True:
+                try:
+                    info = root.stat()
+                    break
+                except OSError:
+                    if root == root.parent:
+                        raise
+                    root = root.parent
             roots[root] = (info.st_dev, info.st_ino)
         return roots
 
     def _subscribe(self) -> None:
         """Reject and close watchfiles 1.2.0's errno-38 polling fallback immediately."""
-        roots = self._roots()
-        notify = RustNotify(
-            [os.fspath(path) for path in roots], False, False, 300, True, False
-        )
+        for attempt in range(3):
+            roots = self._roots()
+            try:
+                notify = RustNotify(
+                    [os.fspath(path) for path in roots], False, False, 300, True, False
+                )
+                break
+            except (OSError, RuntimeError):
+                if attempt == 2 or self._roots() == roots:
+                    raise
         # v1.2.0 src/lib.rs:205-225 can fall back despite force_polling=False;
         # its __repr__ at 330-332 exposes the selected backend.
         if not repr(notify).startswith("RustNotify(Recommended("):
@@ -63,7 +75,10 @@ class _NativeTreeChanges:
     def wait(self, timeout: float | None = None) -> set[Path]:
         """Wait for native changes, excluding the publisher's generated previews."""
         events = self._notify.watch(
-            25, 10, int(timeout * 1000) if timeout else 0, self._stop
+            25,
+            10,
+            0 if timeout is None else max(1, math.ceil(timeout * 1000)),
+            self._stop,
         )
         if isinstance(events, str):
             return set()
@@ -156,6 +171,7 @@ class VmLivePublication:
             self._output_dir,
             job_id=self._job_id,
             scrub=self._scrub,
+            drain=True,
         )
         return await self._push.sync(
             self._output_dir, harbor_log=self._harbor_log, scrub=self._scrub
@@ -183,6 +199,8 @@ class VmLivePublication:
                     break
                 changed = asyncio.create_task(changes.changed.wait())
                 try:
+                    # Review: only a failed publish arms this approved retry backoff.
+                    # Successful snapshots wait indefinitely for native changes or Stop.
                     await asyncio.wait(
                         [changed, stopped],
                         timeout=self._retry_seconds if failed else None,

@@ -233,8 +233,8 @@ class LiveTrialPublisher:
                 last_step_id=last_step_id,
                 model_name=safe_configured_model,
             )
-            if not result.source_exhausted:
-                # A record still being read publishes nothing yet; drain keeps polling.
+            if result.has_unread_input:
+                # Consume known bytes; a fully read unfinished turn needs another event.
                 self._retry_trials.add(trial)
             projected = result.projection.steps
             if task_dir is not None and last_step_id == 0 and result.cursor is not None:
@@ -454,6 +454,7 @@ class LiveTrialPublisher:
                     raw.projection,
                     None,
                     source_exhausted=raw.source_exhausted,
+                    has_unread_input=raw.has_unread_input,
                 )
             return raw
         self._tailer.evict(trial)
@@ -615,9 +616,17 @@ def _same_stream(value: str | None, expected: str) -> bool:
 
 
 def _batch_progress(batch: LiveStepBatch | None) -> tuple[Any, ...] | None:
+    """Compare committed input and output, excluding an empty source selection."""
     if batch is None:
         return None
     cursor = batch.cursor
+    if not (
+        cursor.offset
+        or cursor.event_count
+        or batch.last_step_id
+        or batch.evidence_digests
+    ):
+        return None
     return (
         cursor.source,
         cursor.device,

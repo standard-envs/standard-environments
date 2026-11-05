@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import math
+import threading
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -12,6 +17,206 @@ from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live.vm import VmLivePublication
 
 pytestmark = pytest.mark.usefixtures("private_umask")
+
+
+@pytest.mark.parametrize("source", ["raw", "codex-exec", "codex-session"])
+async def test_a_single_event_drains_the_current_transcript_burst(
+    tmp_path: Path, monkeypatch, source: str
+) -> None:
+    """Bounded tail chunks cannot leave an otherwise quiet burst unpublished."""
+    from ge_core.live import native_tail, vm
+    from ge_core.live_relay import LiveRelayReader
+
+    job_id = uuid4()
+    output = tmp_path / "out"
+    trial = output / "task__trial"
+    agent = "terminus-2" if source == "raw" else "codex"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": agent}}))
+    expected = ["a" * (256 * 1024), "b" * (256 * 1024), "tail"]
+    transcript = trial / "agent" / f"{agent}.txt"
+    if source == "raw":
+        transcript.write_text("".join(expected))
+    else:
+        expected = ["first message", "second message", "third message"]
+        monkeypatch.setattr(native_tail, "MAX_RAW_BYTES_PER_POLL", 128)
+        monkeypatch.setattr(native_tail, "MAX_READ_BYTES_PER_POLL", 128)
+        if source == "codex-session":
+            transcript = trial / "agent" / "sessions" / "rollout.jsonl"
+            transcript.parent.mkdir()
+        records = []
+        for index, message in enumerate(expected):
+            if source == "codex-exec":
+                records.append(
+                    {
+                        "type": "item.completed",
+                        "item": {
+                            "id": str(index),
+                            "type": "agent_message",
+                            "text": message,
+                        },
+                    }
+                )
+            else:
+                records.append(
+                    {
+                        "type": "response_item",
+                        "timestamp": "t1",
+                        "payload": {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": [{"text": message}],
+                        },
+                    }
+                )
+                records.append(
+                    {"type": "event_msg", "payload": {"type": "task_complete"}}
+                )
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    changes = SimpleNamespace(
+        changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
+    )
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+    snapshots: asyncio.Queue[list[dict]] = asyncio.Queue()
+
+    class Observed(VmLivePublication):
+        """Record the actual relay data after the startup publication completes."""
+
+        async def tick(self) -> int:
+            """Use the real bounded tailers and store, with no later filesystem wake."""
+            written = await super().tick()
+            steps, _ = await reader.steps(trial.name, after_sequence=0, after_step=0)
+            snapshots.put_nowait(steps)
+            return written
+
+    publication = Observed(
+        store,
+        job_id=job_id,
+        phase="agent",
+        output_dir=output,
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    stop = asyncio.Event()
+    runner = asyncio.create_task(publication.run(stop))
+    try:
+        steps = await asyncio.wait_for(snapshots.get(), 2)
+        assert "".join(step["message"] for step in steps) == "".join(expected)
+        assert not changes.changed.is_set()
+    finally:
+        stop.set()
+        await asyncio.wait_for(runner, 2)
+
+
+async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """A native thread failure wakes the async waiter and still permits finish."""
+    from ge_core.live import vm
+
+    failed = threading.Event()
+    closed = []
+
+    class FailingNative:
+        """Release a blocked native wait with an error after initial publication."""
+
+        def __init__(self, _paths):
+            """Use explicit synchronization without a filesystem timer."""
+
+        def wait(self):
+            """Fail only after the test observes the initial snapshot."""
+            failed.wait()
+            raise OSError("native watch failed")
+
+        def wake(self):
+            """Unblock shutdown even when the error path is broken."""
+            failed.set()
+
+        def close(self):
+            """Record native descriptor cleanup after the waiter thread joins."""
+            closed.append(True)
+
+    monkeypatch.setattr(vm, "_NativeTreeChanges", FailingNative)
+    publication = _ObservedPublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=tmp_path / "output",
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    runner = asyncio.create_task(publication.run(asyncio.Event()))
+    try:
+        assert await asyncio.wait_for(publication.snapshots.get(), 2) == ("", "")
+        failed.set()
+        await asyncio.wait_for(runner, 2)
+        assert closed == [True]
+        assert "native live publication unavailable" in caplog.text
+        source = tmp_path / "output" / "trial" / "agent" / "stream"
+        source.parent.mkdir(parents=True)
+        source.write_text("final")
+        await publication.finish()
+        assert await publication.snapshots.get() == ("final", "")
+    finally:
+        failed.set()
+        await asyncio.wait_for(runner, 2)
+
+
+def test_event_drain_waits_for_input_after_an_incomplete_turn(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A fully read unfinished turn waits for its completion event without spinning."""
+    from ge_core.live import native_tail
+    from ge_core.live.watcher import TrialWatcher
+    from ge_core.live_trajectory import read_steps
+
+    output = tmp_path / "out"
+    trial = output / "task__trial"
+    source = trial / "agent" / "sessions" / "rollout.jsonl"
+    source.parent.mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": "codex"}}))
+    payload = (
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"text": "pending turn"}],
+                },
+            }
+        )
+        + "\n"
+    )
+    source.write_text(payload)
+    monkeypatch.setattr(native_tail, "MAX_READ_BYTES_PER_POLL", 128)
+    tail = native_tail.CodexNativeTailer.tail
+    calls = 0
+
+    def counted_tail(self, *args, **kwargs):
+        """Count bounded source reads without changing the projector's result."""
+        nonlocal calls
+        calls += 1
+        return tail(self, *args, **kwargs)
+
+    monkeypatch.setattr(native_tail.CodexNativeTailer, "tail", counted_tail)
+    watcher = TrialWatcher()
+    job_id = uuid4()
+    watcher.watch_job(output, job_id=job_id, drain=True)
+    assert calls == math.ceil(len(payload.encode()) / 128)
+    assert read_steps(trial) == []
+    with source.open("a") as stream:
+        stream.write(
+            json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n"
+        )
+    watcher.watch_job(output, job_id=job_id, drain=True)
+    assert [step["message"] for step in read_steps(trial)] == ["pending turn"]
 
 
 class _FlakyPublication(VmLivePublication):

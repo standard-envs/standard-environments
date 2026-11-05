@@ -68,7 +68,9 @@ class TrialWatcher:
         *,
         job_id: UUID | str,
         scrub: Callable[[str], str] = shape_scrub,
+        drain: bool = False,
     ) -> list[LiveStreamMeta]:
+        """Publish trials, draining current input for event-driven callers."""
         output_dir = Path(os.path.abspath(output_dir))
         previously_tracked = self._tracked_by_output.get(output_dir, set())
         try:
@@ -114,7 +116,8 @@ class TrialWatcher:
                     results.append(meta)
                 continue
             try:
-                meta = self._publisher.publish(
+                publish = self._publisher.drain if drain else self._publisher.publish
+                meta = publish(
                     candidate.path,
                     job_id=job_id,
                     agent_name=candidate.agent_name,

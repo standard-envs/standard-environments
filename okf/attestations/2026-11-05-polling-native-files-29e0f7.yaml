@@ -19,3 +19,10 @@
   status: pass
   method: "Read only the VM live-publication section, run-submission relay pointer and AGY blocker, and Task QA mailbox paragraph against current vm.py and restored AGY mailbox code. The rest of each note was not re-read. Baselines were measured after the draft by executing preserved main source 84272b6d03f577d52bb2fa690b6f604ec20ec65e; no claim of pre-draft measurement."
   details: "VM/native focused tests: 7 passed; scoped Ruff, vm.py mypy and uv lock --check pass. Three Mac repetitions: 2 to 0 idle scans per 2.15 seconds; all 26 relayed steps equal with the fallback transcript clock fixed. Actual Linux Recommended watcher create/rename/content/log/exclusion probe passed in execution ge-native-mailbox-probe-20261105-qg9bs, whose later AGY transport step failed. Barrier execution ge-native-mailbox-probe-20261105-vcl7b proved no host-response event in the child second wait; response became readable after its two-second test deadline (2.0775 seconds). AGY code/tests/helper changes reverted. Logs retained under .notes/native-files; disposable Cloud Run job deleted. Image dependency closure exported and checked; no rebuilt image or deployed Harbor phase is claimed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T19:57:22Z"
+  kind: reread
+  status: pass
+  method: "Read the VM publication paragraph against vm.py, TrialWatcher.watch_job, NativeTailResult and LiveTrialPublisher.drain; the remainder of the note was not re-read. Reviewed native race, raw/Codex burst, unfinished-turn and runtime-failure regression output."
+  details: "Current input drains before the next native wait; fully read unfinished turns stop projecting until another event. Native parent-stat/subscription races retry safely. Ninety-three directly affected tests and four-source mypy plus scoped Ruff passed; no new hosted or deployed evidence."

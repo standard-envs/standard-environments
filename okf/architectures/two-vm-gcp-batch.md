@@ -19,6 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/live/vm.py"
+  - resource: "packages/ge-core/src/ge_core/live/watcher.py"
+  - resource: "packages/ge-core/src/ge_core/live/publisher.py"
+  - resource: "packages/ge-core/src/ge_core/live/native_tail.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
@@ -633,6 +636,9 @@ bounded `harbor.log.tail`. The first pushed batch opens on the task instruction
 lives in the publisher, see the worker-loop runbook). Only failed publication
 attempts schedule a retry using the legacy interval argument; phase exit still
 flushes final output (`test_a_failing_tick_does_not_end_the_publication_loop`).
+Each wake drains the current bounded transcript input before waiting again; a fully
+read unfinished turn waits for new input rather than repeating projection work.
+Native subscriptions retry a disappearing parent against its surviving ancestor.
 Unsupported or failed native subscriptions log that live publication is unavailable
 and cannot fail a completed Harbor phase; the final snapshot remains authoritative.
 The pinned `watchfiles==1.2.0` private `RustNotify` guard accepts only `Recommended`

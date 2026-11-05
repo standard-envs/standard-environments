@@ -53,9 +53,12 @@ _LOG_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*")
 
 @dataclass(slots=True)
 class NativeTailResult:
+    """Describe one bounded projection and any unread bytes in its current source."""
+
     projection: Projection
     cursor: LiveTailCursor | None
     source_exhausted: bool = False
+    has_unread_input: bool = False
 
 
 @dataclass(slots=True)
@@ -253,6 +256,7 @@ class CodexNativeTailer:
             projection=projection,
             cursor=_cursor_for(trial, state),
             source_exhausted=state.committed_offset == verified.st_size,
+            has_unread_input=state.offset < verified.st_size,
         )
 
 
@@ -480,6 +484,7 @@ class RawTextNativeTailer:
             projection=projection,
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
+            has_unread_input=state.offset < verified.st_size,
         )
 
     @staticmethod
