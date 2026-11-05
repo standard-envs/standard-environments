@@ -548,6 +548,8 @@ def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
 
     payload = _payload("claude_code_byo_oauth")
     setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    if not with_companion and companion in setup:
+        pytest.skip("the runner lists this companion itself, so no list lacks it")
     # Supply the offered-parent policy for this registry row; the captured
     # payload does not include a harness offering for every installer.
     if installer not in setup:
