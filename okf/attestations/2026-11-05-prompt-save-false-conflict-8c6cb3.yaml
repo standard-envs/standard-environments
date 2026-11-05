@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/prompt-save-false-conflict"
+  at: "2026-11-05T02:14:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because prompt-workspaces.md changed. Searched both notes for 'changed underneath', 'changed since' and 'unsaved' (no matches); the Prompts editor's conflict warning is not described in either. Not re-read in full."
+  details: "prompt-workspaces.md now says the editor's own save or discard raises no changed-underneath warning."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/prompt-save-false-conflict"
+  at: "2026-11-05T02:14:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because prompt-workspaces.md changed. Searched both notes for 'changed underneath', 'changed since' and 'unsaved' (no matches); the Prompts editor's conflict warning is not described in either. Not re-read in full."
+  details: "prompt-workspaces.md now says the editor's own save or discard raises no changed-underneath warning."
