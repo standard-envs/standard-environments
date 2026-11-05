@@ -1,0 +1,63 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation, listener connection and Waking and timers passages against WorkerWakes, TaskShareAuthorizationListener, image_compose._run, process_image_build, JobService launch and worker serve. Added only image-build cancellation and owner suspension behavior. Existing browser paths, other worker waits, Temporal schedules and Zero authorization timers were not re-verified."
+  details: "Timerless image-build cancellation watches committed job and owner changes, retries on listener loss and releases read sessions before waiting."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation, listener connection and Waking and timers passages against WorkerWakes, TaskShareAuthorizationListener, image_compose._run, process_image_build, JobService launch and worker serve. Added only image-build cancellation and owner suspension behavior. Existing browser paths, other worker waits, Temporal schedules and Zero authorization timers were not re-verified."
+  details: "Timerless image-build cancellation watches committed job and owner changes, retries on listener loss and releases read sessions before waiting."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:53:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, image_build, is_active and section headings. These notes were named by the runtime schema-head dependency or the Temporal note dependency; their bodies were not otherwise re-read. This change adds the worker owner-change trigger and preparation deferral; capacity admission, Task QA, Skill2Env and identity lifecycle are unchanged."
+  details: "Dependency-only coverage for the runtime schema head and scoped Temporal worker-cancellation paragraph."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:53:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, image_build, is_active and section headings. These notes were named by the runtime schema-head dependency or the Temporal note dependency; their bodies were not otherwise re-read. This change adds the worker owner-change trigger and preparation deferral; capacity admission, Task QA, Skill2Env and identity lifecycle are unchanged."
+  details: "Dependency-only coverage for the runtime schema head and scoped Temporal worker-cancellation paragraph."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:53:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, image_build, is_active and section headings. These notes were named by the runtime schema-head dependency or the Temporal note dependency; their bodies were not otherwise re-read. This change adds the worker owner-change trigger and preparation deferral; capacity admission, Task QA, Skill2Env and identity lifecycle are unchanged."
+  details: "Dependency-only coverage for the runtime schema head and scoped Temporal worker-cancellation paragraph."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:53:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, image_build, is_active and section headings. These notes were named by the runtime schema-head dependency or the Temporal note dependency; their bodies were not otherwise re-read. This change adds the worker owner-change trigger and preparation deferral; capacity admission, Task QA, Skill2Env and identity lifecycle are unchanged."
+  details: "Dependency-only coverage for the runtime schema head and scoped Temporal worker-cancellation paragraph."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:53:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, image_build, is_active and section headings. These notes were named by the runtime schema-head dependency or the Temporal note dependency; their bodies were not otherwise re-read. This change adds the worker owner-change trigger and preparation deferral; capacity admission, Task QA, Skill2Env and identity lifecycle are unchanged."
+  details: "Dependency-only coverage for the runtime schema head and scoped Temporal worker-cancellation paragraph."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:58:54Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation, connection lifecycle and Waking and timers passages against WorkerWakes, TaskShareAuthorizationListener, image_compose._run, process_image_build, JobService launch and worker serve. Listener unavailability uses the existing preparation deferral and restores its attempt; shutdown closes LISTEN before worker draining. Existing browser paths, other worker waits, Temporal schedules and Zero authorization timers were not re-verified."
+  details: "Timerless image-build cancellation watches committed job cancellation and owner suspension, releases read sessions before waiting, and keeps job/spec pending through listener failure."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T16:58:54Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation, connection lifecycle and Waking and timers passages against WorkerWakes, TaskShareAuthorizationListener, image_compose._run, process_image_build, JobService launch and worker serve. Listener unavailability uses the existing preparation deferral and restores its attempt; shutdown closes LISTEN before worker draining. Existing browser paths, other worker waits, Temporal schedules and Zero authorization timers were not re-verified."
+  details: "Timerless image-build cancellation watches committed job cancellation and owner suspension, releases read sessions before waiting, and keeps job/spec pending through listener failure."

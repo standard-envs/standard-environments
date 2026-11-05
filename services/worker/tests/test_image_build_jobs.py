@@ -33,6 +33,9 @@ from ge_api.services.image_spec import (
     resolve_catalog_component,
 )
 from ge_api.services.images import ResolvedImage
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import SuiteSession, as_user
 from ge_core.config import Settings
 from ge_core.live_trajectory import (
@@ -230,9 +233,9 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     calls: list[BuildSpec] = []
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del progress, cancelled
+        del progress, wait_cancelled
         calls.append(persisted)
         assert session.in_transaction() is False
         assert persisted.digest == spec.digest
@@ -273,9 +276,9 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
     secret = "sk-test-image-build-secret-123456789"
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del cancelled
+        del wait_cancelled
         assert progress is not None
         progress(f"building layer with {secret}\n".encode())
         first_progress.set()
@@ -350,9 +353,9 @@ async def test_worker_records_composition_failure_idempotently(
     calls: list[BuildSpec] = []
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del progress, cancelled
+        del progress, wait_cancelled
         calls.append(persisted)
         return ComposeResult(
             spec=persisted,
@@ -393,9 +396,9 @@ async def test_worker_retries_transient_composition_without_losing_the_spec(
     calls = 0
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del progress, cancelled
+        del progress, wait_cancelled
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -431,9 +434,9 @@ async def test_image_build_stream_survives_retry_without_duplicate_steps(
     calls = 0
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del cancelled
+        del wait_cancelled
         nonlocal calls
         calls += 1
         assert progress is not None
@@ -477,9 +480,9 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     calls = 0
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del cancelled
+        del wait_cancelled
         nonlocal calls
         calls += 1
         assert progress is not None
@@ -543,9 +546,9 @@ async def test_terminal_stream_recovers_after_post_commit_publication_crash(
     spec, _, job = await _pending_spec_and_job(session)
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del cancelled
+        del wait_cancelled
         assert progress is not None
         progress(b"built before publication crash\n")
         return ComposeResult(
@@ -587,9 +590,9 @@ async def test_committed_cancelled_stream_is_recovered(
     _, _, job = await _pending_spec_and_job(session, max_attempts=2)
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del persisted, cancelled
+        del persisted, wait_cancelled
         assert progress is not None
         progress(b"work before worker exit\n")
         raise OSError("worker exited")
@@ -716,9 +719,9 @@ async def test_failed_recovery_page_does_not_starve_later_stream(
     _, _, target = await _pending_spec_and_job(session, max_attempts=2)
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del persisted, cancelled
+        del persisted, wait_cancelled
         assert progress is not None
         progress(b"recover me after the broken page\n")
         raise OSError("worker exited")
@@ -786,9 +789,9 @@ async def test_failed_image_build_seals_its_progress_as_failed(
     spec, row, job = await _pending_spec_and_job(session)
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del cancelled
+        del wait_cancelled
         assert progress is not None
         progress(b"docker build failed\n")
         return ComposeResult(
@@ -832,15 +835,14 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
     allow_finish = asyncio.Event()
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
         assert progress is not None
         progress(b"building before cancellation\n")
         started.set()
-        assert cancelled is not None
+        assert wait_cancelled is not None
         if observed_in_composer:
-            while not await cancelled():
-                await asyncio.sleep(0)
+            await wait_cancelled()
             cancellation_seen.set()
             raise image_compose.ComposeCancelled("docker was cancelled")
         await allow_finish.wait()
@@ -874,6 +876,20 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
     transport = httpx.ASGITransport(app=api_app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
 
+    from ge_worker import service as worker_service
+
+    wakes = WorkerWakes()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    await listener.start()
+    assert listener.connected
+    wakes.resync()
     try:
         running = asyncio.create_task(drive(worker))
         # Bounds, not assertions: a loaded full-suite run needs more than 2 s to launch.
@@ -908,6 +924,7 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
         assert "event: cancelled" in stream_response.text
         assert "event: complete" not in stream_response.text
     finally:
+        await listener.close()
         await client.aclose()
         api_app.dependency_overrides[get_session] = previous
 
@@ -921,9 +938,9 @@ async def test_worker_refuses_component_when_review_is_no_longer_approved(
     calls = 0
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del progress, cancelled
+        del progress, wait_cancelled
         nonlocal calls
         calls += 1
         return ComposeResult(spec=persisted)
@@ -987,9 +1004,9 @@ async def test_exhausted_image_build_stream_is_recovered_as_failed(
     _, row, job = await _pending_spec_and_job(session, max_attempts=2)
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del persisted, cancelled
+        del persisted, wait_cancelled
         assert progress is not None
         progress(b"docker stopped before completion\n")
         raise OSError("docker disappeared")
@@ -1056,9 +1073,9 @@ async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
     submitter = job.submitted_by
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
-        del progress, cancelled
+        del progress, wait_cancelled
         await session.execute(
             sa.update(User).where(User.user_id == submitter).values(is_active=False)
         )
@@ -1097,9 +1114,9 @@ async def test_a_suspended_submitter_leaves_the_shared_spec_recoverable(
     composed: list[BuildSpec] = []
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:  # pragma: no cover -- a refused job never composes
-        del progress, cancelled
+        del progress, wait_cancelled
         composed.append(persisted)
         raise AssertionError("compose must not run for a suspended owner")
 
@@ -1120,8 +1137,12 @@ async def test_a_suspended_submitter_leaves_the_shared_spec_recoverable(
 async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     session, users, tmp_path, monkeypatch
 ) -> None:
-    """Codex (PR 239): the composer exits with ComposeCancelled when the probe
-    reports a suspended submitter; that is a cancellation, not a launch failure."""
+    """A suspended owner cancels composition and preserves the shared spec."""
+    from ge_worker import service as worker_service
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
     from ge_api.services.image_compose import ComposeCancelled
 
     configured_catalog = tmp_path / "configured-catalog"
@@ -1131,14 +1152,15 @@ async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     submitter = job.submitted_by
 
     async def compose(
-        persisted: BuildSpec, *, progress=None, cancelled=None
+        persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
         del progress
         await session.execute(
             sa.update(User).where(User.user_id == submitter).values(is_active=False)
         )
         await session.commit()
-        assert cancelled is not None and await cancelled()
+        assert wait_cancelled is not None
+        await wait_cancelled()
         raise ComposeCancelled("composition cancelled")
 
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
@@ -1150,3 +1172,36 @@ async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     await session.refresh(row)
     assert job.status is RunStatus.CANCELLED
     assert row.built_image_id is None
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+@pytest.mark.parametrize("max_attempts", [1, 2])
+async def test_unavailable_cancellation_listener_retries_with_pending_spec(
+    session, users, tmp_path, monkeypatch, disconnect, max_attempts
+) -> None:
+    """An unavailable listener retries the build and keeps its spec pending."""
+    from ge_worker import service as worker_service
+
+    _, row, job = await _pending_spec_and_job(session, max_attempts=max_attempts)
+    wakes = WorkerWakes()
+    if disconnect:
+        wakes.resync()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
+
+    async def compose(persisted, *, progress=None, wait_cancelled=None):
+        """Reach the same cancellation wait used by each Docker subprocess."""
+        assert wait_cancelled is not None
+        if disconnect:
+            asyncio.get_running_loop().call_soon(wakes.disconnect)
+        await wait_cancelled()
+        raise AssertionError("an unavailable listener must interrupt composition")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose)
+    service, _ = _service(session, tmp_path, max_attempts=max_attempts)
+    await drive(service)
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert row.status is ImageBuildStatus.PENDING
+    assert "WorkerWakesUnavailable" in job.last_error

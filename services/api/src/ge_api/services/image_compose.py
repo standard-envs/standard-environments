@@ -311,8 +311,9 @@ async def _run(
     *,
     timeout: float,
     progress: Callable[[bytes], None] | None = None,
-    cancelled: Callable[[], Awaitable[bool]] | None = None,
+    wait_cancelled: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[int, str, str]:
+    """Race child completion, a cancellation wait, and the operation deadline."""
     if shutil.which(argv[0]) is None:
         raise ComposeError(f"{argv[0]} is not on PATH, so no image can be composed")
     try:
@@ -328,6 +329,7 @@ async def _run(
     progress_errors: list[Exception] = []
 
     async def read(stream: asyncio.StreamReader) -> bytes:
+        """Drain output even when a progress callback fails."""
         chunks: list[bytes] = []
         while chunk := await stream.read(64 * 1024):
             chunks.append(chunk)
@@ -338,13 +340,8 @@ async def _run(
                     progress_errors.append(exc)
         return b"".join(chunks)
 
-    async def cancellation_requested() -> bool:
-        assert cancelled is not None
-        while not await cancelled():
-            await asyncio.sleep(0.1)
-        return True
-
     async def stop() -> None:
+        """Terminate the process group, then kill it if it misses the deadline."""
         if process.returncode is None:
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGTERM)
@@ -360,7 +357,7 @@ async def _run(
     stderr_task = asyncio.create_task(read(process.stderr))
     exit_task = asyncio.create_task(process.wait())
     cancel_task = (
-        asyncio.create_task(cancellation_requested()) if cancelled is not None else None
+        asyncio.ensure_future(wait_cancelled()) if wait_cancelled is not None else None
     )
     timed_out = False
     was_cancelled = False
@@ -375,7 +372,8 @@ async def _run(
             timed_out = True
             await stop()
         elif cancel_task is not None and cancel_task in done:
-            was_cancelled = cancel_task.result()
+            cancel_task.result()
+            was_cancelled = True
             await stop()
         else:
             await exit_task
@@ -634,19 +632,15 @@ async def compose_build_spec(
     certify: bool = True,
     mcp_timeout: float | None = None,
     progress: Callable[[bytes], None] | None = None,
-    cancelled: Callable[[], Awaitable[bool]] | None = None,
+    wait_cancelled: Callable[[], Awaitable[None]] | None = None,
 ) -> ComposeResult:
-    """Compose an already-resolved, content-addressed build spec.
-
-    Worker jobs reconstruct this value from normalized persistence rather than
-    from a caller-controlled spec file. The mutable base tag is still resolved
-    at execution time: bypassing that check would let the persisted digest name
-    different bytes after a base rebuild.
-    """
+    """Compose the persisted spec; `wait_cancelled` returns only on cancellation.
+    Recheck its mutable base tag before building content-addressed bytes."""
     started = time.monotonic()
 
     async def run_docker(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
-        return await _run(argv, timeout=timeout, cancelled=cancelled)
+        """Apply the same cancellation wait to every Docker phase."""
+        return await _run(argv, timeout=timeout, wait_cancelled=wait_cancelled)
 
     resolved_base = await resolve_image(spec.base_reference, runner=run_docker)
     if resolved_base.resolved_digest != spec.base_digest:
@@ -667,7 +661,7 @@ async def compose_build_spec(
         certify=certify,
         mcp_timeout=mcp_timeout,
         progress=progress,
-        cancelled=cancelled,
+        wait_cancelled=wait_cancelled,
         runner=run_docker,
     )
 
@@ -681,7 +675,7 @@ async def _compose_resolved_spec(
     certify: bool,
     mcp_timeout: float | None,
     progress: Callable[[bytes], None] | None = None,
-    cancelled: Callable[[], Awaitable[bool]] | None = None,
+    wait_cancelled: Callable[[], Awaitable[None]] | None = None,
     runner: DockerRunner | None = None,
 ) -> ComposeResult:
     """Run ticket 018's cache/build/certification pipeline for one pinned spec."""
@@ -715,7 +709,7 @@ async def _compose_resolved_spec(
                 ],
                 timeout=build_timeout,
                 progress=progress,
-                cancelled=cancelled,
+                wait_cancelled=wait_cancelled,
             )
         log = (stdout + stderr).strip().splitlines()
         result.build_log_tail = "\n".join(log[-_LOG_TAIL_LINES:])
@@ -733,7 +727,7 @@ async def _compose_resolved_spec(
     async def default_runner(
         argv: Sequence[str], timeout: float
     ) -> tuple[int, str, str]:
-        return await _run(argv, timeout=timeout, cancelled=cancelled)
+        return await _run(argv, timeout=timeout, wait_cancelled=wait_cancelled)
 
     certification_runner = runner or default_runner
 

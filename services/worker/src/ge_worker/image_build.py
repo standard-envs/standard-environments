@@ -24,6 +24,7 @@ from ge_api.db.tables import (
 from ge_api.services import image_compose
 from ge_api.services.image_compose import ComposeCancelled, record_composition
 from ge_api.services.image_spec import SPEC_SCHEMA, BuildSpec, resolve_catalog_component
+from ge_api.services.worker_wakes import WorkerWakesUnavailable
 from ge_core.live.native_tail import MAX_SOURCE_BYTES
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
@@ -409,6 +410,7 @@ async def process_image_build(
     output_root: Path,
     watcher: TrialWatcher,
     cancel_requested: Callable[[], Awaitable[bool]],
+    wait_cancelled: Callable[[], Awaitable[None]],
 ) -> LiveStreamState | None:
     """Resolve, compose, record, and acknowledge one admitted image-build job."""
     if job.kind != IMAGE_BUILD_KIND:
@@ -456,7 +458,7 @@ async def process_image_build(
         result = await image_compose.compose_build_spec(
             spec,
             progress=publish_progress,
-            cancelled=cancel_requested,
+            wait_cancelled=wait_cancelled,
         )
         if result.spec.digest != row.spec_digest:
             raise ImageBuildJobError(
@@ -494,7 +496,7 @@ async def process_image_build(
             raise
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return LiveStreamState.CANCELLED
-    except store.StaleRun:
+    except (store.StaleRun, WorkerWakesUnavailable):
         raise
     except Exception as exc:
         if row is None and job.is_exhausted:

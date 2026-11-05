@@ -1,0 +1,247 @@
+"""Workers read committed state on subscription and events, never on idle timers."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from contextlib import suppress
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_trial_stream_invalidation import _FakeListenerConnection
+
+import ge_api.services.task_share_invalidation as invalidation_module
+from ge_api.db.tables import User
+from ge_api.services.image_compose import ComposeCancelled, _run
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.worker_wakes import (
+    LIVE_CHANNEL,
+    WorkerWakes,
+    WorkerWakesUnavailable,
+)
+from ge_core.ports.identity import Role
+
+
+async def test_idle_child_reads_once_then_cancels_on_subject_change() -> None:
+    """An unchanged child costs no reads after its snapshot; one notice cancels it."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    read = asyncio.Event()
+    requested = False
+    reads = 0
+
+    async def ready() -> bool:
+        """Count state reads and expose the initial snapshot to the test."""
+        nonlocal reads
+        reads += 1
+        read.set()
+        return requested
+
+    async def wait_cancelled() -> None:
+        """Wait for the specific job's committed cancellation."""
+        await wakes.wait_until(["job:one"], ready)
+
+    running = asyncio.create_task(
+        _run(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            timeout=5,
+            wait_cancelled=wait_cancelled,
+        )
+    )
+    try:
+        await asyncio.wait_for(read.wait(), timeout=2)
+        await asyncio.sleep(0.35)
+        assert reads == 1
+        wakes.receive(None, 0, LIVE_CHANNEL, "job:other")
+        assert reads == 1
+        requested = True
+        wakes.receive(None, 0, LIVE_CHANNEL, "job:one")
+        with pytest.raises(ComposeCancelled):
+            await asyncio.wait_for(running, timeout=2)
+        assert reads == 2
+        assert not wakes._waiters
+    finally:
+        running.cancel()
+        with suppress(asyncio.CancelledError, ComposeCancelled):
+            await running
+
+
+async def test_notice_during_snapshot_is_read_without_another_notice() -> None:
+    """A commit during the first read remains pending until the next read."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    calls = 0
+
+    async def ready() -> bool:
+        """Publish the change while the first snapshot is in flight."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            wakes.receive(None, 0, LIVE_CHANNEL, "job:one")
+            return False
+        return True
+
+    await asyncio.wait_for(wakes.wait_until(["job:one"], ready), timeout=1)
+    assert calls == 2
+
+
+async def test_reconnect_reads_every_subscribed_subject() -> None:
+    """Resubscription catches a committed change whose notice was lost."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    snapshots = asyncio.Event()
+    calls = 0
+    changed = False
+
+    async def ready() -> bool:
+        """Release the test after both operations have read their snapshot."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            snapshots.set()
+        return changed
+
+    waits = [
+        asyncio.create_task(wakes.wait_until([subject], ready))
+        for subject in ("job:one", "job:two")
+    ]
+    try:
+        await asyncio.wait_for(snapshots.wait(), timeout=1)
+        changed = True
+        wakes.disconnect()
+        wakes.resync()
+        await asyncio.wait_for(asyncio.gather(*waits), timeout=1)
+        assert calls == 4
+    finally:
+        for wait in waits:
+            wait.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+
+
+@pytest.mark.parametrize("initially_connected", [False, True])
+async def test_unavailable_listener_interrupts_instead_of_polling(
+    initially_connected,
+) -> None:
+    """Listener loss releases the operation to its durable retry boundary."""
+    wakes = WorkerWakes()
+    snapshot = asyncio.Event()
+
+    async def ready() -> bool:
+        """Signal the initial snapshot without satisfying the wait."""
+        snapshot.set()
+        return False
+
+    if initially_connected:
+        wakes.resync()
+    wait = asyncio.create_task(wakes.wait_until(["job:one"], ready))
+    if initially_connected:
+        await asyncio.wait_for(snapshot.wait(), timeout=1)
+        wakes.disconnect()
+    with pytest.raises(WorkerWakesUnavailable):
+        await asyncio.wait_for(wait, timeout=1)
+    assert not wakes._waiters
+
+
+async def test_committed_suspension_wakes_after_releasing_read_session(
+    isolated_engine,
+) -> None:
+    """Owner suspension arrives through PostgreSQL, with no read session held idle."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="wake-owner", role=Role.CONTRIBUTOR))
+        await seed.commit()
+    wakes = WorkerWakes()
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    snapshot = asyncio.Event()
+    sessions = []
+
+    async def suspended() -> bool:
+        """Read the durable flag and close the transaction before awaiting a notice."""
+        async with factory() as session:
+            sessions.append(session)
+            active = await session.scalar(
+                sa.select(User.is_active).where(User.user_id == "wake-owner")
+            )
+        snapshot.set()
+        return active is False
+
+    await listener.start()
+    assert listener.connected
+    wakes.resync()
+    wait = asyncio.create_task(wakes.wait_until(["user:wake-owner"], suspended))
+    try:
+        await asyncio.wait_for(snapshot.wait(), timeout=2)
+        assert all(not session.in_transaction() for session in sessions)
+        async with factory() as writer:
+            await writer.execute(
+                sa.update(User)
+                .where(User.user_id == "wake-owner")
+                .values(is_active=False)
+            )
+            await writer.commit()
+        await asyncio.wait_for(wait, timeout=2)
+        assert len(sessions) == 2
+        assert all(not session.in_transaction() for session in sessions)
+    finally:
+        wait.cancel()
+        await asyncio.gather(wait, return_exceptions=True)
+        await listener.close()
+
+
+async def test_listener_disconnect_interrupts_active_child(monkeypatch) -> None:
+    """A terminated LISTEN connection stops Docker so the activity can retry."""
+    connection = _FakeListenerConnection()
+
+    async def connect(*_args, **_kwargs):
+        """Supply one connection without opening an external service."""
+        return connection
+
+    monkeypatch.setattr(invalidation_module, "connect_one", connect)
+    wakes = WorkerWakes()
+    listener = TaskShareAuthorizationListener(
+        "unused",
+        TrialStreamAuthorizationCache(),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    snapshot = asyncio.Event()
+
+    async def ready() -> bool:
+        """Expose the initial read before the listener is terminated."""
+        snapshot.set()
+        return False
+
+    async def wait_cancelled() -> None:
+        """Wait for a change on the connection the test will terminate."""
+        await wakes.wait_until(["job:one"], ready)
+
+    await listener.start()
+    assert listener.connected
+    wakes.resync()
+    running = asyncio.create_task(
+        _run(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            timeout=5,
+            wait_cancelled=wait_cancelled,
+        )
+    )
+    try:
+        await asyncio.wait_for(snapshot.wait(), timeout=2)
+        connection.terminate()
+        with pytest.raises(WorkerWakesUnavailable):
+            await asyncio.wait_for(running, timeout=2)
+        assert not listener.connected
+        assert not wakes._waiters
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        await listener.close()

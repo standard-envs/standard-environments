@@ -39,8 +39,11 @@ from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.watched_groups import launch_watched_groups
+from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
@@ -132,8 +135,20 @@ async def serve(settings: WorkerSettings) -> None:
     database = database_settings(settings, get_api_settings())
     sessionmaker = get_sessionmaker(database)
     lease: ControlLease | None = None
+    listener = TaskShareAuthorizationListener(
+        database.required_database_url(),
+        TrialStreamAuthorizationCache(),
+        cloud_sql_instance=database.cloud_sql_instance,
+        cloud_sql_impersonate=database.cloud_sql_impersonate,
+        channels={LIVE_CHANNEL: worker_wakes.receive},
+        on_reconnect=(worker_wakes.resync,),
+        on_disconnect=(worker_wakes.disconnect,),
+    )
     try:
         await assert_database_schema_current(sessionmaker)
+        await listener.start()
+        if listener.connected:
+            worker_wakes.resync()
         # One control worker per deployment, on any host: two race on Studio loads.
         if "control" in queues:
             lease = await acquire_control_lease(
@@ -246,6 +261,7 @@ async def serve(settings: WorkerSettings) -> None:
     except BaseException:
         # A failed start holds neither the lease nor the flocks it took.
         set_score_drain_starter(None)
+        await listener.close()
         if lease is not None:
             await lease.release()
         locks.release()
@@ -366,6 +382,7 @@ async def serve(settings: WorkerSettings) -> None:
                         )
             finally:
                 stop.set()
+                await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
                     *refreshes,
@@ -392,6 +409,8 @@ async def serve(settings: WorkerSettings) -> None:
             raise fail_fast_causes[0]
     finally:
         set_score_drain_starter(None)
+        if not listener.closed:
+            await listener.close()
         await service.close()
         await dispose_engine()
         if lease is not None:

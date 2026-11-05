@@ -21,6 +21,8 @@ covers:
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/src/ge_api/services/worker_wakes.py"
+  - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
   - "web/src/lib/live-events.test-support.tsx"
@@ -111,6 +113,24 @@ subjects it kept, then one `data:` frame per batch of changed subjects. After a 
 runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
 tab retries any subscription whose last read failed.
+
+## Worker cancellation
+
+Each worker process that serves job activities adds `ge_live_changes` to its own
+`TaskShareAuthorizationListener`. `WorkerWakes` routes subjects without the SSE
+heartbeat. Image composition subscribes to the job and its owner's subjects before
+reading cancellation and `User.is_active`, then closes the read session before waiting.
+A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration
+`20261105_worker_user_wakes` sends `user:<id>` when `users.is_active` changes.
+
+Each Docker subprocess races completion, that cancellation wait and its deadline.
+Cancellation stops the process group during base checks, builds and certification.
+A listener disconnect or worker shutdown interrupts the wait and stops the subprocess;
+the existing preparation deferral restores the launch attempt and retains the pending
+build spec. Initial connection failure follows the same retry path. Reconnection
+subscribes every channel before waking all remaining waits for fresh state reads.
+There is no idle state timer or new reconcile in this path. Other worker waits remain
+for later work; Zero's authorization timers remain unchanged.
 
 ## Browser: one EventSource, many queries
 

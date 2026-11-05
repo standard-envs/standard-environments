@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Analysis
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
+from ge_api.services.worker_wakes import LIVE_CHANNEL as LIVE_CHANNEL
 from ge_core.ports.identity import Principal
 
-LIVE_CHANNEL = "ge_live_changes"
 # A quiet stream is woken this often to send a heartbeat the tunnel will not close;
 # the browser also retries a failed re-read on it.
 HEARTBEAT_SECONDS = 15
