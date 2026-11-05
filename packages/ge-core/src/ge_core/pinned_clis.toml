@@ -33,6 +33,16 @@ url = "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-cod
 digest = "sha256:fb6b0c4a7b24ed0728d1208ebc0061383da60debc6d61cf63e02c48ac7f7630f"
 member = "codex-code-mode-host-x86_64-unknown-linux-musl"
 
+[cli.artifacts.linux-arm64]
+url = "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-aarch64-unknown-linux-musl.tar.gz"
+digest = "sha256:472ee4d49464a4f8792bbf0162bd9ac18d7036dbc00900a03e95f715887e930f"
+member = "codex-aarch64-unknown-linux-musl"
+
+[cli.artifacts.linux-arm64.companions.codex-code-mode-host]
+url = "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz"
+digest = "sha256:011967737e5eef730963dd63636e1006408ced43cbb3d6ca68c5c233998d6430"
+member = "codex-code-mode-host-aarch64-unknown-linux-musl"
+
 # How codex runs an in-app plugin once (`ge_core.plugin_exec`): the skill lands in
 # `.agents/skills`, JSON events carry token usage, an API key goes in OPENAI_API_KEY.
 # Review note: codex runs unsandboxed with the run's own credential by design. The container
@@ -70,6 +80,11 @@ url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1
 digest = "sha256:6395837ac0e193dd3fe50f1228e1c4aea345ca99636d54404ab7e74397d4091c"
 member = "antigravity"
 
+[cli.artifacts.linux-arm64]
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.4.2/agy_cli_linux_arm64.tar.gz"
+digest = "sha256:08dd4a2ca52d531fef1dfae4ec2fbafcd56342bfa694c8193a60da2b26fb1898"
+member = "antigravity"
+
 # Native stream input and the empty custom-agent tool list were probed on 1.4.2.
 [cli.run]
 skills_dir = ".gemini/antigravity-cli/skills"
@@ -97,6 +112,11 @@ env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1", CLAUDE
 [cli.artifacts.linux-x86_64]
 url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.296.tgz"
 digest = "sha512:fa6d35bab81e96723e549c4f68a3c42b4c22c60ab8dae67c3de09a524e6d5fff18a0306f4a60bf4445501b68d07c902bf1dc6e9e98c9eb4d05bcbadc8f55964f"
+member = "package/claude"
+
+[cli.artifacts.linux-arm64]
+url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.296.tgz"
+digest = "sha512:43a421eaa166c2e046f6b40588347a6d8dd79059f04cdf4000fae79c3801bebf6c6e0d50979c2b7f495fa020e2577ebd1141cecf12388b939d1d6f557f6fe878"
 member = "package/claude"
 
 # Claude one-shot inherits Codex's credential/egress exposure, accepted for later CLIs by TM-30

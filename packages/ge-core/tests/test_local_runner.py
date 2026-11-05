@@ -53,7 +53,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
-from ge_core.pinned_clis import UPDATE_OFF
+from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -64,7 +64,10 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
 
 #: Every CLI's update switch; the runner gives the verifier all of them.
-_JUDGE_SWITCHES = {k: v for env in UPDATE_OFF.values() for k, v in env.items()}
+_JUDGE_SWITCHES = {
+    **{k: v for env in UPDATE_OFF.values() for k, v in env.items()},
+    "LITELLM_DROP_PARAMS": "true",
+}
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
     f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
@@ -2227,7 +2230,60 @@ def test_an_agent_and_every_judge_carry_their_clis_update_switch(
     assert config["verifier"]["env"] == {
         "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
         "DISABLE_AUTOUPDATER": "1",
+        "LITELLM_DROP_PARAMS": "true",
     }
+
+
+@pytest.mark.parametrize("judge", ["claude-code", "codex", "agy"])
+def test_a_cli_judge_carries_the_pinned_minimum_into_the_verifier(
+    tmp_path: Path, judge: str
+) -> None:
+    """Each CLI judge's verifier gets its pinned row's version as the minimum."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(extra_env={"REWARDKIT_JUDGE": judge})
+
+    _, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert {
+        name: value
+        for name, value in verifier.env.items()
+        if name.startswith("REWARDKIT_JUDGE_MIN_")
+    } == judge_minimum_env(judge)
+    assert verifier.env["LITELLM_DROP_PARAMS"] == "true"
+
+
+def test_the_pins_reach_harbors_job_verifier_env_the_channel_it_trusts(
+    tmp_path: Path,
+) -> None:
+    """Harbor takes judge pins only from the job's `verifier.env` (its `override_env`),
+    never a task or step env, so SE's channel must land there."""
+    from harbor.models.job.config import JobConfig
+
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(extra_env={"REWARDKIT_JUDGE": "claude-code"})
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config = runner._render_config(spec)
+    _inject_channels(config, agent, verifier)
+
+    job = JobConfig.model_validate(config)
+
+    expected = judge_minimum_env("claude-code")
+    assert "aarch64" in json.loads(expected["REWARDKIT_JUDGE_MIN_ARTIFACTS"])
+    for name, value in expected.items():
+        assert job.verifier.env[name] == value
+    assert job.verifier.env["REWARDKIT_JUDGE"] == "claude-code"
+
+
+def test_a_routed_judge_carries_no_cli_minimum(tmp_path: Path) -> None:
+    """A routed judge runs no CLI, so its verifier carries no minimum."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(extra_env={"REWARDKIT_JUDGE": "openrouter/some-model"})
+
+    _, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert "REWARDKIT_JUDGE_MIN_VERSION" not in verifier.env
 
 
 async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container(
@@ -2522,6 +2578,7 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     }
     assert resolved["verifier"]["CODEX_AUTH_JSON"] == judge_secret
     assert resolved["verifier"]["CODEX_AUTH_JSON_B64"]
+    assert resolved["verifier"]["LITELLM_DROP_PARAMS"] == "true"
     assert all(resolved["agent"].values())
     assert all(resolved["verifier"].values())
     assert agent_secret not in resolved["verifier"].values()
