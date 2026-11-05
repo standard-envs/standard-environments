@@ -15,7 +15,7 @@ covers:
 
 The typed client validates page and hierarchy responses before use. The shared
 block renderer preserves block anchors, formatted text, table headers, widths and
-merged cells. Invalid preview spans are limited before table layout. Image URLs
+merged cells. Read-only checklist controls expose their checked state. Invalid preview spans are limited before table layout. Image URLs
 must name the authenticated documentation image route.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
@@ -25,16 +25,21 @@ remain supported. Invalid diagrams retain their source as a readable fallback.
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
-Narrow screens use a modal reader. Navigation starts open and its manual collapse
+Narrow screens use a modal reader and make the app header and workspace inert.
+Navigation starts open and its manual collapse
 state is saved locally. Search, hierarchy and section links remain in the pane;
 explicit missing guides show an error and an unspecified entry selects an available
-guide. The reader uses its own paper palette and receives published live updates.
+guide. Search accepts 2 to 200 characters, and Back restores the selection in its
+URL. The reader uses its own paper palette and receives published live updates.
 
 ## Following app context
 
 Scroll to selection is opt-in. Registered targets connect controls and guide
-passages in both directions. A reveal may open a safe list route and wait for its
+passages in both directions. On opening, a visible contextual control takes precedence
+over its generic route, using the last focused or clicked control when available.
+A reveal may open a safe list route and wait for its
 control; choosing another guide or leaving the destination route family cancels
 the pending reveal. The initial route transition and navigation within that family
-keep it pending. On narrow screens the reader closes before showing the app, and any pending reveal guidance remains visible above the workspace.
-Manual selections add browser history entries; automatic following replaces them.
+keep it pending. On narrow screens the reader closes before showing the app, and
+any pending reveal guidance remains visible above the workspace. Manual selections
+add browser history entries; automatic following replaces them.

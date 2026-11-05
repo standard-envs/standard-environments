@@ -197,3 +197,16 @@ it("keeps the mobile reveal guidance visible while the requested QA control is p
   expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
   expect(screen.getByText("Choose a task and open its Task QA conversation to see this control.")).toBeVisible();
 });
+
+it("restores the default guide and passage when Back removes the docs query", async () => {
+  const second = { ...metadata, id: "second", slug: "second", title: "Second guide", position: 1 };
+  requests.pages.mockResolvedValue({ items: [metadata, second], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "second" ? { ...second, blocks: [] } : guide);
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "Second guide" }));
+  expect(await screen.findByRole("heading", { name: "Second guide" })).toBeVisible();
+  window.history.replaceState(null, "", "/benchmarks");
+  fireEvent.popState(window);
+  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("benchmarks:");
+});

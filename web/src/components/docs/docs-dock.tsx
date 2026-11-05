@@ -23,24 +23,29 @@ function narrowSnapshot() { return window.matchMedia?.(DOCS_MODAL_QUERY).matches
 /** A deterministic server-side layout snapshot. */
 function serverSnapshot() { return false; }
 
+/** Share the modal breakpoint with the shell's background controls. */
+export function useDocsNarrow() { return useSyncExternalStore(subscribeWidth, narrowSnapshot, serverSnapshot); }
+
 /** A persistent app pane and a lazy reader with independent scroll ownership. */
 export function DocsDock({ children }: { children: ReactNode }) {
   const docs = useDocs();
   const pathname = usePathname();
   const row = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const narrow = useSyncExternalStore(subscribeWidth, narrowSnapshot, serverSnapshot);
+  const narrow = useDocsNarrow();
+  const restoreFocus = useRef(false);
   const { share, setShare, style } = usePaneShare("ge.docs.width", FLOORS);
   const editing = pathname.startsWith("/docs/") && pathname.endsWith("/edit");
   const visible = docs.open && !editing;
   const modal = narrow;
   useEffect(() => {
     if (visible && modal) panel.current?.focus();
+    else if (!visible && restoreFocus.current) { restoreFocus.current = false; document.querySelector<HTMLButtonElement>("[data-docs-trigger]")?.focus(); }
   }, [visible, modal]);
   /** Dismiss the reader and put keyboard focus back on its header control. */
   function close() {
+    restoreFocus.current = true;
     docs.setOpen(false);
-    document.querySelector<HTMLButtonElement>("[data-docs-trigger]")?.focus();
   }
   return (
     <div ref={row} className={`h-full min-h-0 min-w-0 ${visible && !modal ? "lg:grid" : ""}`} style={{ ...style, gridTemplateColumns: visible && !modal ? "minmax(var(--pane-floor-left),var(--pane-left,40%)) 1px minmax(var(--pane-floor-right),1fr)" : undefined }}>
