@@ -18,21 +18,26 @@ from prompt_workspace_helpers import (
     _many_tasks,
     _picks,
     _put,
+    _row_values,
 )
 from prompt_workspace_helpers import (
     repo as repo,
 )
+from test_repo_imports_api import _import
 from test_repo_sources_api import OWNER, STRANGER
 
 from ge_api.db.tables import (
+    CustomBenchmarkTask,
     DraftRevision,
     PromptWorkspace,
     RepoBenchmark,
     RepoImportTask,
     Task,
     TaskDraft,
+    ValidityGateResult,
 )
 from ge_api.services.prompt_workspaces import WorkspaceRefused
+from ge_api.services.score_projection import projection_differences
 from ge_api.services.task_tree import ManifestReadBudget
 from ge_core.bundle import bundle_entries
 from ge_core.layer_manifest import LayerEntry
@@ -92,7 +97,9 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
     client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch
 ) -> None:
     """A large listing authorizes once and reads eight immutable manifests at a time."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=17)
+    benchmark_id, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=17
+    )
     tasks = list(await session.scalars(sa.select(Task).order_by(Task.name)))
     tasks[-1].archive_digest = tasks[-2].archive_digest
     await session.commit()
@@ -119,12 +126,17 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
             active -= 1
 
     def count_queries(connection, cursor, statement, parameters, context, many):
-        """Count direct task lookups and reject SQL during concurrent object reads."""
+        """Count manifest authorizations and reject SQL during concurrent reads."""
         nonlocal queries
         assert active == 0
         query = context.compiled.statement if context.compiled else None
-        if isinstance(query, sa.sql.Select) and any(
-            getattr(item, "name", None) == "tasks" for item in query.get_final_froms()
+        if (
+            isinstance(query, sa.sql.Select)
+            and "archive_digest" in query.selected_columns
+            and any(
+                getattr(item, "name", None) == "tasks"
+                for item in query.get_final_froms()
+            )
         ):
             queries += 1
 
@@ -154,7 +166,9 @@ async def test_listing_batches_configuration_and_draft_reads(
     client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch, kind
 ) -> None:
     """Config and draft reads use eight-read batches without concurrent SQL."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=17)
+    benchmark_id, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=17
+    )
     if kind == "draft":
         for folder in sorted(repo.folders)[:9]:
             saved = await _put(
@@ -279,10 +293,12 @@ async def test_listing_authorizes_all_tasks_before_reading_manifests(
 
 
 async def test_listing_accepts_more_than_former_member_limit(
-    client, session, users, repo, tmp_path
+    client, session, users, repo, tmp_path, bundle_storage
 ) -> None:
-    """A repository with 1,001 real imported members returns every instruction."""
-    benchmark, _ = await _many_tasks(client, repo, tmp_path, count=1001)
+    """A repository with 1,001 production-shaped members returns every instruction."""
+    benchmark, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=1001
+    )
     response = await _listing(client, benchmark)
     assert response.status_code == 200, response.text
     tasks = response.json()["tasks"]
@@ -292,6 +308,63 @@ async def test_listing_accepts_more_than_former_member_limit(
         task["instruction_paths"] == [f"{task['folder']}/instruction.md"]
         for task in tasks
     )
+    members = (
+        await session.execute(
+            sa.select(RepoImportTask.path, CustomBenchmarkTask.ordinal)
+            .join(
+                CustomBenchmarkTask,
+                CustomBenchmarkTask.task_id == RepoImportTask.task_id,
+            )
+            .where(CustomBenchmarkTask.benchmark_id == UUID(benchmark))
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    ).all()
+    assert [path for path, _ in members] == sorted(repo.folders)
+    assert [ordinal for _, ordinal in members] == list(range(1001))
+
+
+@pytest.mark.parametrize("name", ["task00", "task08"])
+async def test_seeded_member_matches_real_import(
+    client, session, users, repo, tmp_path, bundle_storage, name
+) -> None:
+    """Seeded instruction variants match the real import's persisted rows."""
+    benchmark, source = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=11
+    )
+    seeded = await session.scalar(sa.select(Task).where(Task.name == name))
+    member = await session.scalar(
+        sa.select(RepoImportTask).where(RepoImportTask.task_id == seeded.task_id)
+    )
+    gate = await session.get_one(ValidityGateResult, seeded.task_id)
+    assert await projection_differences(session, [(seeded.org, seeded.name)]) == ([], 0)
+    expected_task = _row_values(seeded, "task_id", "created_at")
+    expected_member = _row_values(member, "import_id", "task_id")
+    expected_gate = _row_values(gate, "task_id")
+    for table in (CustomBenchmarkTask, RepoImportTask, Task):
+        await session.execute(sa.delete(table).where(table.task_id == seeded.task_id))
+    await session.commit()
+
+    response = await _import(client, source)
+    assert response.status_code == 202, response.text
+    imported = await session.scalar(sa.select(Task).where(Task.name == name))
+    member = await session.scalar(
+        sa.select(RepoImportTask).where(RepoImportTask.task_id == imported.task_id)
+    )
+    gate = await session.get_one(ValidityGateResult, imported.task_id)
+    assert await projection_differences(session, [(imported.org, imported.name)]) == (
+        [],
+        0,
+    )
+    assert _row_values(imported, "task_id", "created_at") == expected_task
+    assert _row_values(member, "import_id", "task_id") == expected_member
+    assert _row_values(gate, "task_id") == expected_gate
+    reference = await session.scalar(
+        sa.select(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == UUID(benchmark),
+            CustomBenchmarkTask.task_id == imported.task_id,
+        )
+    )
+    assert reference.task_digest == imported.digest
 
 
 async def test_generic_manifest_reader_ignores_prompt_listing_policy(
@@ -707,11 +780,13 @@ async def test_listing_releases_full_inputs_between_batches(
     class TrackedEntry(LayerEntry):
         """Make one real decoded entry per manifest observable until released."""
 
-    benchmark, _ = await _many_tasks(client, repo, tmp_path, count=24)
+    benchmark, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=24
+    )
     for folder in sorted(repo.folders)[:9]:
         saved = await _put(client, benchmark, f"{folder}/instruction.md", b"Changed.\n")
         assert saved.status_code == 200, saved.text
-    live = weakref.WeakValueDictionary()
+    live: weakref.WeakValueDictionary[int, TrackedEntry] = weakref.WeakValueDictionary()
     peak = config_peak = 0
     decode = task_tree._decode_entries
     read_file = task_tree.ManifestReadBudget.read_file

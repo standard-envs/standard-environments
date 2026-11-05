@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/fast-prompt-fixtures"
+  at: "2026-11-05T17:03:56Z"
+  kind: reread
+  status: pass
+  method: "Read the changed discovery-test paragraphs against prompt_task_listing.task_rows and instruction_paths, prompt_discovery.load_base/fetch_repo_read, real import bundle/row writes, score_projection.project_on_commit/project_pending/drain/projection_differences, the shared helper and every _many_tasks call site; read the remaining note for consistency without re-verifying unrelated browser, publication or Task QA claims."
+  details: "Two real imports bootstrap distinct CAS-backed seeded members. New-family/no-job/no-trial guards permit completing only empty score refresh marks; small real reimports compare task, gate, import and projection state. The 1,001-member endpoint assertions and lexical references remain; authorization counting excludes baseline score-state label reads and both duplicate-authorization and former-member-cap negative controls fail as expected."
