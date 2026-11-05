@@ -73,6 +73,47 @@ def test_a_capped_machine_runs_inside_a_scope_without_swap(
     assert "nice" not in gate
 
 
+def test_each_lane_runs_in_a_scope_of_its_own_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On Linux each lane, and everything it starts, is held to its share of the
+    budget in a scope of its own, which `supervise` reads back on its exit."""
+    monkeypatch.setattr(bounded_suite, "capped", lambda: True)
+    prefix = bounded_suite.lane_scope(GATE, "ge-lane-1-2.scope")
+    assert prefix[:5] == [
+        *("systemd-run", "--user", "--scope", "--quiet", "--unit=ge-lane-1-2.scope")
+    ]
+    limits = {"MemoryMax=1024M", "MemorySwapMax=0", "CPUQuota=100%"}
+    assert limits | {"OOMPolicy=continue"} <= set(prefix)
+    assert prefix[-2:] == ["lane", "--"]
+    monkeypatch.setattr(bounded_suite, "capped", lambda: False)
+    assert bounded_suite.lane_scope(GATE, "ge-lane-1-2.scope") == []
+
+
+def test_the_kernel_s_kills_are_read_from_the_process_s_own_cgroup(
+    tmp_path: Path,
+) -> None:
+    """The count is the `oom_kill` line of the cgroup `/proc/self/cgroup` names."""
+    (tmp_path / "cgroup").write_text("1:net_cls:/\n0::/app.slice/ge-lane-1-2.scope\n")
+    scope = tmp_path / "fs/app.slice/ge-lane-1-2.scope"
+    scope.mkdir(parents=True)
+    (scope / "memory.events").write_text("low 0\nmax 87\noom 3\noom_kill 2\n")
+    assert (
+        bounded_suite.oom_kills((str(tmp_path / "cgroup"), str(tmp_path / "fs"))) == 2
+    )
+
+
+def test_a_supervised_lane_ends_as_its_command_did_unless_the_kernel_killed_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kill in the lane's scope reads as over budget, whatever pytest then said."""
+    exits = [sys.executable, "-c", "raise SystemExit(3)"]
+    monkeypatch.setattr(bounded_suite, "oom_kills", lambda: 0)
+    assert bounded_suite.supervise(exits) == 3
+    monkeypatch.setattr(bounded_suite, "oom_kills", lambda: 1)
+    assert bounded_suite.supervise(exits) == bounded_suite.OVER_BUDGET
+
+
 def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -328,14 +369,18 @@ def _recorded(record: Path, seconds: float = 60) -> list[int]:
 
 
 def _starts_a_child(
-    record: Path, before: str = "", then: str = "    time.sleep(60)\n"
+    record: Path,
+    before: str = "",
+    then: str = "    time.sleep(60)\n",
+    detached: bool = False,
 ) -> str:
-    """A test that runs *before*, starts a long child, writes `lane child` ids to
-    *record*, then runs *then*."""
+    """A test that runs *before*, starts a long child (in a session of its own when
+    *detached*), writes `lane child` ids to *record*, then runs *then*."""
     return (
         "import os, pathlib, signal, subprocess, time\n\n\ndef test_child():\n"
         + before
-        + "    child = subprocess.Popen(['sleep', '60'])\n"
+        + "    child = subprocess.Popen(\n"
+        + f"        ['sleep', '60'], start_new_session={detached}\n    )\n"
         f"    part = pathlib.Path({str(record)!r} + '.part')\n"
         "    part.write_text(f'{os.getpid()} {child.pid}')\n"
         f"    part.rename({str(record)!r})\n" + then
@@ -488,6 +533,53 @@ def test_a_fatal_chunk_ends_every_lane_s_children_and_its_own(tmp_path: Path) ->
     assert _ends(second_child), "the killed chunk's test child is still running"
 
 
+@pytest.fixture
+def capped_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip where no user scope holds a lane to its share, as on macOS."""
+    if not bounded_suite.capped():
+        pytest.skip("needs a Linux user scope that holds memory limits")
+    monkeypatch.delenv(bounded_suite.SHARE, raising=False)
+
+
+def _one_lane(tmp_path: Path, files: dict[str, str], share_mb: int) -> int:
+    """Run *files* through the runner on one lane whose share is *share_mb*."""
+    _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n", **files})
+    planned = [[str(tmp_path / name)] for name in sorted(files)]
+    budget = bounded_suite.Budget("t", 1, share_mb, 1, background=False)
+    return bounded_suite.run(planned, budget, [], cwd=tmp_path)
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_a_lane_past_its_share_is_stopped_by_its_own_scope(tmp_path: Path) -> None:
+    """The kernel holds a lane to its share, and the lane reports that as over budget
+    rather than as a crash."""
+    hog = "def test_hog():\n    assert bytearray(400 * 1024 * 1024)\n"
+    assert _one_lane(tmp_path, {"test_a.py": hog}, 256) == bounded_suite.OVER_BUDGET
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_children_that_together_pass_the_share_are_caught(tmp_path: Path) -> None:
+    """Two children that each fit the share but not together still end the lane: the
+    scope counts the whole tree at every moment, not one sample a second."""
+    both = "import subprocess, sys\n\n\ndef test_children():\n"
+    both += "    hold = 'import time; x = bytearray(160 << 20); time.sleep(3)'\n"
+    both += "    children = [subprocess.Popen([sys.executable, '-c', hold])"
+    both += " for _ in range(2)]\n"
+    both += "    assert [child.wait() for child in children] == [0, 0]\n"
+    assert _one_lane(tmp_path, {"test_a.py": both}, 256) == bounded_suite.OVER_BUDGET
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_a_child_that_left_its_session_ends_with_its_lane(tmp_path: Path) -> None:
+    """A test's child in a session of its own is still in the lane's scope, so it
+    ends with the lane even though the lane's process group never reaches it."""
+    record = tmp_path / "pids"
+    child = _starts_a_child(record, then="    pass\n", detached=True)
+    assert _one_lane(tmp_path, {"test_a.py": child}, 512) == 0
+    (_, detached) = _recorded(record)
+    assert _ends(detached), "the detached child outlived its lane"
+
+
 def test_a_reused_process_id_does_not_inherit_an_earlier_over_budget_mark() -> None:
     """Once a killed lane is reaped, a later process with its id exits as it did."""
     over = {4242}
@@ -536,7 +628,7 @@ def test_a_failing_test_fails_the_run_after_every_chunk_ran(tmp_path: Path) -> N
 def test_a_killed_chunk_stops_the_run_loudly(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The memory cap kills a process; nothing runs after it and the run fails."""
+    """A lane killed by a signal stops the run: nothing runs after it and it fails."""
     files = {
         "test_a.py": "import os, signal\n\n\ndef test_a():\n"
         "    os.kill(os.getpid(), signal.SIGKILL)\n",

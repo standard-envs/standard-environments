@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T02:03:59Z"
+  kind: reread
+  status: pass
+  method: "Read the gate and recording paragraphs against bounded_suite.lane_scope, supervise, oom_kills, end_lanes and run, and against test_a_lane_past_its_share_is_stopped_by_its_own_scope, test_children_that_together_pass_the_share_are_caught and test_a_child_that_left_its_session_ends_with_its_lane, which fail on db3f90f32's runner and pass now; the rest of the note was not re-read."
+  details: "Each lane runs in a scope of its own holding it to its share; a kill there reads as over budget, cleanup kills the whole scope, and only where no scope holds does the runner sample the process table."

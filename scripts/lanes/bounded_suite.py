@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run pytest targets in small chunks on a few lanes inside one memory and CPU cap,
-each lane under an xdist worker identity, which gives it the per-worker database."""
+"""Run pytest targets in small chunks on a few lanes, each held to its share of one
+memory and CPU budget and run under an xdist worker identity, for its own database."""
 
 from __future__ import annotations
 
@@ -58,6 +58,8 @@ SKIPPED = frozenset(
 LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 #: How long the scope probe may wait on a user bus before the run goes uncapped.
 PROBE_SECONDS = 30
+#: Where this process's cgroup v2 is named, and where that hierarchy is mounted.
+CGROUP = ("/proc/self/cgroup", "/sys/fs/cgroup")
 #: The limits the probe scope asks for, and its cgroup's files once they hold.
 PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
 PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
@@ -128,6 +130,45 @@ def wrapper(budget: Budget) -> list[str]:
     elif not capped():
         prefix += ["nice", "-n", "10"]
     return prefix
+
+
+def lane_scope(budget: Budget, unit: str) -> list[str]:
+    """The prefix running a lane under `supervise` as *unit*, a scope holding it and all
+    it starts to its share of *budget*; nothing where no scope holds its limits."""
+    if not capped():
+        return []
+    share, cores = budget.memory_mb // budget.lanes, budget.cpus * 100 // budget.lanes
+    return [
+        *("systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}"),
+        *("-p", f"MemoryMax={share}M", "-p", "MemorySwapMax=0"),
+        # The kernel kills only what passed the share; `supervise` reads that on exit.
+        *("-p", f"CPUQuota={cores}%", "-p", "OOMPolicy=continue", "--"),
+        *(sys.executable, str(Path(__file__).resolve()), "lane", "--"),
+    ]
+
+
+def oom_kills(cgroup: tuple[str, str] = CGROUP) -> int:
+    """How many processes the kernel has killed in this process's cgroup for passing
+    its memory limit, from the cgroup's own `memory.events`."""
+    names, mount = cgroup
+    rows = Path(names).read_text().splitlines()
+    own = next(row for row in rows if row.startswith("0::"))
+    events = Path(mount + own[3:].strip(), "memory.events").read_text()
+    counts = dict(row.split() for row in events.splitlines() if row.strip())
+    return int(counts.get("oom_kill", 0))
+
+
+def supervise(command: list[str]) -> int:
+    """Run *command* as the main process of a lane's scope and end as it did, or over
+    budget when the kernel killed anything in the scope for passing its share."""
+    code = subprocess.call(command)
+    if oom_kills():
+        return OVER_BUDGET
+    if code < 0:
+        if -code != signal.SIGKILL:
+            signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    return code
 
 
 def enter(budget: Budget) -> None:
@@ -204,6 +245,8 @@ def process_table() -> str:
     ).stdout
 
 
+# Review (#1454): this samples only where no scope holds a lane, as on macOS, which
+# has no per-process memory limit or event to wait on; one read covers every lane.
 def guard(
     share_mb: int,
     lanes: Callable[[], Collection[int]],
@@ -239,12 +282,16 @@ def guard(
                         os.kill(pid, signal.SIGKILL)
 
 
-def end_lanes(pids: Collection[int]) -> None:
-    """Send SIGTERM to each lane's whole session, so a child a test started goes too;
-    never `Popen.terminate`, whose poll would reap a lane `os.wait` must report."""
+def end_lanes(pids: Collection[int], units: Collection[str] = ()) -> None:
+    """End each lane's session with SIGTERM and all left in its scope with SIGKILL,
+    never through `Popen.terminate`, whose poll would reap a lane `os.wait` reports."""
     for pid in pids:
         with contextlib.suppress(OSError):
             os.killpg(pid, signal.SIGTERM)
+    if units:
+        # A scope holds every descendant, one that left the lane's session included.
+        kill = ["systemctl", "--user", "kill", "--signal=SIGKILL", "--", *units]
+        _RUN(kill, capture_output=True, check=False)
 
 
 class _Stops:
@@ -366,7 +413,7 @@ def chunks(targets: list[str], size: int = CHUNK_FILES) -> list[list[str]]:
 def _meaning(code: int) -> str:
     """What a chunk's exit status says about how it ended."""
     if code < 0:
-        return f"killed by signal {-code}, as the memory cap kills"
+        return f"killed by signal {-code}"
     if code == OVER_BUDGET:
         return "over its memory share"
     return "pytest could not run it"
@@ -390,7 +437,7 @@ def run(
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
-    running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
+    running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path, str]] = {}
     free = list(range(budget.lanes))
     codes: set[int] = set()
     fatal = started = 0
@@ -412,12 +459,16 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
+                    unit = f"ge-lane-{os.getpid()}-{started}.scope"
+                    scope = lane_scope(budget, unit)
+                    command = [
+                        *(*scope, python, "-m", "pytest", "-c", "pyproject.toml"),
+                        *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                    ]
+                    named = unit if scope else ""
                     with stops.starting_lane():
                         process = subprocess.Popen(
-                            [
-                                *(python, "-m", "pytest", "-c", "pyproject.toml"),
-                                *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
-                            ],
+                            command,
                             cwd=cwd,
                             stdout=log.open("wb"),
                             stderr=subprocess.STDOUT,
@@ -425,7 +476,7 @@ def run(
                             | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
                             start_new_session=True,
                         )
-                        running[process.pid] = (process, lane, chunk, log)
+                        running[process.pid] = (process, lane, chunk, log, named)
                 if not running:
                     if not (stepping and lock is not None):
                         break
@@ -434,8 +485,9 @@ def run(
                 pid, status = os.wait()
                 if pid not in running:
                     continue
-                process, lane, chunk, log = running.pop(pid)
-                end_lanes([pid])  # anything its tests left running goes with it
+                process, lane, chunk, log, unit = running.pop(pid)
+                # Anything its tests left running goes with it.
+                end_lanes([pid], [unit] if unit else [])
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
                 codes.add(code)
@@ -455,10 +507,10 @@ def run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    end_lanes(list(running))
+                    end_lanes(list(running), [u[4] for u in running.values() if u[4]])
         finally:
             stop.set()
-            end_lanes(list(running))
+            end_lanes(list(running), [u[4] for u in running.values() if u[4]])
             stops.restore()
     if fatal:
         return fatal
@@ -467,8 +519,11 @@ def run(
 
 
 def main() -> int:
-    """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget."""
+    """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget; the
+    runner starts each lane as `lane -- COMMAND`."""
     argv = sys.argv[1:]
+    if argv[:2] == ["lane", "--"]:
+        return supervise(argv[2:])
     if not argv or argv[0] not in BUDGETS:
         print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
         return 2
