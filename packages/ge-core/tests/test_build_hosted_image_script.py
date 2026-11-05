@@ -380,11 +380,14 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
     script._stage_app(tmp_path)
 
     plugins = tmp_path / "app" / "packages" / "plugins"
-    assert sorted(path.name for path in plugins.iterdir()) == [
-        "run-analysis",
-        "task-qa",
-        "trace-to-skill",
-    ]
+    source_plugins = SCRIPTS.parent / "packages" / "plugins"
+    manifested = sorted(
+        path.name
+        for path in source_plugins.iterdir()
+        if (path / "plugin.toml").is_file()
+    )
+    assert "code-review" not in manifested and "run-analysis" in manifested
+    assert sorted(path.name for path in plugins.iterdir()) == manifested
     for packaged in plugins.iterdir():
         assert sorted(path.name for path in packaged.iterdir()) == [
             "plugin.toml",

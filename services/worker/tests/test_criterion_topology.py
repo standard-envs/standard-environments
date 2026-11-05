@@ -42,6 +42,7 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -303,7 +304,8 @@ async def test_r6a_unsupported_platform_run_is_durably_legacy_unverified(
         "raw_ge_projection": {
             key: value
             for key, value in trial.harbor_payload.items()
-            if key.startswith("_ge_")
+            # Ingest stamps each record's Harbor commit; the rest is authority.
+            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
         },
         "host_attested_present": "host_attested"
         in json.dumps(trial.harbor_payload, sort_keys=True),

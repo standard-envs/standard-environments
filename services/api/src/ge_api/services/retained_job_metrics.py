@@ -316,7 +316,12 @@ async def project_retained_job_metrics(
                         if all(value is not None for value in measurements)
                         else None
                     )
-                if summary.get("recorded_cost_scope") == "job":
+                # Trials whose costs are all complete also combine to job scope; with
+                # no job receipt left, their sum is the job's cost.
+                if (
+                    summary.get("recorded_cost_scope") == "job"
+                    and recorded_cost is not None
+                ):
                     aggregate_values["cost_usd"] = recorded_cost
                 await session.execute(
                     sa.update(Job)

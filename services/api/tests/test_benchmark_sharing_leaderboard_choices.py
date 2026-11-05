@@ -118,26 +118,29 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
         await _trial(session, visible_run, sibling)
     await session.flush()
     await session.commit()
+    # Read before the requests: the summary rolls back to free its share lock, and that
+    # expires these rows in the session the client shares.
+    task_id, digest, name = str(task.task_id), task.digest, task.name
+    group_id = str(group.group_id)
+    sibling_id = str(sibling.task_id) if visible_sibling else None
     prefix = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard"
     for endpoint in ["settings", "groups", "groups/summary"]:
         response = await client.get(f"{prefix}/{endpoint}", headers=as_user(STRANGER))
         assert response.status_code == 200, response.text
-        for hidden in [str(task.task_id), task.digest, str(group.group_id)] + (
-            [] if visible_sibling else [task.name]
-        ):
+        for hidden in [task_id, digest, group_id] + ([] if visible_sibling else [name]):
             assert hidden not in response.text, (endpoint, hidden, response.text)
-        if visible_sibling:
-            assert str(sibling.task_id) in response.text, response.text
+        if sibling_id is not None:
+            assert sibling_id in response.text, response.text
             if endpoint != "settings":
                 assert response.json()["groups"][0]["unavailable"] is False
         for allowed in [OWNER, ADMIN]:
             visible = await client.get(f"{prefix}/{endpoint}", headers=as_user(allowed))
             assert visible.status_code == 200, visible.text
-            assert str(task.task_id) in visible.text
+            assert task_id in visible.text
             if not visible_sibling or endpoint != "groups/summary":
-                assert str(group.group_id) in visible.text
+                assert group_id in visible.text
 
-    if visible_sibling:
+    if sibling_id is not None:
         [saved] = await stored_groups(session, benchmark)
         response = await client.get(
             f"{prefix}?group_id={saved['group_id']}",
@@ -145,9 +148,9 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
         )
         assert response.status_code == 200, response.text
         assert response.json()["total"] == 1, response.text
-        assert str(task.task_id) not in response.text
-        assert task.digest not in response.text
-        assert str(sibling.task_id) in response.text
+        assert task_id not in response.text
+        assert digest not in response.text
+        assert sibling_id in response.text
 
 
 @pytest.mark.parametrize("reader", [OWNER, STRANGER])

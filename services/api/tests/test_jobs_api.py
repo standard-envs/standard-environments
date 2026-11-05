@@ -7178,7 +7178,7 @@ async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(
 async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:
-    """An API-only deployment can queue known agents without importing Harbor."""
+    """Known agents queue on the pinned credential map, never on Harbor's factory."""
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
@@ -7207,10 +7207,12 @@ async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
 
     def no_harbor(name, globals=None, locals=None, fromlist=(), level=0):
         nonlocal attempted_factory_imports
-        if name == "harbor" or name.startswith("harbor."):
+        # Harbor's task models are a required dependency that admission reads; its
+        # agent factory is what the pinned credential mapping must not need.
+        if name == "harbor.agents" or name.startswith("harbor.agents."):
             if name == "harbor.agents.factory":
                 attempted_factory_imports += 1
-            raise ImportError("Harbor is intentionally absent")
+            raise ImportError("Harbor's agent factory is intentionally absent")
         return original_import(name, globals, locals, fromlist, level)
 
     clear_native_agent_cache()

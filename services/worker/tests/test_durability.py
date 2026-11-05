@@ -3351,6 +3351,8 @@ async def test_a_recovered_run_is_ingested_by_the_terminalization_lane(
 async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
     calls = []
 
     async def schedule(
@@ -3363,7 +3365,7 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
         deployment=None,
     ):
         calls.append((session_arg, now, limit, gateway_route_lifecycle, deployment))
-        return SimpleNamespace(evaluated=2, created=1, exhausted=1, refused=0)
+        return AutomaticRetryBatchResult(evaluated=2, created=1, exhausted=1, refused=0)
 
     monkeypatch.setattr(
         "ge_worker.service.schedule_automatic_run_group_retries", schedule

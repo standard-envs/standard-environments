@@ -899,6 +899,8 @@ async def test_generation_polling_uses_constant_queries_for_fifty_rows(
             )
         )
     await session.flush()
+    # Count only the route: the test client's score drain and board pass add reads.
+    session.info["score_projector"] = False
     count = 0
 
     def count_selects(connection, cursor, statement, parameters, context, executemany):

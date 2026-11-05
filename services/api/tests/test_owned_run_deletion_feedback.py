@@ -182,9 +182,10 @@ async def admit(evidence, session, kind):
 
 
 async def blocked_by(evidence, waiter, holder):
-    """Observe PostgreSQL's real blocking graph with a bounded polling window."""
+    """Observe PostgreSQL's real blocking graph for up to the tests' five seconds; a
+    one-second window missed the wait on a loaded host."""
     async with evidence.factory() as observer:
-        for _ in range(100):
+        for _ in range(500):
             blockers = await observer.scalar(
                 sa.text("SELECT pg_blocking_pids(:pid)"), {"pid": waiter}
             )

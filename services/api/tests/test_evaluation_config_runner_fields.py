@@ -556,8 +556,9 @@ def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
         monkeypatch.setattr(module, "offered_setup_hosts", lambda: offered)
         setup.append(installer)
     expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
-    assert expected is not None and companion not in setup
-    if with_companion:
+    assert expected is not None
+    # A companion may be a host the runner needs itself (claude-code's nodejs.org).
+    if with_companion and companion not in setup:
         index = setup.index(installer) + 1 if installer in setup else len(setup)
         setup.insert(index, companion)
     if unrelated:

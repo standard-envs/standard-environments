@@ -24,11 +24,13 @@ from test_custom_benchmark_rounds_api import (
 from ge_api.db.tables import CustomBenchmarkTask, LeaderboardGroup
 from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services import custom_benchmark_leaderboard
+from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.testing import (
     as_user,
     drain_score_queue,
     statement_log,
     status_read_first,
+    worker_sessions,
 )
 
 
@@ -1247,7 +1249,10 @@ async def test_saved_group_reads_its_status_before_its_scores(
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, document)).status_code == 200
-    if not stored:
+    if stored:
+        # Boards rebuild lazily: the worker's pass stores the saved group's page.
+        await rebuild_all_marked(worker_sessions(session))
+    else:
         monkeypatch.setattr(
             custom_benchmark_leaderboard,
             "stored_leaderboard_page",
