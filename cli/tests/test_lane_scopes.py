@@ -122,6 +122,43 @@ def test_the_share_is_decided_by_the_process_that_runs_the_lanes(
     assert bounded_suite.lane_scope(recording, Path("logs", "ge-lane-1-2.scope")) == []
 
 
+@pytest.mark.parametrize("answer", ["took", "refused", "silent"])
+def test_the_run_s_slice_is_asked_for_with_its_budget_and_a_pinning_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """`pin` asks the user manager, in one call, for a scope holding this process in a
+    new slice capped at the budget and stopped once unneeded; refused or mute, none."""
+    asked = tmp_path / "asked"
+    does = {"took": "", "refused": "exit 1\n", "silent": "exec sleep 30\n"}[answer]
+    busctl = tmp_path / "busctl"
+    busctl.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{asked}'\n{does}")
+    busctl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(bounded_suite, "PROBE_SECONDS", 0.5)
+    held = bounded_suite.pin(GATE)
+    if answer != "took":
+        assert held is None
+        return
+    assert held is not None
+    token = held.removeprefix("app-ge_bounded_").removesuffix(".slice")
+    assert token.startswith(f"{os.getpid()}_")
+    assert asked.read_text().splitlines() == [
+        *bounded_suite.START_UNITS[1:],
+        *(
+            f"ge-bounded-{token}.scope",
+            "fail",
+            "3",
+            "PIDs",
+            "au",
+            "1",
+            str(os.getpid()),
+        ),
+        *("Slice", "s", held, "CollectMode", "s", "inactive-or-failed", "1", held, "4"),
+        *("MemoryMax", "t", str(4096 << 20), "MemorySwapMax", "t", "0"),
+        *("CPUQuotaPerSecUSec", "t", "4000000", "StopWhenUnneeded", "b", "true"),
+    ]
+
+
 def test_a_run_whose_slice_systemd_did_not_take_stops_before_any_lane(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
