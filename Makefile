@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live coverage-map test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live coverage-map test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -176,11 +176,11 @@ web/node_modules: web/package.json web/pnpm-lock.yaml
 	cd web && pnpm install --frozen-lockfile
 	@touch web/node_modules
 
-# The web imports services/zero's sources: each package they depend on links to web's copy,
-# so `npm ci` there unlinks them and leaves web's alone; an installed folder stays.
+# The web imports services/zero's sources: each package they depend on and lack links to
+# web's copy, so `npm ci` there unlinks them and leaves web's alone; installed ones stay.
 services/zero/node_modules: | web/node_modules
 	test ! -d services/zero || for package in $$(node -p "Object.keys(require('./services/zero/package.json').dependencies).join(' ')"); do \
-		if test -e "web/node_modules/$$package"; then \
+		if test -e "web/node_modules/$$package" && ! test -e "$@/$$package"; then \
 			mkdir -p "$$(dirname "$@/$$package")" && ln -sfn "$(CURDIR)/web/node_modules/$$package" "$@/$$package"; \
 		fi; \
 	done

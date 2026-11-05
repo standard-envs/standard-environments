@@ -566,6 +566,23 @@ def test_web_checks_link_the_zero_sources_to_web_packages(
     assert ignored.returncode == 0
 
 
+def test_a_zero_folder_missing_a_package_gets_it_back_and_keeps_the_rest(
+    tmp_path: Path,
+) -> None:
+    """A dependency added since the folder was linked, or one a half-run `npm ci` left
+    out, links on the next check; an installed package is left as it is."""
+    shutil.copy2(Path(__file__).parents[2] / "Makefile", tmp_path / "Makefile")
+    _web_and_zero(tmp_path)
+    installed = tmp_path / "services/zero/node_modules/@rocicorp/zero"
+    installed.mkdir(parents=True)
+    (installed / "index.js").write_text("// zero's own\n")
+    subprocess.run(["make", "services/zero/node_modules"], cwd=tmp_path, check=True)
+    zod = tmp_path / "services/zero/node_modules/zod"
+    assert zod.resolve() == (tmp_path / "web/node_modules/zod").resolve()
+    assert not installed.is_symlink()
+    assert (installed / "index.js").read_text() == "// zero's own\n"
+
+
 def test_an_npm_ci_in_zero_keeps_webs_packages(tmp_path: Path) -> None:
     """`npm ci` empties node_modules by removing each entry, which through a link to
     web's folder would delete web's packages; per-package links only unlink."""
