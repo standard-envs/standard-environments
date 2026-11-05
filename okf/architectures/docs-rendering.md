@@ -17,7 +17,8 @@ The typed client validates page and hierarchy responses before use. The shared
 block renderer preserves block anchors, formatted text, table headers, widths and
 merged cells. Read-only checklist controls expose their checked state. Invalid
 preview spans are limited before table layout, and invalid numbered-list starts
-continue the current sequence. Rejected links render as text; image URLs must name
+continue the current sequence. Links with backslashes or ASCII control characters
+are rejected and render as text; image URLs must name
 the authenticated documentation image route.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration

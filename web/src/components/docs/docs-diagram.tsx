@@ -8,7 +8,7 @@ let runtime: Promise<DiagramRuntime> | undefined;
 
 /** Load diagram code only when a document actually contains a diagram. */
 function diagramRuntime(): Promise<DiagramRuntime> {
-  runtime ??= Promise.all([import("mermaid"), import("dompurify")]).then(([module, sanitizer]) => {
+  runtime ??= Promise.all([import("mermaid"), import("dompurify")]).then(/** Configure the loaded renderer and sanitizer. */ ([module, sanitizer]) => {
     const mermaid = module.default;
     mermaid.initialize({
       startOnLoad: false, securityLevel: "strict", htmlLabels: false,
@@ -25,7 +25,7 @@ function diagramRuntime(): Promise<DiagramRuntime> {
 /** Reject CSS capable of importing resources while preserving local SVG marker references. */
 function unsafeDiagramCss(value: string): boolean {
   if (/[\\]|@import|@font-face|expression\s*\(|image-set\s*\(|-moz-binding|behavior\s*:/i.test(value)) return true;
-  return [...value.matchAll(/url\(([^)]*)\)/gi)].some((match) => !/^#[\w:-]+$/.test(match[1]!.trim().replace(/^["']|["']$/g, "")));
+  return [...value.matchAll(/url\(([^)]*)\)/gi)].some(/** Reject any nonlocal URL in the CSS value. */ (match) => !/^#[\w:-]+$/.test(match[1]!.trim().replace(/^["']|["']$/g, "")));
 }
 
 /** Render strict Mermaid into a sanitized SVG image, never executable page markup. */
@@ -63,17 +63,17 @@ export async function renderDocsDiagram(code: string, id: string) {
 export function DocsDiagram({ code }: { code: string }) {
   const id = `docs-diagram-${useId().replace(/[^\w-]/g, "")}`;
   const [result, setResult] = useState<{ code: string; image?: Awaited<ReturnType<typeof renderDocsDiagram>> & { url: string }; error?: string } | null>(null);
-  useEffect(() => {
+  useEffect(/** Render the current source and release its blob on cleanup. */ () => {
     let cancelled = false;
     let url: string | undefined;
-    void renderDocsDiagram(code, id).then((image) => {
+    void renderDocsDiagram(code, id).then(/** Publish the image only while this effect is active. */ (image) => {
       if (cancelled) return;
       url = URL.createObjectURL(new Blob([image.svg], { type: "image/svg+xml" }));
       setResult({ code, image: { ...image, url } });
-    }).catch((error: unknown) => {
+    }).catch(/** Show a readable fallback when rendering fails. */ (error: unknown) => {
       if (!cancelled) setResult({ code, error: error instanceof Error && /20,000|configuration directives|text and shapes/.test(error.message) ? error.message : "This diagram could not be rendered. Check its Mermaid syntax." });
     });
-    return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
+    return /** Cancel this render and release its image URL. */ () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
   }, [code, id]);
   const current = result?.code === code ? result : null;
   return <figure className="my-3 overflow-hidden rounded-xl border border-border bg-panel">
