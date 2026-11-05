@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
-import { DocsDock } from "@/components/docs/docs-dock";
+import { DocsDock, useDocsNarrow } from "@/components/docs/docs-dock";
 import { clearDocsRecovery, setDocsRecoveryIdentity } from "@/components/docs/docs-editor-recovery";
 import { SITE_NAME } from "@/lib/site";
 
@@ -29,6 +29,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 function ShellContent({ children }: { children: ReactNode }) {
   const docs = useDocs();
   const pathname = usePathname();
+  const narrow = useDocsNarrow();
+  const docsModal = docs.open && narrow && !(pathname.startsWith("/docs/") && pathname.endsWith("/edit"));
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
   useEffect(() => {
     setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
@@ -39,7 +41,7 @@ function ShellContent({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">
-      <header className={cn("relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 backdrop-blur-xl sm:gap-4 sm:px-4", !docs.open && "shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)]")}>
+      <header inert={docsModal ? true : undefined} className={cn("relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 backdrop-blur-xl sm:gap-4 sm:px-4", !docs.open && "shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)]")}>
         <Link href={DEFAULT_APP_PATH} className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
           <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">
             <Boxes size={16} strokeWidth={2.2} />
