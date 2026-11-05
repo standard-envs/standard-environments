@@ -1376,6 +1376,7 @@ source = { editable = "services/orchestrator" }
 dependencies = [
     { name = "ge-api" },
     { name = "ge-core" },
+    { name = "google-cloud-pubsub" },
     { name = "temporalio" },
 ]
 
@@ -1389,6 +1390,7 @@ dev = [
 requires-dist = [
     { name = "ge-api", editable = "services/api" },
     { name = "ge-core", editable = "packages/ge-core" },
+    { name = "google-cloud-pubsub", specifier = "==2.42.0" },
     { name = "temporalio", specifier = "==1.31.0" },
 ]
 

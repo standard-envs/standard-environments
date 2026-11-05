@@ -790,6 +790,9 @@ class RunnerCloudBuildSettings(BaseModel):
     controller_service_account: str | None = Field(
         default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
     )
+    events_subscription_prefix: str | None = Field(
+        default=None, pattern=r"^[A-Za-z][A-Za-z0-9._~-]{2,180}$"
+    )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
     # Daily spend ceilings are opt-in so needed runner replacements are not blocked.

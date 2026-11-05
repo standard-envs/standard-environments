@@ -31,6 +31,11 @@ def install_worker(monkeypatch, module, settings):
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "connect_temporal", connection)
     monkeypatch.setattr(module, "Worker", worker)
+    if hasattr(module, "build_events"):
+        consumer = MagicMock()
+        consumer.return_value.__aenter__ = AsyncMock()
+        consumer.return_value.__aexit__ = AsyncMock(return_value=False)
+        monkeypatch.setattr(module.build_events, "consume", consumer)
     monkeypatch.setattr(module.asyncio, "Event", lambda: stop)
     monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", MagicMock())
     return connection, worker
@@ -113,6 +118,7 @@ def signing_settings(tmp_path, monkeypatch):
         )
     )
     settings = SimpleNamespace(
+        deployment="prod",
         temporal=TemporalSettings(),
         runner_publication=RunnerPublicationSettings(
             public_key_file=public,

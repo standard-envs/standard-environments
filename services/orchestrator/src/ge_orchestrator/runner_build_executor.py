@@ -33,6 +33,7 @@ from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 from .runner_build_budget import claim_build_budget, complete_build_budget
+from .runner_build_events import build_events
 from .runner_build_identity import TERMINAL
 from .runner_build_identity import matches as _matches
 from .runner_cloud_build import (
@@ -42,7 +43,7 @@ from .runner_cloud_build import (
     GoogleCloudBuild,
 )
 
-POLL_SECONDS = 5
+HEARTBEAT_SECONDS = 5
 RECONCILE_SECONDS = 60
 
 
@@ -310,7 +311,7 @@ async def _call(operation: Awaitable[Any], checkpoint: dict[str, Any]) -> Any:
     try:
         for _ in range(12):
             activity.heartbeat(checkpoint)
-            if await asyncio.wait({task}, timeout=POLL_SECONDS) == ({task}, set()):
+            if await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS) == ({task}, set()):
                 return await task
         raise RuntimeError("runner controller transport exceeded its operation bound")
     finally:
@@ -320,10 +321,16 @@ async def _call(operation: Awaitable[Any], checkpoint: dict[str, Any]) -> Any:
 
 
 async def _recover(
-    client: Any, data: dict[str, Any], *, seconds: int = RECONCILE_SECONDS
+    client: Any, data: dict[str, Any], *, seconds: float | None = None
 ) -> dict[str, Any]:
     """An uncertain create acknowledgement never authorizes another immediate POST."""
-    for _ in range(max(1, seconds // max(1, POLL_SECONDS))):
+    if seconds is None:
+        seconds = RECONCILE_SECONDS
+    found: dict[str, Any] | None = None
+
+    async def snapshot() -> bool:
+        """Adopt only an exact provider build; an unchanged lookup keeps waiting."""
+        nonlocal found
         builds = await _call(client.find(data["tag"]), data)
         matches = [build for build in builds if _matches(build, data["config"])]
         if len(matches) > 1:
@@ -331,11 +338,38 @@ async def _recover(
                 await _call(client.cancel(build["id"]), data)
             raise RuntimeError("multiple accepted runner builds were found")
         if matches:
-            return matches[0]
-        await asyncio.sleep(POLL_SECONDS)
-    raise RuntimeError(
-        "runner build submission remains uncertain; refusing duplicate POST"
-    )
+            found = matches[0]
+        return found is not None
+
+    try:
+        await _wait_for_event(
+            build_events.wait_until(data["tag"], snapshot), data, seconds
+        )
+    except TimeoutError:
+        # A deadline snapshot preserves adoption when a provider notification was lost.
+        if not await snapshot():
+            raise RuntimeError(
+                "runner build submission remains uncertain; refusing duplicate POST"
+            ) from None
+    assert found is not None
+    return found
+
+
+async def _wait_for_event(
+    operation: Awaitable[None], checkpoint: dict[str, Any], seconds: float
+) -> None:
+    """Heartbeat an idle event wait without reading provider or storage state."""
+    task = asyncio.ensure_future(operation)
+    try:
+        async with asyncio.timeout(max(0, seconds)):
+            while not task.done():
+                activity.heartbeat(checkpoint)
+                await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
+            await task
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def _abandon_pre_submission(
@@ -552,50 +586,57 @@ async def remote_build(
             intent = await _call(
                 client.save_intent(name, data, intent.generation), data
             )
-        while time.time() < deadline:
+        build = {}
+
+        async def snapshot() -> bool:
+            """Read provider results after registration, a notice or reconnect."""
+            nonlocal build
             build = await _call(client.get(data["build_id"]), data)
             if not _matches(build, data["config"]):
                 await _call(client.cancel(data["build_id"]), data)
                 raise RuntimeError(
                     "runner build status changed source or configuration"
                 )
-            status = build.get("status")
-            if status in TERMINAL:
-                data = {**data, "terminal": status}
-                intent = await _call(
-                    client.save_intent(name, data, intent.generation), data
+            return build.get("status") in TERMINAL
+
+        remaining = deadline - time.time()
+        try:
+            await _wait_for_event(
+                build_events.wait_until(data["tag"], snapshot), data, remaining
+            )
+        except TimeoutError:
+            if not await snapshot():
+                raise TimeoutError(
+                    "runner build exhausted its activity budget"
+                ) from None
+        status = build["status"]
+        data = {**data, "terminal": status}
+        intent = await _call(client.save_intent(name, data, intent.generation), data)
+        await _call(complete_build_budget(client, permit), data)
+        await _call(
+            client.delete_source(data["source_name"], data["source_generation"]),
+            data,
+        )
+        if status != "SUCCESS":
+            steps = build.get("steps", [])
+            if (
+                status == "FAILURE"
+                and steps[0].get("status") == "SUCCESS"
+                and steps[1].get("status") == "FAILURE"
+                and str(steps[1].get("exitCode")) == "42"
+            ):
+                raise ApplicationError(
+                    "committed runner toolchain differs from the request",
+                    non_retryable=True,
                 )
-                await _call(complete_build_budget(client, permit), data)
-                await _call(
-                    client.delete_source(
-                        data["source_name"], data["source_generation"]
-                    ),
-                    data,
-                )
-                if status != "SUCCESS":
-                    steps = build.get("steps", [])
-                    if (
-                        status == "FAILURE"
-                        and steps[0].get("status") == "SUCCESS"
-                        and steps[1].get("status") == "FAILURE"
-                        and str(steps[1].get("exitCode")) == "42"
-                    ):
-                        raise ApplicationError(
-                            "committed runner toolchain differs from the request",
-                            non_retryable=True,
-                        )
-                    raise RuntimeError("managed runner image build failed")
-                images = build.get("results", {}).get("images", [])
-                if len(images) != 1 or images[0].get("name") != request.tag:
-                    raise RuntimeError("managed runner build returned a foreign image")
-                image_digest = images[0].get("digest", "")
-                if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest):
-                    raise RuntimeError(
-                        "managed runner build has no immutable image digest"
-                    )
-                return request.repository + "@" + image_digest
-            await asyncio.sleep(POLL_SECONDS)
-        raise TimeoutError("runner build exhausted its activity budget")
+            raise RuntimeError("managed runner image build failed")
+        images = build.get("results", {}).get("images", [])
+        if len(images) != 1 or images[0].get("name") != request.tag:
+            raise RuntimeError("managed runner build returned a foreign image")
+        image_digest = images[0].get("digest", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest):
+            raise RuntimeError("managed runner build has no immutable image digest")
+        return request.repository + "@" + image_digest
     except (asyncio.CancelledError, TimeoutError):
         if (
             not submission_attempted

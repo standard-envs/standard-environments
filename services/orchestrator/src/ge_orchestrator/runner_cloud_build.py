@@ -161,6 +161,27 @@ class GoogleCloudBuild:
 
         return await asyncio.to_thread(execute)
 
+    async def save_notice(self, notice: dict[str, str]) -> None:
+        """Persist only provider identity and status before acknowledging a notice."""
+        _, _, invocation, sequence = notice["tag"].split("-", 3)
+        name = (
+            f"runner-builds/{invocation}/events/{sequence}/"
+            f"{notice['build_id']}/{notice['status']}.json"
+        )
+
+        def execute() -> None:
+            """A repeated delivery cannot overwrite the first durable hint."""
+            with suppress(PreconditionFailed):
+                self.bucket.blob(name).upload_from_string(
+                    json.dumps(notice, sort_keys=True),
+                    content_type="application/json",
+                    if_generation_match=0,
+                    timeout=20,
+                    retry=None,
+                )
+
+        await asyncio.to_thread(execute)
+
     async def delete_source(self, name: str, generation: str) -> None:
         """Cleanup cannot remove a replacement object or another attempt's source."""
 

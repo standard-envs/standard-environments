@@ -21,6 +21,7 @@ from ge_core.harbor.pin import HarborPin
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module
+from ge_orchestrator.runner_build_events import BuildEvents
 from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 
@@ -91,9 +92,115 @@ def context(monkeypatch, config):
         "harbor_pin",
         lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
     )
-    monkeypatch.setattr(module, "POLL_SECONDS", 0)
+    monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 0, raising=False)
+    monkeypatch.setattr(module, "POLL_SECONDS", 0, raising=False)
     monkeypatch.setattr(module, "RECONCILE_SECONDS", 0)
+    events = BuildEvents()
+    events.connection_changed(True)
+    monkeypatch.setattr(module, "build_events", events, raising=False)
     return info, hearts
+
+
+async def test_running_build_reads_only_after_a_notice_or_reconnect(
+    context, archive_stub, image_request, tmp_path
+):
+    """An unchanged running build waits through idle time and subscriber loss."""
+    service = ManagedService(status="WORKING")
+    observed = asyncio.Event()
+    reads = 0
+    original = service.get
+
+    async def get(build_id):
+        """Count authoritative snapshots independently of the provider's state."""
+        nonlocal reads
+        reads += 1
+        observed.set()
+        return await original(build_id)
+
+    service.get = get
+    task = asyncio.create_task(
+        module.remote_build(image_request, tmp_path, {}, no_command, client=service)
+    )
+    await observed.wait()
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert reads == 1
+    module.build_events.connection_changed(False)
+    service.status = "SUCCESS"
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert reads == 1 and not task.done() and not service.cancelled
+    module.build_events.connection_changed(True)
+    assert (
+        await asyncio.wait_for(task, 1)
+        == image_request.repository + "@sha256:" + "d" * 64
+    )
+    assert reads == 2 and len(service.builds) == 1
+
+
+async def test_retry_after_listener_loss_adopts_one_paid_build_through_all_attempts(
+    context, archive_stub, image_request, tmp_path
+):
+    """Even the last activity retry keeps the accepted GCS build ID."""
+    service = ManagedService()
+    original = service.get
+    observed = []
+
+    async def interrupted(build_id):
+        """Simulate an attempt lost to a subscriber process failure."""
+        observed.append(build_id)
+        if context[0].attempt < 3:
+            raise ConnectionError("subscriber process lost")
+        return await original(build_id)
+
+    service.get = interrupted
+    for attempt in (1, 2):
+        context[0].attempt = attempt
+        with pytest.raises(ConnectionError, match="subscriber process lost"):
+            await module.remote_build(
+                image_request, tmp_path, {}, no_command, client=service
+            )
+        assert service.intent.data["phase"] == "accepted"
+        assert not service.cancelled and not service.deleted
+    context[0].attempt = 3
+    await module.remote_build(image_request, tmp_path, {}, no_command, client=service)
+    assert observed == ["1", "1", "1"] and len(service.builds) == 1
+
+
+async def test_deadline_snapshot_preserves_a_completed_build_with_a_lost_notice(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A missed completion event cannot make the deadline cancel a successful build."""
+    service = ManagedService()
+    now = context[0].started_time.timestamp()
+    clock = iter([now, now + 1800])
+    monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: next(clock)))
+    result = await module.remote_build(
+        image_request, tmp_path, {}, no_command, client=service
+    )
+    assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert not service.cancelled and len(service.builds) == 1
+
+
+async def test_uncertain_submission_waits_until_its_deadline_without_repeat_lookups(
+    context,
+):
+    """An unchanged lookup is an idle wait, with only a final deadline recheck."""
+    reads = 0
+
+    async def absent(_):
+        """Keep provider state absent independently of how often it is read."""
+        nonlocal reads
+        reads += 1
+        return []
+
+    with pytest.raises(RuntimeError, match="refusing duplicate POST"):
+        await module._recover(
+            SimpleNamespace(find=absent),
+            {"tag": "unaccepted", "config": {}},
+            seconds=0.02,
+        )
+    assert reads == 2
 
 
 class ManagedService:

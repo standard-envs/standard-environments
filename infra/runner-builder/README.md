@@ -28,6 +28,35 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
 
 ## Install on the existing VM
 
+Before activating the event-driven signer, plan `infra/gcpbatch` with
+`runner_build_event_instances` naming each existing hostname, its controller
+service account and deployment. The current production hostname is
+`ge-dev-temporal`. This opt-in creates `cloud-builds`, one seven-day subscription
+per host, subscription-scoped consume/get grants for each controller, and a
+topic-scoped publisher grant for the existing worker. If the default topic already
+exists, import it before applying the reviewed plan; read-only discovery on
+2026-11-05 found it absent. This change does not apply infrastructure.
+
+Deploy the existing control worker with
+`GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC=projects/PROJECT/topics/cloud-builds` and
+keep its estate reconcile enabled (300 seconds by default). Verify that it
+publishes a `ge.runner-build.reconcile` hint for the signer's deployment, then set
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__EVENTS_SUBSCRIPTION_PREFIX` to the Terraform
+prefix and activate the signer. Its subscription suffix comes from the hostname;
+its existing systemd `StateDirectory` holds the process lock. Startup verifies
+the subscription topic and consume permission before taking Temporal work.
+Neither setting is enabled by a missing value. The default build configuration
+and trusted digest stay unchanged, so existing accepted intents remain adoptable.
+
+Provider notices are wake hints, with only tag, build ID and status stored in GCS
+before ACK. Reconnect and newly registered owners fetch an authoritative snapshot;
+ACK followed by a crash cannot lose the generation-fenced intent. Shared repair
+wakes only active owners within 300 seconds plus delivery/provider latency when
+the worker and signer are healthy. A full subscriber outage retains activity
+heartbeats until reconnect or the existing deadline; it does not resubmit builds.
+The deadline makes a final provider read before cancelling unfinished work.
+This source change has no live notification, IAM or deployment attestation.
+
 1. Apply the existing `infra/temporal/provision.sh` before granting controller
    impersonation. It creates the separate proxy user and installs the metadata
    firewall. Check that Temporal token requests fail, proxy token requests work,

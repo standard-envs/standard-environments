@@ -16,6 +16,13 @@ sources:
   - ".notes/running/note.md"
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
+  - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
+  - resource: "services/worker/src/ge_worker/runner_build_events.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_build_events.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_cloud_build.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_main.py"
+  - resource: "infra/gcpbatch/runner_build_events.tf"
 verified:
   - by: "codex/harbor-analyze-cancellation"
     at: "2026-10-12T15:57:10.439231+00:00"
@@ -903,7 +910,24 @@ remain registry faults.
 
 When publication is absent, the controller stages generation-pinned GE and Harbor Git bundles and generates the Cloud Build configuration from deployed code. The fresh worker has an immutable toolchain, fresh HOME, TMPDIR, uv cache and Docker daemon. A trusted bootstrap obtains a short-lived token for the dedicated build service account before selected source executes. The worker checks out the exact revision, verifies its contract and runs `build_batch_runner_image.py --no-push`.
 
-Cloud Build pushes the configured contract tag and returns its immutable digest. The signer independently inspects that digest before signing; source stdout cannot select the result. A durable, generation-fenced submission intent lets retries rejoin an accepted build after a lost acknowledgement. Queueing is capped at two minutes and execution at 25 minutes, clipped to the remaining activity deadline. Each activity attempt has a 30-minute limit; three attempts with five-minute backoff must fit inside 45 minutes. Polling heartbeats and cancellation targets the exact accepted build ID. Managed teardown removes worker state; source-object cleanup names only the accepted storage generation.
+Cloud Build pushes the configured contract tag and returns its immutable digest. The signer independently inspects that digest before signing; source stdout cannot select the result. A durable, generation-fenced submission intent lets retries rejoin an accepted build after a lost acknowledgement. Queueing is capped at two minutes and execution at 25 minutes, clipped to the remaining activity deadline. Each activity attempt has a 30-minute limit; three attempts with five-minute backoff must fit inside 45 minutes. Heartbeats retain that intent; cancellation targets its exact accepted build ID. Managed teardown removes worker state; source-object cleanup names only the accepted storage generation.
+
+The existing signer consumes `cloud-builds` through its own host subscription. It
+stores only the invocation tag, provider ID and status in immutable GCS sidecars
+before ACK, then wakes a registered owner to fetch authoritative provider state.
+Registration precedes the first snapshot; restart, activity retry and subscriber
+reconnect snapshot again without creating another accepted build. Subscriber
+outages keep the activity heartbeating while Pub/Sub retains notices for seven
+days. The existing estate reconcile publishes one deployment-scoped recovery hint
+every 300 seconds by default, so a silently missed notice costs at most that
+interval plus delivery and provider latency while both processes are healthy.
+Only active owners recheck; historical intents are not scanned. The 60-second
+uncertain-submit deadline and activity deadline each make one final snapshot
+before refusal or cancellation. No step or log stream is added: runner signing
+retains its existing start/completion contract, and failure reads final step facts.
+Deploy the topic, subscriptions, scoped IAM and worker recovery producer before
+activating the signer; missing subscription settings or readiness fails startup
+before it accepts Temporal activities.
 
 Uncommitted toolchain changes cannot be published under a commit's identity. The contract-specific tag does not overwrite another branch's toolchain.
 

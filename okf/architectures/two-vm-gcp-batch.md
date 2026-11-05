@@ -582,6 +582,14 @@ The signer, admission keys and restricted IAM require the setup in
 [runner publications](../../infra/beast/runner-publications.md). Worker adoption
 and automatic launch preparation are enabled by later stack layers.
 
+Cloud Build state changes wake the existing signer through a durable per-host
+Pub/Sub subscription, with minimal immutable GCS hints written before ACK.
+The generation-fenced submission intent remains the adoption authority; provider
+GETs verify results after registration, notifications and reconnects. The existing
+300-second estate reconcile publishes one recovery hint for active build owners.
+The signer gains no database access. See the producer-first rollout and outage
+budget in [the worker runbook](../runbooks/worker-loop.md).
+
 Every phase's Batch job runs the toolchain image's bootstrap, which installs the
 launching worker's ge-core wheels from the shared CAS bucket (`-cas`, U9) before
 `ge_core.gcp_batch.runner` starts. `_create` ships them (`_code_env`) and puts

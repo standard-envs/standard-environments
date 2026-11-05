@@ -595,7 +595,13 @@ must not overlap the GCP runner repository. Missing keys fail as
 configuration refusals before evaluation launch attempts. The repeatable
 [runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
 step; subsequent contract changes still trigger automatic builds. An explicitly configured controller account must differ from the managed-build
-account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before polling.
+account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before taking work.
+The existing signer preflights its per-host Cloud Build subscription before
+starting the Temporal worker. Generation-fenced GCS intents survive subscriber
+loss and activity retries; registered owners snapshot after notifications,
+reconnect and the existing estate reconcile's shared recovery hint. This adds no
+signer database access. The [worker runbook](../runbooks/worker-loop.md) records
+the 300-second repair budget, deadlines and producer-first rollout.
 Contract changes fetch reviewed source into build scratch without updating the
 signer application. Rare signer updates use an attended installer with readiness
 and checkout/unit rollback; the earlier application release timer is removed.

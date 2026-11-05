@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
@@ -135,14 +135,29 @@ class WorkerSettings(BaseSettings):
     #: execution ends. Unset, the provider reconcile finds every change.
     batch_events_subscription: str | None = None
     run_events_subscription: str | None = None
+    #: One runner-build recovery hint per existing estate reconcile, never per build.
+    build_events_recovery_topic: str | None = Field(
+        default=None,
+        pattern=r"^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/cloud-builds$",
+    )
 
     @field_validator(
-        "batch_events_subscription", "run_events_subscription", mode="before"
+        "batch_events_subscription",
+        "run_events_subscription",
+        "build_events_recovery_topic",
+        mode="before",
     )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:
         """An empty value (compose with no VM metadata) means no subscription."""
         return value or None
+
+    @model_validator(mode="after")
+    def _build_recovery_requires_reconcile(self) -> WorkerSettings:
+        """An enabled recovery producer must keep the shared estate schedule active."""
+        if self.build_events_recovery_topic and self.reconcile_interval_seconds <= 0:
+            raise ValueError("runner build event recovery requires estate reconcile")
+        return self
 
     @field_validator("plugin_run_job", "plugin_run_region", mode="before")
     @classmethod

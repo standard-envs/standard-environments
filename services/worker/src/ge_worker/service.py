@@ -6366,6 +6366,15 @@ class JobService:
 
     async def reconcile_remote_lanes(self) -> None:
         """Sweep each remote lane, then catch run ends whose event never came."""
+        from ge_worker.runner_build_events import publish_build_reconcile
+
+        try:
+            await publish_build_reconcile(
+                getattr(self._settings, "build_events_recovery_topic", None),
+                self._services.settings,
+            )
+        except Exception:  # noqa: BLE001 -- publishing cannot block the other repairs
+            logger.exception("runner build event reconcile failed")
         async with self._sessionmaker() as session:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
