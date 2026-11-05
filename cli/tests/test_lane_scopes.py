@@ -5,7 +5,6 @@ import os
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -276,49 +275,35 @@ def test_a_lane_s_scope_is_ended_through_cgroup_kill(tmp_path: Path) -> None:
     assert (tmp_path / "ge-lane-1-2.scope/cgroup.kill").read_text() == "1"
 
 
-def test_without_cgroup_kill_a_scope_s_members_are_killed_one_by_one(
-    tmp_path: Path,
+def test_a_scope_that_cannot_be_ended_says_so_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An older kernel's scope is ended by SIGKILL to each member it lists, read again
-    until the kernel lists none."""
-    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
-    record = _scope(tmp_path, "ge-lane-1-2.scope", [child.pid], kill=False)
-
-    def as_the_kernel_does() -> None:
-        """Drop the child from the listing once it has died."""
-        child.wait()
-        (tmp_path / "ge-lane-1-2.scope/cgroup.procs").write_text("")
-
-    kernel = threading.Thread(target=as_the_kernel_does, daemon=True)
-    kernel.start()
-    try:
-        bounded_suite.end_scope(record)
-        kernel.join(timeout=5)
-        assert child.returncode == -signal.SIGKILL
-    finally:
-        child.kill()
-        child.wait()
-
-
-def test_a_scope_that_will_not_empty_is_reported_at_its_deadline(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Without `cgroup.kill`, a member still listed when time is up is named rather
-    than left behind in silence."""
-    # Above Linux's largest pid_max, so the id names no process here to kill.
-    stuck = 4_194_305
-    monkeypatch.setattr(bounded_suite, "EMPTY_SECONDS", 0.2)
-    record = _scope(tmp_path, "ge-lane-1-2.scope", [stuck], kill=False)
-    started = time.monotonic()
+    """A `cgroup.kill` write that fails is said once, nothing read again in a loop; a
+    scope systemd already removed has nothing left to end."""
+    record = _scope(tmp_path, "ge-lane-1-2.scope", [], kill=False)
+    (tmp_path / "ge-lane-1-2.scope" / "cgroup.kill").mkdir()
     bounded_suite.end_scope(record)
-    assert 0.2 <= time.monotonic() - started < 5
-    said = capsys.readouterr().err
-    assert (
-        f"1 processes still in ge-lane-1-2.scope after 0.2 s of SIGKILL: {stuck}"
-        in said
-    )
+    assert "could not end ge-lane-1-2.scope" in capsys.readouterr().err
+    bounded_suite.end_cgroup(tmp_path / "ge-lane-1-3.scope")
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("kills", [True, False], ids=["linux-5.14", "older"])
+def test_a_kernel_without_cgroup_kill_gets_no_lane_scopes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kills: bool
+) -> None:
+    """Before Linux 5.14 nothing ends a scope at once, so lanes get no scopes there and
+    the run samples each inside its slice, rather than reading a scope until empty."""
+    if kills:
+        (tmp_path / "cgroup.kill").write_text("")
+    monkeypatch.setattr(bounded_suite, "capped", lambda: True)
+    monkeypatch.setattr(bounded_suite, "_probe", lambda limits: True)
+    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: tmp_path)
+    bounded_suite.lane_scopes.cache_clear()
+    try:
+        assert bounded_suite.lane_scopes() is kills
+    finally:
+        bounded_suite.lane_scopes.cache_clear()
 
 
 def test_only_the_lane_s_own_scope_is_ever_ended(

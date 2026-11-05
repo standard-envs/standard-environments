@@ -116,28 +116,27 @@ limit ends the chunk as over its share, and a kill below the share, at the run's
 or the host's, keeps pytest's result and says so in the chunk's log. The runner,
 outside the lane's scope, then ends all it still holds by writing `1` to its
 `cgroup.kill`: the kernel kills every member at once, a process still forking and a
-child that left the lane's session included. On a kernel without `cgroup.kill` (before
-5.14) it kills each member in turn, reading them again until none is left, and after 5
-seconds names in the log any still there. A systemd before 253 refuses `OOMPolicy` for
-a scope, so a second probe asks for it: where it is refused, the run keeps its capped
-slice and samples each lane inside it, as below. The process that runs the lanes,
-after the exec into its slice, makes that probe itself, so a lane gets a scope or a
-share, never neither. A chunk never
-holds two files that would import under one module name (`pytest_sessions`), as
-the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
-would. A failed test fails the gate after every chunk has run; a chunk over its
-share runs again a file at a time, and a single file over its share, or a chunk
-killed by a signal, stops it at once. Each lane leads its own session: whatever a
-finished lane's tests left running is ended with it, and a stop (a killed chunk,
-or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
-process group and ends each lane's scope the same way, so no test or child it
-started outlives the run, save a member the older-kernel fallback still finds at its
-deadline and names in the log. A runner killed outright cannot, so each lane's main
-process has the kernel send it `SIGUSR1` when its runner dies, and then ends its own
-scope, itself last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays
-ignored. Where no scope holds (the probe checks a probe scope's own `memory.max`,
-`memory.swap.max` and `cpu.max`), or no `busctl` can ask for the slice, the lane
-count is the CPU bound: the gate runs at
+child that left the lane's session included. A kernel without `cgroup.kill` (before
+5.14) gets no lane scopes, since nothing there ends a scope at once without reading it
+again and again: the run keeps its slice and samples each lane inside it, as below; a
+failed write is said in the log. A systemd before 253 refuses `OOMPolicy` for a scope,
+so a second probe asks for it: where it is refused, the run keeps its capped slice and
+samples each lane inside it, as below. The process that runs the lanes, after the exec
+into its slice, makes that probe itself, so a lane gets a scope or a share, never
+neither. A chunk never holds two files that would import under one module name
+(`pytest_sessions`), as the package-less `test_compare.py` in `ge-criteria` and in the
+run-analysis plugin would. A failed test fails the gate after every chunk has run; a
+chunk over its share runs again a file at a time, and a single file over its share, or
+a chunk killed by a signal, stops it at once. Each lane leads its own session:
+whatever a finished lane's tests left running is ended with it, and a stop (a killed
+chunk, or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
+process group and ends each lane's scope the same way, so no test or child it started
+outlives the run. A runner killed outright cannot, so each lane's main process has the
+kernel send it `SIGUSR1` when its runner dies, and then ends its own scope, itself
+last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no
+scope holds (the probe checks a probe scope's own `memory.max`, `memory.swap.max` and
+`cpu.max`), or no `busctl` can ask for the slice, the lane count is the CPU bound: the
+gate runs at
 `nice 10`, thread pools are held to a lane's share of the cores, and an xdist worker
 count in `PYTEST_ADDOPTS` is dropped from every lane.
 There, and inside the capped run where lanes get no scope of their own,

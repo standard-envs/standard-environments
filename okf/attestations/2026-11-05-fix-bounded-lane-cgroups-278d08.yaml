@@ -47,3 +47,10 @@
   status: pass
   method: "Read the gate paragraph's slice and fallback sentences against bounded_suite.capped, pin, _start_units, enter and lane_scope, and against test_the_runner_and_its_lanes_share_one_slice_of_the_budget (run three times on beast) and test_a_run_whose_slice_systemd_did_not_take_stops_before_any_lane; a pinned process SIGKILLed on beast left its slice inactive. The rest of the note was not re-read."
   details: "The slice starts with a scope holding the runner, which keeps it up while the runner execs into systemd-run --scope --slice=; systemd-run waits for its own start job, so no loop re-reads /proc; the probe is a scope again, and a host without busctl stays uncapped."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T12:52:07Z"
+  kind: reread
+  status: pass
+  method: "Read the cleanup sentences against bounded_suite.end_cgroup (one cgroup.kill write, a failure said), _kills and lane_scopes, and against test_a_scope_that_cannot_be_ended_says_so_once and test_a_kernel_without_cgroup_kill_gets_no_lane_scopes, both failing on 800c0b71f's runner; the rest of the note was not re-read."
+  details: "No loop rereads cgroup.procs: lane scopes need cgroup.kill (Linux 5.14), an older kernel keeps the slice and samples each lane, and a failed write is said once."
