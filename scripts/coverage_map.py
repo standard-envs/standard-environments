@@ -161,9 +161,10 @@ def parse_failures(text: str) -> dict[str, Any] | None:
 
 
 def load(path: Path) -> CoverageMap | None:
-    """The map at *path*, or `None` when there is none or it is unreadable."""
+    """This clone's map at *path*, a reader that is not a test file dropped, or `None`
+    when there is none or it is unreadable."""
     try:
-        return parse(path.read_text(encoding="utf-8"))
+        return parse(path.read_text(encoding="utf-8"), strict=False)
     except (OSError, ValueError):
         return None
 
@@ -176,19 +177,15 @@ def _in_tree(path: object) -> bool:
     return not PurePosixPath(path).is_absolute() and ".." not in parts
 
 
-def _readers(tests: object) -> bool:
-    """Whether *tests* is a non-empty list of test files a map may name."""
-    if not isinstance(tests, list) or not tests:
-        return False
-    return all(
-        isinstance(test, str) and _in_tree(test) and READER.fullmatch(test) is not None
-        for test in tests
-    )
+def _reader(test: str) -> bool:
+    """Whether *test* is a test file a map may name as a reader."""
+    return _in_tree(test) and READER.fullmatch(test) is not None
 
 
-def parse(text: str) -> CoverageMap | None:
-    """A version 1 map from *text*: a full commit id, a recording time with its zone,
-    and, per source file in the tree, the test files that ran it; else `None`."""
+def parse(text: str, strict: bool = True) -> CoverageMap | None:
+    """A version 1 map from *text*: a full commit id, a zoned recording time, and per
+    source file in the tree the test files that ran it, else `None`; unless *strict*,
+    a reader that is not a test file, and a source left with none, are dropped."""
     try:
         payload = json.loads(text)
     except (ValueError, RecursionError):
@@ -206,7 +203,15 @@ def parse(text: str) -> CoverageMap | None:
         return None
     if not _commit_id(commit) or not zoned or not isinstance(files, dict):
         return None
-    if not all(_in_tree(src) and _readers(tests) for src, tests in files.items()):
+    if not all(_in_tree(src) and _names(tests) for src, tests in files.items()):
+        return None
+    if not strict:
+        files = {
+            src: kept
+            for src, tests in files.items()
+            if (kept := [test for test in tests if _reader(test)])
+        }
+    if not all(tests and all(map(_reader, tests)) for tests in files.values()):
         return None
     return CoverageMap(
         commit=commit,
@@ -236,7 +241,8 @@ def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
                 if not path.is_relative_to(root) or ".venv" in path.parts:
                     continue
                 relative = path.relative_to(root).as_posix()
-                if not _is_test_file(relative):
+                # A nested session names its tests from its own root, not this tree's.
+                if not _is_test_file(relative) and (root / test).is_file():
                     files.setdefault(relative, set()).add(test)
     return {src: sorted(tests) for src, tests in sorted(files.items())}
 
@@ -384,7 +390,8 @@ def publish(remote: str, destination: Path) -> int:
     # An empty map never replaces the last one published: it would select nothing.
     if (current := _pair(texts)) is None or not current.files:
         print(
-            "coverage-map: no recorded map and failures file of one commit to publish",
+            "coverage-map: no map and failures file of one commit, naming only test"
+            " files, to publish",
             file=sys.stderr,
         )
         return 1

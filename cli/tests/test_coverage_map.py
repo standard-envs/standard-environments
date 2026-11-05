@@ -99,6 +99,9 @@ def test_a_reused_process_id_keeps_every_listing(tmp_path: Path) -> None:
             tmp_path / "data",
             same_pid=True,
         )
+    # Both chunks label their test from their own folder; give the label a file here.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_add.py").write_text(test_add)
     mapped = coverage_map.build(tmp_path / "data", tmp_path)
     assert sorted(mapped) == ["one/src/calc.py", "two/src/calc.py"]
 
@@ -160,6 +163,8 @@ def test_the_map_skips_a_file_a_test_deleted(tmp_path: Path) -> None:
     could not read, and that ended every recording on the principal's Mac."""
     (tmp_path / "src").mkdir()
     (tmp_path / "src/calc.py").write_text("def add(a, b):\n    return a + b\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_add.py").write_text("")
     (tmp_path / "data").mkdir()
     calls = {
         "tests/test_add.py": [
@@ -172,6 +177,43 @@ def test_the_map_skips_a_file_a_test_deleted(tmp_path: Path) -> None:
     assert coverage_map.build(tmp_path / "data", tmp_path) == {
         "src/calc.py": ["tests/test_add.py"]
     }
+
+
+def test_a_label_a_nested_session_wrote_is_not_a_reader(tmp_path: Path) -> None:
+    """A test that runs pytest in a folder of its own labels that session's tests from
+    that folder; a label naming no file in this tree is dropped from the map."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/calc.py").write_text("")
+    (tmp_path / "cli/tests").mkdir(parents=True)
+    (tmp_path / "cli/tests/test_calc.py").write_text("")
+    (tmp_path / "data").mkdir()
+    calls = {"cli/tests/test_calc.py": [str(tmp_path / "src/calc.py")]}
+    calls["tests/test_a.py"] = [str(tmp_path / "src/calc.py")]
+    (tmp_path / "data/calls.1.json").write_text(json.dumps(calls))
+    assert coverage_map.build(tmp_path / "data", tmp_path) == {
+        "src/calc.py": ["cli/tests/test_calc.py"]
+    }
+
+
+def test_this_clone_s_map_drops_a_stray_reader_a_published_one_may_not_have(
+    tmp_path: Path,
+) -> None:
+    """A map recorded before nested labels were dropped still loads here, without
+    them; published, the same map is refused whole."""
+    files = {
+        "src/calc.py": ["cli/tests/test_calc.py"],
+        "scripts/coverage_calls.py": ["tests/test_a.py"],
+    }
+    text = json.dumps(
+        {"version": 1, "commit": "a" * 40, "recorded": "2026-11-04T03:00:00+00:00"}
+        | {"files": files}
+    )
+    recorded = tmp_path / coverage_map.MAP_NAME
+    recorded.write_text(text)
+    loaded = coverage_map.load(recorded)
+    assert loaded is not None
+    assert loaded.files == {"src/calc.py": ("cli/tests/test_calc.py",)}
+    assert coverage_map.parse(text) is None
 
 
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:

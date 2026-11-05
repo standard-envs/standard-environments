@@ -54,3 +54,10 @@
   status: pass
   method: "Read the Sharing the coverage map section and the main-vm nightly paragraph against coverage_map (READER, MAX_BYTES, CLOCK_SKEW, _readers, parse, failures_of, record --if-changed, publish's skip, _published, _refresh) and infra/beast/ge-coverage-map.service, and against the round-2 tests in test_coverage_map.py and test_prepush_scope.py; the rest of both notes was not re-read."
   details: "The nightly worktree lives at .worktrees/coverage-map-nightly; an unchanged main records and pushes nothing; published maps name only test files under tests/ folders, never an empty list, at most 64 MB and 10 minutes ahead; the failures note reads only the map's own recording."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T05:13:30Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against coverage_map.load (parse with strict=False), parse and build (labels naming no file in the tree dropped), and against test_a_label_a_nested_session_wrote_is_not_a_reader and test_this_clone_s_map_drops_a_stray_reader_a_published_one_may_not_have; the rest of the note was not re-read."
+  details: "A clone's own map drops a reader that is not a test file instead of refusing the map; a recording no longer keeps labels a nested session wrote from its own folder."

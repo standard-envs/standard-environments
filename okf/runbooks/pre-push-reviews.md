@@ -176,7 +176,10 @@ clone lacks, or one that arrives while this clone's map is being written, is ask
 again at the next push. Otherwise it says why on one line, and the clone's own map, or
 none, chooses the tests as before. A remote that publishes no map says nothing, and no
 error with the shared map stops a push. The failures note on each push names failing
-tests only from the failures file of the map's own recording.
+tests only from the failures file of the map's own recording. A clone's own map is read
+more loosely: a reader that is not such a test file, as a map recorded before a
+recording dropped labels a nested pytest session wrote from its own folder, is left out
+rather than refusing the map.
 
 The published map is trusted as main is: only the repository's writers can push it, and
 it can narrow which of the tree's test files a gate selects but never send it to any
