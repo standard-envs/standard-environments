@@ -167,7 +167,8 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 2. **Launch.** `POST /analyses/launch` checks the setting, the caller's access to the target, the
    credential and the model, and inserts a queued `analyses` row with the pick copied onto it. A
    later settings change never replaces that pick, but turning the plugin off, limiting it to
-   admins or withdrawing the credential refuses the queued run before it launches.
+   admins when the launcher is not one, or withdrawing the credential refuses the queued run
+   before it launches.
 3. **Stage.** The control worker's `PluginRunWorkflow` calls the target's read routes as the
    launcher, records the responses (`responses.json`), names each trial file the trial record
    holds, adds `previous-recommendations.json` (a picked earlier analysis plus the benchmark's
