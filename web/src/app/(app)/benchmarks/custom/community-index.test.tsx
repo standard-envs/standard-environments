@@ -1,0 +1,60 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+
+import CommunityBenchmarksPage from "./page";
+
+/** Renders the Community page with a fresh query client. */
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  /** Provides this test's query client to the page under test. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(<CommunityBenchmarksPage />, { wrapper: Wrapper });
+}
+
+beforeEach(() => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it("lists published benchmarks with their owner, never the caller's private ones", async () => {
+  const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", ownerName: "Dev Admin", taskCount: 254 }),
+  ]);
+  const mine = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks");
+
+  renderPage();
+
+  expect(await screen.findByText("RandomBench")).toBeInTheDocument();
+  expect(screen.getByText("community")).toBeInTheDocument();
+  expect(screen.getByText("by Dev Admin")).toBeInTheDocument();
+  expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Community" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/benchmarks");
+  expect(community).toHaveBeenCalledWith({}, expect.anything());
+  expect(mine).not.toHaveBeenCalled();
+});
+
+it("narrows the list by domain and says when nothing matches", async () => {
+  const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
+  const user = userEvent.setup();
+
+  renderPage();
+  expect(await screen.findByText("No benchmarks are published yet.")).toBeInTheDocument();
+  const domain = screen.getByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(domain).toBeEnabled());
+  await user.selectOptions(domain, "software_computing");
+
+  await waitFor(() =>
+    expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
+  );
+  expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+});

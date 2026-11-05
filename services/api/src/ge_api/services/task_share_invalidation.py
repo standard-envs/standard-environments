@@ -36,6 +36,7 @@ async def publish_task_share_invalidation(
 
 
 _USER_SHARE_INVALIDATIONS = "user_share_invalidations"
+_ALL_SHARE_INVALIDATION = "all_share_invalidation"
 
 
 @sa.event.listens_for(Session, "after_commit")
@@ -45,6 +46,8 @@ def _clear_user_share_authorization(session: Session) -> None:
     if not session.in_nested_transaction():
         for user_id in session.info.pop(_USER_SHARE_INVALIDATIONS, set()):
             trial_stream_authorization_cache.invalidate_user(user_id)
+        if session.info.pop(_ALL_SHARE_INVALIDATION, False):
+            trial_stream_authorization_cache.invalidate()
 
 
 async def invalidate_user_share_authorization(
@@ -54,6 +57,14 @@ async def invalidate_user_share_authorization(
     trial_stream_authorization_cache.invalidate_user(user_id)
     session.info.setdefault(_USER_SHARE_INVALIDATIONS, set()).add(user_id)
     await _publish_invalidation(session, {"scope": "user", "user_id": user_id})
+
+
+async def invalidate_all_share_authorization(session: AsyncSession) -> None:
+    """Invalidate every account, as publishing or unpublishing a benchmark changes
+    what all of them may read; locally at transaction boundaries and on replicas."""
+    trial_stream_authorization_cache.invalidate()
+    session.info[_ALL_SHARE_INVALIDATION] = True
+    await _publish_invalidation(session, {"scope": "all"})
 
 
 async def _publish_invalidation(session: AsyncSession, message: dict[str, str]) -> None:
@@ -188,9 +199,12 @@ class TaskShareAuthorizationListener:
         _channel: str,
         payload: str,
     ) -> None:
-        """Apply a user-wide or task-specific invalidation notification."""
+        """Apply an every-account, user-wide or task-specific invalidation."""
         try:
             message = json.loads(payload)
+            if message.get("scope") == "all":
+                self._cache.invalidate()
+                return
             if message.get("scope") == "user" and isinstance(
                 message.get("user_id"), str
             ):
