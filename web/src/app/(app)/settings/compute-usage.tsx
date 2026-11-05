@@ -282,7 +282,7 @@ function ClosedMonth({ books }: { books: UsageMonth }) {
     <div aria-label="Month close" className="space-y-1 border-t border-border pt-3">
       <p className="flex flex-wrap items-center gap-1 text-muted">
         <span>Closed {close.closedAt.slice(0, 10)} by</span>
-        <PersonName person={names.data?.get(close.closedBy)} settled={!names.isPending} />
+        <PersonName person={names.data?.get(close.closedBy)} settled={names.isSuccess} />
         <span>, through usage day {close.latestUsageDate ?? "none"}.</span>
       </p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
@@ -419,7 +419,7 @@ function Who({ userId, names }: { userId: string; names: ReturnType<typeof usePe
       </span>
     );
   }
-  return <PersonName person={names.data?.get(userId)} settled={!names.isPending} />;
+  return <PersonName person={names.data?.get(userId)} settled={names.isSuccess} />;
 }
 
 /** The ids among *userIds* that name an account, leaving out the platform row. */
