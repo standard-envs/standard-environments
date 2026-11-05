@@ -2,6 +2,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import Image from "next/image";
+import { MessageSquare } from "lucide-react";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { DocsDiagram } from "./docs-diagram";
@@ -76,7 +77,7 @@ function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[
 }
 
 /** Render a single read-only block using its persisted ID as its deep-link anchor. */
-function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: string; listNumber?: number }) {
+function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: { block: DocsBlock; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; listNumber?: number }) {
   const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
   let body: ReactNode;
   if (block.type === "heading") {
@@ -101,19 +102,20 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
     body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
   }
   const alignment = block.props?.textAlignment;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 `}>
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+    {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={() => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
-    {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>}
+    {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
   </div>;
 }
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
-export function DocsBlocks({ blocks, idPrefix = "" }: { blocks: DocsBlock[]; idPrefix?: string }) {
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "" }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string }) {
   const rendered: ReactNode[] = [];
   let listNumber = 0;
   for (const block of blocks) {
     listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
-    rendered.push(<Block key={block.id} block={block} idPrefix={idPrefix} listNumber={listNumber} />);
+    rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} />);
   }
   return <div className="docs-blocks space-y-1 break-words text-sm leading-[1.6]">{rendered}</div>;
 }
