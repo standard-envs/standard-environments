@@ -24,7 +24,10 @@ beforeEach(() => {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
 
 it("lists published benchmarks with their owner, never the caller's private ones", async () => {
   const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
@@ -71,5 +74,4 @@ it("offers no Share on a published card, whose readers are already everyone", as
   await user.click(await screen.findByRole("button", { name: "Actions for RandomBench" }));
   const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
   expect(items).toEqual(["Delete…"]);
-  identityStore.setIdentity(identityStore.PRESETS.contributor);
 });

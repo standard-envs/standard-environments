@@ -1,7 +1,7 @@
 "use client";
 
 import { BenchmarkDetails } from "@/components/benchmark-details";
-import { BenchmarkSharing } from "@/components/benchmark-sharing";
+import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { TaskQa } from "@/components/task-qa";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -234,6 +234,7 @@ function CustomBenchmarkDetailView({
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
   const mayManage = !!authorizedData && (authorizedData.canShare ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId));
+  const mayShare = !!authorizedData && canShareBenchmark(authorizedData, identity.userId, capabilities.isAdmin);
   const mayPublish = authorizedData?.canPublish === true;
   // Leaderboard, Analyze and Prompts settings follow Edit access; publishing does not freeze them.
   const settingsEditable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
@@ -294,8 +295,7 @@ function CustomBenchmarkDetailView({
                         ? { label: "Unpublish from Community", onSelect: () => void publish(false) }
                         : { label: "Publish to Community", disabled: archived, onSelect: () => void publish(true) }]
                     : []),
-                  // Every signed-in account already reads a published benchmark.
-                  ...(mayManage && !published ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
+                  ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
                   ...(editable
                     ? [
                         { label: "Edit", onSelect: () => setEditing(fieldsOf(data)) },
@@ -326,7 +326,7 @@ function CustomBenchmarkDetailView({
         }
       />
 
-      {sharing && mayManage ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
+      {sharing && mayShare ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
 
       {!data ? (
         benchmark.error ? (

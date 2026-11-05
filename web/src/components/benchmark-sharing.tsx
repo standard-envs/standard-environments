@@ -3,9 +3,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { fetchBenchmarkShares, fetchShareCandidates, putBenchmarkShare, removeBenchmarkShare } from "@/data/custom-benchmarks-client";
+import { type CustomBenchmark, fetchBenchmarkShares, fetchShareCandidates, putBenchmarkShare, removeBenchmarkShare } from "@/data/custom-benchmarks-client";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 import { SITE_NAME } from "@/lib/site";
+
+/** Whether this caller is offered Share: an owner or operator, until the benchmark is
+    published and every signed-in account already reads it. */
+export function canShareBenchmark(benchmark: CustomBenchmark, userId: string, isAdmin: boolean): boolean {
+  return benchmark.visibility !== "public" && (benchmark.canShare ?? (isAdmin || benchmark.ownerId === userId));
+}
 
 /** Manage named recipients without changing their application role; the email field
     suggests every account a share would accept. */

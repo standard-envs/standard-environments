@@ -8,7 +8,7 @@ import {
   canDeleteBenchmark,
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
-import { BenchmarkSharing } from "@/components/benchmark-sharing";
+import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
@@ -84,8 +84,7 @@ function BenchmarkCard({
   const { identity, capabilities } = useIdentity();
   const removal = useBenchmarkDeletion(identity.userId, benchmark.benchmarkId);
   const [sharing, setSharing] = useState(false);
-  // Every signed-in account already reads a published benchmark.
-  const mayShare = benchmark.visibility !== "public" && (benchmark.canShare ?? (capabilities.isAdmin || benchmark.ownerId === identity.userId));
+  const mayShare = canShareBenchmark(benchmark, identity.userId, capabilities.isAdmin);
   const mayDelete = capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin);
   return (
     <li className="relative flex flex-col gap-1">
