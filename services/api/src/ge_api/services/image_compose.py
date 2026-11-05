@@ -727,6 +727,7 @@ async def _compose_resolved_spec(
     async def default_runner(
         argv: Sequence[str], timeout: float
     ) -> tuple[int, str, str]:
+        """Run certification commands with the composition cancellation wait."""
         return await _run(argv, timeout=timeout, wait_cancelled=wait_cancelled)
 
     certification_runner = runner or default_runner

@@ -500,7 +500,7 @@ async def process_image_build(
             raise
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return LiveStreamState.CANCELLED
-    except (store.StaleRun, WorkerWakesUnavailable):
+    except store.StaleRun:
         raise
     except Exception as exc:
         if row is None and job.is_exhausted:

@@ -232,6 +232,7 @@ async def _pending_spec_and_job(
 async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Claim the reviewed spec and record its ready state once."""
     configured_catalog = tmp_path / "configured-catalog"
     shutil.copytree(CATALOG_ROOT / "clock", configured_catalog / "clock")
     spec, row, job = await _pending_spec_and_job(session)
@@ -246,6 +247,7 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Record the persisted spec and return a usable image."""
         del progress, wait_cancelled
         calls.append(persisted)
         assert session.in_transaction() is False
@@ -281,6 +283,7 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
 async def test_running_image_build_publishes_scrubbed_incremental_progress(
     api_app, client, session, users, tmp_path, monkeypatch
 ) -> None:
+    """Publish scrubbed progress while the image build runs."""
     spec, row, job = await _pending_spec_and_job(session)
     first_progress = asyncio.Event()
     allow_finish = asyncio.Event()
@@ -289,6 +292,7 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress around a controlled pause."""
         del wait_cancelled
         assert progress is not None
         progress(f"building layer with {secret}\n".encode())
@@ -364,12 +368,14 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
 async def test_worker_records_composition_failure_idempotently(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Record composition failure idempotently."""
     spec, row, job = await _pending_spec_and_job(session)
     calls: list[BuildSpec] = []
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Return a failed composition result."""
         del progress, wait_cancelled
         calls.append(persisted)
         return ComposeResult(
@@ -407,12 +413,14 @@ async def test_worker_records_composition_failure_idempotently(
 async def test_worker_retries_transient_composition_without_losing_the_spec(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Retry transient composition without losing the spec."""
     spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
     calls = 0
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Fail the first composition and succeed on retry."""
         del progress, wait_cancelled
         nonlocal calls
         calls += 1
@@ -445,12 +453,14 @@ async def test_worker_retries_transient_composition_without_losing_the_spec(
 async def test_image_build_stream_survives_retry_without_duplicate_steps(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Keep the build stream across retries without duplicate steps."""
     spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
     calls = 0
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress across a failed attempt and retry."""
         del wait_cancelled
         nonlocal calls
         calls += 1
@@ -491,12 +501,14 @@ async def test_image_build_stream_survives_retry_without_duplicate_steps(
 async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Wait for commit before publishing a terminal stream and permit retry."""
     spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
     calls = 0
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress and change the result on retry."""
         del wait_cancelled
         nonlocal calls
         calls += 1
@@ -558,11 +570,13 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
 async def test_terminal_stream_recovers_after_post_commit_publication_crash(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Recover a terminal stream after a post-commit publication crash."""
     spec, _, job = await _pending_spec_and_job(session)
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress before the simulated publication crash."""
         del wait_cancelled
         assert progress is not None
         progress(b"built before publication crash\n")
@@ -602,11 +616,13 @@ async def test_terminal_stream_recovers_after_post_commit_publication_crash(
 async def test_committed_cancelled_stream_is_recovered(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Recover a committed cancelled stream."""
     _, _, job = await _pending_spec_and_job(session, max_attempts=2)
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress before the simulated worker exit."""
         del persisted, wait_cancelled
         assert progress is not None
         progress(b"work before worker exit\n")
@@ -731,11 +747,13 @@ async def test_failed_recovery_durably_schedules_maximum_backoff(
 async def test_failed_recovery_page_does_not_starve_later_stream(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Recover later streams when an earlier recovery page fails."""
     _, _, target = await _pending_spec_and_job(session, max_attempts=2)
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress before the simulated recovery failure."""
         del persisted, wait_cancelled
         assert progress is not None
         progress(b"recover me after the broken page\n")
@@ -801,11 +819,13 @@ async def test_failed_recovery_page_does_not_starve_later_stream(
 async def test_failed_image_build_seals_its_progress_as_failed(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Seal a failed image build progress stream as failed."""
     spec, row, job = await _pending_spec_and_job(session)
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish failed build progress and return a failure."""
         del wait_cancelled
         assert progress is not None
         progress(b"docker build failed\n")
@@ -837,6 +857,7 @@ async def test_failed_image_build_seals_its_progress_as_failed(
 async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
     api_app, isolated_engine, tmp_path, monkeypatch, observed_in_composer
 ) -> None:
+    """Stop the image build and seal its stream on committed cancellation."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
@@ -852,6 +873,7 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress and model cancellation or completion."""
         assert progress is not None
         progress(b"building before cancellation\n")
         started.set()
@@ -949,6 +971,7 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
 async def test_worker_refuses_component_when_review_is_no_longer_approved(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Refuse a component whose review is no longer approved."""
     _, row, job = await _pending_spec_and_job(
         session, review_state=SecurityReviewState.SUBMITTED
     )
@@ -957,6 +980,7 @@ async def test_worker_refuses_component_when_review_is_no_longer_approved(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Record any unexpected composition of the unapproved component."""
         del progress, wait_cancelled
         nonlocal calls
         calls += 1
@@ -1018,11 +1042,13 @@ async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pendin
 async def test_exhausted_image_build_stream_is_recovered_as_failed(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    """Recover an exhausted image build stream as failed."""
     _, row, job = await _pending_spec_and_job(session, max_attempts=2)
 
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Publish progress before the build exhausts its attempts."""
         del persisted, wait_cancelled
         assert progress is not None
         progress(b"docker stopped before completion\n")
@@ -1092,6 +1118,7 @@ async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Suspend the submitter while composing."""
         del progress, wait_cancelled
         await session.execute(
             sa.update(User).where(User.user_id == submitter).values(is_active=False)
@@ -1133,6 +1160,7 @@ async def test_a_suspended_submitter_leaves_the_shared_spec_recoverable(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:  # pragma: no cover -- a refused job never composes
+        """Reject any composition for the suspended submitter."""
         del progress, wait_cancelled
         composed.append(persisted)
         raise AssertionError("compose must not run for a suspended owner")
@@ -1171,6 +1199,7 @@ async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     async def compose(
         persisted: BuildSpec, *, progress=None, wait_cancelled=None
     ) -> ComposeResult:
+        """Suspend the submitter and observe composition cancellation."""
         del progress
         await session.execute(
             sa.update(User).where(User.user_id == submitter).values(is_active=False)

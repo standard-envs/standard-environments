@@ -89,3 +89,10 @@
   status: pass
   method: "Read only the worker cancellation and image-build reconnect passages against WorkerWakes, TaskShareAuthorizationListener and worker main wiring. The controlled connection test fails when reconnect callback dispatch is removed; 10 worker-wake and listener tests pass with dispatch restored, including the existing real-PG suspension case. Other note bodies, browser paths, schedules and worker lifecycle cases were not re-tested."
   details: "Reconnection enables retries to read changes made during the outage; disconnect still interrupts active children. This round adds coverage and clarifies the existing behavior without changing runtime code."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-wakes"
+  at: "2026-11-05T21:35:37Z"
+  kind: reread
+  status: pass
+  method: "Read only the image-build listener paragraph against unchanged producer SQL, callback wiring and the migration parent updated above main Community revision cbcb6d8445ff. Fresh owned-database committed-suspension case passed in6.05s after integration. Other sections and deployment were not reverified."
+  details: "The Worker migration now follows the newly merged Community migration; no wake behavior change. Existing reconnect focused evidence remains separate."
