@@ -625,6 +625,54 @@ async def test_removing_a_reward_tomls_last_input_removes_the_reward_toml(
             await read_draft_file(session, bundle_storage, OWNER, draft.draft_id, path)
 
 
+async def test_removing_a_nested_folders_last_input_cleans_every_ancestor(
+    session, users, bundle_storage
+) -> None:
+    """An emptied folder loses its reward.toml, and its own weight in the next
+    reward.toml up, until a folder that still has scoring inputs."""
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="remove-nested"
+    )
+    revision = draft.current_revision_id
+    root = '[[reward]]\nname = "reward"\naggregation = "weighted-mean"\n'
+    judge = (
+        '[judge]\n\n[[criterion]]\nname = "{name}"\ndescription = "{name}"\n'
+        'type = "binary"\nweight = 1.0\n'
+    )
+    files = {
+        "tests/reward.toml": root + "weights = { rubric = 1.0, other = 1.0 }\n",
+        "tests/other/judge.toml": judge.format(name="kept"),
+        "tests/rubric/reward.toml": root + "weights = { hazards = 1.0 }\n",
+        "tests/rubric/hazards/judge.toml": judge.format(name="leak"),
+    }
+    for path, content in files.items():
+        revision = (
+            await write_draft_file(
+                session, bundle_storage, OWNER, draft.draft_id, path, content,
+                expected_revision=revision,
+            )
+        ).current_revision_id  # fmt: skip
+
+    await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "leak",
+        expected_revision=revision,
+    )
+
+    top = await read_draft_file(
+        session, bundle_storage, OWNER, draft.draft_id, "tests/reward.toml"
+    )
+    assert top.content == root + "weights = {other = 1.0}\n"
+    for path in ("tests/rubric/reward.toml", "tests/rubric/hazards/judge.toml"):
+        with pytest.raises(AuthoringNotFound):
+            await read_draft_file(session, bundle_storage, OWNER, draft.draft_id, path)
+
+
 async def test_removing_one_shared_rubric_criterion_preserves_the_neighbor_block(
     session, users, bundle_storage
 ) -> None:

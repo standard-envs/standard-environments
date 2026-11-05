@@ -1014,7 +1014,10 @@ async def remove_draft_criterion(
         return await read_draft_criteria(session, storage, principal, draft_id)
     folder = PurePosixPath(criterion.path).parent
     others = [PurePosixPath(i.path) for i in projection.criteria if i is not criterion]
-    if not any(other.is_relative_to(folder) for other in others):
+    # Each folder left with nothing to score goes from the aggregation above it, upward.
+    while tests_root(folder.as_posix()) is not None and folder.name != "tests":
+        if any(other.is_relative_to(folder) for other in others):
+            break
         expected_revision = await _drop_dimension_weight(
             session,
             storage,
@@ -1024,6 +1027,7 @@ async def remove_draft_criterion(
             expected_revision,
             last_input=not any(other.is_relative_to(folder.parent) for other in others),
         )
+        folder = folder.parent
     await delete_draft_file(
         session,
         storage,
@@ -1047,8 +1051,6 @@ async def _drop_dimension_weight(
 ) -> UUID:
     """Drop *folder*'s weight from the parent reward.toml, or that file once nothing is
     left to score, as Reward Kit refuses both; returns the revision to delete from."""
-    if tests_root(folder.as_posix()) is None or folder.name == "tests":
-        return expected_revision
     path = (folder.parent / "reward.toml").as_posix()
     try:
         source = await read_draft_file(session, storage, principal, draft_id, path)

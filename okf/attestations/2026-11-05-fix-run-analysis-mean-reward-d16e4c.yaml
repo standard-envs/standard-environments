@@ -26,3 +26,10 @@
   status: pass
   method: "Read only the removal sentence against remove_draft_criterion and _drop_dimension_weight (last_input deletes the parent reward.toml) and Reward Kit's _discover_group refusal; test_removing_a_reward_tomls_last_input_removes_the_reward_toml fails before and passes after. The rest of the note was not re-read."
   details: "The parent reward.toml is deleted once nothing under its folder is left to score."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-run-analysis-mean-reward"
+  at: "2026-11-05T21:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read only the removal sentence against the upward loop in remove_draft_criterion and _drop_dimension_weight; test_removing_a_nested_folders_last_input_cleans_every_ancestor fails before and passes after. The rest of the note was not re-read."
+  details: "The removal cleanup repeats up each emptied folder."
