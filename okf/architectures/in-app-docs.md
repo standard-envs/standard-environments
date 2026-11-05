@@ -17,6 +17,7 @@ covers:
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
   - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
 ---
@@ -94,5 +95,8 @@ Signed-in readers can list, search and read published snapshots. Admin and Dev o
 can create private drafts, edit against an expected revision, publish, restore and read
 history. Page and image lists have bounded inputs; hierarchy, slug ownership, target keys
 and image references are validated before writes. Image uploads use the shared CAS, with
-byte, frame and decoded-pixel limits. Readers can fetch an image only when a published
-snapshot references it; responses use private no-store caching.
+byte, frame and decoded-pixel limits. The image upload route bounds the request body to
+8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
+Readers can fetch an image only when a published snapshot references it; responses use
+private no-store caching and advertise PNG, JPEG, WebP and GIF binary content. The API
+pins Pillow at the version already resolved in the shared lock for image validation.
