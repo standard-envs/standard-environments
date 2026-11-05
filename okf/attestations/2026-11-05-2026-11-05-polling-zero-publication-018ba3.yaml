@@ -1,0 +1,24 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/feat-polling-zero-publication"
+  at: "2026-11-05T19:25:17Z"
+  kind: reread
+  status: pass
+  method: "Read the publication, launcher security-timer and migration-transaction paragraphs against launcher.ts, publication-fingerprint.ts, zero_publication.py, migrations/env.py and bootstrap.py. Updated commit notifications, subscribe-before-snapshot, reconnect, replay-guard order and explicit administrative/autocommit DDL contract; the other product and deployment sections were not re-read. Focused real-Postgres tests passed; hosted replication and browser delivery were not exercised."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/feat-polling-zero-publication"
+  at: "2026-11-05T19:25:17Z"
+  kind: reread
+  status: pass
+  method: "Read the publication, launcher security-timer and migration-transaction paragraphs against launcher.ts, publication-fingerprint.ts, zero_publication.py, migrations/env.py and bootstrap.py. Updated commit notifications, subscribe-before-snapshot, reconnect, replay-guard order and explicit administrative/autocommit DDL contract; the other product and deployment sections were not re-read. Focused real-Postgres tests passed; hosted replication and browser delivery were not exercised."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/feat-polling-zero-publication"
+  at: "2026-11-05T19:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero display references, publication, notify and launcher in these dependency notes. Their campaign and historical comparison content was not read; this change preserves the publication fingerprint and five-second authorization timers."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/feat-polling-zero-publication"
+  at: "2026-11-05T19:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero display references, publication, notify and launcher in these dependency notes. Their campaign and historical comparison content was not read; this change preserves the publication fingerprint and five-second authorization timers."

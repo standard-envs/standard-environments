@@ -50,4 +50,15 @@ A table or column added to `services/zero/src/schema.ts` needs no operator step.
 
 Meanwhile the web client treats `SchemaVersionNotSupported` as "no replica": it reads over REST and retries in 30 seconds, and never reloads the page.
 
+The launcher subscribes to `ge_zero_publication_changed` before its initial publication
+fingerprint and repeats that fingerprint after committed notifications or reconnect.
+Converge queues `pg_notify` in its ALTER transaction; the migration transaction hook
+also detects effective column changes from table DDL, and bootstrap queues the wake
+before its existing COMMIT. An unchanged fingerprint keeps the running replica.
+Publication reads have no periodic timer; the five-second authorization timers remain.
+Out-of-band publication or published-table DDL must queue
+`pg_notify('ge_zero_publication_changed', 'ge_zero_display')` in the same transaction
+or explicitly restart Zero. Publication-affecting migration DDL must use a transaction,
+not an autocommit block. No privileged DDL event trigger is installed.
+
 First-time bootstrap still runs `uv run python infra/zero/bootstrap.py` as the migrator; it creates the publication from `publication.json` in the same transaction as the role grants. `--runtime-user` defaults to that same login.

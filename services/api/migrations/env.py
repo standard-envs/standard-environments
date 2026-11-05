@@ -32,6 +32,7 @@ from ge_api.db.migration_retry import (  # noqa: E402
     upgrade_until_applied,
 )
 from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
+from ge_api.db.zero_publication import publication_notifications  # noqa: E402
 from ge_api.settings import get_api_settings  # noqa: E402
 
 config = context.config
@@ -87,6 +88,7 @@ def run_migrations_online() -> None:
         """One attempt on a fresh connection, whose close frees the advisory lock."""
         with (
             connectable.connect() as connection,
+            publication_notifications(connection) as watch_publication,
             replay_only_if_nothing_committed(connection),
         ):
             context.configure(
@@ -106,6 +108,7 @@ def run_migrations_online() -> None:
                 # `begin` reapplies it once an autocommit block reopens a transaction.
                 _bound_lock_waits(connection)
                 event.listen(connection, "begin", _bound_lock_waits)
+                watch_publication()
                 context.run_migrations()
 
     upgrade_until_applied(upgrade)

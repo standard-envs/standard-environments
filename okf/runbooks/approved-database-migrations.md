@@ -82,6 +82,14 @@ onto a newer schema; a migration landing mid-rollout fails that release's health
 and the newer release behind it ships. A rerun of a failed migration run skips its
 guarded jobs, so it never starts Deploy; dispatch Migrate instead. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
+After taking that lock, Alembic snapshots Zero's publication table/column names and
+compares them before each real transaction commit. A changed fingerprint queues
+`pg_notify('ge_zero_publication_changed', 'ge_zero_display')` with the DDL, including
+the commit before an autocommit block; its callback runs before the replay guard
+marks COMMIT started. Converge and first-time bootstrap also notify with their
+publication DDL. Publication-affecting DDL must use a transaction under this hook;
+out-of-band DDL must notify in its transaction or explicitly restart Zero. This
+installs no privileged global DDL trigger.
 Once it holds the advisory lock, every migration transaction gets `lock_timeout = '30s'`, including
 the one Alembic reopens after an `autocommit_block`, so a revision blocked by live traffic gives up
 its tables instead of holding them while it waits (2026-10-27: a migration held `tasks` exclusively

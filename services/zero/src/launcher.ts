@@ -6,9 +6,7 @@ import {cloudSqlEnvironment, queryServerPort, replicaDirectory, storageEnvironme
 import {stopChildren} from './processes.ts';
 import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 import {PUBLICATION_NAME} from './publication.ts';
-import {fingerprint, readPublication, reconcileReplica} from './publication-fingerprint.ts';
-
-const PUBLICATION_RECHECK_MS = 60_000;
+import {publicationConnection, reconcileReplica, watchPublication, type PublicationOptions} from './publication-fingerprint.ts';
 
 /** Start Zero with its Cloud SQL connector and query server under one lifecycle. */
 async function main(): Promise<void> {
@@ -21,7 +19,7 @@ async function main(): Promise<void> {
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
     ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '5', ZERO_NUM_SYNC_WORKERS: '1',
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
-  let upstream: Parameters<typeof readPublication>[1];
+  let upstream: PublicationOptions;
   if (process.env.GE_API_CLOUD_SQL_INSTANCE) {
     const socketDir = process.env.GE_ZERO_SOCKET_DIR ?? '/run/ge-zero';
     await mkdir(socketDir, {recursive: true, mode: 0o700});
@@ -40,34 +38,43 @@ async function main(): Promise<void> {
     if (!url.pathname.startsWith('/ge_test')) throw new Error('Local Zero requires a ge_test database');
     upstream = {url: url.href};
   }
-  // Zero 1.10 compares publication names only, so a changed table set would keep a stale replica.
-  const replicaFile = process.env.ZERO_REPLICA_FILE!;
-  // startLocalProxy above resolves once the socket listens, so this read never races it.
-  // A database outage at start fails here like it would fail zero-cache; Docker's restart
-  // retries until it recovers, and the browser reads over REST meanwhile.
-  const published = fingerprint(await readPublication(PUBLICATION_NAME, upstream));
-  if (await reconcileReplica(replicaFile, published) === 'reset') console.log(`published tables changed: replica ${replicaFile} deleted, zero-cache will copy afresh`);
-  const root = dirname(dirname(fileURLToPath(import.meta.url)));
-  const children = [spawn(process.execPath, ['--experimental-strip-types', join(root, 'src/server.ts')], {env, stdio: 'inherit'}),
-    spawn(process.execPath, [join(root, 'node_modules/@rocicorp/zero/out/zero/src/cli.js')], {env, stdio: 'inherit'})];
+  const children: ReturnType<typeof spawn>[] = [];
   let stopping = false;
   /** Stop every child before releasing connector sockets. */
   async function stop(code: number): Promise<void> {
     if (stopping) return;
     stopping = true;
-    clearInterval(recheck);
+    await publication.close();
     await stopChildren(children);
     connector.close();
     await rm(operatorDirectory, {recursive: true, force: true});
     process.exitCode = code;
   }
-  // A changed table set ends this process; the container restarts and the check above resyncs.
-  const recheck = setInterval(() => readPublication(PUBLICATION_NAME, upstream).then(rows => {
-    if (fingerprint(rows) !== published) { console.log('published tables changed: restarting to resync'); void stop(1); }
-  }, error => console.error('publication recheck failed', error)), PUBLICATION_RECHECK_MS);
-  recheck.unref();
+  const publication = watchPublication(PUBLICATION_NAME, publicationConnection(upstream), () => {
+    console.log('published tables changed: restarting to resync');
+    void stop(1);
+  }, error => {
+    console.error('publication read failed: restarting', error);
+    void stop(1);
+  });
   process.on('SIGTERM', () => stop(0));
   process.on('SIGINT', () => stop(0));
+  // Zero compares publication names only; a changed table/column set needs a fresh replica.
+  const replicaFile = process.env.ZERO_REPLICA_FILE!;
+  let published: string;
+  try {
+    published = await publication.start();
+  } catch (error) {
+    if (stopping) return;
+    await stop(1);
+    throw error;
+  }
+  if (stopping) return;
+  if (await reconcileReplica(replicaFile, published) === 'reset') console.log(`published tables changed: replica ${replicaFile} deleted, zero-cache will copy afresh`);
+  if (stopping) return;
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  children.push(spawn(process.execPath, ['--experimental-strip-types', join(root, 'src/server.ts')], {env, stdio: 'inherit'}),
+    spawn(process.execPath, [join(root, 'node_modules/@rocicorp/zero/out/zero/src/cli.js')], {env, stdio: 'inherit'}));
   for (const child of children) {
     child.on('error', () => stop(1));
     child.on('exit', code => stop(code ?? 1));

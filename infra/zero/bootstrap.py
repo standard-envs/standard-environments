@@ -20,6 +20,7 @@ def bootstrap_sql(runtime_user: str, database: str) -> str:
     """Quote the two PostgreSQL identifiers without a shell or psql, and put the
     generated publication and column grants where the script marks them."""
     document = zero_publication.load_document()
+    publication = document["publication"].replace("'", "''")
     generated = "\n".join(
         [
             f"CREATE PUBLICATION {zero_publication.quote(document['publication'])};",
@@ -28,6 +29,8 @@ def bootstrap_sql(runtime_user: str, database: str) -> str:
                 for s in zero_publication.grant_statements(document, runtime_user)
             ],
             f"{zero_publication.set_table_statement(document)};",
+            f"SELECT pg_notify('{zero_publication.PUBLICATION_CHANNEL}', "
+            f"'{publication}');",
         ]
     )
     sql = Path(__file__).with_suffix(".sql").read_text()
