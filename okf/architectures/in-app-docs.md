@@ -19,6 +19,8 @@ covers:
   - "services/api/src/ge_api/services/docs_pages.py"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
+  - "services/api/src/ge_api/services/docs_comments.py"
+  - "services/api/tests/test_docs_comments.py"
 ---
 
 # In-app documentation persistence
@@ -94,3 +96,11 @@ history. Page and image lists have bounded inputs; hierarchy, slug ownership, ta
 and image references are validated before writes. Image uploads use the shared CAS, with
 byte, frame and decoded-pixel limits. Readers can fetch an image only when a published
 snapshot references it; responses use private no-store caching.
+
+## Discussions
+
+Signed-in viewers can comment on the current published revision, and operators can
+comment on the current draft. Anchors validate selection offsets and retain original
+text when content changes. A thread's audience is fixed at creation and replies inherit
+it; publishing a page does not expose a private thread. Only operators resolve threads
+and read the cross-page queue. Committed events follow the stored audience.

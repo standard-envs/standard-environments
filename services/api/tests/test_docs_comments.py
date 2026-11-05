@@ -1,0 +1,328 @@
+"""Documentation discussion API and committed audience events."""
+
+import asyncio
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_docs_pages import (
+    ADMIN,
+    READER,
+    block,
+    create,
+    edit,
+    publish,
+)
+from test_docs_pages import authenticated_requests_only as authenticated_requests_only
+from test_live_changes import _heard
+
+from ge_api.db.tables import User
+from ge_api.services import docs_comments as docs
+from ge_api.services import docs_pages as pages
+from ge_api.services.docs_content import CommentIn, Expected, PageIn, ResolveIn
+from ge_api.testing import statement_log
+from ge_core.ports.identity import Principal, Role
+
+
+async def test_comments_preserve_earlier_text_and_hide_private_threads(client, users):
+    """Published discussions retain exact selected text while private threads stay
+    private."""
+    first = await create(client)
+    await publish(client, first)
+    response = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": first["revision_id"],
+            "block_id": "intro",
+            "quote": "Original",
+            "start": 0,
+            "end": 8,
+            "body": "Please explain",
+        },
+    )
+    assert response.status_code == 200, response.text
+    comment = response.json()
+    reply = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": comment["id"],
+            "body": "A reply",
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    changed = await edit(client, first, blocks=[block("Replacement instructions")])
+    await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=ADMIN,
+        json={"revision_id": changed["revision_id"], "body": "Private draft concern"},
+    )
+    public = (
+        await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
+    ).json()
+    assert public["total"] == 2 and public["items"][0]["anchor_status"] == "current"
+    await publish(client, changed)
+    public = (
+        await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
+    ).json()
+    original = next(c for c in public["items"] if c["id"] == comment["id"])
+    assert (
+        original["anchor_status"] == "earlier"
+        and original["original_text"] == "Original instructions"
+    )
+    earlier_reply = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": comment["id"],
+            "body": "Still discussing original",
+        },
+    )
+    assert earlier_reply.status_code == 200, earlier_reply.text
+    assert (
+        await client.post(
+            f"/docs/comments/{comment['id']}/resolve",
+            headers=READER,
+            json={"resolved": True},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/docs/comments/{comment['id']}/resolve",
+            headers=ADMIN,
+            json={"resolved": True},
+        )
+    ).status_code == 200
+    unresolved = (
+        await client.get("/docs/comments?resolved=false", headers=ADMIN)
+    ).json()
+    assert unresolved["total"] == 1
+
+
+async def test_comment_anchor_tampering_is_refused(client, users):
+    """Cross-page replies and fabricated text selections never become valid anchors."""
+    page = await create(client)
+    await publish(client, page)
+    response = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "block_id": "intro",
+            "quote": "wrong",
+            "start": 0,
+            "end": 5,
+            "body": "Oops",
+        },
+    )
+    assert response.status_code == 422
+    response = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "block_id": "missing",
+            "body": "Oops",
+        },
+    )
+    assert response.status_code == 422
+
+
+async def test_committed_doc_notifications_respect_publication_audience(
+    isolated_engine,
+):
+    """Draft-only commits wake operators; publication and public feedback also wake
+    readers."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    principal = Principal(user_id="docs-events", role=Role.ADMIN)
+    async with factory() as seed:
+        seed.add(User(user_id=principal.user_id, role=Role.ADMIN))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            page = await pages.create_page(
+                writer,
+                principal,
+                PageIn(slug="events", title="Events", blocks=[block()]),
+            )
+        assert await asyncio.wait_for(heard.get(), 5) == "docs_drafts"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+        async with factory() as writer:
+            await docs.add_comment(
+                writer,
+                principal,
+                page["id"],
+                CommentIn(
+                    revision_id=page["revision_id"], body="Private draft discussion"
+                ),
+            )
+        assert await asyncio.wait_for(heard.get(), 5) == "docs_drafts"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+        async with factory() as writer:
+            await pages.publish_page(
+                writer,
+                principal,
+                page["id"],
+                Expected(expected_revision_id=page["revision_id"]),
+            )
+        assert {await asyncio.wait_for(heard.get(), 5) for _ in range(2)} == {
+            "docs",
+            "docs_drafts",
+        }
+        async with factory() as writer:
+            await docs.add_comment(
+                writer,
+                principal,
+                page["id"],
+                CommentIn(revision_id=page["revision_id"], body="Published discussion"),
+            )
+        assert {await asyncio.wait_for(heard.get(), 5) for _ in range(2)} == {
+            "docs",
+            "docs_drafts",
+        }
+
+
+async def test_private_draft_threads_stay_private_after_publication(client, users):
+    """Publishing content cannot publish private thread text or inherited replies."""
+    page = await create(client)
+    root = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={"revision_id": page["revision_id"], "body": "Private operator concern"},
+    )
+    assert root.status_code == 200, root.text
+    thread = root.json()
+    await publish(client, page)
+    visible = await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    assert visible.json()["items"] == []
+    denied = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "parent_id": thread["id"],
+            "body": "Guessing a private thread ID",
+        },
+    )
+    assert denied.status_code == 404, denied.text
+    private_reply = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": page["revision_id"],
+            "parent_id": thread["id"],
+            "body": "Private reply after publication",
+        },
+    )
+    assert private_reply.status_code == 200, private_reply.text
+    assert (
+        await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    ).json()["items"] == []
+    assert (await client.get("/docs/comments", headers=ADMIN)).json()["total"] == 2
+    public_root = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={"revision_id": page["revision_id"], "body": "Public reader question"},
+    )
+    assert public_root.status_code == 200, public_root.text
+    public_reply = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": page["revision_id"],
+            "parent_id": public_root.json()["id"],
+            "body": "Public operator response",
+        },
+    )
+    assert public_reply.status_code == 200, public_reply.text
+    visible = (
+        await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    ).json()
+    assert {item["body"] for item in visible["items"]} == {
+        "Public reader question",
+        "Public operator response",
+    }
+
+
+async def test_private_thread_decisions_only_notify_operators_after_publish(
+    isolated_engine,
+):
+    """A formerly draft thread keeps its private notification audience after publish."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    principal = Principal(user_id="docs-private-events", role=Role.ADMIN)
+    async with factory() as writer:
+        writer.add(User(user_id=principal.user_id, role=Role.ADMIN))
+        await writer.commit()
+        page = await pages.create_page(
+            writer,
+            principal,
+            PageIn(slug="private-events", title="Private events", blocks=[block()]),
+        )
+        comment = await docs.add_comment(
+            writer,
+            principal,
+            page["id"],
+            CommentIn(revision_id=page["revision_id"], body="Private before publish"),
+        )
+        await pages.publish_page(
+            writer,
+            principal,
+            page["id"],
+            Expected(expected_revision_id=page["revision_id"]),
+        )
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            await docs.resolve_comment(
+                writer, principal, comment["id"], ResolveIn(resolved=True)
+            )
+        assert await asyncio.wait_for(heard.get(), 5) == "docs_drafts"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+        async with factory() as writer:
+            await docs.add_comment(
+                writer,
+                principal,
+                page["id"],
+                CommentIn(
+                    revision_id=page["revision_id"],
+                    parent_id=comment["id"],
+                    body="Private after publish",
+                ),
+            )
+        assert await asyncio.wait_for(heard.get(), 5) == "docs_drafts"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+
+
+async def test_reply_parent_lookup_uses_identity_map(client, users, session):
+    """Two parent get calls reuse one loaded instance and issue only one SELECT."""
+    page = await create(client)
+    await publish(client, page)
+    comment = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={"revision_id": page["revision_id"], "body": "A public thread"},
+    )
+    assert comment.status_code == 200, comment.text
+    session.expunge_all()
+    with statement_log(session) as statements:
+        response = await client.post(
+            f"/docs/pages/{page['id']}/comments",
+            headers=READER,
+            json={
+                "revision_id": page["revision_id"],
+                "parent_id": comment.json()["id"],
+                "body": "Public reply",
+            },
+        )
+    assert response.status_code == 200, response.text
+    parent_reads = [sql for sql in statements if "FROM doc_comments" in sql]
+    assert len(parent_reads) == 1, parent_reads

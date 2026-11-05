@@ -14,6 +14,7 @@ from PIL import Image, ImageSequence, UnidentifiedImageError
 
 from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
 from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.services import docs_comments as comments
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
 from ge_core.ports.storage import ObjectStorage
@@ -125,6 +126,55 @@ async def search(
 ) -> dict:
     """Search bounded selected-audience content without examining private sources."""
     return await docs.pages(session, principal, view, limit, offset, q)
+
+
+@router.get("/pages/{page_id}/comments")
+async def page_comments(
+    page_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    resolved: bool | None = None,
+    view: content.View = "published",
+    limit: Limit = 100,
+    offset: Offset = 0,
+) -> dict:
+    """Read revision-bound discussions with conservative earlier-text anchors."""
+    return await comments.comments(
+        session, principal, page_id, resolved, limit, offset, view
+    )
+
+
+@router.get("/comments")
+async def comment_queue(
+    principal: CurrentUser,
+    session: DbSession,
+    resolved: bool | None = None,
+    limit: Limit = 100,
+    offset: Offset = 0,
+) -> dict:
+    """Read an operator's discussion queue across private and published pages."""
+    return await comments.comments(
+        session, principal, None, resolved, limit, offset, "draft"
+    )
+
+
+@router.post("/pages/{page_id}/comments")
+async def add_comment(
+    page_id: UUID, body: content.CommentIn, principal: CurrentUser, session: DbSession
+) -> dict:
+    """Add a page thread, selected-text comment, or one-level reply."""
+    return await comments.add_comment(session, principal, page_id, body)
+
+
+@router.post("/comments/{comment_id}/resolve", operation_id="resolveDocsComment")
+async def resolve_comment(
+    comment_id: UUID,
+    body: content.ResolveIn,
+    principal: CurrentUser,
+    session: DbSession,
+) -> dict:
+    """Resolve or reopen a thread and its replies as an operator."""
+    return await comments.resolve_comment(session, principal, comment_id, body)
 
 
 def image_type(data: bytes) -> str:

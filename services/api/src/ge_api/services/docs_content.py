@@ -410,7 +410,7 @@ class RestoreIn(Expected):
     revision_id: UUID
 
 
-class CommentIn(Input):
+class DocsCommentIn(Input):
     """A page thread, block anchor, or reply pinned to exactly one revision."""
 
     revision_id: UUID
@@ -422,7 +422,7 @@ class CommentIn(Input):
     parent_id: UUID | None = None
 
 
-class ResolveIn(Input):
+class DocsResolveIn(Input):
     """Explicitly set a root thread's resolution."""
 
     resolved: bool
@@ -484,3 +484,7 @@ class AcceptIn(Input):
     """A block proposal requires the current draft; new-page proposals have no base."""
 
     expected_revision_id: UUID | None = None
+
+
+CommentIn = DocsCommentIn
+ResolveIn = DocsResolveIn
