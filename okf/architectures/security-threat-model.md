@@ -908,6 +908,18 @@ Benchmark grants resolve one active account by complete email, matched case-inse
 
 Benchmark-derived authoring writes lock the task family identity, task/draft rows and granting benchmark rows before rechecking edit access. Grant downgrade, revocation, archive and member removal therefore complete before that check or wait for the write transaction. Task locks use NO KEY UPDATE so launch foreign-key reads remain compatible; the identity lock preserves deletion ordering.
 
+## Published custom benchmarks (2026-11-05)
+
+Publishing gives every signed-in account a View grant on the benchmark, plus run and fork rights over its
+members (`okf/datasets/custom-benchmarks.md`, Publishing). Anyone signed in can then run another user's tasks
+on their own credentials, so a malicious member could try to read what the agent environment holds. Only
+admins publish today; an owner's request will need a security scan before approval. Publishing refuses
+unapproved generated members, and owner-only and draft groups stay private. Signed-out visitors get nothing.
+Publish and unpublish clear cached stream grants on every replica. For a repository-kept benchmark, every
+reader's Prompts reads fetch the repository's declared prompt files with the owner's GitHub App installation
+token; `read_prompt_file` serves no other path. Archiving or deleting a published benchmark closes it to
+everyone but the owner, editors and admins.
+
 ## Zero pilot replica privilege (2026-10-18)
 
 The optional `ge-dev-zero` VM is a privileged database infrastructure boundary. Its separate IAM identity has Cloud SQL connector access and a PostgreSQL REPLICATION role, plus CREATE on the application database for Zero metadata schemas. Logical decoding can expose WAL beyond ordinary column SELECT grants. The publication allowlist limits this cache's configured replicated payload; it does not turn the replica credential into a tenant-scoped database identity.
