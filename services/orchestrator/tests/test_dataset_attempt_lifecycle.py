@@ -244,7 +244,7 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    # The flag is raised on a detached thread, so wait for it with a bound.
+    # The wrapper sets the flag on the loop; the bound only guards a regression.
     assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
 
 
