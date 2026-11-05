@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import os
+import select
 import subprocess
 import sys
 import threading
@@ -194,6 +195,8 @@ def test_a_killed_workers_work_dir_is_swept_as_soon_as_its_process_is_gone(
     )
     try:
         assert holder.stdout is not None
+        started, _, _ = select.select([holder.stdout], [], [], 60)
+        assert started, "the holding attempt never reported its work dir"
         work_dir = Path(holder.stdout.readline().strip())
         assert work_dir.joinpath("half-copied").is_file()
         _sweep_abandoned_attempts(final_root.parent)
@@ -366,16 +369,17 @@ async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
     monkeypatch.setattr(activity, "in_activity", lambda: True)
     monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
     flags: list[threading.Event | None] = []
+    started = asyncio.Event()
 
     @_heartbeating
     async def work() -> None:
         """Wait to be cancelled, keeping the flag a worker thread would see."""
         flags.append(_ATTEMPT_CANCELLED.get())
+        started.set()
         await asyncio.Event().wait()
 
     task = asyncio.create_task(work())
-    while not flags:
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(started.wait(), timeout=5)
     assert flags[0] is not None and not flags[0].is_set()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

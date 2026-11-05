@@ -674,8 +674,9 @@ async def test_cancellation_finalizer_keeps_the_short_retry_ceiling() -> None:
                 task_queue=task_queue,
                 execution_timeout=timedelta(minutes=5),
             )
-            while not activities.started:
-                await asyncio.sleep(0.05)
+            async with asyncio.timeout(60):
+                while not activities.started:
+                    await asyncio.sleep(0.05)
             await handle.cancel()
             with pytest.raises(WorkflowFailureError):
                 await handle.result()
