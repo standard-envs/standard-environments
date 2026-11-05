@@ -3203,12 +3203,13 @@ def test_a_server_whose_leader_exits_is_ended_with_its_group(tmp_path: Path) -> 
 
 
 def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> None:
-    """`mise run web` is the one documented way to start the web dev server."""
+    """`mise run web` is the one documented way to start the web dev server, and each
+    start installs web's packages and links Zero's shared sources to them."""
     mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())
 
     assert (
-        '../scripts/web_dev.py --before "pnpm install --frozen-lockfile" pnpm dev'
-        in mise["tasks"]["web"]["run"]
+        '../scripts/web_dev.py --before "make -C .. -B web/node_modules '
+        'services/zero/node_modules" pnpm dev' in mise["tasks"]["web"]["run"]
     )
 
 

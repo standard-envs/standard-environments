@@ -89,3 +89,31 @@
   status: pass
   method: "Read the changed sentence against routers/live.py (handler stream_changes), main.py _operation_id (derived from the handler name) and openapi.json (/live/stream operationId streamChanges, /task-qa/sessions/{session_id}/stream keeps stream); test_the_upload_routes_document_their_answers_under_their_own_names fails before (397 operations, 396 ids) and passes after. The rest of the note was not re-read."
   details: "GET /live/stream's OpenAPI operation id is streamChanges, no longer a duplicate of Task QA's stream."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T04:25:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because mise.toml changed: only the web task's --before command, now make -C .. -B web/node_modules services/zero/node_modules (pnpm install, then the Zero package links). Searched the three notes for mise run web, pnpm install, web_dev, --before, services/zero and npm ci; local-workos-setup names mise run web only for its ports and API URL, and the other two not at all. Not otherwise re-read."
+  details: "The web dev task's install step also links Zero's packages."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T04:25:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because mise.toml changed: only the web task's --before command, now make -C .. -B web/node_modules services/zero/node_modules (pnpm install, then the Zero package links). Searched the three notes for mise run web, pnpm install, web_dev, --before, services/zero and npm ci; local-workos-setup names mise run web only for its ports and API URL, and the other two not at all. Not otherwise re-read."
+  details: "The web dev task's install step also links Zero's packages."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T04:25:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because mise.toml changed: only the web task's --before command, now make -C .. -B web/node_modules services/zero/node_modules (pnpm install, then the Zero package links). Searched the three notes for mise run web, pnpm install, web_dev, --before, services/zero and npm ci; local-workos-setup names mise run web only for its ports and API URL, and the other two not at all. Not otherwise re-read."
+  details: "The web dev task's install step also links Zero's packages."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T04:25:37Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against mise.toml's web task (--before make -C .. -B web/node_modules services/zero/node_modules), scripts/web_dev.py (runs --before ahead of every start) and the Makefile target; ran that before-command from web/ (pnpm install, then the links) and test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper, which fails on main's mise.toml. The rest of the note was not re-read."
+  details: "mise run web links the packages Zero's shared sources import to web's copies at each start."
