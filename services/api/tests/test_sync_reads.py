@@ -2,6 +2,8 @@
 nothing."""
 
 import asyncio
+import json
+import logging
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -147,6 +149,26 @@ async def test_empty_revalidation_checks_live_account(
         "/sync/authorize", headers=headers, json={"resources": []}
     )
     assert response.status_code == 401
+
+
+async def test_an_authorize_request_line_names_its_user(
+    client, users, sync_enabled, caplog
+):
+    """Zero's authorize call logs the account its token names, as a session does."""
+    token = await _token(client)
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"resources": []},
+    )
+    assert response.status_code == 200, response.text
+    [record] = [
+        r for r in caplog.records if r.name == "uvicorn.error.ge_api.performance"
+    ]
+    line = json.loads(record.message.removeprefix("api_request "))
+    assert (line["route"], line["user"]) == ("/sync/authorize", "dev-contributor")
 
 
 async def test_bad_expired_and_wrong_audience_tokens_are_rejected(

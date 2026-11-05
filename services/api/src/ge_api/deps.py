@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import BlogReviewer
-from ge_api.performance import measure_stage
+from ge_api.performance import measure_stage, record_user
 from ge_api.services import blog_reviews, signed_tokens
 from ge_api.services.blog_drafts import DRAFT_ROLES
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
@@ -296,6 +296,7 @@ async def get_current_user(request: Request) -> Principal:
             detail="no valid identity on request",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    record_user(principal.user_id)
     require_complete_profile(request, principal)
     return principal
 
@@ -338,6 +339,7 @@ async def get_optional_user(request: Request) -> Principal | None:
             headers={"WWW-Authenticate": "Bearer"},
         )
     if principal is not None:
+        record_user(principal.user_id)
         require_complete_profile(request, principal)
     return principal
 
@@ -585,6 +587,7 @@ async def get_draft_author(request: Request) -> Principal:
         found = await get_services(request).identity.principal_for(subject)
         if found is None:
             raise HTTPException(401, "this account is no longer active")
+        record_user(found.user_id)
         require_complete_profile(request, found)
         principal = found
     else:
