@@ -337,6 +337,50 @@ async def test_overlapping_curation_attempts_leave_one_correct_envelope(
     assert len(seen) == 2
 
 
+async def test_an_install_landing_between_the_check_and_the_rename_is_matched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rename that loses to another attempt's install accepts its equal envelope."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    real_rename = os.rename
+    at_rename = threading.Event()
+    proceed = threading.Event()
+    renames: list[Path] = []
+
+    def rename_after_the_other_install(source, target) -> None:
+        """Hold the first attempt between its existence check and its rename."""
+        renames.append(Path(source))
+        if len(renames) == 1:
+            at_rename.set()
+            assert proceed.wait(timeout=30)
+        real_rename(source, target)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset",
+        lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts.os.rename", rename_after_the_other_install
+    )
+    late = asyncio.create_task(asyncio.to_thread(_curate_atomically, context, report))
+    assert await asyncio.to_thread(at_rename.wait, 30)
+    assert not final_root.exists()  # the late attempt passed its existence check
+
+    first = await asyncio.to_thread(_curate_atomically, context, report)
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    proceed.set()
+    late_result = await late
+
+    assert first.root == late_result.root == final_root
+    assert len(renames) == 2
+    assert not renames[0].exists()  # the late attempt dropped its copy
+    assert final_root.joinpath("admission-report.v1.json").is_file()
+    assert not list(final_root.parent.glob(".run-id.curating-*"))
+
+
 async def test_cancelled_attempt_installs_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
