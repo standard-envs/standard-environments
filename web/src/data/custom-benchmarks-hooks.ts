@@ -5,11 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import {
+  fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchSharedCustomBenchmarks,
   fetchTaxonomyRegistry,
+  type CommunityFilters,
   type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
@@ -19,6 +21,8 @@ import { groupActive, useRunGroups } from "./run-groups-hooks";
 export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
   shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
+  community: (userId: string, filters: CommunityFilters = {}) =>
+    ["custom-benchmarks", userId, "community", filters.q ?? "", filters.domain ?? "", filters.capability ?? ""] as const,
   list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
   detail: (devUserId: string, benchmarkId: string, readEpoch = 0) =>
     ["custom-benchmarks", devUserId, benchmarkId, ...(readEpoch > 0 ? ["sync-fallback", readEpoch] : [])] as const,
@@ -158,5 +162,16 @@ export function useSharedBenchmarks(userId: string) {
   return useQuery({
     queryKey: customBenchmarkKeys.shared(userId),
     queryFn: ({ signal }) => fetchSharedCustomBenchmarks(signal),
+  });
+}
+
+/** Published Community benchmarks matching the filters; they re-read when an admin
+ *  publishes, changes or unpublishes one. */
+export function useCommunityBenchmarks(userId: string, filters: CommunityFilters = {}) {
+  const queryKey = customBenchmarkKeys.community(userId, filters);
+  useLiveSubjects([liveSubject.community], queryKey);
+  return useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchCommunityBenchmarks(filters, signal),
   });
 }

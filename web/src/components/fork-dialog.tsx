@@ -107,7 +107,8 @@ export function ForkDialog({
   const total = candidates.length;
   // Resolution drops a task a publication holds twice, so the heading follows it.
   const shown = status.kind === "resolving" || status.kind === "resolve-failed" ? count : total;
-  const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null) ?? [];
+  // A locked (published) benchmark refuses its owner's forks into it, so it is not offered.
+  const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null && !item.locked) ?? [];
   const ready =
     status.kind === "choosing" &&
     total > 0 &&
