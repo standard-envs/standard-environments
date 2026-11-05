@@ -915,6 +915,69 @@ it("rereads an open file when the window regains focus, so a newer save warns", 
   expect(await screen.findByText(/This file changed since you started editing/)).toBeInTheDocument();
 });
 
+/** Hold the listing reload a save or discard starts; the returned function releases it. */
+function holdListingReload(): () => void {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const listing = fixture.state.listing as object;
+  stubListing(async () => {
+    await held;
+    const view = views.get(BENCHMARK);
+    return Response.json(view ? { ...listing, view } : listing);
+  });
+  return release;
+}
+
+/** Wait until the open file was read again, then let React render what it returned. */
+async function afterFileReread(reads: number) {
+  await waitFor(() =>
+    expect(calls.filter((call) => call.method === "GET" && call.url.includes("/prompts/files/")).length).toBeGreaterThanOrEqual(reads),
+  );
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+
+it("never calls its own save a change underneath while the listing reloads", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  await user.type(editor, "mine");
+
+  const release = holdListingReload();
+  fixture.state.fileText = "# Orchestrator\nmine";
+  await user.click(screen.getByRole("button", { name: `Save ${SKILL}` }));
+  await afterFileReread(2);
+
+  expect(screen.queryByText(/changed since you started editing/)).toBeNull();
+  release();
+  await waitFor(() => expect(screen.getByRole("button", { name: `Save ${SKILL}` })).toBeDisabled());
+  expect(screen.queryByText(/changed since you started editing/)).toBeNull();
+});
+
+it("never calls its own discard a change underneath while the listing reloads", async () => {
+  const user = userEvent.setup();
+  const listing = twoTasks() as { skills: { files: { edited: boolean }[] }[] };
+  listing.skills[0].files[0].edited = true;
+  fixture.state.listing = listing;
+  fixture.state.fileText = "# Orchestrator\nedit";
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\nedit"));
+  await user.type(editor, " more");
+
+  const release = holdListingReload();
+  fixture.state.fileText = "# Orchestrator\n";
+  await user.click(screen.getByRole("button", { name: `Discard ${SKILL}` }));
+  await afterFileReread(2);
+
+  expect(screen.queryByText(/changed since you started editing/)).toBeNull();
+  release();
+  await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
+  expect(screen.queryByText(/changed since you started editing/)).toBeNull();
+});
+
 it("keeps the bulk edit folded until asked, then opens it on paper", /** Folded start, text kept across a close, paper card. */ async () => {
   const user = userEvent.setup();
   renderWorkspace();

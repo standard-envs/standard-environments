@@ -74,8 +74,9 @@ export function PromptEditor({
   const recoveryLost = recoveryUnavailable || (versionChanged && !save.isPending);
   const notText = file.error instanceof PromptFileNotText && !recoveryLost;
   const text = draft ?? file.data ?? "";
-  const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
   const busy = save.isPending || discard.isPending;
+  // A save or discard rereads the file before it clears the draft, so its own write is no conflict.
+  const changedUnderDraft = draft !== null && !busy && file.data !== undefined && file.data !== draftBase;
   const error = file.error ?? save.error ?? discard.error;
   const parts = path.split("/");
   const fileName = parts.at(-1);
