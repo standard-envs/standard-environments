@@ -53,6 +53,7 @@ async def test_rotating_channel_is_private_and_removed_after_phase(tmp_path):
 
 
 async def test_renewal_failure_retires_grant_and_records_phase_failure():
+    """A failed mint wakes the phase only after its file was retired."""
     renew = asyncio.Event()
     attempted = asyncio.Event()
     calls = 0
@@ -73,7 +74,8 @@ async def test_renewal_failure_retires_grant_and_records_phase_failure():
     ) as channel:
         path = channel.path
         renew.set()
-        await asyncio.wait_for(attempted.wait(), 1)
+        await asyncio.wait_for(channel.failure.wait(), 1)
+        assert attempted.is_set()
         assert channel.failed
         assert path is not None and not path.exists()
         with pytest.raises(RuntimeError, match="unavailable or invalid"):

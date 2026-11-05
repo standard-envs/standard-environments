@@ -69,9 +69,11 @@ class SourceTokenChannel:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
+        """Initialize the grant owner and its one-shot renewal-failure event."""
         self.host, self.mint, self.clock, self.sleep = host, mint, clock, sleep
         self.path: Path | None = None
         self.failed = False
+        self.failure = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._directory: tempfile.TemporaryDirectory[str] | None = None
 
@@ -126,6 +128,7 @@ class SourceTokenChannel:
         return token
 
     async def _maintain(self, token: PullToken) -> None:
+        """Refresh at the token deadline and notify when its grant is retired."""
         try:
             while True:
                 delay = (
@@ -134,7 +137,10 @@ class SourceTokenChannel:
                 await self.sleep(max(1, delay))
                 token = await self._refresh()
         except Exception:
-            # Retire the grant immediately; the phase poller cancels Harbor.
+            # Retire the grant before waking the phase to cancel Harbor.
             self.failed = True
             assert self.path is not None
-            self.path.unlink(missing_ok=True)
+            try:
+                self.path.unlink(missing_ok=True)
+            finally:
+                self.failure.set()

@@ -1,0 +1,32 @@
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:31:46Z"
+  kind: reread
+  status: pass
+  method: "Read the lane contract table and added VM completion paragraph against run_phase, _phase_change, SourceTokenChannel._maintain and the supervisor reaper callback; remaining note sections were not reverified."
+  details: "Both Batch phases wake on supervisor completion, Stop and source-token retirement; unconfirmed cleanup keeps its existing fail-closed retry cadence."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:34Z"
+  kind: reread
+  status: pass
+  method: "Read only the private expiring-file source-token paragraph against SourceTokenChannel._maintain and run_phase; searched polling references but did not reverify the rest of this runbook."
+  details: "Token retirement now wakes the VM phase directly rather than awaiting a status interval."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."

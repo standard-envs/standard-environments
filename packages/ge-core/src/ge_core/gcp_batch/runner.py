@@ -21,7 +21,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -67,6 +67,26 @@ logger = logging.getLogger(__name__)
 
 _MODEL_ROUTE = TypeAdapter(ModelRoute)
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+async def _phase_change(
+    exited: asyncio.Event,
+    stop: asyncio.Event | None,
+    channel: SourceTokenChannel | None,
+) -> None:
+    """Wait for supervisor completion, cancellation, or retired pull credentials."""
+    events = [exited]
+    if stop is not None:
+        events.append(stop)
+    if channel is not None:
+        events.append(channel.failure)
+    waits = [asyncio.create_task(event.wait()) for event in events]
+    try:
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in waits:
+            task.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
 
 
 class PhaseSetupError(RuntimeError):
@@ -355,6 +375,16 @@ async def run_phase(
             container_cpus=limits.cpus if limits else None,
             container_memory_mib=limits.memory_mib if limits else None,
         )
+        exited = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def supervisor_exited(ended_job: UUID) -> None:
+            """Deliver the reaper thread's exit notice to this phase's event loop."""
+            if ended_job == job_id:
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(exited.set)
+
+        runner.on_supervisor_exit = supervisor_exited
         # Watching before Harbor starts, so no early out-of-memory kill goes unseen.
         if usage is not None:
             usage.start()
@@ -363,6 +393,7 @@ async def run_phase(
                 await before_submit()
             handle: RunHandle = await runner.submit(spec)
         except BaseException:
+            runner.on_supervisor_exit = None
             if usage is not None:
                 await usage.stop()
             raise
@@ -399,8 +430,19 @@ async def run_phase(
                     handle = await runner.cancel(handle)
                     if handle.status in _TERMINAL:
                         break
-                await asyncio.sleep(poll_seconds)
-                handle = await runner.status(handle)
+                cancelling = (channel is not None and channel.failed) or (
+                    stop is not None and stop.is_set()
+                )
+                if cancelling or exited.is_set():
+                    # Cleanup still polls until local runtime exit notifications
+                    # can replace its receipt checks without releasing secrets early.
+                    if cancelling:
+                        await asyncio.sleep(poll_seconds)
+                    handle = await runner.status(handle)
+                    if handle.status not in _TERMINAL and not cancelling:
+                        await asyncio.sleep(poll_seconds)
+                else:
+                    await _phase_change(exited, stop, channel)
             if channel is not None and channel.failed:
                 cleanup_error = "source registry authentication renewal failed"
             if live is not None and live_task is not None:
@@ -408,6 +450,7 @@ async def run_phase(
                 await live_task
                 await live.finish()
         finally:
+            runner.on_supervisor_exit = None
             if live_task is not None and not live_task.done():
                 live_stop.set()
                 live_task.cancel()
