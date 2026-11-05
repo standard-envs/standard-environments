@@ -125,6 +125,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Task QA comparison preparation](architectures/task-qa-comparisons.md)
 - [Benchmark builder](architectures/benchmark-builder.md)
 - [Benchmark builder evals](architectures/benchmark-builder-evals.md)
+- [The run-analysis plugin (GE Analyze)](architectures/run-analysis-plugin.md)
 - [The run-analysis evals](architectures/run-analysis-evals.md)
 - [The code-review plugin and its evals](architectures/code-review-plugin.md)
 - [Repository sources through the GitHub App](architectures/repo-sources.md)
