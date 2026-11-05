@@ -66,7 +66,7 @@ agent count is final.
 | `scripts/ra_check.py --out DIR` | Validates task analyses, moves each valid `draft-` file to its own name, writes `ledger.tsv` | 0 all valid, 1 problems listed |
 | `scripts/ra_report.py groups [--capability KEY]\|master\|check\|finish [--partial] --out DIR` | Numbers, group, master and suggestion-check briefs, `results.csv`, final check; `--partial` records a task with no valid analysis as not analyzed instead of failing | 0 done, 1 something missing |
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
-| `scripts/ra_restore.py --order FILE --inputs DIR --out DIR` | App only, before the final check: deletes `run.json` and replays the fetch, previous recommendations and plan from freshly staged inputs, so the check reads evidence the agent could not have edited | 0 done, else the failing script's code |
+| `scripts/ra_restore.py --order FILE --inputs DIR --out DIR` | App only, before the final check: deletes `run.json` and replays the fetch, the previous recommendations and, for every target but a comparison, the plan from freshly staged inputs, so the check reads evidence the agent could not have edited | 0 done, else the failing script's code |
 
 Every script but `ra_restore.py` takes `--json`. `ra_common`, `ra_compare`, `ra_metrics`,
 `ra_judge_metrics` and `ra_tool_usage` are modules the scripts import, not commands. `ra_fetch.py --pass-at R` sets the reward an attempt must reach
@@ -177,9 +177,9 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
    fresh HOME, puts the skill under the CLI's skills folder and the scrubbed inputs in
    `$HOME/inputs`, and runs the CLI once in a sandbox with egress. The credential comes from a
    per-run secret `ge-plugin-<analysis_id>`.
-5. **Check.** After a clean exit, `ra_restore.py` replays fetch, previous recommendations and plan
-   from freshly staged inputs, then `ra_report.py finish --partial` runs from an untouched copy of
-   the skill, without egress, within 600 s. A failure stores no report and fails the run.
+5. **Check.** After a clean exit, `ra_restore.py` replays fetch, previous recommendations and,
+   except for a comparison, plan from freshly staged inputs. Then `ra_report.py finish --partial`
+   runs from an untouched copy of the skill, without egress, within 600 s. A failure stores no report and fails the run.
 6. **File.** The report is stored as one layer; the worker marks the analysis ready and deletes
    the secret. For a round, run group or jobs target it also turns `results.csv`, `findings.json`
    and `recommendations.json` into attempt, miss, issue and verdict rows; a comparison's report
