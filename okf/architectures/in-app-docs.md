@@ -50,6 +50,10 @@ Pending local edits survive in-app history navigation in memory for the current
 operator. Role changes, sign-out and shell unmount clear recovery. A changed
 server revision blocks automatic saving of a recovered draft.
 
+Block proposals are applied to their immutable base and the combined document is
+validated before admission. Conflicting IDs are refused, while IDs freed by a
+replaced subtree remain usable.
+
 Accepting a proposal writes a draft revision. It does not publish that revision.
 Revision history allows an operator to restore earlier content into a new draft.
 Page creation, edits and proposals reserve the creation slug `new`; new-page

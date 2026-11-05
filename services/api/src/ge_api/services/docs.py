@@ -1109,8 +1109,20 @@ async def add_proposal(
         _, revision = await revision_for_collaboration(
             session, principal, body.page_id, body.base_revision_id
         )
-        if body.target_block_id not in block_map(json.loads(revision.blocks)):
+        base_blocks = json.loads(revision.blocks)
+        if body.target_block_id is None or body.target_block_id not in block_map(
+            base_blocks
+        ):
             raise HTTPException(422, "proposal target is not in the base revision")
+        try:
+            validate_blocks(
+                apply_blocks(base_blocks, body.target_block_id, body.blocks, body.kind)
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                422,
+                "proposal conflicts with the base document's block IDs or structure",
+            ) from exc
     if body.parent_id:
         await page_revision(
             session, body.parent_id, "draft" if principal.is_admin else "published"

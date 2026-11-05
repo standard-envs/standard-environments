@@ -96,3 +96,10 @@
   status: pass
   method: "Read recovery store, editor autosave/conflict reconciliation, stable-ID editing links, AppShell identity cleanup and audience-scoped proposal query keys against the updated note. Reviewed failing-before/passing-after tests for reserved slugs, blank proposals, navigation recovery, changed server revisions and role downgrade caches. No rendered browser acceptance was available."
   details: "Addresses four headless-review findings and a reproduced cache privacy issue; private drafts survive same-identity in-app history navigation without auto-overwriting a changed revision."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T17:41:00Z"
+  kind: reread
+  status: pass
+  method: "Read add_proposal, apply_blocks and validate_blocks against the proposal-admission paragraph; read collision and removed-subtree reuse regressions with failing-before/passing-after outputs. No browser or production evidence is claimed."
+  details: "Reject impossible block proposals before they enter the queue using the actual acceptance transformation."

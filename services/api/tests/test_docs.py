@@ -384,9 +384,8 @@ async def test_proposals_accept_once_into_draft_and_preserve_help_targets(
     ] is None
 
 
-async def test_stale_and_duplicate_insertion_proposals_do_not_overwrite(client, users):
-    """A proposal's old base and duplicate block identifiers both produce review
-    conflicts."""
+async def test_stale_insertion_proposals_do_not_overwrite(client, users):
+    """A valid insertion needs review again after its immutable base becomes stale."""
     page = await create(client)
     await publish(client, page)
     body = {
@@ -394,16 +393,11 @@ async def test_stale_and_duplicate_insertion_proposals_do_not_overwrite(client, 
         "base_revision_id": page["revision_id"],
         "kind": "insert",
         "target_block_id": "intro",
-        "blocks": [block("Inserted", "intro")],
+        "blocks": [block("Inserted", "fresh-id")],
     }
-    proposal = (await client.post("/docs/proposals", headers=READER, json=body)).json()
-    assert (
-        await client.post(
-            f"/docs/proposals/{proposal['id']}/accept",
-            headers=ADMIN,
-            json={"expected_revision_id": page["revision_id"]},
-        )
-    ).status_code == 409
+    response = await client.post("/docs/proposals", headers=READER, json=body)
+    assert response.status_code == 200, response.text
+    proposal = response.json()
     changed = await edit(client, page, title="Changed")
     assert (
         await client.post(
@@ -768,3 +762,79 @@ async def test_blank_new_page_proposal_titles_are_rejected_on_submission(
     )
     assert response.status_code == 422, response.text
     assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "replacement"),
+    [
+        ("insert", [block("Duplicate target", "intro")]),
+        (
+            "replace",
+            [block("New first block", "replacement"), block("Collision", "elsewhere")],
+        ),
+        (
+            "replace",
+            [block("Rewritten first ID", "replacement"), block("Collision", "intro")],
+        ),
+    ],
+    ids=["insert-existing-target", "replace-existing-sibling", "rewritten-target"],
+)
+async def test_proposal_admission_rejects_conflicts_in_combined_base(
+    client, users, kind, replacement
+):
+    """Reject transformed block conflicts before storing an invalid suggestion."""
+    page = await create(client, blocks=[block(), block("Keep this", "elsewhere")])
+    await publish(client, page)
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "page_id": page["id"],
+            "base_revision_id": page["revision_id"],
+            "kind": kind,
+            "target_block_id": "intro",
+            "blocks": replacement,
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0
+
+
+@pytest.mark.parametrize("reuse_removed_child", [False, True])
+async def test_proposal_admission_preserves_valid_replacement_ids(
+    client, users, reuse_removed_child
+):
+    """Allow the target ID and IDs freed when the replaced subtree is removed."""
+    original = block() | {"children": [block("Old nested section", "nested")]}
+    page = await create(client, blocks=[original, block("Keep this", "elsewhere")])
+    await publish(client, page)
+    replacement = [block("Updated instructions", "intro")]
+    if reuse_removed_child:
+        replacement = [
+            block("First ID is rewritten", "replacement"),
+            block("Promoted nested section", "nested"),
+        ]
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "page_id": page["id"],
+            "base_revision_id": page["revision_id"],
+            "kind": "replace",
+            "target_block_id": "intro",
+            "blocks": replacement,
+        },
+    )
+    assert response.status_code == 200, response.text
+    accepted = await client.post(
+        f"/docs/proposals/{response.json()['id']}/accept",
+        headers=ADMIN,
+        json={"expected_revision_id": page["revision_id"]},
+    )
+    assert accepted.status_code == 200, accepted.text
+    expected_ids = (
+        ["intro", "nested", "elsewhere"]
+        if reuse_removed_child
+        else ["intro", "elsewhere"]
+    )
+    assert [item["id"] for item in accepted.json()["blocks"]] == expected_ids
