@@ -71,6 +71,7 @@ covers:
   - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
+  - "packages/ge-core/tests/test_conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
   - "packages/ge-core/src/ge_core/claude_conversation.py"
   - "packages/ge-core/src/ge_core/claude_usage.py"
@@ -375,9 +376,10 @@ deadlines remain absolute across keepalives, reconnects and claim retries.
 The native turn cancels its interrupt subscription before checkpoint publication.
 A terminal session transition records `execution_ended_at`, and usage backfill prefers
 that timestamp to the last real broker activity. Legacy records retain their heartbeat
-fallback; normal metering still uses Cloud Run's execution timestamps. Deploy the
-migration and API before rebuilding the plugin runtime image. Existing runtimes retain
-their two-second `/next` calls until their current generations drain, within 110 minutes.
+fallback; normal metering still uses Cloud Run's execution timestamps. The release
+applies the migration and deploys the API before updating the plugin-run job image.
+Existing runtimes retain their two-second `/next` calls until their current
+generations drain, within 110 minutes.
 The browser transcript stream's shared recovery timer is unchanged by this slice.
 
 Completed groups freeze their job membership and displayed aggregates;
@@ -663,6 +665,9 @@ background agent still running ten minutes after the last turn ends, so the repo
 App Server; Claude uses its streaming control protocol with an SDK MCP server over
 stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
 Stop cancels pending tool handlers before another turn may use the process.
+The Codex adapter retains Stop while awaiting its native turn ID, then interrupts
+that matching turn. A completion received first wins, and every turn exit clears
+the pending Stop.
 All adapters stay warm for ten idle minutes and checkpoint each turn. A later
 generation resumes the native thread; Claude restores its transcript under the new
 HOME's project path on a worker thread. Cancellation waits for that copy to finish

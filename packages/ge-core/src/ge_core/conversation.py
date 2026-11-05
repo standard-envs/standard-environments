@@ -38,6 +38,9 @@ class CodexConversation:
         self.sequence = 0
         self.thread_id: str | None = None
         self.turn_id: str | None = None
+        self._starting_turn = False
+        self._interrupt_requested = False
+        self._completed_turns: set[str] = set()
         self.usage: dict[str, Any] = {}
         self.tool_tasks: set[asyncio.Task[None]] = set()
 
@@ -113,6 +116,16 @@ class CodexConversation:
                         self.tool_tasks.add(task)
                         task.add_done_callback(self._tool_finished)
                     else:
+                        if event["method"] == "turn/completed":
+                            values = event.get("params", {})
+                            finished = values.get("turn", {}).get("id") or values.get(
+                                "turnId"
+                            )
+                            if finished and values.get("threadId") in (
+                                None,
+                                self.thread_id,
+                            ):
+                                self._completed_turns.add(finished)
                         await self.events.put(event)
                 elif (
                     future := self.pending.get(event.get("id"))
@@ -193,12 +206,19 @@ class CodexConversation:
         }
         if effort:
             params["effort"] = effort
-        result = await self.request("turn/start", params)
-        self.turn_id = result["turn"]["id"]
-        usage: dict[str, Any] = {}
-        previous = dict(self.usage)
-        message_id: str | None = None
+        self._starting_turn = True
+        self._interrupt_requested = False
+        self._completed_turns.clear()
         try:
+            result = await self.request("turn/start", params)
+            self.turn_id = result["turn"]["id"]
+            self._starting_turn = False
+            if self._interrupt_requested:
+                self._interrupt_requested = False
+                await self.interrupt()
+            usage: dict[str, Any] = {}
+            previous = dict(self.usage)
+            message_id: str | None = None
             while True:
                 event = await self.events.get()
                 method, values = event["method"], event.get("params", {})
@@ -251,10 +271,15 @@ class CodexConversation:
                     return
         finally:
             self.turn_id = None
+            self._starting_turn = False
+            self._interrupt_requested = False
+            self._completed_turns.clear()
 
     async def interrupt(self) -> None:
         """Ask Codex to stop the active turn without killing its session."""
-        if self.turn_id:
+        if self._starting_turn:
+            self._interrupt_requested = True
+        elif self.turn_id and self.turn_id not in self._completed_turns:
             await self.request(
                 "turn/interrupt", {"threadId": self.thread_id, "turnId": self.turn_id}
             )

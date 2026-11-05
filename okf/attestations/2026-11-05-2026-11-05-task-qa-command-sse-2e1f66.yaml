@@ -74,3 +74,17 @@
   status: pass
   method: "Read Task QA runtime command, authorization, lifecycle and metering paragraphs plus main-vm callback section against scoped PostgreSQL producers, existing-read context reference collection, listener disconnect availability, broker deadlines and backfill. Other sections were not re-read."
   details: "Command hints remain durable; every authorization hint targets current or historical source IDs. Existing streams reauthorize once on LISTEN loss; new connections return 503 before DB access. Producer-first deployment and legacy runtime drain remain required."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T18:21:08Z"
+  kind: reread
+  status: pass
+  method: "Read updated Codex Stop and runtime rollout paragraphs against conversation.py turn/start/interrupt lifecycle and deploy.yml main-VM report before plugin-run image activation. Re-read only those changed sections; other sections were not re-read."
+  details: "Codex retains Stop through native start acknowledgement, completion already observed wins, and terminal/failed/cancelled starts clear pending intent. Real JSON-RPC barrier regression fails before and passes after. Deployment wording describes activation order rather than image-build order."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T18:21:08Z"
+  kind: reread
+  status: pass
+  method: "Read updated Codex Stop and runtime rollout paragraphs against conversation.py turn/start/interrupt lifecycle and deploy.yml main-VM report before plugin-run image activation. Re-read only those changed sections; other sections were not re-read."
+  details: "Codex retains Stop through native start acknowledgement, completion already observed wins, and terminal/failed/cancelled starts clear pending intent. Real JSON-RPC barrier regression fails before and passes after. Deployment wording describes activation order rather than image-build order."
