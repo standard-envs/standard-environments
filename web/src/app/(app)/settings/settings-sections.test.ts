@@ -37,6 +37,11 @@ describe("settings sections", () => {
     expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: true, canWrite: true })).toBe(true);
   });
 
+  it("shows Activity to the owner alone, as its route allows", () => {
+    const activity = SETTINGS_SECTIONS.find((section) => section.id === "activity");
+    expect(activity).toMatchObject({ label: "Activity", audience: "owner" });
+  });
+
   it("shows Organizations only to accounts that can write, since its routes need it", () => {
     const orgs = SETTINGS_SECTIONS.find((section) => section.id === "organizations");
     expect(orgs?.audience).toBe("write");

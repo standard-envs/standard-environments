@@ -15,6 +15,7 @@ sources:
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/worker/src/ge_worker/schedules.py"
   - resource: "services/worker/src/ge_worker/workflows/dispatcher.py"
@@ -29,6 +30,7 @@ sources:
   - resource: "scripts/web_dev.py"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
@@ -37,6 +39,8 @@ covers:
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/lib/api-transport.ts"
+  - "web/src/lib/api-transport.test.ts"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/eslint.config.mjs"
   - "services/api/src/ge_api/routers/trials.py"
@@ -124,6 +128,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 
 ## Rules this sets for users
 
+- Settings > Activity, owner only, re-reads its counts when work starts, ends or launches. A
+  non-owner who asks for the `activity` subject hears nothing.
+
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
   second. These browser queries do not poll; backend reads listed below remain. The one change no write announces, a zone
@@ -190,6 +197,18 @@ migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a r
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
+bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
+in `job_submissions`, `analyses`, `task_qa_sessions` and `skill2env_generations`, and on an
+update of `status` in the first three, the column Activity reads for work in flight. A
+skill2env generation's in-flight work is its job's row, so its `stage` wakes nothing.
+`test_activity_hears_every_table_it_counts` compares the installed triggers with
+`PLUGIN_USE_SOURCES`, so a later source needs its triggers in its own migration. The 20261103
+subject functions are left as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
+one notice. `activity` names no row, so the owner check its REST read makes
+(`/admin/activity`) is also made at subscribe and revalidated on changed batches or resync.
 
 ## API: one stream per tab
 
@@ -198,8 +217,8 @@ listener calls `live_wakes.resync` after a reconnect (notices may have been lost
 down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
-subjects it kept, then one `data:` frame per batch of changed subjects. Operator membership
-comes from that registry, and `refresh_operator_subjects` reauthenticates the copied request
+subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
+come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
 headers through `services.identity.authenticate` before ready and each changed batch or resync.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
@@ -237,6 +256,12 @@ falls between them. `readUntil` and `waitForQuery` serve the two imperative wait
 pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
+
+For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
+verified access token's `exp` with one deadline independent of private writes. A fresh
+stream request passes through AuthKit again; the browser re-reads after reconnection.
+The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
+development-identity, other API requests and other streams retain their existing lifetime.
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
