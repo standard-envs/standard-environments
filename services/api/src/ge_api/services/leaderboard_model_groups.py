@@ -45,6 +45,7 @@ from ge_api.services.dataset_leaderboard import community_scope, creator_scope
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     benchmark_group_evidence,
+    benchmark_member_families,
     classify_executions,
     group_evidence,
     merge_original_configurations,
@@ -123,6 +124,8 @@ class ModelGroupContext:
     tasks: list[Task]
     row: LeaderboardModelSettings | None
     groups: list[LeaderboardModelGroupDefinition]
+    #: Member families; a saved task outside them is dropped. None for a dataset.
+    members: frozenset[tuple[str, str]] | None = None
 
 
 # Review 4433117784: requests and rebuilds share this owner policy context.
@@ -140,7 +143,11 @@ async def model_group_context(
         tasks = await visible_benchmark_group_tasks(
             session, owner.benchmark, owner.principal, slots
         )
+        members: frozenset[tuple[str, str]] | None = await benchmark_member_families(
+            session, owner.benchmark
+        )
     else:
+        members = None
         if owner.kind == "public":
             scope = community_scope(owner.owner_id)
         else:
@@ -180,7 +187,7 @@ async def model_group_context(
         for _, value in saved
         if value is not None
     ]
-    return ModelGroupContext(owner, evidence, tasks, row, groups)
+    return ModelGroupContext(owner, evidence, tasks, row, groups, members)
 
 
 async def default_audience(
@@ -221,7 +228,8 @@ def _version(context: ModelGroupContext) -> str:
 def _families(
     context: ModelGroupContext, definition: dict[str, Any]
 ) -> dict[tuple[str, str], str]:
-    """Resolve fixed saved families without dropping an unavailable required task."""
+    """Resolve fixed saved families, refusing a saved task the viewer cannot see; a
+    family that left the benchmark is dropped, as Standard's groups drop it."""
     visible = {(task.org, task.name) for task in context.tasks}
     current = {str(task.task_id): (task.org, task.name) for task in context.tasks}
     families = {}
@@ -229,11 +237,21 @@ def _families(
         value = definition.get("task_families", {}).get(str(task_id)) or current.get(
             str(task_id)
         )
+        members = context.members
+        # Review finding (PR 1472, a save made while a member is out drops its id) is
+        # the owner's rule: a removed task behaves as if it was never there, so a save
+        # stores the task list the editor shows, and a re-added task is not selected.
+        if value is not None and members is not None and tuple(value) not in members:
+            continue
         if value is None or tuple(value) not in visible:
             raise BenchmarkRevisionNotFound(
                 "saved model-group tasks are unavailable; choose visible tasks"
             )
         families[tuple(value)] = str(task_id)
+    if definition["task_ids"] and not families:
+        raise BenchmarkRevisionNotFound(
+            "every saved model-group task left the benchmark; choose current tasks"
+        )
     return families
 
 
@@ -449,7 +467,12 @@ async def write_model_settings(
     await mark_setups(session, setup_kind(row), [row.id], DEFINITION)
     request_rebuilds(session, [(setup_kind(row), context.owner.owner_id)])
     return ModelGroupContext(
-        context.owner, context.evidence, context.tasks, row, body.groups
+        context.owner,
+        context.evidence,
+        context.tasks,
+        row,
+        body.groups,
+        context.members,
     )
 
 

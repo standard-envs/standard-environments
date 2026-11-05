@@ -1,0 +1,47 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T13:55:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Overall leaderboard section (saved groups, Grouping, Model groups paragraphs) against visible_benchmark_group_tasks, without_removed_members, group_unavailable and group_page in services/leaderboard_groups.py and _families in services/leaderboard_model_groups.py; ran test_leaderboard_groups.py and test_leaderboard_model_groups.py. The rest of the note was not re-read."
+  details: "New paragraph: saved groups and Model groups compare only current members' families, drop a removed member when read, list the picker in member order, and read an emptied group as unavailable."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T13:55:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard, model group, saved group, remove and set_member_order; no text describes the leaderboard task picker or saved-group task sets. Did not read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T14:23:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'What marks a board' bullet for member changes against mark_member_boards and _compared_task_ids in services/analyze_stats.py and without_removed_members in services/leaderboard_groups.py; ran test_analyze_board.py. The rest of the note was not re-read."
+  details: "Member-change bullet: the rebuild drops a family that left the benchmark from saved groups and model setups, keeps their boards over the rest, stops recording the task id, restores it on re-add; only an emptied group keeps no board."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T14:23:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the members-only paragraph in Overall leaderboard after the review round: picker member order also beside a saved group (read_groups), board coverage from the pruned group (analyze_stats._compared_task_ids)."
+  details: "No text change this round; the paragraph already states member order and the drop-on-read rule."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T14:23:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for member, saved group, model setup and task famil; the one hit (campaign_readable, line 88) is about campaign visibility, which this PR does not touch. Did not read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T15:04:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the member-change bullet in 'What marks a board' and the custom status read paragraph (the two flags) against _saved_families, _checked_group and _status in services/analyze_stats.py; ran test_analyze_board.py. The rest of the note was not re-read."
+  details: "Status flags now cover only current members' families, as the stored board does; re-adding a family restores it only to a group or setup not saved while it was out."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T15:04:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the members-only paragraph in Overall leaderboard against read_groups and without_removed_members in services/leaderboard_groups.py and _families in services/leaderboard_model_groups.py; ran test_leaderboard_groups.py and test_leaderboard_model_groups.py. The rest of the note was not re-read."
+  details: "Added: a save made while a member is out stores what the editor shows, so re-adding that member later does not select it in that group or setup."

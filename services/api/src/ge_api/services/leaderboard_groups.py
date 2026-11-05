@@ -11,6 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
@@ -181,10 +182,14 @@ async def visible_benchmark_group_tasks(
     principal: Principal,
     slots: list[Any],
 ) -> list[Task]:
-    """Read the task families visible through current membership or authorized slots."""
+    """Read current members' task families: a member, or another version of one that
+    ran in an authorized slot; a removed member's family is no longer offered."""
+    members = _member_families(benchmark).subquery()
     tasks = await fetch_rows(
         session,
-        sa.select(Task).where(
+        sa.select(Task)
+        .join(members, sa.and_(Task.org == members.c.org, Task.name == members.c.name))
+        .where(
             visible_to(principal),
             sa.or_(
                 Task.task_id == sa.any_(uuid_array({r[1].task_id for r in slots})),
@@ -194,9 +199,48 @@ async def visible_benchmark_group_tasks(
                     )
                 ),
             ),
-        ),
+        )
+        # The picker lists families in the benchmark's own order.
+        .order_by(members.c.ordinal, Task.version, Task.task_id),
     )
     return [r[0] for r in tasks]
+
+
+def _member_families(benchmark: CustomBenchmark) -> sa.Select[Any]:
+    """Each current member's (org, name) family, hidden ones included, with its first
+    place in the member list."""
+    member = aliased(Task)
+    return (
+        sa.select(
+            member.org,
+            member.name,
+            sa.func.min(CustomBenchmarkTask.ordinal).label("ordinal"),
+        )
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == member.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        .group_by(member.org, member.name)
+    )
+
+
+async def benchmark_member_families(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> frozenset[tuple[str, str]]:
+    """Every current member's family; saved groups and setups count only these."""
+    rows = await session.execute(_member_families(benchmark))
+    return frozenset((org, name) for org, name, _ordinal in rows)
+
+
+def without_removed_members(
+    group: LeaderboardComparisonGroup,
+    selected: dict[UUID, tuple[str, str]],
+    members: frozenset[tuple[str, str]] | None,
+) -> LeaderboardComparisonGroup:
+    """*group* without saved tasks whose family left the benchmark (None: a dataset);
+    a task with no known family stays, so `group_unavailable` still refuses it."""
+    if members is None or group.legacy:
+        return group
+    kept = [t for t in group.task_ids if t not in selected or selected[t] in members]
+    return group.model_copy(update={"task_ids": kept})
 
 
 def selected_families(
@@ -247,7 +291,9 @@ def group_unavailable(
     # Dropping unavailable required tasks could rank an incomplete comparison.
     # The same rule masks private identifiers before serializing editor settings.
     return (
-        None in families
+        # Saves refuse an empty group, so only removed members can empty one.
+        not group.task_ids
+        or None in families
         or len(set(families)) != len(group.task_ids)
         or not set(families) <= visible
         or (group.run_group_ids is not None and not set(group.run_group_ids) <= run_ids)
@@ -318,6 +364,11 @@ async def read_groups(
         for group in groups
         for task_id, family in selected_families(stored, group, saved_rows).items()
     }
+    members = await benchmark_member_families(session, benchmark)
+    # Review finding (PR 1472, a save made while a member is out drops its id, so
+    # re-adding it does not re-select it) is the owner's rule: a removed task behaves as
+    # if it was never there, so a save stores what the editor shows.
+    groups = [without_removed_members(g, chosen_families, members) for g in groups]
     aliases = _visible_aliases(chosen_families, visible_tasks, saved_rows)
     visible_groups = [
         g.model_copy(
@@ -345,7 +396,8 @@ async def read_groups(
         return LeaderboardGroupsSummary(
             archived=benchmark.archived_at is not None, groups=visible_groups
         )
-    for task in [r[0] for r in saved] + visible_tasks:
+    # Members first, in member order; a saved row only adds versions to its family.
+    for task in visible_tasks + [r[0] for r in saved]:
         family = families.setdefault(
             (task.org, task.name),
             {
@@ -870,6 +922,7 @@ async def comparison_leaderboard(
             ),
             stored=await benchmark_owner(benchmark).definitions(session),
             partitions=partitions,
+            members=await benchmark_member_families(session, benchmark),
         ),
         partition_id,
         limit,
@@ -893,6 +946,8 @@ class GroupEvidence:
     partitions: Callable[[dict[tuple[str, str], str]], Awaitable[dict[str, Any]]]
     #: Whether each pool is a run, which the run-only boundaries and counts name.
     run_pools: bool = True
+    #: Member families; a saved task outside them is dropped. None for a dataset.
+    members: frozenset[tuple[str, str]] | None = None
 
 
 async def group_page(
@@ -915,6 +970,9 @@ async def group_page(
         sa.select(Task, visible_to(principal)).where(
             Task.task_id == sa.any_(uuid_array(group.task_ids))
         ),
+    )
+    group = without_removed_members(
+        group, selected_families(source.stored, group, chosen), source.members
     )
     chosen_families = selected_families(source.stored, group, chosen)
     visible_families = {(task.org, task.name) for task in source.visible_tasks}

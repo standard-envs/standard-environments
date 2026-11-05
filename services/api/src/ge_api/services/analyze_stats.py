@@ -96,12 +96,14 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
-    read_groups as read_saved_groups,
-)
-from ge_api.services.leaderboard_groups import (
+    benchmark_member_families,
     saved_groups,
     selected_families,
     visible_run_scope,
+    without_removed_members,
+)
+from ge_api.services.leaderboard_groups import (
+    read_groups as read_saved_groups,
 )
 from ge_api.services.leaderboard_model_refresh import (
     mark_model_group_settings,
@@ -207,6 +209,26 @@ async def _group_families(
         )
     ).all()
     return set(selected_families(stored, group, list(rows)).values())
+
+
+async def _compared_task_ids(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    stored: list[dict[str, Any]],
+    group: LeaderboardComparisonGroup,
+) -> list[UUID]:
+    """A saved group's task ids without those whose family left the benchmark, which
+    is what its leaderboard compares (`without_removed_members`)."""
+    if group.legacy:
+        return list(group.task_ids)
+    rows = (
+        await session.execute(
+            sa.select(Task).where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
+        )
+    ).all()
+    members = await benchmark_member_families(session, benchmark)
+    chosen = selected_families(stored, group, list(rows))
+    return without_removed_members(group, chosen, members).task_ids
 
 
 def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
@@ -750,6 +772,7 @@ async def _refresh_group(
             ]
         except BenchmarkRevisionNotFound:
             pages = []
+    compared = await _compared_task_ids(session, benchmark, listed, group)
     if pages:
         summary = await read_saved_groups(session, benchmark, owner, summary_only=True)
         position = [g.group_id for g in saved_groups(listed)].index(group.group_id)
@@ -783,7 +806,7 @@ async def _refresh_group(
                 for e in row.evidence
             }
         )
-        tasks = {*group.task_ids, *await _trial_tasks(session, covered)}
+        tasks = {*compared, *await _trial_tasks(session, covered)}
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
         run_ids = _page_runs(benchmark, group, runs)
@@ -1584,30 +1607,18 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     return marked
 
 
-async def _listed_families(
-    session: AsyncSession, benchmark: CustomBenchmark
-) -> set[Family]:
-    """The families of the benchmark's task list, which its legacy group compares."""
-    rows = await session.execute(
-        sa.select(Task.org, Task.name)
-        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-    )
-    return {(org, name) for org, name in rows}
-
-
 async def _saved_families(
     session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
 ) -> set[Family]:
-    """Every family these saved groups compare; a legacy one compares the task list."""
+    """Every current member's family these saved groups compare, as their boards do; a
+    legacy one compares the whole task list."""
     families: set[Family] = set()
     stored = await benchmark_owner(benchmark).definitions(session)
+    members = await benchmark_member_families(session, benchmark)
     for group in saved_groups(stored):
         if group.group_id in group_ids:
             compared = await _group_families(session, stored, group)
-            if compared is None:
-                compared = await _listed_families(session, benchmark)
-            families |= compared
+            families |= members if compared is None else compared & members
     return families
 
 

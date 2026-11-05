@@ -153,7 +153,12 @@ reader (see "Marks and the lazy rebuild"). The writers:
   version it names, or any version of a family it compares, is dropped or added. Moving a
   member to another version of its task (`repoint_members`) changes no board. Deleting a
   member's task version (`task_deletion.remove_version`) marks the same boards, read before
-  the row goes, and asks for their rebuild after the commit.
+  the row goes, and asks for their rebuild after the commit. The rebuild compares only current
+  members' families (2026-11-05): a family that left the benchmark is dropped from each saved
+  group and model setup naming it, whose board is rebuilt over the rest and stops recording
+  that task's id; re-adding a version of the family brings it back to a group or setup that
+  still names it, while one saved in between stored what its editor showed and no longer does.
+  Only a group left with no task keeps no board.
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
@@ -561,8 +566,8 @@ calculates nothing but `stats.regrades`, which counts only the grades the viewer
 (`job_visible_to`, `trial_visible_to`), as the leaderboard's grade counts do, so another
 user's private grade of a run is neither shown nor counted. A group the benchmark no
 longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
-The two flags cover the board's and the judge's trials and every task the group
-compares, trial or not, as the leaderboard's flags cover its member tasks.
+The two flags cover the board's and the judge's trials and every current member's task the
+group compares, trial or not, as the leaderboard's flags cover its member tasks.
 
 `GET /datasets/{id}/analyze?group_id=&partition_id=` returns one dataset group's board in
 the same shape, with the public groups' pairing. `group_id` is required. A public group is
