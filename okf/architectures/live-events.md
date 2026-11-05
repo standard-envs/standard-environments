@@ -25,6 +25,16 @@ covers:
   - "web/src/lib/live-events.tsx"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/eslint.config.mjs"
+  - "services/api/src/ge_api/routers/trials.py"
+  - "services/zero/src/launcher.ts"
+  - "services/worker/src/ge_worker/schedules.py"
+  - "services/worker/src/ge_worker/workflows/dispatcher.py"
+  - "infra/main-vm/compose.yaml"
+  - "infra/main-vm/ge-release.sh"
+  - "infra/main-vm/set-release.sh"
+  - "infra/zero/ge-zero-release.sh"
+  - "infra/zero/set-zero-release.sh"
+  - ".github/workflows/deploy.yml"
 related:
   - "okf/architectures/zero-display-sync.md"
   - "okf/runbooks/agent-and-review.md"
@@ -181,11 +191,18 @@ The 2026-11-05 audit identified these remaining reads; no conversion is claimed 
 - Zero checks the publication every 60 s and authorization/retransformation every 5 s.
 - The main and Zero VMs read release objects, and Deploy repeatedly reads their reports;
   they need generation-bound command and completion notifications.
+- The worker defines 14 unconditional and four optional schedules, including campaign
+  and orphan repair; its dispatcher also runs periodic passes, so these need event
+  producers and one consolidated recovery facility before their timers can be removed.
+- The `identity-sync` container invokes WorkOS reconciliation every 300 s; verified
+  provider webhooks must replace normal reads, with ordered catch-up in shared recovery.
 
 The full approved sequence is kept outside this repository in the maintainer's local
 documentation checkout, exposed by `.notes/plans/2026-11-05-event-driven-polling-removal.md`.
 
 Zero's five-second authorization validation and query retransformation remain a security
 exception until a server-side invalidation hook proves that revocation and token expiry
-remove access without client cooperation. They are not a general polling pattern; Code
+remove access without client cooperation, and durable demand plus shared recovery retries
+lost lazy Analyze-board rebuild starts currently retried by retransformation. They are
+not a general polling pattern; Code
 rules 10 and 11 in `CLAUDE.md` define the removal gate and permitted non-poll waits.

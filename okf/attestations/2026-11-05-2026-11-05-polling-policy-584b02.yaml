@@ -12,3 +12,10 @@
   status: pass
   method: "Read only the Implementation Protocol list, including item 17, against CLAUDE.md Code rules 10 and 11; the rest of the runbook was not reread."
   details: "Item 17 follows the canonical no-polling rule and single bounded recovery reconcile; no runtime change is attested."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T16:47:08Z"
+  kind: reread
+  status: pass
+  method: "Read the complete live-events note, the scheduled sweep registry and dispatcher, identity-sync Compose loop, and Zero lazy rebuild retransform paragraph; source metadata now names the described polling owners. No runtime conversion or deployment is attested."
+  details: "Adds scheduled and identity polling to tracked scope, covers their source owners, and requires replacement of lost lazy rebuild starts as well as server-side revocation and expiry before Zero timers are removed."
