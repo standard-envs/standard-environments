@@ -220,6 +220,17 @@ environments keep the old behavior.
 `packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
 this fails at the pin move.
 
+## 2026-11-05 pin move for the stale judge reason
+
+The pin moved from `1d2f441c` to `1ce49a2d`, the head of `patched/v0.24.0` after harbor-patches PR
+77 merged. `verifier-judge-cli-minimum`: Docker's exec merges stderr into stdout, so the reason
+`judge_cli_minimum.py` prints on exit 3 reached the verifier on stdout with stderr empty, and every
+stale judge on the docker and gcpbatch lanes failed its trial as a bare `judge_cli_stale`. The
+verifier now reads stderr, then stdout, so the trial names the CLI, its version and the minimum.
+`test_the_pin_keeps_a_stale_judge_reason_from_dockers_merged_output` in
+`packages/ge-core/tests/test_harbor_pin.py` runs the installed verifier's check, so a later replay
+that loses this fails at the pin move.
+
 ## 2026-11-04 pin move for the judge CLI minimum
 
 The pin moved from `d8fa519c` to `1d2f441c`, the head of `patched/v0.24.0` after harbor-patches PRs

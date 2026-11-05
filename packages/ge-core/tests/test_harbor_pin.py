@@ -559,6 +559,30 @@ def test_the_pin_admits_the_host_an_allowlisted_srv_record_names() -> None:
     assert snoop.parse_srv_targets(response) == ["debian.map.fastly.net"]
 
 
+async def test_the_pin_keeps_a_stale_judge_reason_from_dockers_merged_output() -> None:
+    """Docker's exec merges stderr into stdout, so a stale judge's reason arrived on
+    stdout and the trial said only `judge_cli_stale`; fail on the pin move instead."""
+    from types import SimpleNamespace
+
+    from harbor.environments.base import ExecResult
+    from harbor.models.task.config import TaskOS
+    from harbor.verifier.verifier import JudgeCliStaleError, Verifier
+
+    said = "judge_cli_stale: claude 2.1.285 is below the minimum 2.1.296"
+
+    async def merged_exec(**_kwargs: object) -> ExecResult:
+        """Answer the check the way DockerEnvironment does: everything on stdout."""
+        return ExecResult(return_code=3, stdout=said + "\n", stderr=None)
+
+    verifier = SimpleNamespace(
+        environment=SimpleNamespace(os=TaskOS.LINUX, exec=merged_exec),
+        _runner_holds_a_judge=lambda: True,
+    )
+
+    with pytest.raises(JudgeCliStaleError, match=f"^{said}$"):
+        await Verifier._hold_judge_cli_to_minimum(verifier, None)
+
+
 def _codex_cli(directory: Path, version: str) -> Path:
     """A codex that prints its version line the way the real one does."""
     directory.mkdir(parents=True, exist_ok=True)
