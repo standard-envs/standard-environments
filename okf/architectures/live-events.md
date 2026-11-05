@@ -407,10 +407,11 @@ authorization and durable evidence rules.
 - `infra/beast/ge-release-healer.timer` runs `scripts/release_healer.py` every 5 min to
   repair a stalled GitHub release chain. Release and workflow events must own normal
   checks; bounded shared repair must retain recovery for a chain that stops moving.
-- `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` reads Cloud Build
-  status every 5 s and searches tags every 5 s after an uncertain submission. Keep its
-  duplicate-build fence and cancellation behavior; `cloud-builds` Pub/Sub is the build
-  event source. Its `_call` heartbeat wait is not a state reread.
+- `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` subscribes before
+  its authoritative Cloud Build snapshot, then waits for provider events for completion
+  and uncertain-submit adoption. Durable GCS intents retain the duplicate-build fence.
+  Reconnects and coalesced hints on a separate worker recovery subscription resnapshot
+  active owners. Its `_call` heartbeat wait reads no application state.
   `packages/ge-core/src/ge_core/adapters/billing_export.py` repeats
   BigQuery result requests while `jobComplete` is false; completed-result pagination
   is ordinary reads and stays separate from the wait.
