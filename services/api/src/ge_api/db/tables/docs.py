@@ -108,7 +108,7 @@ class DocComment(Base):
 
 
 class DocProposal(Base):
-    """An immutable suggestion accepted into a draft only once against its base."""
+    """Suggested content, its base revision and the proposal decision status."""
 
     __tablename__ = "doc_proposals"
     __table_args__ = (
@@ -149,7 +149,7 @@ class DocProposal(Base):
 
 
 class DocImage(Base):
-    """An allowlisted image's CAS metadata; bytes remain in the shared CAS bucket."""
+    """Image CAS metadata without the image bytes."""
 
     __tablename__ = "doc_images"
     sha256: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
