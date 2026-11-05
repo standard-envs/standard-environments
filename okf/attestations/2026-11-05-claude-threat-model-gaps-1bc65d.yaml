@@ -40,3 +40,10 @@
   status: pass
   method: "Review round 4 on PR 1475 (Codex Security Review): re-read TM-32 against api_keys (authenticate resolves only the stored key and principal_for; issue_own_key has no session field), schemas.py ApiKeyCreate expires_in_days default 90, 1 to 365, tables/identity ApiKey (no session column), and workos-auth-foundation.md self-service keys (browser session only, key-bearing requests refused 403). The rest of the note was not re-read."
   details: "TM-32 adds the self-service API key minted from a session, which outlives that session's revocation (90 days default, up to 365, no session link), and its mitigation: record the minting session and revoke its keys, or a per-account revocation epoch, with TM-31 step-up before key creation."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T17:19:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 on PR 1475 (Graphite): compared TM-35's parenthetical against the TM-23 row in the same note, whose Mitigate cell says 'dual control where warranted'. The rest of the note was not re-read."
+  details: "TM-35 quotes TM-23 as listing dual control only where warranted, instead of as Required."
