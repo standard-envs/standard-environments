@@ -37,6 +37,10 @@ RESTART_EXEMPT: dict[str, str] = {
     "analyze_rebuild_pass": (
         "a board that fails keeps its rebuild mark, and the next ask runs it again"
     ),
+    "analyze_follow_pass": (
+        "a pass that fails is dropped, and the board's next change or rebuild brings "
+        "its stored rows level"
+    ),
     "score_drain_pass": (
         "a failed family keeps its queued row, and the next score change asks for "
         "a drain again"

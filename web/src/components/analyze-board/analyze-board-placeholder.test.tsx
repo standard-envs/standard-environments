@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AnalyzeBoard } from "./analyze-board";
 import stored from "./fixtures/stored-board.json";
@@ -51,4 +51,25 @@ it("reads the status again when the replica's first delivery already holds the r
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(/Building this board/)).toBeNull();
+});
+
+it("keeps a drawn board on screen while a rebuild of it runs", async () => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  zero.parts = [{ part: '["board"]', digest: "1", content: stored }];
+  const body = (building: boolean) => new Response(JSON.stringify({ ...STATUS, scores_updating: building, building }), { status: 200, headers: { "content-type": "application/json" } });
+  const answers = [body(false), body(true)];
+  const fetchMock = vi.fn(async () => answers.shift());
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = () => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const { rerender } = render(page());
+  const heading = await screen.findByRole("heading", { name: "Outcome and quality" });
+  // The rebuild marks the board and rewrites a part; the status then says it is building.
+  zero.parts = [MARK, { part: '["board"]', digest: "2", content: stored }];
+  rerender(page());
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(client.getQueryCache().findAll().some((q) => (q.state.data as { building?: boolean } | undefined)?.building)).toBe(true));
+  expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
+  expect(screen.queryByText(/Building this board/)).toBeNull();
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBe(heading);
 });

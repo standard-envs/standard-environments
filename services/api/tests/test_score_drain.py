@@ -167,10 +167,10 @@ async def test_a_failed_family_keeps_its_row_and_ends_the_drain(
     real = score_projection.project_family
 
     async def fails_once(session, org, name, jobs):
-        """Refuse the first family and project the other."""
+        """Refuse the first family and project the other, returning its projection."""
         if name == tasks[0].name:
             raise RuntimeError("projection refused")
-        await real(session, org, name, jobs)
+        return await real(session, org, name, jobs)
 
     monkeypatch.setattr(score_projection, "project_family", fails_once)
 

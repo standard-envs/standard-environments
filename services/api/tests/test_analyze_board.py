@@ -21,6 +21,7 @@ from leaderboard_groups_support import (
 )
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from taxonomy_support import label_task
 from test_analyze_board_public import BOARD_PARTS
 from test_analyze_statistics import IDENTITIES, _graded
 from test_analyze_statistics import _document as _judge_document
@@ -44,17 +45,20 @@ from ge_api.db.tables import (
     AnalyzeJudgeStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    JobEnv,
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
     Trial,
     TrialCriterionResult,
     TrialGrade,
+    TrialMetricProjection,
     TrialMetricValue,
     TrialOutcome,
     User,
 )
 from ge_api.services import (
+    analyze_cells,
     analyze_parts,
     analyze_queries,
     analyze_stats,
@@ -81,7 +85,6 @@ from ge_api.testing import (
 )
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.reward_errors import JUDGE_KINDS
-from ge_core.metering.payer import failure_class
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal, Role
@@ -206,7 +209,12 @@ async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
     assert response.status_code == 200, response.text
     body = response.json()
     regrades = {"regraded": 0, "graded": 6}
-    assert body["board"] == board | {"stats": board["stats"] | {"regrades": regrades}}
+    # Each run's one grade came from a job naming no judge: one judge, six runs.
+    judging = body["board"]["stats"]["judging"]
+    assert judging["judges"] == [{"judge": "no judge", "grades": 6, "runs": 6}]
+    assert (judging["pairs"], judging["retest"], judging["fleiss"]) == ([], [], None)
+    stats = board["stats"] | {"regrades": regrades, "judging": judging}
+    assert body["board"] == board | {"stats": stats}
     assert body["scores_updating"] is False
 
 
@@ -653,6 +661,116 @@ async def test_a_judge_criterion_graded_on_one_task_is_not_stored(session, users
     assert "judge:lonely" not in json.dumps(board)
 
 
+async def test_a_criterion_id_worded_differently_on_two_tasks_is_not_stored(
+    session, users
+):
+    """A rubric's local id names a different criterion on each task, as RandomBench's
+    r003 does on 8 tasks: it is left out, while one worded alike on both is stored."""
+    benchmark, _, _ = await _scored(session)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.model_name == "model-a")
+            .order_by(Trial.finished_at)
+        )
+    )
+    assert trials[0].task_id != trials[1].task_id
+    for trial, criterion, description in (
+        (trials[0], "r003", "The answer cites the 2019 filing."),
+        (trials[1], "r003", "The chart labels both axes."),
+        (trials[0], "known_issues", "Finds the known issues."),
+        (trials[1], "known_issues", "Finds the known issues."),
+    ):
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="rubric_01",
+                criterion_id=criterion,
+                criterion_name=criterion,
+                description=description,
+                score=1.0,
+                weight=1.0,
+                passed=True,
+                status="scored",
+                kind="agent",
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
+    assert judged == {"judge:rubric_01/known_issues"}
+    assert "judge:rubric_01/r003" not in json.dumps(board)
+
+
+async def test_the_board_names_each_groups_tools_and_mcp_servers(session, users):
+    """Tool names come from each read trace, code-mode calls unpacked, with MCP servers
+    named where the harness reports them apart (Antigravity's `call_mcp_tool`)."""
+    benchmark, _, _ = await _scored(session)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.model_name == "model-a")
+            .order_by(Trial.finished_at)
+        )
+    )
+    # Shaped as production's version-7 projections of codex and agy (2026-11-04).
+    documents = (
+        {
+            "trace_status": "available",
+            "tools": {"exec": 19},
+            "inner_tools": {"exec_command": 13, "mcp__enterprise_matter__gmail_get": 3},
+            "mcp_servers": {"enterprise_matter": 3},
+        },
+        {
+            "trace_status": "available",
+            "tools": {"read_file": 27, "call_mcp_tool": 1},
+            "inner_tools": {"read_file": 27, "call_mcp_tool": 1},
+            "mcp_servers": {"filesystem_server": 1},
+        },
+    )
+    for trial, document in zip(trials, documents, strict=False):
+        session.add(
+            TrialMetricProjection(
+                trial_id=trial.trial_id,
+                source_revision="r",
+                extractor_version=7,
+                document=document,
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    named = {
+        (r["kind"], r["name"]): (r["calls"], r["trials"], r["traced"])
+        for r in board["tool_names"]
+    }
+    assert named[("tool", "exec_command")] == (13.0, 1, 2)
+    assert named[("tool", "read_file")] == (27.0, 1, 2)
+    assert named[("server", "enterprise_matter")] == (3.0, 1, 2)
+    assert named[("server", "filesystem_server")] == (1.0, 1, 2)
+    assert ("tool", "exec") not in named
+
+
+async def test_the_board_reads_each_tasks_sector_from_its_taxonomy_labels(
+    session, users
+):
+    """The board counts the tasks a publish labelled, by the version its trials ran,
+    and a board under the 30-task gate says so instead of drawing sectors."""
+    benchmark, tasks, _ = await _scored(session)
+    for task in tasks[:-1]:
+        await label_task(session, task)
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    gate = board["sectors"]["gate"]
+    assert (gate["tasks"], gate["labelled"], gate["ok"]) == (
+        len(tasks),
+        len(tasks) - 1,
+        False,
+    )
+    assert board["sectors"]["axes"] == []
+
+
 async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, users):
     """A scored trial of a failed job is no error and no leaderboard sample, so it adds
     no reward, cost or failure observation to the board."""
@@ -838,7 +956,7 @@ async def test_a_task_some_compared_run_groups_only_failed_stays_in_their_failur
     session, users
 ):
     """A task two compared run groups only failed stays out of the reward field, which
-    needs every group's reward, and in the failure field, which every attempt records."""
+    needs every group's reward, and in the failure field, which all attempts record."""
     benchmark, tasks, group = await _scored(session, SAMPLED)
     for model in ("model-a", "model-b"):
         _, agent = await _trial(
@@ -975,11 +1093,9 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
     platform_job.failure_reason = "runner_image_stale"
     await session.flush()
     await drain_score_queue(session)
-    reasons = [None, None, "runner_image_stale"]
     params = {
         "configs": ["c0"] * 3,
         "trials": [str(t.trial_id) for t in (scored, agent, platform)],
-        "fclasses": [failure_class(r) if r else None for r in reasons],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),
@@ -1132,6 +1248,82 @@ async def test_a_regraded_run_counts_as_regraded(client, session, users):
     benchmark, _final = await _regraded(session)
     board = (await _read(client, benchmark)).json()["board"]
     assert board["stats"]["regrades"] == {"regraded": 1, "graded": 1}
+
+
+async def test_the_judging_summary_reads_each_runs_grades_in_submission_order(
+    client, session, users, monkeypatch
+):
+    """First and second grade mean submitted first and second: the summary gets a run's
+    grades by `submitted_at`, whatever order the database holds them in."""
+    from ge_api.services import analyze_judging
+
+    benchmark, _final = await _regraded(session)
+    stored = list(
+        await session.execute(
+            sa.text("SELECT grade_trial_id FROM trial_grades ORDER BY ctid")
+        )
+    )
+    [first_held, second_held] = [row[0] for row in stored]
+    for grade, minutes in ((first_held, 60), (second_held, 0)):
+        await session.execute(
+            sa.update(TrialGrade)
+            .where(TrialGrade.grade_trial_id == grade)
+            .values(submitted_at=FINISHED + timedelta(minutes=minutes))
+        )
+    rewards = dict(
+        (g.grade_trial_id, g.reward)
+        for g in await session.scalars(sa.select(TrialGrade))
+    )
+    seen: list = []
+    summarize = analyze_judging.summarize
+
+    def capture(grades, configs):
+        """Keep the grades the summary was given."""
+        seen.extend(grades)
+        return summarize(grades, configs)
+
+    monkeypatch.setattr(analyze_judging, "summarize", capture)
+    await _read(client, benchmark)
+    assert [g[2] for g in seen] == [rewards[second_held], rewards[first_held]]
+
+
+async def test_the_board_compares_the_judges_that_graded_one_run(
+    client, session, users
+):
+    """A run graded by its own job's judge and regraded by another names both judges and
+    their pair on the board, from each grading job's `REWARDKIT_*` selectors."""
+    benchmark, final = await _regraded(session)
+    grades = list(await session.scalars(sa.select(TrialGrade)))
+    [run] = [g for g in grades if g.grade_trial_id == g.run_trial_id]
+    [regrade] = [g for g in grades if g is not run]
+    for grade, judge, model in (
+        (run, "claude-code", "claude-haiku-5-5"),
+        (regrade, "codex", "gpt-6-luna"),
+    ):
+        session.add(
+            JobEnv(job_id=grade.grading_job_id, name="REWARDKIT_JUDGE", value=judge)
+        )
+        session.add(
+            JobEnv(job_id=grade.grading_job_id, name="REWARDKIT_MODEL", value=model)
+        )
+    await session.flush()
+    board = (await _read(client, benchmark)).json()["board"]
+    judging = board["stats"]["judging"]
+    # The run graded twice is named by the board's own key, which the page labels.
+    [config] = board["configurations"]
+    assert judging["groups"] == [{"config": config["key"], "runs": 1}]
+    assert {j["judge"] for j in judging["judges"]} == {
+        "claude-code claude-haiku-5-5",
+        "codex gpt-6-luna",
+    }
+    [pair] = judging["pairs"]
+    assert pair["runs"] == 1
+    # The pair reads b minus a, judges by name: the regrade's 0.8 less the run's 0.5.
+    assert (pair["a"], pair["b"]) == (
+        "claude-code claude-haiku-5-5",
+        "codex gpt-6-luna",
+    )
+    assert pair["mean_diff"] == pytest.approx(0.3)
 
 
 async def test_the_board_counts_only_grades_the_viewer_can_read(client, session, users):
@@ -1704,11 +1896,11 @@ def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
     so they do not move with rank order or with another configuration joining."""
     one, two = "sha256:" + "ab" * 32, "sha256:" + "cd" * 32
     clash = "sha256:" + "ab" * 4 + "ef" * 28
-    assert analyze_stats._config_keys([two, one]) == {
+    assert analyze_cells.config_keys([two, one]) == {
         one: "cabababab",
         two: "ccdcdcdcd",
     }
-    keys = analyze_stats._config_keys([one, two, clash])
+    keys = analyze_cells.config_keys([one, two, clash])
     assert keys[two] == "c" + ("cd" * 32)[:9]
     assert keys[one] != keys[clash] and len(set(keys.values())) == 3
 

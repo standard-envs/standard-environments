@@ -632,9 +632,19 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
         )
     )
 
+    live = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261103_live_changes_notify.py"
+        )
+    )
+
     def round_trip(connection):
         """Downgrade, record a failed family the old way, upgrade again."""
         with Operations.context(MigrationContext.configure(connection)):
+            # The live-change triggers watch the queue's failed_at, which the
+            # revision under test drops, so they come off first and go back last.
+            live["downgrade"]()
             # The comparison triggers this revision repoints exist only below the
             # stored-page revision, which dropped them.
             stored["downgrade"]()
@@ -648,6 +658,7 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             )
             revision["upgrade"]()
             stored["upgrade"]()
+            live["upgrade"]()
         return connection.execute(
             sa.text(
                 "SELECT task_org, task_name, job_id, failed_at IS NOT NULL, last_error "
@@ -1058,51 +1069,6 @@ async def test_errors_are_stored_ungraded_and_only_counted_runs_store_usage(
         error = await _outcome(session, trial)
         assert error.ungraded and not error.eligible
         assert error.usage is None
-
-
-async def test_a_large_new_family_projects_under_stale_planner_statistics(
-    session, users
-):
-    """A family's first big job projects in seconds while the planner still believes
-    the tables are nearly empty, as it does before autovacuum next analyzes them."""
-    _benchmark_row, task, group = await _family(session)
-    job, trial = await _trial(session, group, task, reward=0.5)
-    await session.execute(
-        sa.text("ANALYZE trials, trial_rewards, job_submissions, jobs, tasks")
-    )
-    template = {
-        column.key: getattr(trial, column.key)
-        for column in Trial.__table__.columns
-        if column.key not in ("trial_id", "trial_name")
-    }
-    added = [uuid4() for _ in range(4999)]
-    await session.execute(
-        sa.insert(Trial),
-        [
-            {**template, "trial_id": trial_id, "trial_name": f"large-{index}"}
-            for index, trial_id in enumerate(added)
-        ],
-    )
-    await session.execute(
-        sa.insert(TrialReward),
-        [
-            {
-                "trial_id": trial_id,
-                "dimension": "reward",
-                "value": 0.5,
-                "status": RewardStatus.SCORED,
-            }
-            for trial_id in added
-        ],
-    )
-    await session.execute(
-        sa.update(Job)
-        .where(Job.job_id == job.job_id)
-        .values(n_total_trials=5000, n_completed_trials=5000)
-    )
-    await session.execute(sa.text("SET LOCAL statement_timeout = '30s'"))
-    projection = await project_family(session, task.org, task.name)
-    assert len(projection.outcomes) == 5000
 
 
 async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):

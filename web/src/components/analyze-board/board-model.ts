@@ -178,6 +178,8 @@ export interface Model {
   /** A task's full name, as a tooltip or a sentence prints it. */
   taskName: (task: string) => string;
   has: (key: string) => boolean;
+  /** How many of the board's tasks hold a value of a measure. */
+  taskCount: (key: string) => number;
   /** Run groups by mean reward, then the rest in stored order. */
   order: string[];
 }
@@ -201,8 +203,9 @@ export function buildModel(d: Board): Model {
   const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
   const ids = d.configurations.map((c) => c.key);
   const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>(), floors = new Map<string, number>();
-  const counts = new Map<string, number>();
+  const counts = new Map<string, number>(), keyTasks = new Map<string, Set<string>>();
   for (const c of d.cells) {
+    keyTasks.set(c.key, (keyTasks.get(c.key) ?? new Set()).add(c.task));
     peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
     floors.set(c.key, Math.min(floors.get(c.key) ?? Infinity, c.lo ?? c.mean));
     counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
@@ -269,6 +272,7 @@ export function buildModel(d: Board): Model {
     taskShort: (t) => { const name = shown(t); return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name; },
     taskName: full,
     has: (key) => ids.some((id) => cfgIdx.has(`${key}|${id}`)),
+    taskCount: (key) => keyTasks.get(key)?.size ?? 0,
     order: [...ids].sort((a, b) => reward(b) - reward(a)),
   };
 }
@@ -325,14 +329,17 @@ export function fmt(unit: string, v: number | null | undefined): string {
     if (v !== 0 && Math.abs(v) < 0.001) return v.toPrecision(1);
     return v !== 0 && Math.abs(v) < 0.1 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
   }
+  // A rate of rare events reads as a percent: 1.4% of attempts, where 0.014 read as a score.
+  if (unit === "percent") return v === 0 ? "0%" : `${(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0)}%`;
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
-  if (unit === "tokens") return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
+  if (unit === "tokens") return v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
   if (unit === "tokens_per_second") return `${v < 10 ? v.toFixed(1) : v.toFixed(0)} tok/s`;
   if (unit === "ratio") return `${v.toFixed(1)}×`;
   if (unit === "count") return v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0);
   if (unit === "p") return v < 0.001 ? "<0.001" : v.toFixed(3);
-  return String(Math.round(v * 1000) / 1000);
+  // One precision per value, so an interval reads 1.00 to 2.37, not 1 to 2.365.
+  return Math.abs(v) < 100 ? v.toFixed(2) : String(Math.round(v));
 }
 
 /** A p-value. */
@@ -340,7 +347,7 @@ export const fp = (v: number | null | undefined) => fmt("p", v);
 /** A p-value as it reads inline: `p = 0.031`, `p < 0.001` below the printed precision, `p –` when missing. */
 export const pIs = (v: number | null | undefined) => { const s = fp(v); return s === "–" ? "p –" : s.startsWith("<") ? `p < ${s.slice(1)}` : `p = ${s}`; };
 /** A signed gap to two decimals. */
-export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
+export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.abs(v) < 0.005 ? "0.00" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
 /** What a paired test with identical differences shows in place of a p-value. */
 export const ALL_EQUAL = "all differences equal";
 /** Whether every difference of a pair is equal and not zero, which leaves its t statistic undefined. */

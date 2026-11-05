@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from decimal import Decimal
 from itertools import combinations, permutations
 from typing import Any, NamedTuple
@@ -639,23 +639,27 @@ def _agreement(xs: Sequence[float], ys: Sequence[float]) -> dict[str, Any]:
     }
 
 
-def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
-    """Within-task rank correlation of output tokens with reward, p clustered by task;
-    none below five ranked trials or two tasks whose trials differ in length."""
+def length_bias(
+    values: Iterable[TrialValue], judged: Container[str] | None = None
+) -> dict[str, Any] | None:
+    """Within-task rank correlation of output tokens with reward over the *judged*
+    trials (all when None), p clustered by task; none below five ranked trials."""
     by_trial: dict[str, dict[str, Any]] = defaultdict(dict)
     for row in values:
+        if judged is not None and row.trial not in judged:
+            continue
         if row.value is not None and row.key in ("reward", LENGTH_KEY):
             by_trial[row.trial][row.key] = float(row.value)
-            by_trial[row.trial]["task"] = row.task
+            by_trial[row.trial] |= {"task": row.task, "config": row.config}
     points = [
-        (d["task"], d[LENGTH_KEY], d["reward"])
+        (d["task"], d[LENGTH_KEY], d["reward"], d["config"])
         for d in by_trial.values()
         if "reward" in d and LENGTH_KEY in d
     ]
     if len(points) < 5:
         return None
     by_task: dict[str, list[tuple[float, float]]] = defaultdict(list)
-    for task, tokens, reward in points:
+    for task, tokens, reward, _config in points:
         by_task[task].append((tokens, reward))
     # Tokens and rewards ranked inside each task, so a hard task's long runs and low
     # scores do not read as length being rewarded or punished.
@@ -692,7 +696,7 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
         # Review finding (PR 1437, plot only ranked tasks) left as is: the scatter is
         # raw tokens against raw reward, never the within-task ranks rho uses, so it
         # shows every trial and the label states the sample.
-        "points": [[num(t), num(r)] for _, t, r in points],
+        "points": [[num(t), num(r), c] for _, t, r, c in points],
     }
 
 
@@ -731,10 +735,14 @@ def judge_agreement(values: Sequence[TrialValue]) -> dict[str, Any]:
 
 
 def group_statistics(
-    values: Iterable[TrialValue], ids: Sequence[str], compared: Sequence[str]
+    values: Iterable[TrialValue],
+    ids: Sequence[str],
+    compared: Sequence[str],
+    judged: Container[str] | None = None,
 ) -> dict[str, Any]:
     """Every inferential statistic for one group, as rows keyed by configuration, pair
-    or task; `compared` names the configurations the field compares (`compared_set`)."""
+    or task; `compared` names the configurations the field compares (`compared_set`),
+    and `judged` the trials a judge graded, which length bias reads."""
     rng = np.random.default_rng(SEED)
     values = list(values)
     by_key = _by_key(values)
@@ -797,7 +805,7 @@ def group_statistics(
             "task_corr_marks": marks,
             "irt_ability": ability,
             "irt_difficulty": difficulty,
-            "length_bias": length_bias(values),
+            "length_bias": length_bias(values, judged),
             "pass_taus": PASS_TAUS,
             "cover_taus": COVER_TAUS,
             "stable_solve": STABLE_SOLVE,

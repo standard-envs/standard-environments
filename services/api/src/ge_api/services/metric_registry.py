@@ -25,6 +25,20 @@ Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
 #: Prefix of the metric key of each scored reward dimension a trial recorded.
 REWARD_PREFIX = "reward:"
+#: Stored beside the registry's keys, not in it: a failed-or-scored trial's 1/0, and on
+#: a run's root trial what its earlier, retried attempts spent (`retried:<usage key>`)
+#: and how many there were. The board's value feed skips all three; cells read them.
+AGENT_FAILURE = "agent_failure"
+RETRIED_PREFIX = "retried:"
+RETRIED_ATTEMPTS = "retried_attempts"
+#: The usage measures a board sums per round, and the retried spend stores per key.
+USAGE_KEYS = (
+    "cost_usd",
+    "input_tokens",
+    "cached_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+)
 #: Stop reasons meaning a turn hit its output or context limit (Anthropic, OpenAI).
 TRUNCATED_STOP_REASONS = frozenset(
     {"max_tokens", "model_context_window_exceeded", "length"}
@@ -177,6 +191,22 @@ def _payload_steps(source: TrialMetricInput, phase: str) -> list[Any]:
     return (
         [_mapping(step).get(phase) for step in steps] if isinstance(steps, list) else []
     )
+
+
+def _environment_setup(source: TrialMetricInput) -> Measured | None:
+    """Harbor's environment setup phase, else its trial start to agent setup's start,
+    which matched the phase within 2 s at p95 on 1,837 trials (2026-11-04)."""
+    payload = _mapping(source.harbor_payload)
+    recorded = _seconds(payload.get("environment_setup"))
+    if recorded is not None:
+        return Measured(recorded)
+    gap = _seconds(
+        {
+            "started_at": payload.get("started_at"),
+            "finished_at": _mapping(payload.get("agent_setup")).get("started_at"),
+        }
+    )
+    return None if gap is None else Measured(gap)
 
 
 def _phase_metric(name: str, *, summed: bool = False, partial_ok: bool = False):
@@ -633,8 +663,9 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "seconds",
         "lower",
         _EFFICIENCY,
-        "Harbor's environment setup time.",
-        _phase_metric("environment_setup"),
+        "Harbor's environment setup time: its recorded phase, or the time from the "
+        "trial's start to agent setup's start where the lane records no phase.",
+        _environment_setup,
     ),
     _row(
         "agent_setup_seconds",

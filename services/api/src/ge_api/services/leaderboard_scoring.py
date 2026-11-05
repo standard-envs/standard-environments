@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
+from ge_api.services.board_follow import narrowed
 from ge_api.services.leaderboard_usage import aggregate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 
@@ -63,6 +64,7 @@ async def score_samples(
 ) -> dict[str, ScoredConfiguration]:
     """Balanced complete rounds per `config_key` over `samples` (config_key, task_key,
     sample_rank, match_order, root_trial_id, reward, judge, plus evidence columns)."""
+    samples = narrowed(samples)
     keys = sa.literal(list(task_keys), ARRAY(sa.Text))
     sample_order = (samples.c.sample_rank, samples.c.match_order)
     ranked = sa.select(

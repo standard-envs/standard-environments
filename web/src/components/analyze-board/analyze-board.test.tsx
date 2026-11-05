@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { apiUrl } from "@/data/test-support";
@@ -59,6 +59,14 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   expect(lineup.textContent).toContain(labelFor(A));
   expect(lineup.textContent).not.toContain(labelFor(B));
   expect(screen.getByText(/One run group: every chart shows it on its own/)).toBeTruthy();
+});
+
+it("gives a card with nothing to explain no (i) button", async () => {
+  serve();
+  mount([row(A)]);
+  // The sector gate card names no info key and lists no measure, so it has no help text.
+  const heading = await screen.findByRole("heading", { name: /^Sectors/ });
+  expect(within(heading).queryByRole("button")).toBeNull();
 });
 
 it("reads a public dataset group's stored board from the dataset's own route", async () => {
@@ -470,7 +478,7 @@ it("shows what retried attempts spent beside Per round once a run group retried 
   serve({ board: { ...stored, usage } });
   mount([]);
   const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
-  expect(card.textContent).toMatch(/what the attempts a retry replaced spent/);
+  expect(card.textContent).toMatch(/spent on attempts that a retry replaced/);
   const round = screen.getByRole("heading", { name: /^Per round/ }).closest("article")!;
   expect(round.textContent).toMatch(/counted attempts/);
 });
@@ -600,13 +608,19 @@ it("measures the nearest workspace header and resized lineup for sticky and sect
   expect(lineup.style.top).toBe("88px");
   expect(sector.style.scrollMarginTop).toBe("194px");
   const statusKey = client.getQueryCache().findAll().find(({ queryKey }) => queryKey.includes("status"))!.queryKey;
-  act(() => client.setQueryData(statusKey, { ...STATUS, building: true }));
-  await screen.findByText("Building this board; reload in a moment to see it.");
-  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  act(() => client.setQueryData(statusKey, { ...STATUS, building: true, scores_updating: true }));
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.getByRole("region", { name: "Lineup" })).toBe(lineup);
+  expect(disconnect).not.toHaveBeenCalled();
+  headerHeight = 100;
+  lineupHeight = 108;
+  act(() => resized());
+  expect(lineup.style.top).toBe("100px");
+  expect(sector.style.scrollMarginTop).toBe("220px");
   act(() => client.setQueryData(statusKey, STATUS));
-  const restored = await screen.findByRole("region", { name: "Lineup" });
-  expect(restored).not.toBe(lineup);
-  expect(observe.mock.calls.map(([element]) => element)).toContain(restored);
+  await waitFor(() => expect(screen.queryByText(/Scores are being recalculated/)).toBeNull());
+  expect(screen.getByRole("region", { name: "Lineup" })).toBe(lineup);
+  expect(disconnect).not.toHaveBeenCalled();
   view.unmount();
   expect(disconnect).toHaveBeenCalled();
 });
