@@ -288,7 +288,8 @@ with the share dialog's message, while a member is a generated task awaiting sec
 Publishing gives every signed-in account a View grant on the benchmark, plus launch rights, on every lane,
 for as long as it is live: `public_benchmark()` in `task_access.py` also requires `archived_at` and
 `deletion_started_at` to be null. An admin's archive, or a delete that ends archived, closes it to everyone
-but its owner, editors and admins while it stays published; Unpublish still reaches it.
+but its owner, editors and admins while it stays published; Unpublish still reaches it. The archive and the
+start of a delete clear every replica's cached trial-stream grants, as publish and unpublish do.
 
 - **Read**: `benchmark_access(edit=False)` admits it, so its detail, members, leaderboard, Run scores,
   Analyze and Zero leaderboard pages open; `shared_group` opens its ordinary groups, jobs, trials and
@@ -301,8 +302,8 @@ but its owner, editors and admins while it stays published; Unpublish still reac
   `Contributor`), so a lab account reads and runs only. `launch_access` admits the benchmark-wide launch,
   Run again and round completion. A fork lands private under the forker's org. Both fork routes (`POST /forks` and a fork draft) take
   `FOR SHARE` on a source benchmark they reach only through publication (`lock_in_id_order`, in one id
-  order with any exclusive lock): launches and other forks go on, and only unpublish or a member change
-  waits for it.
+  order with any exclusive lock): launches and other forks go on, and any write that locks the benchmark
+  row waits for it: a member change, or an admin's field edit, archive, delete or unpublish.
 - **Not granted**: Edit. Leaderboard settings, comparison and model groups, group watches, Prompts drafts,
   sharing and Task QA keep their owner, editor and operator rules.
 
@@ -331,7 +332,8 @@ Library and above the Community list. The detail page shows a `community` chip, 
 saying anyone signed in can read, run and fork it; an admin's menu holds Publish to Community or Unpublish
 from Community. A locked owner keeps Share and loses Edit, Archive and the member table's reorder and
 remove, and the fork and Add to benchmark pickers leave a locked benchmark out. A reader without Edit can
-still select members and launch runs, because `can_launch` is true. An open Community list re-reads when
+still select members and launch runs, because `can_launch` is true; it counts an Edit grant only where the
+grant takes effect (a writing role), so a lab account's Edit grant offers no launcher, as before publishing. An open Community list re-reads when
 any published benchmark changes or is unpublished: migration `cbcb6d8445ff` adds triggers on
 `custom_benchmarks` that send the open live subject `community` for a row that is or was public, and a member
 write stamps `updated_at`, so card counts follow too. Community benchmarks count nowhere in the Library or the

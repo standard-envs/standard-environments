@@ -470,6 +470,42 @@ async def test_archiving_a_published_benchmark_closes_it_to_strangers(
     assert (await client.get(path, headers=as_user(ADMIN))).json()["can_publish"]
 
 
+@pytest.mark.parametrize("close", ["archive", "delete"])
+async def test_closing_a_published_benchmark_clears_cached_stream_grants(
+    close, client, session, users, monkeypatch
+) -> None:
+    """An archive or delete closes a publication to every reader, so it clears every
+    account's cached trial-stream grants, as publish and unpublish do."""
+    from test_custom_benchmark_rounds_api import _benchmark
+
+    from ge_api.services import benchmark_deletion, custom_benchmarks
+
+    benchmark, _ = await _benchmark(session, 1)
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}"
+    assert (await _publish(client, benchmark.benchmark_id)).status_code == 200
+    cleared: list[bool] = []
+
+    async def record(_session) -> None:
+        """Count each clear of every account's grants."""
+        cleared.append(True)
+
+    for module in (custom_benchmarks, benchmark_deletion):
+        monkeypatch.setattr(
+            module, "invalidate_all_share_authorization", record, raising=False
+        )
+    if close == "archive":
+        closed = await client.post(f"{path}/archive", headers=as_user(ADMIN))
+    else:
+        preview = await client.post(f"{path}/delete/preview", headers=as_user(ADMIN))
+        closed = await client.post(
+            f"{path}/delete",
+            json={"preview_token": preview.json()["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    assert closed.status_code == 200, closed.text
+    assert cleared == [True]
+
+
 async def test_the_owner_cannot_delete_a_member_task_of_a_published_benchmark(
     client, session, users
 ) -> None:
@@ -532,6 +568,29 @@ async def test_an_admin_append_keeps_unapproved_members_out_of_a_published_bench
         .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
     )
     assert members == 1
+
+
+async def test_a_lab_accounts_edit_grant_offers_no_launcher(
+    client, session, users
+) -> None:
+    """A lab role's Edit grant does not take effect, so its read offers no launcher, as
+    before publishing existed; a publish opens one."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark_id, user_id=LAB, granted_by=OWNER, can_edit=True
+        )
+    )
+    await session.flush()
+    path = f"/custom-benchmarks/{benchmark_id}"
+
+    read = await client.get(path, headers=as_user(LAB))
+    assert read.status_code == 200, read.text
+    assert read.json()["can_launch"] is False
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    assert (await client.get(path, headers=as_user(LAB))).json()["can_launch"] is True
 
 
 async def test_the_owners_create_response_says_it_may_launch(client, users) -> None:

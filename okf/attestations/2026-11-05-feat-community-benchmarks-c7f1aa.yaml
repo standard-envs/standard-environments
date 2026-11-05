@@ -131,3 +131,17 @@
   status: pass
   method: "Read the Database section and the subject table against live_changes.LIVE_KINDS and migration cbcb6d8445ff (live_change_community and its update and delete triggers); the browser and Studio sections were not re-read."
   details: "Review round 1 (PR 1498): the open community subject, sent only for a custom benchmark row that is or was public, by a trigger pair outside LIVE_TABLES."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T20:45:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Publishing section's liveness and fork-lock sentences against custom_benchmarks.archive_custom_benchmark, benchmark_deletion.delete_benchmark (invalidate_all_share_authorization on a published row) and the FOR UPDATE takers (update, archive, delete, set_published, member writes); the rest of the note was not re-read."
+  details: "Review round 2 (PR 1498): archive and delete start clear every account's cached stream grants on a published benchmark; the fork's share lock is waited on by every row-locking write, not only unpublish and member changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T20:46:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Community page paragraph against custom_benchmark_reads.benchmark_read (can_launch from the role-checked can_edit, can_share or a publication); the server launch gates were read and are unchanged."
+  details: "Review round 2 (PR 1498): can_launch follows an Edit grant only for a writing role, so a lab account's Edit grant shows no launcher."

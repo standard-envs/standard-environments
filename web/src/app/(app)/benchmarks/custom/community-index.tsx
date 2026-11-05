@@ -22,6 +22,7 @@ export function CommunityIndex() {
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const benchmarks = useCommunityBenchmarks(identity.userId, filters);
   const registry = useTaxonomyRegistry();
+  /** The registry's terms on one taxonomy axis; none until the registry loads. */
   const terms = (axis: string) => registry.data?.axes.find((entry) => entry.axis === axis)?.terms ?? [];
   const filtered = Boolean(filters.q?.trim() || filters.domain || filters.capability);
   const rows = benchmarks.data;

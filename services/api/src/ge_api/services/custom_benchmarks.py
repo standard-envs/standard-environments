@@ -28,6 +28,7 @@ from ge_api.services.run_visibility import (
     task_graded_counts,
 )
 from ge_api.services.task_access import is_published, public_benchmark
+from ge_api.services.task_share_invalidation import invalidate_all_share_authorization
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -496,6 +497,9 @@ async def archive_custom_benchmark(
     require_unpublished(benchmark, principal)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
+    if is_published(benchmark):
+        # Archiving closes the publication to every reader, as an unpublish does.
+        await invalidate_all_share_authorization(session)
     await session.flush()
     return benchmark
 

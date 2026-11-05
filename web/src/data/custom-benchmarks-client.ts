@@ -191,21 +191,28 @@ const benchmarkPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
 });
 
-/** Read every live owned benchmark, or shared benchmark when shared is true, page by page. */
-export async function fetchCustomBenchmarks(
+/** Every benchmark the list query selects, read 200 at a time. */
+async function fetchBenchmarkPages(
+  query: Readonly<Record<string, string>>,
   signal?: AbortSignal,
-  shared = false,
 ): Promise<readonly CustomBenchmark[]> {
   const benchmarks: CustomBenchmark[] = [];
   for (;;) {
-    const params = new URLSearchParams({ limit: "200", offset: String(benchmarks.length) });
-    if (shared) params.set("shared", "true");
+    const params = new URLSearchParams({ ...query, limit: "200", offset: String(benchmarks.length) });
     const page = benchmarkPageWireSchema.parse(
       await fetchCustomBenchmarkJson(`/custom-benchmarks?${params}`, { signal }),
     );
     benchmarks.push(...page.items.map(benchmarkFromWire));
     if (page.items.length === 0 || benchmarks.length >= page.total) return benchmarks;
   }
+}
+
+/** Read every live owned benchmark, or shared benchmark when shared is true, page by page. */
+export async function fetchCustomBenchmarks(
+  signal?: AbortSignal,
+  shared = false,
+): Promise<readonly CustomBenchmark[]> {
+  return fetchBenchmarkPages(shared ? { shared: "true" } : {}, signal);
 }
 
 /** One of the caller's custom benchmarks; another owner's id reads as 404. */
@@ -647,18 +654,11 @@ export async function fetchCommunityBenchmarks(
   filters: CommunityFilters = {},
   signal?: AbortSignal,
 ): Promise<readonly CustomBenchmark[]> {
-  const benchmarks: CustomBenchmark[] = [];
-  for (;;) {
-    const params = new URLSearchParams({ public: "true", limit: "200", offset: String(benchmarks.length) });
-    if (filters.q?.trim()) params.set("q", filters.q.trim());
-    if (filters.domain) params.set("domain", filters.domain);
-    if (filters.capability) params.set("capability", filters.capability);
-    const page = benchmarkPageWireSchema.parse(
-      await fetchCustomBenchmarkJson(`/custom-benchmarks?${params}`, { signal }),
-    );
-    benchmarks.push(...page.items.map(benchmarkFromWire));
-    if (page.items.length === 0 || benchmarks.length >= page.total) return benchmarks;
-  }
+  const query: Record<string, string> = { public: "true" };
+  if (filters.q?.trim()) query.q = filters.q.trim();
+  if (filters.domain) query.domain = filters.domain;
+  if (filters.capability) query.capability = filters.capability;
+  return fetchBenchmarkPages(query, signal);
 }
 
 /** Every live benchmark explicitly shared with the current account. */

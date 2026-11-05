@@ -37,6 +37,7 @@ from ge_api.services.owned_run_deletion import (
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.task_access import is_published
+from ge_api.services.task_share_invalidation import invalidate_all_share_authorization
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 #: An admin may delete someone else's private benchmark after this long idle (D1).
@@ -251,6 +252,9 @@ async def delete_benchmark(
     submitters = await _submitters(session, benchmark)
     own_runs = set(await session.scalars(_job_ids(benchmark_id)))
     benchmark.deletion_started_at = benchmark.deletion_started_at or datetime.now(UTC)
+    if is_published(benchmark):
+        # Deletion closes the publication to every reader, as an unpublish does.
+        await invalidate_all_share_authorization(session)
     # Keep the row lock until validated purge admission commits this durable fence.
     # Interrupted or partial purges retain it; retrying deletion completes recovery.
     outcome = await delete_owned_runs(
