@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/main-red-followup"
+  at: "2026-11-05T19:54:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because evaluation_config.py changed only in a comment (four lines down to two, no code) and test_owned_run_deletion_feedback.py changed only its metrics purge-lock test. Checked that run-outcome-classification's runner-host paragraph (line 666, the companion the runner needs itself) still matches the unchanged check; searched skill2env-authoring for metrics cache, FOR SHARE, purge lock and trace_metrics, with no hits. Not otherwise re-read."
+  details: "No behavior change: a two-line comment over _without_runner_hosts' check, and a purge-lock test that checks committed state instead of two connections' callback order."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/main-red-followup"
+  at: "2026-11-05T19:54:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because evaluation_config.py changed only in a comment (four lines down to two, no code) and test_owned_run_deletion_feedback.py changed only its metrics purge-lock test. Checked that run-outcome-classification's runner-host paragraph (line 666, the companion the runner needs itself) still matches the unchanged check; searched skill2env-authoring for metrics cache, FOR SHARE, purge lock and trace_metrics, with no hits. Not otherwise re-read."
+  details: "No behavior change: a two-line comment over _without_runner_hosts' check, and a purge-lock test that checks committed state instead of two connections' callback order."

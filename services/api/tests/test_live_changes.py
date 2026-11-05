@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import CustomBenchmark, JobSubmission, User
 from ge_api.routers import live as live_router
 from ge_api.services import live_changes
+from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
@@ -208,8 +210,50 @@ async def test_every_table_row_names_real_columns_and_has_its_triggers(
     assert all(f"new.{column}" in watched.lower() for column in columns), watched
 
 
+async def test_activity_hears_every_table_it_counts(session: AsyncSession) -> None:
+    """The installed `activity` triggers match what Settings > Activity reads: a write
+    trigger on each counted table, and an update trigger on each in-flight status."""
+    counted: dict[str, str | None] = {
+        JobSubmission.__tablename__: JobSubmission.status.key
+    }
+    for source in PLUGIN_USE_SOURCES:
+        [read] = sa.select(source.created).get_final_froms()
+        counted[read.description] = None if source.status is None else source.status.key
+    rows = await session.execute(
+        sa.text(
+            "SELECT tgrelid::regclass::text, tgname, pg_get_triggerdef(oid) "
+            "FROM pg_trigger WHERE tgname LIKE 'live_activity_%'"
+        )
+    )
+    written: set[str] = set()
+    watched: dict[str, str] = {}
+    for table, name, definition in rows:
+        if name == "live_activity_write":
+            assert "insert or delete" in definition.lower(), definition
+            written.add(table)
+        else:
+            [column] = re.findall(r"old\.(\w+) is distinct from", definition.lower())
+            watched[table] = column
+    assert written == set(counted)
+    assert watched == {table: column for table, column in counted.items() if column}
+
+
+async def test_only_the_owner_hears_activity(session, users) -> None:
+    """`activity` names no row, so the owner check REST makes is made at subscribe."""
+    for who, expected in (
+        ("dev-admin", {"activity"}),
+        ("dev-dev", set()),
+        ("dev-contributor", set()),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        heard = await readable_subjects(session, viewer, ["activity", "activity:x"])
+        assert heard == expected, who
+
+
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
-    """A watched column notifies each subject once at commit; an unwatched one, none."""
+    """A watched column notifies each subject once at commit; an unwatched one, none.
+    A status change also wakes the owner's Settings > Activity (`activity`)."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -226,8 +270,8 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
-        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
+        assert subjects == {f"job:{job.job_id}", "user:owner", "activity"}
         async with factory() as writer:
             await writer.execute(
                 sa.update(JobSubmission)

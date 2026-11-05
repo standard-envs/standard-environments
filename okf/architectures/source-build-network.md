@@ -62,7 +62,14 @@ the script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.or
 cargo it installs reads `index.crates.io` and `static.crates.io`; a task that lists
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
-the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`. The
+the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
+A registry's row names the token and layer hosts its pulls are sent to; `ghcr.io`, for one,
+serves layers from `pkg-containers.githubusercontent.com`. `quay.io`, `public.ecr.aws`,
+`nvcr.io`, `mcr.microsoft.com`, `registry.k8s.io` and `registry.gitlab.com` have rows too, and
+`gcr.io` needs none because it serves its own layers. `mcr.microsoft.com`, `registry.k8s.io`,
+`public.ecr.aws` and `registry.gitlab.com` send each caller to hosts near it, so their rows hold
+what a build in each of the nine gcpbatch placement regions (Cloud Build) and an East-coast Mac
+were sent to on 2026-11-05. The
 declared policy, its approval and the bundle digest are unchanged; only the matchers the
 proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
 `harness_hosts.py` carry the companions. A row needs an observed first-party redirect
@@ -79,8 +86,8 @@ or a guarantee that a third-party package server itself has immutable content.
 Use `mode = "none"` with omitted or empty `allowed_hosts` to keep Dockerfile
 `RUN` instructions offline. The daemon may fetch only approved immutable image
 references through a registry-only public-address allowlist. Docker Hub uses its
-exact registry, token and blob transport hosts; other approved registry names
-receive no implicit redirect permissions. Non-Docker-Hub registry authorities may name port 80 or 443; the proxy policy receives only the DNS hostname and preserves the exact image approval. Docker Hub references must omit explicit ports; other registry ports are refused as well. Shared validation also rejects offline RUN network flags other than none. External frontends are refused for
+exact registry, token and blob transport hosts; another approved registry gets its
+companion row's token and layer hosts, and nothing more. Non-Docker-Hub registry authorities may name port 80 or 443; the proxy policy receives only the DNS hostname and preserves the exact image approval. Docker Hub references must omit explicit ports; other registry ports are refused as well. Shared validation also rejects offline RUN network flags other than none. External frontends are refused for
 offline builds. Missing and unsupported policies fail admission and builder
 startup. Image approval remains independently required; see
 [source image approval](source-image-approval.md).

@@ -172,6 +172,7 @@ class TaskShareAuthorizationListener:
             return True
 
     def _connection_terminated(self, connection: asyncpg.Connection) -> None:
+        """Clear the active connection and notify its disconnect subscribers."""
         if connection is not self._connection:
             return
         self._connection = None
