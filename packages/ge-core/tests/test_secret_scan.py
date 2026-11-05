@@ -7,7 +7,14 @@ import io
 import re
 
 import pytest
-from secret_scan_support import PLATFORM, TOKEN, grows_linearly
+from secret_scan_support import (
+    BLOB_TOKENS,
+    PLATFORM,
+    TOKEN,
+    blob_around,
+    grows_linearly,
+    rollout_line,
+)
 
 from ge_core import secret_scan
 from ge_core.secret_scan import (
@@ -405,6 +412,49 @@ def test_literal_first_shapes_preserve_matches_and_word_boundaries(
             assert (
                 secret_scan._shape_in(text, secret_scan._UPLOAD_SEARCHERS) == expected
             )
+
+
+@pytest.mark.parametrize("token", BLOB_TOKENS)
+def test_a_vendor_token_shape_inside_an_opaque_blob_is_not_a_credential(
+    token: str,
+) -> None:
+    """A base64url blob can hold a token's characters by chance, so a token glued to a
+    base64url character is no finding."""
+    line = rollout_line(blob_around(token)).encode()
+    assert not secret_scan._leaks(
+        "sessions/rollout-2026-10-13T18-08-56.jsonl", line, PLATFORM
+    )
+
+
+@pytest.mark.parametrize("token", BLOB_TOKENS)
+@pytest.mark.parametrize("before", [" ", "=", '"', ":", "/", "\n"])
+def test_a_vendor_token_after_a_separator_is_still_a_credential(
+    token: str, before: str
+) -> None:
+    """The guard rejects a match only after a base64url character: a token after a
+    space, quote, `=`, `:` or a URL's `/` is still found."""
+    text = f"HF_TOKEN{before}{token} rest".encode()
+    assert secret_scan._leaks("notes.txt", text, PLATFORM)
+
+
+def test_a_bearer_credential_on_a_removed_diff_line_is_still_a_finding() -> None:
+    """`Bearer` needs whitespace after it, so no match lies inside a base64url run and
+    the scan keeps the policy's `\\b` for it."""
+    diff = b"--- a/client.py\n+++ b/client.py\n-Bearer abcdefghijklmnopqrstuvwxyz\n"
+    assert secret_scan._leaks("change.diff", diff, PLATFORM)
+
+
+def test_a_dash_glued_run_at_the_overlap_start_is_judged_with_its_neighbour() -> None:
+    """The overlap a window carries keeps the byte before it, so a token-shaped run
+    glued to a `-` exactly there is no finding in the next window either."""
+    start = secret_scan._SCAN_BYTES - secret_scan._OVERLAP
+    run = b"hf_" + b"fOUq3Zr8Tn" * 3 + b"Kq3Z"
+    data = b"\n" * (start - 1) + b"-" + run
+    data += b"\n" * (secret_scan._SCAN_BYTES - len(data))
+    scan = LeakScan("sessions/rollout.jsonl", PLATFORM)
+    scan.feed(data)
+    scan.feed(b"\n" * 16)
+    assert scan.close() is False
 
 
 @pytest.mark.parametrize("before", ["", " ", "x", "-", "_", "é", "\n"])

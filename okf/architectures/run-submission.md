@@ -1730,8 +1730,19 @@ inherited unchanged are not checked again. That rests on the base having passed 
 a version indexed before the check existed, or by a path that runs none (dataset
 publication, review approval), carries its files as they were.
 
+The upload and import scan searches every vendor token shape (`sensitive-key-policy.json`,
+and its own `github_pat_` and `ya29.` shapes) behind the platform key's guard in place of a
+leading `\b`: no ASCII key character or `-` right before it (`_scan_shape`, `_DASH_GUARD`).
+A token's characters inside a base64url blob, such as a Codex reasoning record's
+`encrypted_content`, are then no finding, while a token after a space, quote, `=`, `:` or `/`
+still is. Masking (`scrubber.SHAPES` and the browser's redaction) keeps the policy's `\b`, so
+a key right after a `-` is still masked wherever run files are shown. Each 4 MiB window
+carries its 64 KiB overlap plus the byte before it, so a run at the overlap's start is judged
+beside its real neighbour. Before 2026-11-04 the scan used `\b`, which let a match start after
+a `-` inside such a blob and refused an import.
+
 The shared scanner searches each credential shape from its literal: a shape's leading
-`\b`, or the platform key's lookbehind, is checked at each hit rather than at every
+`\b`, or that guard, is checked at each hit rather than at every
 position, which took a 607 MB run-inputs scan from 18.6 s to 4.1 s with the same verdicts
 on 5,344 files (2026-10-29, in memory). A guard that binds only one alternative stays in
 its regex, and near-misses past one text's worth finish with the shape as written, so the

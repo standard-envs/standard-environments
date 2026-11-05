@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:03:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:04:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:04:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for credential shape, token shape, secret_scan, sensitive-key-policy, scrubber and 'looks like a credential': no hits, so nothing here rests on the changed paragraph. The note was not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T22:04:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named only because run-submission.md changed (token-shape guard). Searched for the same terms: its seven scrubber lines say reviews scrub with the shape scrubber and combined job scrubbers, which still hold with the vendor shapes' leading guard; none states a shape's boundary. The rest was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T23:55:16Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Upload-scan token guard (2026-11-04, review round 1): read the rewritten paragraph and the literal-search paragraph against secret_scan._scan_shape, _DASH_GUARD, _UPLOAD_SHAPES, _EXTRA_SHAPES, _Searcher.found/_holds (begin), _leaks(begin), LeakScan._check (_OVERLAP + 1 tail, begin 1), _SCAN_BYTES/_OVERLAP, and scrubber.SHAPES (policy unchanged, so masking keeps \\b). The rest of the note was not re-read."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T23:55:17Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Frozen-catalog paragraph (2026-11-04): read the replaced sentence against packages/plugins/benchmark-builder/se.toml (no [scan] table now) and secret_scan._UPLOAD_SHAPES (the openai-api-key shape behind _DASH_GUARD); streaming the live catalog (snapshot.cas.toml, 116,588,544 bytes) through LeakScan returns no finding. The rest of the note was not re-read."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T23:55:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named because test_repo_imports_api.py changed: its three [scan] allow tests now hold a key after a NUL instead of a '-sk-' slug the upload scan no longer flags, assertions unchanged. Searched the note for scan, allow, credential and catalog: the reuse rule (same tree sha and [scan] allow list) and the credential-check sentences name neither the fixture nor a shape boundary. The rest was not read."
+- note: "okf/architectures/harness-library.md"
+  by: "claude-opus-5-5"
+  at: "2026-11-04T23:55:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched"
+  details: "Named because test_harness_versions_api.py changed: its source-upload refusal now holds a real-format platform key (ge-sk-<12 hex>.<secret>) instead of 'ge-sk-' plus 48 'a', which was never a key and was only refused through the OpenAI shape after the dash. Searched the note for credential, scan_source, secret and platform key: it says credential findings are refused and scanning runs in worker threads, neither naming a shape. The rest was not read."

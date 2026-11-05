@@ -85,7 +85,7 @@ def test_source_scan_refuses_platform_keys():
     from ge_core.harness_package import scan_source
 
     with pytest.raises(ValueError, match="credentials"):
-        scan_source({"main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"'})
+        scan_source({"main.py": b'KEY="ge-sk-0123456789ab.' + b"a" * 43 + b'"'})
 
 
 @pytest.mark.parametrize("repository", [False, True])
