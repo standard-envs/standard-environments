@@ -349,6 +349,9 @@ async def test_seeded_member_matches_real_import(
         sa.select(RepoImportTask).where(RepoImportTask.task_id == imported.task_id)
     )
     gate = await session.get_one(ValidityGateResult, imported.task_id)
+    # Review (fixture parity): index_folder commits BENCHMARK -> PRIVATE before
+    # _import returns; its commit hook drains the family's score marks.
+    # Fresh dev-header cases keep the strict ([], 0) oracle without a test drain.
     assert await projection_differences(session, [(imported.org, imported.name)]) == (
         [],
         0,

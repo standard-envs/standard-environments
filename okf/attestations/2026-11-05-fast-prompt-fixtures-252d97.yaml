@@ -1,7 +1,7 @@
 - note: "okf/architectures/prompt-workspaces.md"
   by: "codex/fast-prompt-fixtures"
-  at: "2026-11-05T17:09:53Z"
+  at: "2026-11-05T17:20:26Z"
   kind: reread
   status: pass
-  method: "Read the changed discovery-test paragraphs against prompt_task_listing.task_rows and instruction_paths, prompt_discovery.load_base/fetch_repo_read, real import bundle/row writes, score_projection.project_on_commit/project_pending/drain/projection_differences, the shared helper and every _many_tasks call site; checked the explicit drain_score_queue setup from main and original full Task-read predicate on a fresh database. Read the remaining note for consistency without re-verifying unrelated browser, publication or Task QA claims."
-  details: "Two real imports bootstrap distinct CAS-backed seeded members. New-family/no-job/no-trial guards permit completing only empty score refresh marks; small real reimports compare task, gate, import and projection state. The 1,001-member endpoint assertions and lexical references remain. The explicit fixture drain from main and stronger full Task-read budget are preserved; a fresh focused pass and duplicate-authorization failure verify that unchanged budget."
+  method: "Read the changed discovery-test paragraphs against listing, import, bundle and score-projection operations, the shared helper and every _many_tasks call site; checked the fixture drain from main and full Task-read predicate on a fresh database. Validated the review concern against both exact parity cases on another fresh database: a read-only observer saw dev-header BENCHMARK-to-PRIVATE queue marks drained by the real import commit before the strict projection oracle. Read remaining note text for consistency without re-verifying unrelated browser, publication or Task QA claims."
+  details: "Two real imports bootstrap distinct CAS-backed seeded members, with guarded empty score refresh completion and real-reimport row/projection parity. The 1,001-member assertions, lexical references and full Task-read budget remain. The review claim of pending reimport score marks was invalid; a three-line comment records the real commit lifecycle without adding a drain."
