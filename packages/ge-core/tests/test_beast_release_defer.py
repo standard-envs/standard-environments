@@ -31,46 +31,46 @@ EXEMPT = {
 
 STUBS = {
     "temporal": """#!/usr/bin/env bash
-echo "temporal $*" >>"$FAKE/calls"
+echo "temporal $*" >>"$HOME/fake/calls"
 case "$1 $2" in
   "workflow list")
-    [[ ! -e "$FAKE/list-fails" ]] || exit 1
-    n=$(( $(cat "$FAKE/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FAKE/n"
-    [[ "$n" != "$(cat "$FAKE/list-fails-at" 2>/dev/null)" ]] || exit 1
-    f="$FAKE/running.$n"; [[ -e "$f" ]] || f="$FAKE/running"
+    [[ ! -e "$HOME/fake/list-fails" ]] || exit 1
+    n=$(( $(cat "$HOME/fake/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$HOME/fake/n"
+    [[ "$n" != "$(cat "$HOME/fake/list-fails-at" 2>/dev/null)" ]] || exit 1
+    f="$HOME/fake/running.$n"; [[ -e "$f" ]] || f="$HOME/fake/running"
     jq -nR '[inputs | select(length > 0)
       | {execution: {workflowId: ., runId: (. + "-run")}}]' <"$f" ;;
   "workflow result")
-    [[ ! -e "$FAKE/result-fails" ]] || exit 1
+    [[ ! -e "$HOME/fake/result-fails" ]] || exit 1
     while [[ "$1" != --workflow-id ]]; do shift; done
-    [[ ! -e "$FAKE/result-keeps" ]] || exit 0
-    grep -vx "$2" "$FAKE/running" >"$FAKE/running.tmp" || true
-    mv "$FAKE/running.tmp" "$FAKE/running" ;;
+    [[ ! -e "$HOME/fake/result-keeps" ]] || exit 0
+    grep -vx "$2" "$HOME/fake/running" >"$HOME/fake/running.tmp" || true
+    mv "$HOME/fake/running.tmp" "$HOME/fake/running" ;;
 esac
 """,
     "git": """#!/usr/bin/env bash
-echo "git $*" >>"$FAKE/calls"
-[[ ! -e "$FAKE/git-fails" ]] || exit 1
+echo "git $*" >>"$HOME/fake/calls"
+[[ ! -e "$HOME/fake/git-fails" ]] || exit 1
 """,
     "uv": """#!/usr/bin/env bash
-echo "uv $*" >>"$FAKE/calls"
+echo "uv $*" >>"$HOME/fake/calls"
 """,
     "systemd-run": """#!/usr/bin/env bash
-echo "systemd-run $*" >>"$FAKE/calls"
-[[ ! -e "$FAKE/systemd-run-fails" ]]
+echo "systemd-run $*" >>"$HOME/fake/calls"
+[[ ! -e "$HOME/fake/systemd-run-fails" ]]
 """,
     "systemctl": """#!/usr/bin/env bash
-echo "systemctl $*" >>"$FAKE/calls"
+echo "systemctl $*" >>"$HOME/fake/calls"
 case "$2" in
   is-active)
     if [[ "$3" == ge-release-apply ]]; then
-      state="$(cat "$FAKE/unit-active" 2>/dev/null || echo inactive)"
+      state="$(cat "$HOME/fake/unit-active" 2>/dev/null || echo inactive)"
       echo "${state:-active}"
       [[ "${state:-active}" == active ]]
       exit
     fi
     [[ "$4" == ge-dataset-orchestrator ]] ;;
-  link) [[ ! -e "$FAKE/link-fails" ]] ;;
+  link) [[ ! -e "$HOME/fake/link-fails" ]] ;;
   show) echo 0 ;;
 esac
 """,
@@ -83,7 +83,7 @@ class Box:
     def __init__(self, root: Path) -> None:
         """Lay out the fake home, the stub tools and the worker env."""
         self.home = root / "home"
-        self.fake = root / "fake"
+        self.fake = self.home / "fake"
         bin_dir = self.home / ".local" / "bin"
         bin_dir.mkdir(parents=True)
         self.fake.mkdir()
@@ -105,8 +105,8 @@ class Box:
                 )
             )
         )
-        (root / "worktree").mkdir()
-        (root / "checkout").mkdir()
+        (self.home / "ge-release").mkdir()
+        (self.home / "Projects" / "general-environments").mkdir(parents=True)
         self.root = root
         self.state = self.home / ".local" / "state" / "ge"
         self.running([])
@@ -255,13 +255,10 @@ def test_the_unit_waits_on_each_open_run_then_releases_the_pending_commit(
 
 
 def _env(box: Box) -> dict[str, str]:
-    """The environment both release.sh and its unit copy run under."""
+    """What systemd-run gives the unit; the settle time is only a speed knob."""
     return {
-        "PATH": f"{box.home}/.local/bin:/usr/bin:/bin",
+        "PATH": "/usr/bin:/bin",
         "HOME": str(box.home),
-        "FAKE": str(box.fake),
-        "GE_CHECKOUT": str(box.root / "checkout"),
-        "GE_RELEASE_WORKTREE": str(box.root / "worktree"),
         "GE_RELEASE_SETTLE_SECONDS": "0",
         "XDG_RUNTIME_DIR": str(box.root),
     }
@@ -414,7 +411,7 @@ def test_the_unit_skips_a_commit_a_newer_deploy_replaced(box: Box) -> None:
 
 def test_a_failure_after_the_restart_keeps_the_pending_commit(box: Box) -> None:
     """The healer's units are the last step; their failure must not clear pending."""
-    infra = box.root / "worktree" / "infra" / "beast"
+    infra = box.home / "ge-release" / "infra" / "beast"
     infra.mkdir(parents=True)
     for suffix in ("service", "timer"):
         (infra / f"ge-release-healer.{suffix}").write_text("")
@@ -540,3 +537,39 @@ def test_a_missing_worker_env_fails_the_listing_not_the_default(box: Box) -> Non
 
     assert result.returncode == 70
     assert not box.calls("systemctl --user restart")
+
+
+def test_a_workflow_id_with_spaces_reaches_the_wait_whole(box: Box) -> None:
+    """Dataset names are copied into workflow ids, spaces included."""
+    box.running(["dataset-images/plain/my dataset"])
+    box.run(NEW)
+
+    result = _apply(box)
+
+    assert result.returncode == 0, result.stderr
+    (waited,) = box.calls("temporal workflow result")
+    assert "--workflow-id dataset-images/plain/my dataset --run-id" in waited
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+
+
+def test_every_configured_tls_setting_reaches_the_cli_with_its_value(box: Box) -> None:
+    """The CA, client pair and server name are how beast reaches hosted Temporal."""
+    env = box.home / ".config" / "ge" / "orchestrator.env"
+    env.write_text(
+        "GE_TEMPORAL__ENDPOINT=host:7233\nGE_TEMPORAL__NAMESPACE=ns\n"
+        "GE_TEMPORAL__TLS_CA_FILE=/p/ca.pem\nGE_TEMPORAL__TLS_CERT_FILE='/p/c.pem'\n"
+        'GE_TEMPORAL__TLS_KEY_FILE="/p/k.pem"\nGE_TEMPORAL__TLS_SERVER_NAME=srv\n'
+    )
+
+    box.run(NEW)
+
+    (listing,) = box.calls("temporal workflow list")
+    for flag in (
+        "--address host:7233",
+        "--namespace ns",
+        "--tls-ca-path /p/ca.pem",
+        "--tls-cert-path /p/c.pem",
+        "--tls-key-path /p/k.pem",
+        "--tls-server-name srv",
+    ):
+        assert flag in listing

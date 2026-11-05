@@ -42,7 +42,7 @@ temporal_cli() {
 unit_alive() {
   case "$(systemctl --user is-active "${apply_unit}" || true)" in active | activating | reloading) ;; *) return 1 ;; esac
 }
-# "workflow-id run-id" of each protected run open and not yet waited on; a failed listing aborts.
+# "workflow-id<TAB>run-id" of each protected run open and not yet waited on; a failed listing aborts.
 in_flight() {
   local listing
   command -v temporal >/dev/null || { echo "release.sh: temporal is not on PATH; see okf/runbooks/main-vm.md" >&2; return 1; }
@@ -51,7 +51,7 @@ in_flight() {
   # Visibility can still list a run that has closed, so a run already waited on is skipped.
   jq -r --arg awaited " ${awaited}" '.[].execution | . as $run
     | select(($awaited | contains(" " + $run.runId + " ")) | not)
-    | "\($run.workflowId) \($run.runId)"' <<<"${listing}"
+    | "\($run.workflowId)\t\($run.runId)"' <<<"${listing}"
 }
 
 if [[ "${1:-}" == "--apply" ]]; then
@@ -60,7 +60,7 @@ if [[ "${1:-}" == "--apply" ]]; then
   while :; do
     ids="$(in_flight)"
     if [[ -n "${ids}" ]]; then
-      while read -r id run; do
+      while IFS=$'\t' read -r id run; do
         temporal_cli workflow result --workflow-id "${id}" --run-id "${run}" >/dev/null || exit 1
         awaited+="${run} "
       done <<<"${ids}"
@@ -110,7 +110,7 @@ if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
       systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
         -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply
     fi
-    echo "::notice title=Worker restart deferred::$(cut -d' ' -f1 <<<"${ids}" | tr '\n' ' ')in flight; ${commit} applies when they finish"
+    echo "::notice title=Worker restart deferred::$(cut -f1 <<<"${ids}" | tr '\n' ' ')in flight; ${commit} applies when they finish"
     exit 0
   fi
 fi
