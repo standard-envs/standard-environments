@@ -173,6 +173,13 @@ class AgyConversation:
         try:
             while line := await self.process.stdout.readline():
                 event = json.loads(line)
+                if (
+                    isinstance(event, dict)
+                    and event.get("event") == "result"
+                    and isinstance(event.get("result"), dict)
+                    and event.get("conversation_id") in (None, self.thread_id)
+                ):
+                    self.active = False
                 await shielded_thread(_append_trace, stream, line)
                 if isinstance(event, dict):
                     await self.events.put(event)
