@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -418,6 +419,25 @@ def test_a_night_that_finds_the_map_busy_waits_then_decides(
     assert codes == [0] and ran == [shared.commit]
 
 
+def test_a_plain_recording_that_finds_the_map_busy_records_nothing(
+    shared: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only the night waits for the lock: `make coverage-map` beside a running
+    recording says so and stops, rather than wait hours and record it again."""
+    monkeypatch.chdir(shared.source)
+    monkeypatch.setattr(coverage_map, "map_path", lambda: shared.published)
+    monkeypatch.setattr(coverage_map, "_record_commit", lambda *_: pytest.fail("ran"))
+    lock = os.open(shared.published.with_suffix(".lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        assert coverage_map.record("HEAD") == 0
+    finally:
+        os.close(lock)
+    assert "busy; nothing recorded" in capsys.readouterr().out
+
+
 def test_a_publish_that_lost_a_race_leaves_the_newer_map_there(
     shared: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
@@ -465,6 +485,20 @@ def test_a_clone_takes_the_map_only_from_its_map_remote(
     assert coverage_map.map_remote() == "origin"
     _git(shared.clone, "config", coverage_map.REMOTE_SETTING, "upstream")
     assert coverage_map.map_remote() == "upstream"
+
+
+def test_a_publish_goes_where_clones_read_unless_named(
+    shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`publish` with no `--remote` pushes to the map remote clones fetch from, so a
+    clone whose `origin` is a fork never publishes where no clone looks."""
+    sent: list[str] = []
+    monkeypatch.setattr(coverage_map, "publish", lambda remote, _: sent.append(remote))
+    _git(shared.clone, "config", coverage_map.REMOTE_SETTING, "upstream")
+    for argv in (["publish"], ["publish", "--remote", "elsewhere"]):
+        monkeypatch.setattr(sys, "argv", ["coverage_map.py", *argv])
+        coverage_map.main()
+    assert sent == ["upstream", "elsewhere"]
 
 
 def test_a_night_with_main_unchanged_records_and_publishes_nothing(

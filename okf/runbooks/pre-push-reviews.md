@@ -150,26 +150,27 @@ the mapped selection. `infra/beast/ge-coverage-map.service`, started at 03:00 by
 a detached worktree of beast's clone: it fetches main (four tries, each ended at 60
 seconds by `SIGTERM` alone, so git removes its ref locks, within 7.5 minutes), checks
 out `origin/main`, runs `scripts/coverage_map.py record --if-changed` (the bounded
-recording behind `make coverage-map`), then `scripts/coverage_map.py publish`. A night
-on which the clone already holds a map and failures file of main's commit that it could
-publish records nothing; a recording stopped between the two files leaves no such pair,
-so the next night records again, and one that finds this clone's map lock held by an
-install or publish waits for it, then decides. A publish of a map the remote already
-holds, or one older than a remote map a clone would take, pushes nothing (as does one
-that cannot read the remote's), so an unchanged main costs a fetch, not a two-hour
-recording; a remote map dated past this clock's 10 minutes, or empty, never holds a
-healthy one back. The map lands in that clone's git directory, where beast's own gates
-read it. Publishing waits for any recording still running (it takes the recording's
-lock), then writes the map and its failures file, which must name the same commit, as
-the one commit of the orphan branch `ge-coverage-map`; an empty map, one over 64 MB, or
-one dated more than 10 minutes ahead of this clock is never published. The commit's
-message names the main commit it maps. It force-pushes that commit within 300 seconds,
-leased on the remote map it compared (or on there being none), so main's history never
-grows and a publisher that lost a race to another is refused, changing nothing. The
-pre-push hook lets a parentless commit of exactly the map's two files as plain `100644`
-blobs (each entry compared whole: mode, type and name), pushed as that branch, through
-with no receipt, base or tests; anything else on that branch is checked like any other
-push.
+recording behind `make coverage-map`), then `scripts/coverage_map.py publish`, which
+pushes to the map remote below unless `--remote` names another. A night on which the
+clone already holds a map and failures file of main's commit that it could publish
+records nothing; a recording stopped between the two files leaves no such pair, so the
+next night records again, and the night's recording, finding this clone's map lock held,
+waits for it and then decides, while a plain `make coverage-map` says the map is busy
+and stops. A publish of a map the remote already holds, or one older than a remote map a
+clone would take, pushes nothing (as does one that cannot read the remote's), so an
+unchanged main costs a fetch, not a two-hour recording; a remote map dated past this
+clock's 10 minutes, or empty, never holds a healthy one back. The map lands in that
+clone's git directory, where beast's own gates read it. Publishing waits for any
+recording still running (it takes the recording's lock), then writes the map and its
+failures file, which must name the same commit, as the one commit of the orphan branch
+`ge-coverage-map`; an empty map, one over 64 MB, or one dated more than 10 minutes ahead
+of this clock is never published. The commit's message names the main commit it maps. It
+force-pushes that commit within 300 seconds, leased on the remote map it compared (or on
+there being none), so main's history never grows and a publisher that lost a race to
+another is refused, changing nothing. The pre-push hook lets a parentless commit of
+exactly the map's two files as plain `100644` blobs (each entry compared whole: mode,
+type and name), pushed as that branch, through with no receipt, base or tests; anything
+else on that branch is checked like any other push.
 
 Each push's collect step (`run_touched_tests.py --collect`) asks this clone's map remote
 for the published map (`git config ge.coverageMapRemote`, else `origin`; never the

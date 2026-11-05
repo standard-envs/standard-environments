@@ -302,7 +302,10 @@ def record(ref: str, if_changed: bool = False) -> int:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            # A recording, install or publish holds it: wait, then decide afresh.
+            if not if_changed:
+                print("coverage-map: this clone's map is busy; nothing recorded")
+                return 0
+            # The night: an install or publish holds it, so wait, then decide afresh.
             print("coverage-map: waiting for this clone's map", file=sys.stderr)
             fcntl.flock(lock, fcntl.LOCK_EX)
         commit = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
@@ -694,14 +697,14 @@ def _refresh(remote: str, destination: Path) -> str | None:
 
 def main() -> int:
     """`record [--ref REF] [--if-changed]` writes the map, `publish [--remote REMOTE]`
-    pushes it, and `show PATH` prints a file's tests."""
+    pushes it, by default where clones read, and `show PATH` prints a file's tests."""
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     record_parser = commands.add_parser("record")
     record_parser.add_argument("--ref", default="origin/main")
     record_parser.add_argument("--if-changed", action="store_true")
     publish_parser = commands.add_parser("publish")
-    publish_parser.add_argument("--remote", default="origin")
+    publish_parser.add_argument("--remote")
     show_parser = commands.add_parser("show")
     show_parser.add_argument("path")
     args = parser.parse_args()
@@ -710,7 +713,7 @@ def main() -> int:
         return record(args.ref, args.if_changed)
     if args.command == "publish":
         try:
-            return publish(args.remote, map_path())
+            return publish(args.remote or map_remote(), map_path())
         except subprocess.CalledProcessError as error:
             print(f"coverage-map: publish failed: {error.stderr}", file=sys.stderr)
             return 1

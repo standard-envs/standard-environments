@@ -129,3 +129,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: The service's fetch tries now end by SIGTERM alone (no timeout -k); the paragraph here names neither."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T12:49:45Z"
+  kind: reread
+  status: pass
+  method: "Read the publish-remote and busy-lock clauses against coverage_map.main (--remote defaults to map_remote()) and record (only --if-changed waits), and against test_a_publish_goes_where_clones_read_unless_named and test_a_plain_recording_that_finds_the_map_busy_records_nothing; the rest of the note was not re-read."
+  details: "publish goes to the map remote by default; only the night's recording waits on a busy lock."
