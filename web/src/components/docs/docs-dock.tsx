@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 import { DOCS_MODAL_QUERY, useDocs } from "@/lib/docs-context";
+import { docsRouteTarget } from "@/lib/docs-targets";
 import { trapTab } from "@/lib/modal-focus";
 import { usePathname } from "next/navigation";
 import surface from "./docs-surface.module.css";
@@ -49,13 +50,15 @@ export function DocsDock({ children }: { children: ReactNode }) {
         {visible && <>
           <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
             <strong className="mr-auto">Documentation</strong>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={(event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
             <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
           </div>
+          {docs.appNotice && <p role="status" className="border-b border-border p-3 text-sm text-muted">{docs.appNotice}</p>}
           <div className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.selectedSlug} compact /></div>
         </>}
       </aside>
       {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
-      <div key="workspace" className="h-full min-h-0 min-w-0 overflow-hidden" data-docs-workspace tabIndex={-1} inert={visible && modal ? true : undefined}>{children}</div>
+      <div key="workspace" className="h-full min-h-0 min-w-0 overflow-hidden" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>{children}</div>
     </div>
   );
 }

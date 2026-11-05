@@ -1,9 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
-import { type DocsPage, type DocsPageSummary } from "@/data/docs-client";
+import { docsPageSummarySchema, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock } from "./docs-dock";
 
@@ -69,4 +69,120 @@ it("keeps an explicitly requested missing guide as a not-found error", async () 
   openWorkspace();
   expect(await screen.findByRole("alert")).toHaveTextContent("Documentation not found.");
   expect(screen.queryByRole("heading", { name: "Custom guide" })).not.toBeInTheDocument();
+});
+
+it("follows a manually selected credentials guide to Settings when Scroll to selection is checked", async () => {
+  const credentials: DocsPageSummary = { ...metadata, id: "credentials", slug: "credentials", title: "Credentials/account setup", position: 1, targets: [{ key: "settings", block_id: "credentials-section-0" }] };
+  requests.pages.mockResolvedValue({ items: [metadata, credentials], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "credentials" ? { ...credentials, blocks: [] } : guide);
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
+  fireEvent.click(screen.getByRole("link", { name: "Credentials/account setup" }));
+  await waitFor(() => expect(requests.push).toHaveBeenCalledWith("/settings?docs=credentials"));
+});
+
+it("restores a contextual guide after Back without adding another history entry", async () => {
+  const credentials: DocsPageSummary = { ...metadata, id: "credentials", slug: "credentials", title: "Credentials", position: 1, targets: [{ key: "settings", block_id: null }] };
+  requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "benchmarks", block_id: null }] }, credentials], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "credentials" ? { ...credentials, blocks: [] } : guide);
+  window.history.replaceState(null, "", "/benchmarks?docs=credentials");
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Credentials" });
+  const length = window.history.length;
+  window.history.replaceState(null, "", "/benchmarks");
+  fireEvent.popState(window);
+  await screen.findByRole("heading", { name: "Custom guide" });
+  expect(window.history.length).toBe(length);
+});
+
+it("follows header app navigation to its published guide after a manual guide choice", async () => {
+  const credentials: DocsPageSummary = { ...metadata, id: "credentials", slug: "credentials", title: "Credentials", position: 1, targets: [{ key: "settings", block_id: null }] };
+  requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "benchmarks", block_id: null }] }, credentials], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "credentials" ? { ...credentials, blocks: [] } : guide);
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  fireEvent.click(screen.getByRole("link", { name: "Custom guide" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
+  window.history.pushState(null, "", "/settings");
+  requests.pathname = "/settings";
+  view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Credentials" })).toBeVisible();
+});
+
+it("keeps a chosen run guide when revealing the fallback app workspace focuses it", async () => {
+  const run: DocsPage = { ...metadata, id: "run-guide", slug: "run-guide", title: "Starting a run", position: 1, targets: [{ key: "run-agent", block_id: "agent" }], blocks: [{ id: "agent", type: "heading", content: [{ type: "text", text: "Agent setup" }] }] };
+  requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "benchmarks", block_id: null }] }, docsPageSummarySchema.parse(run)], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "run-guide" ? run : guide);
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
+  fireEvent.click(screen.getByRole("link", { name: "Starting a run" }));
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(view.client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "Starting a run" })).toBeVisible();
+  expect(new URL(window.location.href).searchParams.get("docs")).toBe("run-guide");
+});
+
+it("preserves a reader-selected passage across its app route reveal and follows later header navigation", async () => {
+  const run: DocsPage = { ...metadata, id: "run-guide", slug: "run-guide", title: "Starting a run", position: 1, targets: [{ key: "run-agent", block_id: "agent" }], blocks: [{ id: "agent", type: "heading", content: [{ type: "text", text: "Agent setup" }] }] };
+  const benchmarks: DocsPageSummary = { ...metadata, id: "benchmarks", slug: "benchmarks", title: "Benchmark library", position: 2, targets: [{ key: "benchmarks", block_id: null }] };
+  requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "tasks", block_id: null }] }, docsPageSummarySchema.parse(run), benchmarks], total: 3, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "run-guide" ? run : slug === "benchmarks" ? { ...benchmarks, blocks: [] } : guide);
+  requests.pathname = "/tasks";
+  window.history.replaceState(null, "", "/tasks?docs=run-guide&docsBlock=agent");
+  localStorage.setItem("ge.docs.follow", "true");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Starting a run" });
+  fireEvent.click(screen.getByRole("link", { name: "Agent setup" }));
+  await waitFor(() => expect(requests.push).toHaveBeenCalled());
+  const destination = String(requests.push.mock.calls.at(-1)![0]);
+  await act(async () => {
+    window.history.pushState(null, "", destination);
+    requests.pathname = "/benchmarks";
+    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  });
+  await waitFor(() => expect(view.client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "Starting a run" })).toBeVisible();
+  const url = new URL(window.location.href);
+  expect(url.pathname).toBe("/benchmarks");
+  expect(url.searchParams.get("docs")).toBe("run-guide");
+  expect(url.searchParams.get("docsBlock")).toBe("agent");
+  await act(async () => {
+    window.history.pushState(null, "", "/tasks");
+    requests.pathname = "/tasks";
+    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  });
+  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+});
+
+it.each([
+  { key: "settings", destination: "/settings", routeKey: undefined },
+  { key: "run-agent", destination: "/benchmarks", routeKey: "benchmarks" },
+  { key: "task-qa", destination: "/tasks", routeKey: "tasks" },
+])("retains a mobile reader's chosen passage after revealing $key and reopening Docs", async ({ key, destination, routeKey }) => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const chosen: DocsPage = { ...guide, id: "chosen", slug: "chosen-guide", title: "Chosen guide", targets: [{ key, block_id: "bound" }], blocks: [{ id: "bound", type: "heading", content: [{ type: "text", text: "Bound passage" }] }, { id: "chosen", type: "heading", content: [{ type: "text", text: "Chosen passage" }] }] };
+  const generic = { ...metadata, targets: routeKey ? [{ key: routeKey, block_id: null }] : [] };
+  requests.pages.mockResolvedValue({ items: [generic, docsPageSummarySchema.parse(chosen)], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === chosen.slug ? chosen : { ...generic, blocks: [] });
+  requests.pathname = "/registry";
+  window.history.replaceState(null, "", "/registry?docs=chosen-guide&docsBlock=chosen");
+  localStorage.setItem("ge.docs.follow", "true");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Chosen guide" });
+  fireEvent.click(screen.getByRole("button", { name: /^Show .+ in app$/ }));
+  expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
+  expect(requests.push).toHaveBeenCalledWith(destination);
+  expect(window.location.search).toBe("");
+  await act(async () => {
+    window.history.pushState(null, "", destination);
+    requests.pathname = destination;
+    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open Docs" }));
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(view.client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "Chosen guide" })).toBeVisible();
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("chosen-guide:chosen");
 });

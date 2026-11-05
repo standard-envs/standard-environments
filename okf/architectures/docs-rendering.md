@@ -29,3 +29,12 @@ Narrow screens use a modal reader. Navigation starts open and its manual collaps
 state is saved locally. Search, hierarchy and section links remain in the pane;
 explicit missing guides show an error and an unspecified entry selects an available
 guide. The reader uses its own paper palette and receives published live updates.
+
+## Following app context
+
+Scroll to selection is opt-in. Registered targets connect controls and guide
+passages in both directions. A reveal may open a safe list route and wait for its
+control; choosing another guide or leaving the destination route family cancels
+the pending reveal. The initial route transition and navigation within that family
+keep it pending. On narrow screens the reader closes before showing the app.
+Manual selections add browser history entries; automatic following replaces them.
