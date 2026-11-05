@@ -179,7 +179,7 @@ web/node_modules: web/package.json web/pnpm-lock.yaml
 # The web imports services/zero's sources, which find their packages through this
 # link to web's, as images/web/Dockerfile links them; an installed folder stays.
 services/zero/node_modules:
-	ln -sfn ../../web/node_modules $@
+	test ! -d services/zero || ln -sfn ../../web/node_modules $@
 
 fmt:
 	uv run ruff format .

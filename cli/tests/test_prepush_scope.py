@@ -604,9 +604,32 @@ def test_web_tests_link_the_zero_sources_before_vitest(
     monkeypatch.setattr(gate, "run", commands.append)
     gate.execute(["web/src/zero-reads.test.tsx"], lint_web=False)
     assert commands == [
-        ["make", "services/zero/node_modules"],
+        ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"],
         ["pnpm", "--dir", "web", "exec", "vitest", "run", "src/zero-reads.test.tsx"],
     ]
+
+
+def test_a_pushed_tree_whose_makefile_predates_the_zero_link_still_gets_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older branch's own Makefile has no link target, so the hook's makes it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Makefile").write_text("lint-web:\n\ttrue\n")
+    (tmp_path / "web/node_modules").mkdir(parents=True)
+    (tmp_path / "services/zero").mkdir(parents=True)
+    gate.ensure_web_dependencies()
+    link = tmp_path / "services/zero/node_modules"
+    assert link.resolve() == (tmp_path / "web/node_modules").resolve()
+
+
+def test_a_pushed_tree_without_zero_needs_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tree from before Zero has no services/zero to link into, and is not refused."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "web/node_modules").mkdir(parents=True)
+    gate.ensure_web_dependencies()
+    assert not (tmp_path / "services").exists()
 
 
 def test_full_cli_option_cannot_select_repository_wide_tests(

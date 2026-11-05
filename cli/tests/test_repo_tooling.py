@@ -1010,7 +1010,8 @@ def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
 
     assert calls == [
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
-        "make <services/zero/node_modules>",
+        f"make <-f> <{(tmp_path / 'repo/Makefile').resolve()}> "
+        "<services/zero/node_modules>",
         "pnpm <--dir> <web> <exec> <eslint> <--> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
         "pnpm <--dir> <web> <exec> <vitest> <run> "
@@ -1314,7 +1315,8 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
     assert calls == [
         "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
-        "make <services/zero/node_modules>",
+        f"make <-f> <{(tmp_path / 'repo/Makefile').resolve()}> "
+        "<services/zero/node_modules>",
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]
 

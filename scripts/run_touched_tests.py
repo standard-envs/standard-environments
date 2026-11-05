@@ -1046,10 +1046,10 @@ def use_gate_temp_dir() -> Path:
 
 def ensure_web_dependencies() -> None:
     """Install web's packages when missing, and link the Zero sources the web imports
-    to them as `make lint-web` does."""
+    to them through this hook's Makefile, which an older pushed tree's may lack."""
     if not Path("web/node_modules").is_dir():
         run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
-    run(["make", "services/zero/node_modules"])
+    run(["make", "-f", str(SHARED_MAKEFILE), "services/zero/node_modules"])
 
 
 def _tree_is_represented(sha: str) -> bool:

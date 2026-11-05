@@ -1478,7 +1478,7 @@ async def test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade(
         task_digest=await _task_digest(session, ungraded.task_id),
         archive=stored_bundle,
         agent_payload={
-            # A refusal binds to the Harbor that recorded it, whose commit ingest stamps.
+            # A refusal binds to the Harbor that recorded it; ingest stamps its commit.
             HARBOR_COMMIT_KEY: running_harbor_commit(),
             "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
             "exception_info": {
