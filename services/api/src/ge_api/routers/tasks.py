@@ -144,7 +144,8 @@ async def list_tasks(
     """List task versions, filtered.
 
     You see your own work, the curated benchmark corpus, anything published to
-    the catalog, and anything explicitly shared with you. Nothing else -- being
+    the catalog, anything explicitly shared with you, and the member tasks of a
+    published Community benchmark. Nothing else -- being
     reviewed no longer means being visible (D17, R1).
 
     That is a one-line rule here rather than a second endpoint, which is the

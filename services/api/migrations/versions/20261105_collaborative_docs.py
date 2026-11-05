@@ -4,7 +4,7 @@ feedback."""
 from alembic import op
 
 revision = "09c37f5a812d"
-down_revision = "738f52e4241a"
+down_revision = "cbcb6d8445ff"
 branch_labels = None
 depends_on = None
 

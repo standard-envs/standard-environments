@@ -53,7 +53,7 @@ def test_docs_migrations_round_trip_from_current_main(database_url: str) -> None
                 connection.execute(
                     sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
                 )
-            command.downgrade(config, "738f52e4241a")
+            command.downgrade(config, "cbcb6d8445ff")
             with engine.connect() as connection:
                 assert not any(
                     name.startswith("doc_")

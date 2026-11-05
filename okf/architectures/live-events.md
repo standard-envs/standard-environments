@@ -91,7 +91,9 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger.
+columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
+migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -103,6 +105,7 @@ columns gets only the insert-and-delete trigger.
 | `docs` | none | any signed-in viewer: publication and public contributions |
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
+| `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 
 ## API: one stream per tab
 

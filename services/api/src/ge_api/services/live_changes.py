@@ -46,6 +46,7 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator"]] = {
     "docs": "open",
     "docs_drafts": "operator",
     "pipelines": "open",
+    "community": "open",
 }
 
 

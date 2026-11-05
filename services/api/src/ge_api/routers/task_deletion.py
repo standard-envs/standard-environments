@@ -49,7 +49,9 @@ async def preview_task_delete(
 ) -> dict:
     """Count what deleting this version removes, changing nothing."""
     try:
-        return await preview_task_deletion(session, principal.user_id, task_id)
+        return await preview_task_deletion(
+            session, principal.user_id, task_id, is_admin=principal.is_admin
+        )
     except TaskDeletionNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -74,6 +76,7 @@ async def confirm_task_delete(
             body.preview_token,
             live_relay_store=relays,
             data_root=services.settings.runner_work_dir,
+            is_admin=principal.is_admin,
         )
     except TaskDeletionNotFound as exc:
         raise HTTPException(404, str(exc)) from exc

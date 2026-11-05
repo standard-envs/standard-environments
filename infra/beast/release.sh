@@ -55,13 +55,23 @@ in_flight() {
 }
 
 if [[ "${1:-}" == "--apply" ]]; then
-  # Each wait ends when a workflow closes; a failed `result` exits 1, so RestartSec is
-  # the backoff and the restarted unit lists again (no sleep: polling is forbidden).
+  # Each wait ends when a workflow closes; a `result` error on an open run exits 1, so
+  # RestartSec is the backoff and the unit lists again (no sleep: polling is forbidden).
   while :; do
     ids="$(in_flight)"
     if [[ -n "${ids}" ]]; then
       while IFS=$'\t' read -r id run; do
-        temporal_cli workflow result --workflow-id "${id}" --run-id "${run}" >/dev/null || exit 1
+        if ! temporal_cli workflow result --workflow-id "${id}" --run-id "${run}" >/dev/null; then
+          # `result` also fails for a run that ended failed; only a run still open is an error.
+          status="$(temporal_cli workflow describe --workflow-id "${id}" --run-id "${run}" -o json \
+            | jq -r '.workflowExecutionInfo.status')" || exit 1
+          case "${status}" in
+            WORKFLOW_EXECUTION_STATUS_COMPLETED | WORKFLOW_EXECUTION_STATUS_FAILED | WORKFLOW_EXECUTION_STATUS_CANCELED \
+              | WORKFLOW_EXECUTION_STATUS_TERMINATED | WORKFLOW_EXECUTION_STATUS_TIMED_OUT \
+              | WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW) ;;
+            *) exit 1 ;;
+          esac
+        fi
         awaited+="${run} "
       done <<<"${ids}"
       continue

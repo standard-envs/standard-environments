@@ -127,10 +127,10 @@ class RoundCompletionRefused(Exception):
     """A round this caller cannot complete exactly; the message says why."""
 
 
-def require_launchable(benchmark: CustomBenchmark, *, can_edit: bool) -> None:
+def require_launchable(benchmark: CustomBenchmark, *, can_launch: bool) -> None:
     """Refuse a plan `POST /run-groups` would refuse for this caller: a view-only
-    share, or an archived or deleting benchmark."""
-    if not can_edit:
+    share of an unpublished benchmark, or an archived or deleting one."""
+    if not can_launch:
         raise RoundCompletionRefused(
             "you can view this benchmark but not run it; its owner can give you"
             " edit access"
