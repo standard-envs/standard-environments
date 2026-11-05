@@ -834,6 +834,15 @@ reaches the open client as 4 parts, 1.1 MB, where the page re-read 17.4 MB every
 while scores updated. A zero-cache stopped for 18 s and restarted under an open client
 sent it nothing new and left its rows complete. Neither figure has been measured over a
 hosted network.
+The lineup's Collapse lineup / Expand lineup button hides or restores the selector and
+export controls while keeping its guidance and sector links visible on every board kind.
+The controls stay mounted, preserving the open picker and export settings, and the choice
+is remembered per signed-in user in this browser across boards, starting expanded.
+When storage is unavailable the toggle still works for the current visit.
+The sticky bar sits below the workspace header; ResizeObserver measures both heights
+so section jumps account for wrapping and the current expanded or collapsed height.
+The board omits the former final calculation-method paragraph and source citations.
+
 Selection changes only change the lineup drawn from the stored document, up to 20
 run groups, and a restored or shared selection naming more keeps the first 20 for
 the lineup, Export and the Task QA handoff alike; they read nothing. The board compares
