@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import errno
 import fcntl
 import functools
 import logging
@@ -99,29 +98,29 @@ def _sweep_abandoned_attempts(envelopes: Path) -> None:
         if named is None:
             continue
         try:
-            descriptor = os.open(work_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            _reclaim(work_dir, legacy=named["attempt"] is None)
         except FileNotFoundError:
             continue  # an overlapping sweep took it first
         except OSError as error:
-            # Linux reports a symlink here as ENOTDIR or, per POSIX, ELOOP.
-            if error.errno not in (errno.ENOTDIR, errno.ELOOP):
-                raise
-            _log.warning(
-                "sweep skipped %s: a symlink or file, not a work dir", work_dir
-            )
-            continue
+            # A symlink (ENOTDIR or ELOOP) or an unreadable dir is skipped: this is
+            # housekeeping and must not fail the curation it runs in.
+            _log.warning("sweep skipped %s: %s", work_dir, error)
+
+
+def _reclaim(work_dir: Path, *, legacy: bool) -> None:
+    """Remove `work_dir` unless an attempt holds its lock or, legacy, it is recent."""
+    descriptor = os.open(work_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            os.close(descriptor)
-            continue  # its attempt is still running, in this process or another
-        try:
-            idle = _now() - os.fstat(descriptor).st_mtime
-            if named["attempt"] or idle > _LEGACY_WORK_DIR_AGE.total_seconds():
-                # By name: a dir its owner installed before unlocking has left it.
-                shutil.rmtree(work_dir, ignore_errors=True)
-        finally:
-            os.close(descriptor)
+            return  # its attempt is still running, in this process or another
+        idle = _now() - os.fstat(descriptor).st_mtime
+        if not legacy or idle > _LEGACY_WORK_DIR_AGE.total_seconds():
+            # By name: a dir its owner installed before unlocking has left it.
+            shutil.rmtree(work_dir, ignore_errors=True)
+    finally:
+        os.close(descriptor)
 
 
 def _install_envelope(attempt_root: Path, final_root: Path) -> None:

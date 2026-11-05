@@ -445,32 +445,45 @@ def test_a_sweep_survives_another_sweep_removing_a_dir_first(
     _sweep_abandoned_attempts(tmp_path)
 
 
-def test_a_symlink_named_like_a_work_dir_is_skipped_not_fatal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    "code",
+    [errno.ELOOP, errno.ENOTDIR, errno.EACCES, errno.EIO],
+    ids=["symlink-posix", "symlink-linux", "unreadable", "io-error"],
+)
+def test_an_entry_the_sweep_cannot_open_is_skipped_not_fatal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    code: int,
 ) -> None:
-    """Whichever errno the kernel gives a symlink, the sweep warns and goes on."""
+    """A symlink or unreadable dir is warned about and kept; the sweep goes on."""
     envelopes = tmp_path / "envelopes"
     dead = _work_dir(envelopes, ".run-id.curating-0123456789ab")
     elsewhere = _work_dir(tmp_path, "elsewhere")
-    link = envelopes / ".linked.curating-aaaaaaaaaaaa"
-    link.symlink_to(elsewhere)
+    stuck = envelopes / ".stuck.curating-aaaaaaaaaaaa"
+    if code in (errno.ELOOP, errno.ENOTDIR):
+        stuck.symlink_to(elsewhere)
+    else:
+        stuck = _work_dir(envelopes, stuck.name)
     real_open = os.open
 
-    def eloop_on_the_link(path, flags, *args, **kwargs):
-        """Refuse the link the way POSIX spells O_NOFOLLOW on a symlink."""
-        if Path(path) == link:
-            raise OSError(errno.ELOOP, "Too many levels of symbolic links", str(path))
+    def refuse_the_stuck_entry(path, flags, *args, **kwargs):
+        """Refuse the stuck entry with `code`, as the kernel would."""
+        if Path(path) == stuck:
+            raise OSError(code, os.strerror(code), str(path))
         return real_open(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "iterdir", lambda self: iter([link, dead]))
-    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.open", eloop_on_the_link)
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter([stuck, dead]))
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts.os.open", refuse_the_stuck_entry
+    )
 
     with caplog.at_level(logging.WARNING, logger="ge_orchestrator.dataset_attempts"):
         _sweep_abandoned_attempts(envelopes)
 
     assert not dead.exists()
-    assert elsewhere.joinpath("tasks", "half-copied").is_file()
-    assert link.name in caplog.text
+    assert stuck.joinpath("tasks", "half-copied").is_file()
+    assert stuck.name in caplog.text
 
 
 def test_a_late_attempt_with_a_different_manifest_is_refused(
