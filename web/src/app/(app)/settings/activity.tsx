@@ -48,7 +48,11 @@ export function Activity() {
       </label>
       {activity.isLoading ? <p role="status" className="text-[11.5px] text-faint">Loading…</p> : null}
       {activity.error ? <p role="alert" className="font-mono text-[11px] text-err">{activity.error.message}</p> : null}
-      {activity.data ? <ActivityTables activity={activity.data} /> : null}
+      {activity.data ? (
+        <div aria-busy={activity.isPlaceholderData} className={activity.isPlaceholderData ? "space-y-4 opacity-60" : "space-y-4"}>
+          <ActivityTables activity={activity.data} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -95,7 +99,7 @@ function ActivityTables({ activity }: { activity: ActivityData }) {
                 {row.userId === null ? (
                   <span className="text-faint">Deleted account</span>
                 ) : (
-                  <PersonName person={names.data?.get(row.userId)} settled={!names.isPending} />
+                  <PersonName person={names.data?.get(row.userId)} settled={names.isSuccess} />
                 )}
               </td>
               <td className="px-3 py-2 text-right tabular-nums">{row.launches}</td>

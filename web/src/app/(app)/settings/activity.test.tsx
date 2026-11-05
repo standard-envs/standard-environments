@@ -98,6 +98,38 @@ describe("Activity", () => {
     }
   });
 
+  it("shows a dash, never Unnamed, when the names lookup fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string) =>
+      input.startsWith(apiUrl("/identity/names")) ? new Response(null, { status: 500 }) : Response.json(activity(4))));
+    renderActivity();
+    const byPerson = await screen.findByRole("table", { name: "Plugins by person" });
+
+    await expect(within(byPerson).findByText("Unnamed", {}, { timeout: 300 })).rejects.toThrow();
+    expect(within(byPerson).getByText("—")).toBeInTheDocument();
+  });
+
+  it("marks the previous window's counts busy until the new window's read lands", async () => {
+    let land!: () => void;
+    const held = new Promise<void>((resolve) => { land = resolve; });
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      if (input.startsWith(apiUrl("/identity/names"))) return Response.json(NAMES);
+      if (reads++ > 0) await held;
+      return Response.json(activity(4));
+    }));
+    const user = userEvent.setup();
+    renderActivity();
+    await screen.findByRole("table", { name: "Plugins" });
+    const tables = screen.getByRole("table", { name: "Plugins" }).closest("[aria-busy]")!;
+    expect(tables).toHaveAttribute("aria-busy", "false");
+
+    await user.selectOptions(screen.getByLabelText("Plugin launches over"), "7");
+    await waitFor(() => expect(tables).toHaveAttribute("aria-busy", "true"));
+
+    await act(async () => land());
+    await waitFor(() => expect(tables).toHaveAttribute("aria-busy", "false"));
+  });
+
   it("counts launches over the window picked", async () => {
     const fetchMock = serve(activity(4));
     const user = userEvent.setup();

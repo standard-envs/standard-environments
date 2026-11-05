@@ -6,6 +6,7 @@ import { fetchActivity } from "./activity-client";
 
 export const activityKeys = {
   all: ["activity"] as const,
+  /** The key of one window's read, `days` long. */
   window: (days: number) => ["activity", days] as const,
 };
 

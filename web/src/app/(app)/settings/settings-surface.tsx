@@ -46,6 +46,7 @@ import {
 
 export type { SettingsSection };
 
+/** Each section's body, keyed by its id in `settings-sections.ts`. */
 const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
