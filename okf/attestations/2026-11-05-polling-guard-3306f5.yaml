@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard"
+  at: "2026-11-05T16:38:43Z"
+  kind: reread
+  status: pass
+  method: "Read the full new runbook against scripts/polling_policy.py, scripts/polling_policy.json, cli/tests/test_polling_policy.py and the SHARED_GUARD_INPUTS addition in scripts/run_touched_tests.py; checked scanner boundaries and category wording. Existing worker and ESLint implementations were inspected only for coexistence, not reverified."
+  details: "Added a source-count ratchet, explicit outstanding and justified candidate inventory, and affected-surface registration; 36 focused tests passed. Existing polling removal remains outstanding."

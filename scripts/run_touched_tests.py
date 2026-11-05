@@ -52,6 +52,21 @@ SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 TOOLING = Path(__file__).resolve().parent
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
+    "cli/tests/test_polling_policy.py": (
+        "*.py",
+        "*.ts",
+        "*.tsx",
+        "*.js",
+        "*.mjs",
+        "*.cjs",
+        "*.sh",
+        "*.toml",
+        "*.yaml",
+        "*.yml",
+        "Dockerfile*",
+        "Makefile",
+        "scripts/polling_policy.json",
+    ),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
