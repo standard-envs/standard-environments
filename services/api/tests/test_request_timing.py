@@ -84,6 +84,28 @@ async def test_real_app_reports_route_template_and_timings(
     assert resource_id not in record.message
 
 
+@pytest.mark.parametrize(
+    ("headers", "user"),
+    [
+        (as_user("dev-admin"), "dev-admin"),
+        ({"Authorization": "Bearer ge-sk-dev-contributor"}, "dev-contributor"),
+        (as_user("nobody-at-all"), None),
+    ],
+)
+async def test_the_request_line_names_its_caller(client, users, caplog, headers, user):
+    """A browser session or an API key logs its account's id; an unknown caller, null.
+    The dev provider falls back to a fixture with no header, so it names one."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    resource_id = "00000000-0000-0000-0000-000000000001"
+    await client.get(f"/datasets/{resource_id}/leaderboard", headers=headers)
+    [record] = [
+        record
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    ]
+    assert json.loads(record.message.removeprefix("api_request "))["user"] == user
+
+
 async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):
     """Each log contains only that request's queries and a route template."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")

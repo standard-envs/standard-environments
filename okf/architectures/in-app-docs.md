@@ -17,6 +17,7 @@ covers:
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
   - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
   - "services/api/src/ge_api/services/docs_comments.py"
@@ -71,8 +72,9 @@ to `docs`. These subjects expose change names only.
 
 ## Migration and verification boundary
 
-The creation migration is `cbcb6d8445ff` → `09c37f5a812d`; decision audit migration
-`b5d3a9f728e1` follows it and matches the runtime schema revision. It creates the final stored audiences and constraints directly; no released
+The creation migration is `acc71bf3f720` → `09c37f5a812d`; decision audit migration
+`b5d3a9f728e1` follows it and matches the runtime schema revision. The creation migration
+adds the final stored audiences and constraints directly; no released
 documentation schema or legacy discussion data needs conversion. Downgrading to the
 former main head removes the documentation tables and all three trigger functions.
 
@@ -89,7 +91,9 @@ Page API authorization is covered below; browser behavior belongs to later rollo
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. The page API uses these contracts for complete revisions.
+the creation route slug. Malformed link arrays and block type values produce validation
+errors rather than uncaught type errors. The page API uses these contracts for complete
+revisions.
 
 ## Page and image API
 
@@ -97,8 +101,11 @@ Signed-in readers can list, search and read published snapshots. Admin and Dev o
 can create private drafts, edit against an expected revision, publish, restore and read
 history. Page and image lists have bounded inputs; hierarchy, slug ownership, target keys
 and image references are validated before writes. Image uploads use the shared CAS, with
-byte, frame and decoded-pixel limits. Readers can fetch an image only when a published
-snapshot references it; responses use private no-store caching.
+byte, frame and decoded-pixel limits. The image upload route bounds the request body to
+8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
+Readers can fetch an image only when a published snapshot references it; responses use
+private no-store caching and advertise PNG, JPEG, WebP and GIF binary content. The API
+pins Pillow at the version already resolved in the shared lock for image validation.
 
 ## Discussions
 

@@ -398,3 +398,63 @@ async def test_document_image_metadata_validation_uses_one_query(
         await docs.validate_images(session, blocks)
     metadata_reads = [sql for sql in statements if "FROM doc_images" in sql]
     assert len(metadata_reads) == 1, metadata_reads
+
+
+@pytest.mark.parametrize("declared", [None, "1", "999999999"])
+async def test_image_upload_bounds_stream_before_multipart_parsing(
+    client, users, declared
+):
+    """An absent or dishonest length cannot force the complete upload to spool."""
+    consumed = 0
+    boundary = "docs-upload-boundary"
+
+    async def chunks():
+        """Stream a valid multipart body with an oversized image part."""
+        nonlocal consumed
+        yield (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            'filename="image.png"\r\nContent-Type: image/png\r\n\r\n'
+        ).encode()
+        for _ in range(6):
+            consumed += 1
+            yield b"x" * (2 * 1024 * 1024)
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    headers = {**ADMIN, "content-type": f"multipart/form-data; boundary={boundary}"}
+    if declared is not None:
+        headers["content-length"] = declared
+    response = await client.post("/docs/images", headers=headers, content=chunks())
+    assert response.status_code == 413
+    assert consumed == (0 if declared == "999999999" else 5)
+
+
+async def test_image_response_schema_matches_binary_media_types(client, users):
+    """The image download advertises the four supported binary formats."""
+    schema = (await client.get("/openapi.json")).json()
+    content = schema["paths"]["/docs/images/{sha256}"]["get"]["responses"]["200"][
+        "content"
+    ]
+    assert set(content) == {"image/png", "image/jpeg", "image/webp", "image/gif"}
+    assert all(
+        item["schema"] == {"type": "string", "format": "binary"}
+        for item in content.values()
+    )
+
+
+async def test_image_file_limit_preserves_exact_eight_mib_boundary(client, users):
+    """Multipart overhead permits an eight MiB file but not an extra byte."""
+    from ge_api.routers.docs import MAX_IMAGE_BYTES
+
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    data = image.getvalue().ljust(MAX_IMAGE_BYTES, b"\0")
+    accepted = await client.post(
+        "/docs/images", headers=ADMIN, files={"file": ("image.png", data, "image/png")}
+    )
+    assert accepted.status_code == 200, accepted.text
+    refused = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("image.png", data + b"\0", "image/png")},
+    )
+    assert refused.status_code == 413
