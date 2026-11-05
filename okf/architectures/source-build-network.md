@@ -66,9 +66,10 @@ the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pyt
 A registry's row names the token and layer hosts its pulls are sent to; `ghcr.io`, for one,
 serves layers from `pkg-containers.githubusercontent.com`. `quay.io`, `public.ecr.aws`,
 `nvcr.io`, `mcr.microsoft.com`, `registry.k8s.io` and `registry.gitlab.com` have rows too, and
-`gcr.io` needs none because it serves its own layers. `mcr.microsoft.com`, `registry.k8s.io`
-and `registry.gitlab.com` send each caller to hosts near it, so their rows hold what a
-us-east1 GCP build and an East-coast Mac were sent to on 2026-11-05. The
+`gcr.io` needs none because it serves its own layers. `mcr.microsoft.com`, `registry.k8s.io`,
+`public.ecr.aws` and `registry.gitlab.com` send each caller to hosts near it, so their rows hold
+what a build in each of the nine gcpbatch placement regions (Cloud Build) and an East-coast Mac
+were sent to on 2026-11-05. The
 declared policy, its approval and the bundle digest are unchanged; only the matchers the
 proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
 `harness_hosts.py` carry the companions. A row needs an observed first-party redirect

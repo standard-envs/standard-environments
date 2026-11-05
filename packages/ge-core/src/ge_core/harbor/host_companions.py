@@ -23,14 +23,32 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
         # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.
         "deb.nodesource.com": ("nodejs.org",),
-        # Registry token and layer hosts: a ghcr.io base was 403 in job fe298acf. MCR,
-        # k8s and GitLab route by caller; rows hold what us-east1 GCP and Macs got.
+        # Registry token and layer hosts: a ghcr.io base was 403 in job fe298acf. Some
+        # route by caller, so rows hold what all nine gcpbatch regions and Macs got.
         "ghcr.io": ("pkg-containers.githubusercontent.com",),
         "quay.io": ("cdn01.quay.io",),
-        "public.ecr.aws": ("d2glxqk2uabbnd.cloudfront.net",),
+        "public.ecr.aws": (
+            "d2glxqk2uabbnd.cloudfront.net",
+            "d5l0dvt14r5h8.cloudfront.net",
+        ),
         "nvcr.io": ("layers.nvcr.io",),
-        "mcr.microsoft.com": ("eastus.data.mcr.microsoft.com",),
-        "registry.k8s.io": ("us-east1-docker.pkg.dev", "cdn.registry.k8s.io"),
+        "mcr.microsoft.com": (
+            "eastus.data.mcr.microsoft.com",
+            "centralus.data.mcr.microsoft.com",
+            "westcentralus.data.mcr.microsoft.com",
+            "westus.data.mcr.microsoft.com",
+            "westus2.data.mcr.microsoft.com",
+        ),
+        "registry.k8s.io": (
+            "us-east1-docker.pkg.dev",
+            "us-east4-docker.pkg.dev",
+            "us-east5-docker.pkg.dev",
+            "us-central1-docker.pkg.dev",
+            "us-south1-docker.pkg.dev",
+            "us-west1-docker.pkg.dev",
+            "us-west2-docker.pkg.dev",
+            "cdn.registry.k8s.io",
+        ),
         "registry.gitlab.com": (
             "gitlab.com",
             "storage.googleapis.com",

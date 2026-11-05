@@ -778,16 +778,37 @@ _DIGEST = "@sha256:" + "a" * 64
         ("quay.io/prometheus/busybox" + _DIGEST, ["quay.io", "cdn01.quay.io"]),
         (
             "public.ecr.aws/docker/library/alpine" + _DIGEST,
-            ["public.ecr.aws", "d2glxqk2uabbnd.cloudfront.net"],
+            [
+                "public.ecr.aws",
+                "d2glxqk2uabbnd.cloudfront.net",
+                "d5l0dvt14r5h8.cloudfront.net",
+            ],
         ),
         ("nvcr.io/nvidia/cuda" + _DIGEST, ["nvcr.io", "layers.nvcr.io"]),
         (
             "mcr.microsoft.com/dotnet/runtime-deps" + _DIGEST,
-            ["mcr.microsoft.com", "eastus.data.mcr.microsoft.com"],
+            [
+                "mcr.microsoft.com",
+                "eastus.data.mcr.microsoft.com",
+                "centralus.data.mcr.microsoft.com",
+                "westcentralus.data.mcr.microsoft.com",
+                "westus.data.mcr.microsoft.com",
+                "westus2.data.mcr.microsoft.com",
+            ],
         ),
         (
             "registry.k8s.io/pause" + _DIGEST,
-            ["registry.k8s.io", "us-east1-docker.pkg.dev", "cdn.registry.k8s.io"],
+            [
+                "registry.k8s.io",
+                "us-east1-docker.pkg.dev",
+                "us-east4-docker.pkg.dev",
+                "us-east5-docker.pkg.dev",
+                "us-central1-docker.pkg.dev",
+                "us-south1-docker.pkg.dev",
+                "us-west1-docker.pkg.dev",
+                "us-west2-docker.pkg.dev",
+                "cdn.registry.k8s.io",
+            ],
         ),
         (
             "registry.gitlab.com/gitlab-org/gitlab-runner" + _DIGEST,
@@ -803,8 +824,8 @@ _DIGEST = "@sha256:" + "a" * 64
 async def test_build_daemon_reaches_its_registrys_token_and_blob_hosts(
     tmp_path, reference, transport
 ):
-    """Job fe298acf: ghcr.io sent a uv layer to pkg-containers.githubusercontent.com,
-    which the build proxy refused, so the approved base never resolved."""
+    """Job fe298acf: a refused layer host failed a ghcr.io base; region-routed rows
+    hold every gcpbatch placement region's hosts (PR 1483, Codex)."""
     policy = registry_fetch_policy({"base": reference})
 
     async def command(*args, **kwargs):
