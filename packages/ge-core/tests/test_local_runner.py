@@ -2252,6 +2252,31 @@ def test_a_cli_judge_carries_the_pinned_minimum_into_the_verifier(
     assert verifier.env["LITELLM_DROP_PARAMS"] == "true"
 
 
+def test_the_pins_reach_harbors_job_verifier_env_the_channel_it_trusts(
+    tmp_path: Path,
+) -> None:
+    """Harbor reads the judge pins only from the job's `verifier.env`, which its trial
+    hands the verifier as `override_env`; a step's own env is task-controlled and has
+    them stripped. SE's channel must land there, not in a task-side env."""
+    from harbor.models.job.config import JobConfig
+
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(extra_env={"REWARDKIT_JUDGE": "claude-code"})
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config = runner._render_config(spec)
+    _inject_channels(config, agent, verifier)
+
+    job = JobConfig.model_validate(config)
+
+    expected = judge_minimum_env("claude-code")
+    assert expected["REWARDKIT_JUDGE_MIN_ARTIFACT_URL"].startswith("https://")
+    for name, value in expected.items():
+        assert job.verifier.env[name] == value
+    assert job.verifier.env["REWARDKIT_JUDGE"] == "claude-code"
+
+
 def test_a_routed_judge_carries_no_cli_minimum(tmp_path: Path) -> None:
     """A routed judge runs no CLI, so its verifier carries no minimum."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
