@@ -5,6 +5,7 @@ memory and CPU budget and run under an xdist worker identity, for its own databa
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import functools
 import os
 import platform
@@ -60,9 +61,13 @@ LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 PROBE_SECONDS = 30
 #: Where this process's cgroup v2 is named, and where that hierarchy is mounted.
 CGROUP = ("/proc/self/cgroup", "/sys/fs/cgroup")
-#: How long ending a lane's scope through the user manager may take before the run
-#: says it could not and goes on.
-SCOPE_SECONDS = 10
+#: Set on each lane, naming the runner whose death ends the lane's scope.
+RUNNER = "GE_BOUNDED_SUITE_RUNNER"
+#: What the kernel sends a lane's main process once its runner dies; a signal of
+#: its own, so the SIGTERM a caller's tests inherit stays as the caller left it.
+ORPHANED = signal.SIGUSR1
+#: `prctl`'s option asking for a signal on the parent's death.
+PR_SET_PDEATHSIG = 1
 #: The limits the probe scope asks for, and its cgroup's files once they hold.
 PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
 PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
@@ -135,18 +140,19 @@ def wrapper(budget: Budget) -> list[str]:
     return prefix
 
 
-def lane_scope(budget: Budget, unit: str) -> list[str]:
-    """The prefix running a lane under `supervise` as *unit*, a scope holding it and all
-    it starts to its share of *budget*; nothing where no scope holds its limits."""
+def lane_scope(budget: Budget, record: Path) -> list[str]:
+    """The prefix running a lane under `supervise` in a scope named as *record*, which
+    holds it and all it starts to its share of *budget*; nothing where no scope holds
+    its limits."""
     if not capped():
         return []
     share, cores = budget.memory_mb // budget.lanes, budget.cpus * 100 // budget.lanes
     return [
-        *("systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}"),
+        *("systemd-run", "--user", "--scope", "--quiet", f"--unit={record.name}"),
         *("-p", f"MemoryMax={share}M", "-p", "MemorySwapMax=0"),
         # The kernel kills only past the share; `supervise` reads that on exit.
         *("-p", f"CPUQuota={cores}%", "-p", "OOMPolicy=continue", "--"),
-        *(sys.executable, str(Path(__file__).resolve()), "lane", "--"),
+        *(sys.executable, str(Path(__file__).resolve()), "lane", str(record), "--"),
     ]
 
 
@@ -165,34 +171,33 @@ def memory_events(scope: Path) -> dict[str, int]:
     return {name: int(count) for name, count in (row.split() for row in rows if row)}
 
 
-def end_the_rest(scope: Path) -> None:
-    """SIGKILL every process in *scope* but this one, a child in another session too,
-    reading the members again until none is left or they keep appearing."""
-    me = os.getpid()
-    for _ in range(100):
-        procs = (scope / "cgroup.procs").read_text().split()
-        if not (others := {int(pid) for pid in procs} - {me}):
-            return
-        for pid in others:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+def on_parent_death(signum: int) -> None:
+    """Have the kernel send this process *signum* once its parent dies."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_PDEATHSIG, signum, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG)")
 
 
-def supervise(command: list[str]) -> int:
-    """Run *command* as the main process of a lane's scope, end all else in the scope
-    after it, and exit as it did, or over budget when the scope's own limit ran out."""
+def supervise(record: Path, command: list[str]) -> int:
+    """In the scope named as *record*, write the scope's folder to *record* for the
+    runner, end the scope if the runner dies first, run *command*, and exit as it did,
+    or over budget when the scope's own limit ran out."""
     scope = own_cgroup()
+    if scope.name != record.name:
+        print(f"bounded-suite: a lane runs only in {record.name}", file=sys.stderr)
+        return 2
+    record.write_text(str(scope))
 
-    def stopped(signum: int, _frame: object) -> None:
-        """End the scope's other processes, then stop as SIGTERM's default does."""
-        end_the_rest(scope)
-        signal.signal(signum, signal.SIG_DFL)
-        os.kill(os.getpid(), signum)
+    def orphaned(_signum: int, _frame: object) -> None:
+        """End all the scope holds, this process last: no runner is left to."""
+        end_cgroup(scope)
+        os.kill(os.getpid(), signal.SIGKILL)
 
-    if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
-        signal.signal(signal.SIGTERM, stopped)
+    signal.signal(ORPHANED, orphaned)
+    on_parent_death(ORPHANED)
+    if (runner := os.environ.get(RUNNER)) and os.getppid() != int(runner):
+        orphaned(ORPHANED, None)  # it died before the kernel could be asked to say
     code = subprocess.call(command)
-    end_the_rest(scope)
     events = memory_events(scope)
     if events.get("oom"):
         print(
@@ -216,27 +221,38 @@ def supervise(command: list[str]) -> int:
     return code
 
 
-def kill_scope(unit: str) -> None:
-    """SIGKILL all a lane's scope holds once its main process died too abruptly to end
-    it, saying so when the user manager cannot, since what it holds then runs on."""
-    kill = ["systemctl", "--user", "kill", "--signal=SIGKILL", "--", unit]
+def end_cgroup(scope: Path) -> None:
+    """SIGKILL the processes in cgroup *scope*: through `cgroup.kill`, at once and
+    forkers included, this process too if one of them; else one by one, spared,
+    reading the members again for any started meanwhile."""
+    kill = scope / "cgroup.kill"
+    if kill.exists():
+        with contextlib.suppress(OSError):
+            kill.write_text("1")
+            return
+    # No cgroup.kill before kernel 5.14, or it failed: kill each member, read anew.
+    me = os.getpid()
+    for _ in range(100):
+        try:
+            members = {int(pid) for pid in (scope / "cgroup.procs").read_text().split()}
+        except OSError:
+            return
+        if not (members := members - {me}):
+            return
+        for pid in members:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+
+
+def end_scope(record: Path) -> None:
+    """SIGKILL all left in the lane scope whose folder *record* holds, if it is the
+    scope named as *record*."""
     try:
-        done = _RUN(
-            kill,
-            capture_output=True,
-            text=True,
-            timeout=SCOPE_SECONDS,
-            env=os.environ | {"LC_ALL": "C"},
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        print(f"bounded-suite: could not end {unit} ({error!r})", file=sys.stderr)
-        return
-    # A scope that has emptied is unloaded, so systemctl finds nothing to kill.
-    if done.returncode and "not loaded" not in done.stderr:
-        print(
-            f"bounded-suite: could not end {unit}: {done.stderr.strip()}",
-            file=sys.stderr,
-        )
+        scope = Path(record.read_text().strip())
+    except OSError:
+        return  # the lane never reached its scope's main process
+    if scope.name == record.name:
+        end_cgroup(scope)
 
 
 def enter(budget: Budget) -> None:
@@ -351,8 +367,8 @@ def guard(
 
 
 def end_lanes(pids: Collection[int]) -> None:
-    """Send SIGTERM to each lane's whole session, whose scoped main process then ends
-    the rest of its scope; never `Popen.terminate`, whose poll would reap the lane."""
+    """Send SIGTERM to each lane's whole session, so a child a test started goes too;
+    never `Popen.terminate`, whose poll would reap a lane `os.wait` must report."""
     for pid in pids:
         with contextlib.suppress(OSError):
             os.killpg(pid, signal.SIGTERM)
@@ -483,6 +499,19 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
+#: A started lane by its process id: the process, its lane, chunk, log, and the
+#: record naming its scope, if it has one.
+Running = dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path, Path | None]]
+
+
+def end_all(running: Running) -> None:
+    """End every lane in *running* and all it started: its session, then its scope."""
+    end_lanes(list(running))
+    for *_, record in running.values():
+        if record:
+            end_scope(record)
+
+
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -501,7 +530,7 @@ def run(
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
-    running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path, str]] = {}
+    running: Running = {}
     free = list(range(budget.lanes))
     codes: set[int] = set()
     fatal = started = 0
@@ -525,13 +554,13 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
-                    unit = f"ge-lane-{run_id}-{started}.scope"
-                    scope = lane_scope(budget, unit)
+                    record = Path(logs, f"ge-lane-{run_id}-{started}.scope")
+                    scope = lane_scope(budget, record)
                     command = [
                         *(*scope, python, "-m", "pytest", "-c", "pyproject.toml"),
                         *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
                     ]
-                    named = unit if scope else ""
+                    named = record if scope else None
                     with stops.starting_lane():
                         process = subprocess.Popen(
                             command,
@@ -539,7 +568,8 @@ def run(
                             stdout=log.open("wb"),
                             stderr=subprocess.STDOUT,
                             env=environment
-                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path}
+                            | {RUNNER: str(os.getpid())},
                             start_new_session=True,
                         )
                         running[process.pid] = (process, lane, chunk, log, named)
@@ -551,12 +581,11 @@ def run(
                 pid, status = os.wait()
                 if pid not in running:
                     continue
-                process, lane, chunk, log, unit = running.pop(pid)
-                # Anything its tests left running goes with it.
-                end_lanes([pid])
+                ended = {pid: running.pop(pid)}
+                # Anything its tests left running goes with it, wherever its session.
+                end_all(ended)
+                process, lane, chunk, log, _ = ended[pid]
                 process.returncode = code = exit_code(pid, status, over)
-                if unit and code == -signal.SIGKILL:
-                    kill_scope(unit)  # its main process could not end the scope
                 free.append(lane)
                 codes.add(code)
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
@@ -575,10 +604,10 @@ def run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    end_lanes(list(running))
+                    end_all(running)
         finally:
             stop.set()
-            end_lanes(list(running))
+            end_all(running)
             stops.restore()
     if fatal:
         return fatal
@@ -588,10 +617,10 @@ def run(
 
 def main() -> int:
     """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget; the
-    runner starts each lane as `lane -- COMMAND`."""
+    runner starts each lane as `lane RECORD -- COMMAND`."""
     argv = sys.argv[1:]
-    if argv[:2] == ["lane", "--"]:
-        return supervise(argv[2:])
+    if argv[:1] == ["lane"] and argv[2:3] == ["--"]:
+        return supervise(Path(argv[1]), argv[3:])
     if not argv or argv[0] not in BUDGETS:
         print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
         return 2

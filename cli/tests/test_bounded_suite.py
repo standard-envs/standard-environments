@@ -1,5 +1,6 @@
 """Bounded runs: small chunks on a few lanes, inside one memory and CPU cap."""
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -79,15 +80,16 @@ def test_each_lane_runs_in_a_scope_of_its_own_share(
     """On Linux each lane, and everything it starts, is held to its share of the
     budget in a scope of its own, which `supervise` reads back on its exit."""
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
-    prefix = bounded_suite.lane_scope(GATE, "ge-lane-1-2.scope")
+    record = Path("logs", "ge-lane-1-2.scope")
+    prefix = bounded_suite.lane_scope(GATE, record)
     assert prefix[:5] == [
         *("systemd-run", "--user", "--scope", "--quiet", "--unit=ge-lane-1-2.scope")
     ]
     limits = {"MemoryMax=1024M", "MemorySwapMax=0", "CPUQuota=100%"}
     assert limits | {"OOMPolicy=continue"} <= set(prefix)
-    assert prefix[-2:] == ["lane", "--"]
+    assert prefix[-3:] == ["lane", str(record), "--"]
     monkeypatch.setattr(bounded_suite, "capped", lambda: False)
-    assert bounded_suite.lane_scope(GATE, "ge-lane-1-2.scope") == []
+    assert bounded_suite.lane_scope(GATE, record) == []
 
 
 def test_a_scope_s_events_are_read_from_the_process_s_own_cgroup(
@@ -127,54 +129,74 @@ def test_a_supervised_lane_is_over_budget_only_when_its_own_limit_ran_out(
 ) -> None:
     """A kill under the scope's own limit reads as over budget; one the host's OOM
     killer made below the share keeps pytest's own result and says so."""
-    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: tmp_path)
-    monkeypatch.setattr(bounded_suite, "end_the_rest", lambda scope: None)
+    scope = tmp_path / "ge-lane-1-2.scope"
+    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: scope)
     monkeypatch.setattr(bounded_suite, "memory_events", lambda scope: events)
+    # This process is no lane's main process: its parent's death must not end it.
+    monkeypatch.setattr(bounded_suite, "on_parent_death", lambda signum: None)
+    monkeypatch.delenv(bounded_suite.RUNNER, raising=False)
     exits = [sys.executable, "-c", "raise SystemExit(3)"]
-    assert bounded_suite.supervise(exits) == code
+    record = tmp_path / scope.name
+    handler = signal.getsignal(bounded_suite.ORPHANED)
+    try:
+        assert bounded_suite.supervise(record, exits) == code
+    finally:
+        signal.signal(bounded_suite.ORPHANED, handler)
     assert said in capsys.readouterr().err
+    assert record.read_text() == str(scope)
 
 
-def test_ending_the_rest_of_a_scope_spares_only_its_main_process(
+def _scope(
+    tmp_path: Path, unit: str, members: list[int], kill: bool, named: str = ""
+) -> Path:
+    """A stand-in for the scope folder *unit* and a record, named *named* or as the
+    scope, that holds the folder."""
+    scope = tmp_path / unit
+    scope.mkdir()
+    (scope / "cgroup.procs").write_text("".join(f"{pid}\n" for pid in members))
+    if kill:
+        (scope / "cgroup.kill").write_text("")
+    record = tmp_path / "records" / (named or unit)
+    record.parent.mkdir()
+    record.write_text(f"{scope}\n")
+    return record
+
+
+def test_a_lane_s_scope_is_ended_through_cgroup_kill(tmp_path: Path) -> None:
+    """Where the kernel has `cgroup.kill`, one write ends every member at once."""
+    record = _scope(tmp_path, "ge-lane-1-2.scope", [], kill=True)
+    bounded_suite.end_scope(record)
+    assert (tmp_path / "ge-lane-1-2.scope/cgroup.kill").read_text() == "1"
+
+
+def test_without_cgroup_kill_a_scope_s_members_are_killed_one_by_one(
     tmp_path: Path,
 ) -> None:
-    """Every other member the scope lists gets SIGKILL, wherever its session is."""
+    """An older kernel's scope is ended by SIGKILL to each member it lists."""
     child = subprocess.Popen(["sleep", "60"], start_new_session=True)
     try:
-        (tmp_path / "cgroup.procs").write_text(f"{os.getpid()}\n{child.pid}\n")
-        bounded_suite.end_the_rest(tmp_path)
+        record = _scope(tmp_path, "ge-lane-1-2.scope", [child.pid], kill=False)
+        bounded_suite.end_scope(record)
         assert child.wait(timeout=5) == -signal.SIGKILL
     finally:
         child.kill()
         child.wait()
 
 
-@pytest.mark.parametrize(
-    ("systemctl", "said"),
-    [
-        ("exec sleep 30", "could not end"),
-        ("echo 'Failed to kill unit u: Access denied' >&2; exit 1", "Access denied"),
-        ("echo 'Failed to kill unit u: Unit u not loaded.' >&2; exit 1", ""),
-    ],
-)
-def test_ending_a_scope_through_the_user_manager_is_bounded_and_said_when_it_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    systemctl: str,
-    said: str,
+def test_only_the_lane_s_own_scope_is_ever_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hung or refusing user manager costs the run at most its timeout and a line
-    on stderr; a scope already gone is no failure."""
-    (tmp_path / "systemctl").write_text(f"#!/bin/sh\n{systemctl}\n")
-    (tmp_path / "systemctl").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setattr(bounded_suite, "SCOPE_SECONDS", 0.5)
-    started = time.monotonic()
-    bounded_suite.kill_scope("ge-lane-1-2.scope")
-    assert time.monotonic() - started < 10
-    err = capsys.readouterr().err
-    assert said in err if said else err == ""
+    """A lane outside the scope its record names neither runs nor writes the record,
+    and a record holding another cgroup, or none at all, ends nothing."""
+    record = _scope(tmp_path, "run-p1.scope", [], kill=True, named="ge-lane-1-2.scope")
+    bounded_suite.end_scope(record)
+    assert (tmp_path / "run-p1.scope/cgroup.kill").read_text() == ""
+    bounded_suite.end_scope(tmp_path / "records/ge-lane-1-3.scope")
+    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: tmp_path / "run-p1.scope")
+    ran = tmp_path / "ran"
+    elsewhere = tmp_path / "records/ge-lane-1-4.scope"
+    assert bounded_suite.supervise(elsewhere, ["touch", str(ran)]) == 2
+    assert not elsewhere.exists() and not ran.exists()
 
 
 def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
@@ -660,6 +682,42 @@ def test_a_stopped_run_ends_a_child_that_left_its_lane_s_session(
 
 
 @pytest.mark.usefixtures("capped_host")
+def test_a_runner_killed_outright_takes_its_lanes_with_it(tmp_path: Path) -> None:
+    """A runner SIGKILL ends cannot end its lanes, so each lane's main process ends its
+    own scope when the runner dies: the lane and a detached child it started."""
+    runner, lane, child = _stoppable(tmp_path, detached=True)
+    try:
+        runner.kill()
+        runner.wait()
+        assert _ends(lane, seconds=10), "the lane outlived its killed runner"
+        assert _ends(child, seconds=10), "the detached child outlived its runner"
+    finally:
+        for pid in (lane, child):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_a_lane_whose_runner_died_before_it_started_ends_at_once(
+    tmp_path: Path,
+) -> None:
+    """A lane whose runner died before it could ask the kernel to say so finds a
+    stranger for a parent and ends its scope before running anything."""
+    started = tmp_path / "started"
+    record = tmp_path / f"ge-lane-orphan-{os.getpid()}-{os.urandom(3).hex()}.scope"
+    budget = bounded_suite.Budget("t", 1, 256, 1, background=False)
+    prefix = bounded_suite.lane_scope(budget, record)
+    lane = subprocess.run(
+        [*prefix, "touch", str(started)],
+        env=os.environ | {bounded_suite.RUNNER: "1"},
+        timeout=30,
+        check=False,
+    )
+    assert lane.returncode == -signal.SIGKILL
+    assert not started.exists()
+
+
+@pytest.mark.usefixtures("capped_host")
 def test_a_fatal_chunk_ends_the_other_lane_s_detached_child(tmp_path: Path) -> None:
     """When one chunk is killed, a detached child in the other lane ends with it."""
     first = tmp_path / "first"
@@ -675,6 +733,55 @@ def test_a_fatal_chunk_ends_the_other_lane_s_detached_child(tmp_path: Path) -> N
     assert _run(tmp_path, files, lanes=2) == 128 + 9
     (_, detached) = _recorded(first)
     assert _ends(detached), "the other lane's detached child outlived the run"
+
+
+def _empties(scope: Path, seconds: float = 10) -> bool:
+    """Whether cgroup *scope* holds no process within *seconds*, or is gone."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if not (scope / "cgroup.procs").read_text().split():
+                return True
+        except FileNotFoundError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+#: Writes its cgroup to `sys.argv[1]`, then runs chains of processes each forking its
+#: successor into a session of its own and exiting, so any list of their ids, or
+#: signal to their group, is already behind; only their cgroup knows them all.
+HOPPING = """import os, sys
+with open(sys.argv[1], "w") as where:
+    where.write(open("/proc/self/cgroup").read().split("::")[-1].strip())
+for _ in range(3):
+    if os.fork() == 0:
+        break
+while True:
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+"""
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_a_child_that_keeps_forking_ends_with_its_lane(tmp_path: Path) -> None:
+    """Processes that keep forking new ones in sessions of their own all end with
+    their lane, since its scope is killed at once rather than member by member."""
+    where = tmp_path / "cgroup"
+    test = "import subprocess, sys, time\n\n\ndef test_forks():\n"
+    test += f"    hop = [sys.executable, '-c', {HOPPING!r}, {str(where)!r}]\n"
+    test += "    subprocess.Popen(hop, start_new_session=True)\n    time.sleep(1)\n"
+    try:
+        assert _one_lane(tmp_path, {"test_a.py": test}, 512) == 0
+        scope = Path("/sys/fs/cgroup" + where.read_text())
+        assert scope.name.startswith("ge-lane-"), scope
+        assert _empties(scope), "a forking process outlived its lane"
+    finally:
+        with contextlib.suppress(OSError):
+            scope = Path("/sys/fs/cgroup" + where.read_text())
+            if scope.name.startswith("ge-lane-"):  # never this test's own cgroup
+                (scope / "cgroup.kill").write_text("1")
 
 
 def test_a_reused_process_id_does_not_inherit_an_earlier_over_budget_mark() -> None:

@@ -12,3 +12,10 @@
   status: pass
   method: "Read the lane-scope and shutdown sentences against bounded_suite.supervise, end_the_rest, memory_events, kill_scope and run, and against the attribution, kill_scope, stop and fatal detached-child tests, which fail without their change; the rest of the note was not re-read."
   details: "The lane's main process ends the rest of its scope and tells an OOM at its own limit from a host OOM; the user manager is asked only for a main process that was killed, within 10 seconds."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T03:04:36Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-scope and shutdown sentences against bounded_suite.supervise, on_parent_death, end_cgroup, end_scope, end_all and run, and against test_a_child_that_keeps_forking_ends_with_its_lane, test_a_runner_killed_outright_takes_its_lanes_with_it (fails on c862cf0dd's runner, passes now) and test_a_lane_whose_runner_died_before_it_started_ends_at_once; the rest of the note was not re-read."
+  details: "The runner ends a lane's scope through cgroup.kill, every member at once, with a member-by-member fallback before kernel 5.14; a lane's main process ends its own scope on SIGUSR1 when its runner dies; the systemctl --user kill path is gone."

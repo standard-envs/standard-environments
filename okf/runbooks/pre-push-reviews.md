@@ -104,10 +104,14 @@ of plain pytest processes on four lanes within 4 GB and four cores, each lane un
 an xdist worker identity and so on its own fresh worker database. On Linux each lane
 runs in a `systemd-run --user` scope of its own that holds it, and everything it
 starts, to its share (1 GB with no swap and one core, `OOMPolicy=continue`). The
-lane's main process ends whatever else its scope holds once pytest exits, then reads
-the scope's `memory.events`: an OOM at the scope's own limit ends the chunk as over
-its share, and a kill by the host's OOM killer below the share keeps pytest's result
-and says so in the chunk's log. A chunk never
+lane's main process names its scope for the runner and reads the scope's
+`memory.events` once pytest exits: an OOM at the scope's own limit ends the chunk as
+over its share, and a kill by the host's OOM killer below the share keeps pytest's
+result and says so in the chunk's log. The runner, outside the scope, then ends all
+it still holds by writing `1` to its `cgroup.kill`: the kernel kills every member at
+once, a process still forking and a child that left the lane's session included. On
+a kernel without `cgroup.kill` (before 5.14) it kills each member in turn, reading
+them again for any started meanwhile. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
@@ -115,14 +119,12 @@ share runs again a file at a time, and a single file over its share, or a chunk
 killed by a signal, stops it at once. Each lane leads its own session: whatever a
 finished lane's tests left running is ended with it, and a stop (a killed chunk,
 or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
-process group, and each lane's main process ends the rest of its scope before it
-stops, a child that left the lane's session included, so no test or child it started
-outlives the run. Only a main process that was itself killed leaves that to the
-user manager (`systemctl --user kill`), given 10 seconds and logged when it fails. A
-signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no cgroup
-scope holds (the probe checks the scope's own `memory.max`, `memory.swap.max` and
-`cpu.max`), the lane count is the CPU
-bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
+process group and ends each lane's scope the same way, so no test or child it
+started outlives the run. A runner killed outright cannot, so each lane's main
+process has the kernel send it `SIGUSR1` when its runner dies, and then ends its own
+scope, itself last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays
+ignored. Where no cgroup scope holds (the probe checks the scope's own `memory.max`,
+`memory.swap.max` and `cpu.max`), the lane count is the CPU bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
 cores, and an xdist worker count in `PYTEST_ADDOPTS` is dropped from every lane.
 There `scripts/lanes/rss_budget.py` checks each lane's peak after every test and the
 runner reads the process table once a second for all lanes, the one place it
