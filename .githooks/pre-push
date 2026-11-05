@@ -49,7 +49,9 @@ trap 'exit 143' TERM
 # The classifier owns NUL-delimited git path parsing; shell sees only fixed labels.
 updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
-cat >"$updates_file"
+# The published coverage map is data on an orphan branch, pushed by its nightly publish:
+# it has no review, PR base or tests, so its update never reaches the checks below.
+awk '$3 != "refs/heads/ge-coverage-map"' >"$updates_file"
 has_updates=false
 [ -s "$updates_file" ] && has_updates=true
 # A branch's first push carries its review receipt (CLAUDE.md Git rule 6).

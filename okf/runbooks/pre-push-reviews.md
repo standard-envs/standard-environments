@@ -124,7 +124,8 @@ surface. Repository-wide test runs remain disabled.
 ## Recording the coverage map
 
 Only `make coverage-map` records the map (`scripts/coverage_map.py record`, from
-`origin/main`, so fetch first); no hook or timer starts one. It runs every test root
+`origin/main`, so fetch first), by hand or from beast's nightly timer (below); no hook
+starts one. It runs every test root
 in five-file chunks on two lanes inside the recording budget of 2 GB and two cores:
 on Linux a `systemd-run --user` scope with `MemoryMax=2048M`, `MemorySwapMax=0` and
 `CPUQuota=200%` at `nice 19` and `ionice` idle; on macOS `nice 19` and
@@ -141,14 +142,46 @@ through `sys.monitoring`, which source files' functions each test file started,
 its collection included, so a function run while a test file is collected counts
 that file as a reader.
 
-A machine that should refresh its map on a schedule installs a timer itself. On
-Linux, a user service running `sh -c 'git -C <clone> fetch origin main && make -C <clone>
-coverage-map'` (the recording reads `origin/main`, which only a fetch moves, and a
-failed fetch skips the run) and a timer with
-`OnCalendar=*-*-* 03:00` and `Persistent=true`, enabled with
-`systemctl --user enable --now <name>.timer`; on macOS, a LaunchAgent with
-`StartCalendarInterval` running the same command, loaded with `launchctl bootstrap
-gui/$(id -u) <plist>`. Neither ships with the repository.
+## Sharing the coverage map
+
+Beast records main's map every night and publishes it, so a clone that never recorded
+one still gets the mapped selection. `infra/beast/ge-coverage-map.service`, started at
+03:00 by `ge-coverage-map.timer` (`Persistent=true`), runs in `~/ge-coverage-map`, a
+detached worktree of beast's clone: it fetches main, checks out `origin/main`, runs
+`make coverage-map`, then `scripts/coverage_map.py publish`. The map lands in that
+clone's git directory, where beast's own gates read it. Publishing writes the map and
+its failures file as the one commit of the orphan branch `ge-coverage-map`, whose
+message names the main commit it maps, and force-pushes it, so main's history never
+grows. The pre-push hook passes that branch through with no receipt, base or tests,
+since it holds only data.
+
+Each push's collect step (`run_touched_tests.py --collect`) asks the push's remote for
+the published map: always when the clone has none, otherwise at most once an hour
+(`ge-coverage-map.checked` in the git directory). It fetches only that branch, into
+`refs/ge/coverage-map`, gives up after 15 seconds and never prompts. It installs the
+map and its failures file into the git directory only when both are version 1, the
+map names a full commit id and only paths inside the tree, this clone holds that
+commit (a fetch of main brings it), and it was recorded after the clone's own map.
+Otherwise it says why on one line, and the clone's own map, or none, chooses the tests
+as before. A remote that publishes no map says nothing. The published map is trusted
+as main is: only the repository's writers can push it, and it can narrow which of the
+tree's tests a gate selects but never run anything outside the tree.
+
+Install on beast once, after the change merges:
+
+```sh
+cd ~/Projects/general-environments
+git fetch origin main
+git worktree add --detach ~/ge-coverage-map origin/main
+systemctl --user link ~/ge-coverage-map/infra/beast/ge-coverage-map.service \
+  ~/ge-coverage-map/infra/beast/ge-coverage-map.timer
+systemctl --user enable --now ge-coverage-map.timer
+```
+
+`journalctl --user -u ge-coverage-map` shows each night's recording and publish. Any
+other machine can still record on its own schedule (a user timer running `make
+coverage-map` after `git fetch origin main`, or a macOS LaunchAgent); the newer of its
+own map and the published one chooses its tests.
 
 For performance work, apply the Evidence rules in `CLAUDE.md` before implementation
 and retain the baseline, trace, acceptance target and isolated experiment results

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,7 +23,14 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
-    from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
+    from coverage_map import (
+        CoverageMap,
+        load,
+        load_failures,
+        map_path,
+        refresh,
+        test_roots,
+    )
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.coverage_map import (
@@ -30,6 +38,7 @@ except ModuleNotFoundError:
         load,
         load_failures,
         map_path,
+        refresh,
         test_roots,
     )
     from scripts.suite_lock import make_gate_temp_dir
@@ -230,6 +239,9 @@ def _is_metadata(path: str) -> bool:
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
     paths_file.write_text('{"version": 1, "groups": []}\n', encoding="utf-8")
+    # Before any step reads the map: the one the remote publishes, when it is newer.
+    if note := refresh(remote_name):
+        print(note, file=sys.stderr)
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
         return 1

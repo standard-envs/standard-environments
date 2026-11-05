@@ -31,6 +31,8 @@ sources:
   - resource: "infra/beast/env.example"
   - resource: "infra/beast/ge-release-healer.service"
   - resource: "infra/beast/ge-release-healer.timer"
+  - resource: "infra/beast/ge-coverage-map.service"
+  - resource: "infra/beast/ge-coverage-map.timer"
   - resource: "scripts/release_healer.py"
   - resource: "infra/temporal/tls.sh"
   - resource: "infra/control-plane/dev/main_vm.tf"
@@ -526,6 +528,13 @@ would refuse it. The landing site gets the same rule: when `landing/` changed si
 last successful `deploy-landing.yml` run and the tip has no landing run, the healer
 dispatches that workflow once. Its decisions are in
 `journalctl --user -u ge-release-healer` on beast.
+
+Beast also records main's coverage map each night and publishes it for every clone's
+pre-push gate: `ge-coverage-map.timer` starts `ge-coverage-map.service` at 03:00 in
+`~/ge-coverage-map`, a detached worktree reset to `origin/main` before each run. Its
+install, the branch it pushes and what a gate does with it are under "Sharing the
+coverage map" in [pre-push-reviews](pre-push-reviews.md); `journalctl --user -u
+ge-coverage-map` shows each night's run.
 
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next

@@ -1,0 +1,18 @@
+# Beast's nightly coverage map (okf/runbooks/pre-push-reviews.md): records main's map in
+# a detached worktree reset to origin/main, then publishes it as ge-coverage-map.
+[Unit]
+Description=GE nightly coverage map
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ge-coverage-map
+# uv, and gh, which signs the publish push in as the owner.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/git fetch --quiet origin main
+ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main
+ExecStart=/usr/bin/make coverage-map
+# Only after a recording that wrote a map, or found one already running.
+ExecStartPost=%h/.local/bin/uv run python scripts/coverage_map.py publish
+# A full recording took 2 h 4 m on 2026-11-04, and it hands the lock to queued gates.
+TimeoutStartSec=8h

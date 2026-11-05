@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T03:33:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Recording the coverage map and new Sharing the coverage map sections against scripts/coverage_map.py (publish, refresh, _fetch, parse), the collect step in run_touched_tests.py, .githooks/pre-push and infra/beast/ge-coverage-map.service and .timer, and against the new tests in cli/tests/test_coverage_map.py; the rest of the note was not re-read."
+  details: "Beast records main's map nightly and publishes it as the one commit of the orphan branch ge-coverage-map; each push's collect step fetches it when the clone has none or hourly, and installs it only when valid, its commit is held here, and it is newer than the clone's own."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T03:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read only the new nightly coverage-map paragraph after the release healer's, and the two new sources, against infra/beast/ge-coverage-map.service and .timer; the rest of the runbook was not re-read."
+  details: "Beast's nightly ge-coverage-map timer and service are listed as sources and described in one paragraph pointing to pre-push-reviews.md."

@@ -1,0 +1,11 @@
+[Unit]
+Description=Record and publish the coverage map every night
+
+[Timer]
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=ge-coverage-map.service
+
+[Install]
+WantedBy=timers.target

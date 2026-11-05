@@ -310,3 +310,271 @@ def test_a_recording_reports_the_tests_that_newly_fail(tmp_path: Path) -> None:
         "previous": "a" * 40,
         "new": ["t.py::new"],
     }
+
+
+#: A fixed identity, so the tests commit and publish wherever they run.
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "T",
+    "GIT_AUTHOR_EMAIL": "t@e.com",
+    "GIT_COMMITTER_NAME": "T",
+    "GIT_COMMITTER_EMAIL": "t@e.com",
+}
+
+
+def _git(cwd: Path, *args: str, stdin: str | None = None) -> str:
+    """Run git in *cwd* as the test identity and return its stripped output."""
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        input=stdin,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=os.environ | IDENTITY,
+    ).stdout.strip()
+
+
+def _map_text(commit: str, recorded: str, version: int = 1, test: str = "") -> str:
+    """A map at *commit* in which one test ran `src/calc.py`."""
+    files = {"src/calc.py": [test or "tests/test_calc.py"]}
+    payload = {"version": version, "commit": commit, "recorded": recorded}
+    return json.dumps(payload | {"files": files}, indent=1) + "\n"
+
+
+def _failures_text(commit: str) -> str:
+    """A failures file at *commit* naming no failing test."""
+    payload = {"version": 1, "commit": commit, "failed": [], "previous": None}
+    return json.dumps(payload | {"new": []}, indent=1) + "\n"
+
+
+@pytest.fixture
+def shared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A remote with one commit on main, the clone that publishes from it, and a
+    fresh clone of it with no map, the working directory."""
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    source = tmp_path / "source"
+    _git(tmp_path, "clone", "-q", str(remote), str(source))
+    (source / "README.md").write_text("main\n")
+    _git(source, "add", ".")
+    _git(source, "commit", "-qm", "main")
+    _git(source, "push", "-q", "origin", "HEAD:main")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(remote), str(clone))
+    for name, value in IDENTITY.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(clone)
+    return SimpleNamespace(
+        remote=remote,
+        source=source,
+        clone=clone,
+        commit=_git(source, "rev-parse", "HEAD"),
+        published=source / ".git" / coverage_map.MAP_NAME,
+        installed=clone / ".git" / coverage_map.MAP_NAME,
+    )
+
+
+def _publish(shared: SimpleNamespace, recorded: str) -> None:
+    """Record a map at main's commit in the publishing clone and publish it."""
+    shared.published.write_text(_map_text(shared.commit, recorded))
+    failures = shared.published.with_name(coverage_map.FAILURES_NAME)
+    failures.write_text(_failures_text(shared.commit))
+    with pytest.MonkeyPatch.context() as here:
+        here.chdir(shared.source)
+        assert coverage_map.publish("origin", shared.published) == 0
+
+
+def _publish_raw(shared: SimpleNamespace, map_text: str) -> None:
+    """Publish *map_text* as it is, past the checks `publish` makes."""
+    rows = ""
+    for name, text in (
+        (coverage_map.MAP_NAME, map_text),
+        (coverage_map.FAILURES_NAME, _failures_text(shared.commit)),
+    ):
+        blob = _git(shared.source, "hash-object", "-w", "--stdin", stdin=text)
+        rows += f"100644 blob {blob}\t{name}\n"
+    tree = _git(shared.source, "mktree", stdin=rows)
+    commit = _git(shared.source, "commit-tree", tree, "-m", "raw")
+    _git(shared.source, "push", "-qf", "origin", f"{commit}:refs/heads/ge-coverage-map")
+
+
+def test_a_publish_replaces_the_branch_with_one_orphan_commit(
+    shared: SimpleNamespace,
+) -> None:
+    """Each publish is one parentless commit holding the map and its failures file,
+    naming the commit it maps, so the branch never grows and main never moves."""
+    main = _git(shared.remote, "rev-parse", "main")
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    _publish(shared, "2026-11-05T03:00:00+00:00")
+    branch = "refs/heads/ge-coverage-map"
+    assert _git(shared.remote, "rev-list", "--count", branch) == "1"
+    assert _git(shared.remote, "ls-tree", "--name-only", branch).split() == [
+        "ge-coverage-map-failures.json",
+        "ge-coverage-map.json",
+    ]
+    assert shared.commit in _git(shared.remote, "log", "-1", "--format=%s", branch)
+    shown = _git(shared.remote, "show", f"{branch}:ge-coverage-map.json")
+    assert json.loads(shown)["recorded"] == "2026-11-05T03:00:00+00:00"
+    assert _git(shared.remote, "rev-parse", "main") == main
+
+
+def test_nothing_is_published_without_a_recorded_map(shared: SimpleNamespace) -> None:
+    """A clone that never recorded, or recorded no failures file, publishes nothing."""
+    assert coverage_map.publish("origin", shared.installed) == 1
+    shared.installed.write_text(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    assert coverage_map.publish("origin", shared.installed) == 1
+    assert not _git(shared.remote, "branch", "--list", "ge-coverage-map")
+
+
+def test_a_clone_without_a_map_installs_the_published_one(
+    shared: SimpleNamespace,
+) -> None:
+    """A clone that never recorded takes the published map and its failures file as
+    they were published, then asks again only after an hour."""
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
+    assert shared.installed.read_text() == shared.published.read_text()
+    failures = shared.installed.with_name(coverage_map.FAILURES_NAME)
+    assert failures.read_text() == _failures_text(shared.commit)
+    _publish(shared, "2026-11-05T03:00:00+00:00")
+    assert coverage_map.refresh("origin", shared.installed) is None
+    assert "2026-11-04" in shared.installed.read_text()
+
+
+def test_a_map_older_than_the_published_one_is_replaced_after_an_hour(
+    shared: SimpleNamespace,
+) -> None:
+    """A clone's own map gives way to a newer published one at the next hourly ask,
+    and a newer map of its own is kept."""
+    shared.installed.write_text(_map_text(shared.commit, "2026-11-03T03:00:00+00:00"))
+    shared.installed.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    checked = shared.installed.with_name(coverage_map.CHECKED_NAME)
+    checked.touch()
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    assert coverage_map.refresh("origin", shared.installed) is None
+    assert "2026-11-03" in shared.installed.read_text()
+    hours_ago = checked.stat().st_mtime - 2 * 3600
+    os.utime(checked, (hours_ago, hours_ago))
+    assert coverage_map.refresh("origin", shared.installed)
+    assert "2026-11-04" in shared.installed.read_text()
+    shared.installed.write_text(_map_text(shared.commit, "2026-11-06T03:00:00+00:00"))
+    checked.unlink()
+    assert coverage_map.refresh("origin", shared.installed) is None
+    assert "2026-11-06" in shared.installed.read_text()
+
+
+def test_an_unreachable_remote_leaves_the_clone_on_its_own_map(
+    shared: SimpleNamespace,
+) -> None:
+    """Offline, the gate says why and goes on with whatever map the clone has."""
+    _git(shared.clone, "remote", "set-url", "origin", str(shared.clone / "gone.git"))
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "could not fetch the published map" in said
+    assert not shared.installed.exists()
+
+
+def test_a_remote_that_does_not_answer_is_given_up_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hung fetch ends at its timeout rather than holding the push."""
+
+    def hangs(command: list[str], **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(coverage_map.subprocess, "run", hangs)
+    said = coverage_map._fetch("origin")
+    assert said == f"origin did not answer within {coverage_map.FETCH_SECONDS} s"
+
+
+def test_a_remote_that_publishes_no_map_says_nothing(shared: SimpleNamespace) -> None:
+    """Before the first publish there is nothing to fetch and nothing to report."""
+    assert coverage_map.refresh("origin", shared.installed) is None
+    assert not shared.installed.exists()
+
+
+@pytest.mark.parametrize(
+    ("version", "commit", "test"),
+    [
+        (2, "", ""),
+        (1, "--output=/x", ""),
+        (1, "", "../outside/test_x.py"),
+        (1, "", "/abs/test_x.py"),
+    ],
+    ids=["version", "option", "parent", "absolute"],
+)
+def test_a_published_map_that_is_not_a_clean_version_1_map_is_ignored(
+    shared: SimpleNamespace, version: int, commit: str, test: str
+) -> None:
+    """Another format, a commit git would read as an option, or a test outside the
+    tree: the published map is refused and the clone keeps its own."""
+    when = "2026-11-04T03:00:00+00:00"
+    _publish_raw(shared, _map_text(commit or shared.commit, when, version, test))
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "is not version 1; ignored" in said
+    assert not shared.installed.exists()
+
+
+def test_a_published_map_at_a_commit_the_clone_lacks_is_not_installed(
+    shared: SimpleNamespace,
+) -> None:
+    """A map of a commit this clone has not fetched cannot choose its tests, so it
+    waits until a fetch of main brings that commit."""
+    _publish_raw(shared, _map_text("b" * 40, "2026-11-04T03:00:00+00:00"))
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "which this clone lacks" in said
+    assert not shared.installed.exists()
+
+
+@pytest.mark.parametrize(
+    ("branch", "status"),
+    [("ge-coverage-map", 0), ("feature", 1)],
+    ids=["map", "branch"],
+)
+def test_the_hook_lets_the_published_map_through_unchecked(
+    tmp_path: Path, branch: str, status: int
+) -> None:
+    """A push of the map branch skips the receipt, base and tests a branch needs; any
+    other new branch still needs its receipt."""
+    tooling = tmp_path / "tooling"
+    (tooling / "scripts").mkdir(parents=True)
+    (tooling / ".githooks").mkdir()
+    hook = tooling / ".githooks" / "pre-push"
+    hook.write_bytes((REPO / ".githooks" / "pre-push").read_bytes())
+    hook.chmod(0o755)
+    calls = tmp_path / "calls"
+    for name in ("review_receipt.py", "run_touched_tests.py"):
+        stub = f"import sys\nopen({str(calls)!r}, 'a').write({name!r} + '\\n')\n"
+        (tooling / "scripts" / name).write_text(stub + "sys.exit(1)\n")
+    repo = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", str(repo))
+    head = "a" * 40
+    result = subprocess.run(
+        [str(hook), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/{branch} {head} refs/heads/{branch} {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ | {"GE_PRE_PUSH_FULL": "0"},
+    )
+    assert result.returncode == status, result.stderr
+    called = calls.read_text().split() if calls.exists() else []
+    assert ("review_receipt.py" in called) is (branch != "ge-coverage-map")
+
+
+def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
+    """The nightly service resets its worktree to `origin/main`, records, and only
+    then publishes; its timer starts it each night and catches up a missed one."""
+    service = (REPO / "infra/beast/ge-coverage-map.service").read_text()
+    steps = [line for line in service.splitlines() if line.startswith("Exec")]
+    assert steps == [
+        "ExecStartPre=/usr/bin/git fetch --quiet origin main",
+        "ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main",
+        "ExecStart=/usr/bin/make coverage-map",
+        "ExecStartPost=%h/.local/bin/uv run python scripts/coverage_map.py publish",
+    ]
+    timer = (REPO / "infra/beast/ge-coverage-map.timer").read_text().splitlines()
+    assert {"Unit=ge-coverage-map.service", "Persistent=true"} <= set(timer)
+    assert any(line.startswith("OnCalendar=") for line in timer)
