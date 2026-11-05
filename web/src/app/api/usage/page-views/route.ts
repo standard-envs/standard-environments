@@ -5,6 +5,10 @@ import { workosEnabled } from "@/lib/auth-config";
 import { devUserFor, loopbackCaller } from "@/lib/dev-bridge";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+// Review finding (2026-11-05): no length cap on `path`. The proxy keeps only a body's first
+// 10 MB (proxy.ts), a signed-in account can send that much to any bridge route, and a cap
+// needs a measured reason, which there is none of; the shell sends a pathname of a few dozen
+// bytes, and a signed-out caller is refused before the body is read.
 /** A pathname alone: no query string or fragment reaches the log. */
 const pageView = z.object({ path: z.string().regex(/^\/[^?#]*$/) }).strict();
 
