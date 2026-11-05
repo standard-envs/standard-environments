@@ -24,11 +24,13 @@ from test_custom_benchmark_rounds_api import (
 from ge_api.db.tables import CustomBenchmarkTask, LeaderboardGroup
 from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services import custom_benchmark_leaderboard
+from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.testing import (
     as_user,
     drain_score_queue,
     statement_log,
     status_read_first,
+    worker_sessions,
 )
 
 
@@ -60,6 +62,55 @@ async def _preview(client, benchmark, group):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def test_a_removed_member_leaves_saved_groups_and_their_picker(
+    client, session, users
+):
+    """A member the owner removes stops counting in a saved group and is no longer
+    offered, though it still has runs in the benchmark's run groups."""
+    benchmark, versions, _runs = await seed_comparison_evidence(session)
+    kept = versions[1][0]
+    family = {
+        str(t.task_id) for ts in versions.values() for t in ts if t.name == kept.name
+    }
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        headers=as_user(OWNER),
+        json={
+            "task_ids": [str(kept.task_id)],
+            "expected_task_ids": [str(t.task_id) for t in versions[1]],
+        },
+    )
+    assert response.status_code == 200, response.text
+    # The member change marked the group's stored page; the worker rebuilds it.
+    await rebuild_all_marked(worker_sessions(session))
+    current = await _settings(client, benchmark)
+    assert {task["task_name"] for task in current["tasks"]} == {kept.name}
+    saved = next(g for g in current["groups"] if g["group_id"] == group["group_id"])
+    assert saved["unavailable"] is False
+    assert len(saved["task_ids"]) == 1 and str(saved["task_ids"][0]) in family
+    page = await _read(client, benchmark, group_id=group["group_id"])
+    assert page.status_code == 200, page.text
+    evidence = {e["task_id"] for row in page.json()["items"] for e in row["evidence"]}
+    assert evidence and evidence <= family
+
+
+async def test_the_picker_keeps_member_order_beside_a_saved_group(
+    client, session, users
+):
+    """The task picker lists families in the benchmark's member order, also when a
+    saved group names only the last member."""
+    benchmark, versions, _runs = await seed_comparison_evidence(session, task_count=3)
+    settings = await _settings(client, benchmark)
+    last = [t["task_id"] for t in settings["tasks"]][-1:]
+    group = comparison_document(settings, task_ids=last)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    current = await _settings(client, benchmark)
+    assert [t["task_name"] for t in current["tasks"]] == [t.name for t in versions[1]]
 
 
 async def test_combined_allowed_values_preserve_reasoning_and_original_evidence(
@@ -636,7 +687,8 @@ async def test_comparison_group_count_and_names_have_no_unmeasured_size_caps(
 async def test_internal_family_identity_is_server_derived_and_visibility_bound(
     client, session, users
 ):
-    """Ignore forged family metadata and mask a family with no visible version."""
+    """Ignore forged family metadata and mask a group whose families all left the
+    benchmark."""
     benchmark, versions, runs = await seed_comparison_evidence(session)
     settings = await _settings(client, benchmark)
     group = comparison_document(settings)
@@ -789,11 +841,10 @@ async def test_failed_group_response_rolls_back_settings(
     assert response.json() == before
 
 
-@pytest.mark.parametrize("source", ["membership", "slots"])
 async def test_revoked_task_share_removes_choices_and_saved_family_access(
-    client, session, users, source
+    client, session, users
 ):
-    """Revocation applies to both current members and historical slot choices."""
+    """Revocation removes a member's choice and its saved family access."""
     from test_custom_benchmark_rounds_api import _benchmark
 
     from ge_api.db.tables import TaskShare
@@ -806,12 +857,6 @@ async def test_revoked_task_share_removes_choices_and_saved_family_access(
     session.add(TaskShare(task_id=task.task_id, user_id=OWNER, granted_by=STRANGER))
     run = await _launch(session, benchmark, tasks, tasks)
     await _trial(session, run, task)
-    if source == "slots":
-        await session.execute(
-            sa.delete(CustomBenchmarkTask).where(
-                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
-            )
-        )
     await session.flush()
     settings = await _settings(client, benchmark)
     group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})

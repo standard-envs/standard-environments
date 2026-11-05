@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 from test_analyze_board import _scored
 from test_analyze_board_public import _dataset, _round
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group
+from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
 from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import (
@@ -14,8 +14,12 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     CanonicalDatasetPublication,
     CustomBenchmark,
+    CustomBenchmarkTask,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
+    Skill2EnvGeneration,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -252,8 +256,41 @@ async def test_reader_demotion_changes_that_readers_next_read(session, users):
     )
     _, private_tasks = await _benchmark(session, 1)
     private_tasks[0].visibility = TaskVisibility.PRIVATE
+    # A member whose skill2env import awaits security approval: operators see it, a
+    # benchmark grant does not (`shared_task`), so it is an operator-only choice.
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=context.owner.owner_id,
+            ordinal=1,
+            task_id=private_tasks[0].task_id,
+            task_digest=private_tasks[0].digest,
+        )
+    )
     await session.flush()
-    await _group(session, context.owner.benchmark, private_tasks)
+    run = await _group(session, context.owner.benchmark, private_tasks)
+    job, _ = await _trial(session, run, private_tasks[0])
+    source = Skill2EnvSource(
+        owner_id=OWNER, manifest_digest=private_tasks[0].digest, snapshot={}
+    )
+    session.add(source)
+    await session.flush()
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        source_id=source.source_id,
+        owner_id=OWNER,
+        idempotency_key=str(run.group_id),
+        options={},
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=private_tasks[0].task_id,
+            digest=private_tasks[0].digest,
+            generation_id=generation.generation_id,
+        )
+    )
+    await session.flush()
     await drain_score_queue(session)
 
     async def choices(role):

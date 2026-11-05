@@ -115,7 +115,8 @@ async def test_new_public_model_updates_every_audiences_catalog(isolated_engine)
 async def test_benchmark_membership_removal_reaches_the_next_reader(
     isolated_engine, source
 ):
-    """Shared benchmark readers see removed slots and revealed sources on next read."""
+    """A removed member is no choice for a shared reader, whatever its run slot or
+    slot revision still holds, before or after that slot goes."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -154,9 +155,7 @@ async def test_benchmark_membership_removal_reaches_the_next_reader(
     )
     async with factory() as session:
         before = await groups.model_group_context(session, reader)
-        assert (tasks[1].task_id in {task.task_id for task in before.tasks}) == (
-            source == "task"
-        )
+        assert tasks[1].task_id not in {task.task_id for task in before.tasks}
     async with factory() as session:
         table = RunGroupTask if source == "task" else RunGroupTaskRevision
         await session.execute(
@@ -167,6 +166,4 @@ async def test_benchmark_membership_removal_reaches_the_next_reader(
         await session.commit()
     async with factory() as session:
         after = await groups.model_group_context(session, reader)
-        assert (tasks[1].task_id in {task.task_id for task in after.tasks}) == (
-            source == "revision"
-        )
+        assert tasks[1].task_id not in {task.task_id for task in after.tasks}

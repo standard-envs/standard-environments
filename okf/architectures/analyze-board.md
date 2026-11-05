@@ -153,7 +153,11 @@ reader (see "Marks and the lazy rebuild"). The writers:
   version it names, or any version of a family it compares, is dropped or added. Moving a
   member to another version of its task (`repoint_members`) changes no board. Deleting a
   member's task version (`task_deletion.remove_version`) marks the same boards, read before
-  the row goes, and asks for their rebuild after the commit.
+  the row goes, and asks for their rebuild after the commit. The rebuild compares only current
+  members' families (2026-11-05): a family that left the benchmark is dropped from each saved
+  group and model setup naming it, whose board is rebuilt over the rest and stops recording
+  that task's id; re-adding a version of the family brings it back. Only a group left with no
+  task keeps no board.
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`

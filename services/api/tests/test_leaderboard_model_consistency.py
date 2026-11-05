@@ -3,13 +3,12 @@
 from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _dataset
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _benchmark, _group
 from test_leaderboard_model_refresh import _current, _settings
 
-from ge_api.db.tables import CustomBenchmarkTask, User
+from ge_api.db.tables import User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.leaderboard_model_schemas import (
     LeaderboardModelGroupDefinition,
@@ -111,14 +110,9 @@ async def test_unselected_member_share_reaches_the_next_read(
     """A share marks nothing: the next read shows the choice, and nobody else moves."""
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     if audience == "benchmark":
+        # tasks[1] stays a member the setup does not select; its share gates it.
         benchmark, tasks = await _benchmark(session, 2)
         await _group(session, benchmark, tasks)
-        await session.execute(
-            sa.delete(CustomBenchmarkTask).where(
-                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
-                CustomBenchmarkTask.task_id == tasks[1].task_id,
-            )
-        )
         session.add(
             CustomBenchmarkShare(
                 benchmark_id=benchmark.benchmark_id,
@@ -163,7 +157,8 @@ async def test_unselected_member_share_reaches_the_next_read(
     assert (await _current(session, untouched)).updated_at == stamp
     context = await groups.model_group_context(session, reader)
     latest = await groups.read_model_settings(session, context)
+    # A benchmark grant shows every member; a dataset's choice follows the share.
     assert (tasks[1].task_id in {t.task_id for t in latest.tasks}) == (
-        audience != "public" and action == "grant"
+        audience == "benchmark" or (audience == "custom" and action == "grant")
     )
     assert (await groups.model_group_page(session, context)).total == 1

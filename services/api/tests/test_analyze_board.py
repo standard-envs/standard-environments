@@ -2259,6 +2259,15 @@ async def _group_naming(client, session, benchmark, task):
     return group["group_id"]
 
 
+async def _compares(client, benchmark, group_id, task):
+    """Whether saved group *group_id* still compares *task*'s family, as its editor
+    reports it."""
+    settings = await _settings(client, benchmark)
+    group = next(g for g in settings["groups"] if g["group_id"] == group_id)
+    named = {t["task_id"]: t["task_name"] for t in settings["tasks"]}
+    return task.name in {named.get(str(task_id)) for task_id in group["task_ids"]}
+
+
 async def test_deleting_a_member_no_one_ran_recalculates_the_board_that_listed_it(
     client, session, users, monkeypatch
 ):
@@ -2284,11 +2293,11 @@ async def test_deleting_a_member_no_one_ran_recalculates_the_board_that_listed_i
     assert all(c["complete"] for c in row.document["configurations"])
 
 
-async def test_deleting_a_member_a_saved_group_names_drops_that_groups_board(
+async def test_deleting_a_member_a_saved_group_names_keeps_its_board_without_it(
     client, session, users, monkeypatch
 ):
-    """A saved group naming a member nobody ran loses that task with its deletion, so
-    the leaderboard refuses the group and the group's stored board goes with it."""
+    """Deleting a member a saved group names takes only that task from the group: its
+    board is rebuilt over the rest, as if the task had never been there."""
 
     async def freed(*_args) -> int:
         """Nothing to free in a test."""
@@ -2303,21 +2312,38 @@ async def test_deleting_a_member_a_saved_group_names_drops_that_groups_board(
     group_id = await _group_naming(client, session, benchmark, unrun)
     await _delete_version(client, unrun)
     await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id)).status_code == 404
+    assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert not await _compares(client, benchmark, group_id, unrun)
 
 
-async def test_deleting_a_version_reached_only_through_a_run_drops_its_groups_board(
-    client, session, users, monkeypatch
+async def test_a_groups_stored_board_stops_covering_a_removed_member_that_ran(
+    client, session, users
 ):
-    """A version no benchmark lists but one of its launches ran is held through that
-    run group; deleting it drops the board of the saved group naming it."""
+    """A saved group's stored board records the tasks it compares; a removed member
+    that ran leaves that record, so a reader who cannot see it still gets the board."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, tasks[-1])
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    kept = [task.task_id for task in tasks[:-1]]
+    await set_member_order(
+        session, owner, benchmark.benchmark_id, kept, [t.task_id for t in tasks]
+    )
+    await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
+    stored = [
+        b for b in await _boards(session, benchmark) if str(b.group_id) == group_id
+    ]
+    assert stored and all(tasks[-1].task_id not in b.task_ids for b in stored)
+    assert all(set(kept) <= set(b.task_ids) for b in stored)
 
-    async def freed(*_args) -> int:
-        """Nothing to free in a test."""
-        return 0
 
-    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
-    monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
+async def test_a_version_reached_only_through_a_run_is_not_offered_to_groups(
+    client, session, users
+):
+    """A version no benchmark lists, though one of its launches ran it, is not one of
+    the benchmark's tasks, so a saved group cannot choose it."""
     benchmark, tasks, launch = await _scored(session)
     ran = Task(
         org=OWNER,
@@ -2345,10 +2371,9 @@ async def test_deleting_a_version_reached_only_through_a_run_drops_its_groups_bo
     )
     await drain_score_queue(session)
     await session.commit()
-    group_id = await _group_naming(client, session, benchmark, ran)
-    await _delete_version(client, ran)
-    await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id)).status_code == 404
+    settings = await _settings(client, benchmark)
+    assert ran.name not in {t["task_name"] for t in settings["tasks"]}
+    assert {t["task_name"] for t in settings["tasks"]} == {t.name for t in tasks}
 
 
 async def test_a_benchmark_created_empty_stores_its_legacy_board(
@@ -2422,11 +2447,11 @@ async def test_deleting_a_version_refreshes_its_benchmarks_in_id_order(
 
 
 @pytest.mark.parametrize("edit", ["order", "replace"])
-async def test_dropping_a_member_a_saved_group_names_drops_that_groups_board(
+async def test_dropping_a_member_a_saved_group_names_keeps_its_board_without_it(
     client, session, users, edit
 ):
-    """Either member rewrite that drops a member nobody ran takes it from the saved
-    groups naming it, so their stored boards go as a deletion's do."""
+    """Either member rewrite that drops a member takes only that task from the saved
+    groups naming it; their boards are rebuilt over the rest."""
     benchmark, tasks, _ = await _scored(session)
     unrun = await _unrun_member(session, benchmark, len(tasks))
     await drain_score_queue(session)
@@ -2447,7 +2472,8 @@ async def test_dropping_a_member_a_saved_group_names_drops_that_groups_board(
         )
     await session.commit()
     await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id)).status_code == 404
+    assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert not await _compares(client, benchmark, group_id, unrun)
 
 
 async def _next_version(session, task):
@@ -2470,11 +2496,11 @@ async def _next_version(session, task):
 
 
 @pytest.mark.parametrize("edit", ["order", "delete"])
-async def test_dropping_another_version_of_a_named_family_drops_the_groups_board(
+async def test_dropping_another_version_of_a_named_family_drops_it_from_the_group(
     client, session, users, monkeypatch, edit
 ):
     """A saved group names a family by the version it was saved with; dropping or
-    deleting the member's newer version takes the family away, so its board goes."""
+    deleting the member's newer version takes the family from the group, which stays."""
 
     async def freed(*_args) -> int:
         """Nothing to free in a test."""
@@ -2493,6 +2519,7 @@ async def test_dropping_another_version_of_a_named_family_drops_the_groups_board
     await session.commit()
     await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert await _compares(client, benchmark, group_id, first)
     if edit == "order":
         kept = [task.task_id for task in tasks]
         await set_member_order(
@@ -2502,14 +2529,15 @@ async def test_dropping_another_version_of_a_named_family_drops_the_groups_board
     else:
         await _delete_version(client, second)
     await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id)).status_code == 404
+    assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert not await _compares(client, benchmark, group_id, first)
 
 
-async def test_adding_another_version_of_a_named_family_restores_the_groups_board(
+async def test_adding_another_version_of_a_named_family_restores_it_to_the_group(
     client, session, users
 ):
-    """A saved group whose family left the benchmark is available again once another
-    version of that family is added, so its board is stored again."""
+    """A family that left the benchmark returns to the saved group naming it once
+    another version of that family is added."""
     benchmark, tasks, _ = await _scored(session)
     first = await _unrun_member(session, benchmark, len(tasks))
     await drain_score_queue(session)
@@ -2525,20 +2553,22 @@ async def test_adding_another_version_of_a_named_family_restores_the_groups_boar
     )
     await session.commit()
     await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id)).status_code == 404
+    assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert not await _compares(client, benchmark, group_id, first)
     await append_owned_tasks(
         session, owner, benchmark.benchmark_id, [(second.task_id, second.digest)]
     )
     await session.commit()
     await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert await _compares(client, benchmark, group_id, first)
 
 
-async def test_re_adding_a_dropped_member_restores_the_saved_groups_board(
+async def test_re_adding_a_dropped_member_restores_it_to_the_saved_group(
     client, session, users
 ):
-    """A member a saved group names, dropped and then appended again, makes the group
-    available again, so its board is recalculated as the drop's removal was."""
+    """A member a saved group names, dropped and then appended again, is compared by
+    the group again; the board is recalculated each time."""
     benchmark, tasks, _ = await _scored(session)
     unrun = await _unrun_member(session, benchmark, len(tasks))
     await drain_score_queue(session)
@@ -2551,13 +2581,15 @@ async def test_re_adding_a_dropped_member_restores_the_saved_groups_board(
     )
     await session.commit()
     await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id)).status_code == 404
+    assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert not await _compares(client, benchmark, group_id, unrun)
     await append_owned_tasks(
         session, owner, benchmark.benchmark_id, [(unrun.task_id, unrun.digest)]
     )
     await session.commit()
     await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 200
+    assert await _compares(client, benchmark, group_id, unrun)
 
 
 async def _nothing() -> None:

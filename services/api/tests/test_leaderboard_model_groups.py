@@ -893,9 +893,6 @@ async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
     client, session, users
 ):
     """An unavailable model comparison preserves the accessible Standard benchmark."""
-
-    from ge_api.db.tables import CustomBenchmarkTask
-
     benchmark, tasks = await _benchmark(session, 2)
     url = _url(benchmark)
     settings = await _settings(client, url)
@@ -903,12 +900,14 @@ async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
     body["task_ids"] = [str(tasks[0].task_id)]
     saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
     assert saved.status_code == 200, saved.text
-    await session.execute(
-        sa.delete(CustomBenchmarkTask).where(
-            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
-            CustomBenchmarkTask.task_id == tasks[0].task_id,
+    # A saved task with no recorded family resolves to nothing; a removed member is
+    # dropped instead, as the removed-member test below shows.
+    row = await session.scalar(
+        sa.select(LeaderboardModelSettings).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
         )
     )
+    row.definition = {**row.definition, "task_ids": [str(uuid4())]}
     await session.flush()
     standard = await _read(client, benchmark)
     assert standard.status_code == 200, standard.text
@@ -925,6 +924,69 @@ async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
         headers=as_user(OWNER),
     )
     assert missing.status_code == 404
+
+
+async def _drop_member(client, benchmark, kept, members):
+    """Save the benchmark's member list as just *kept*, as the owner's editor does."""
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        headers=as_user(OWNER),
+        json={
+            "task_ids": [str(kept.task_id)],
+            "expected_task_ids": [str(t.task_id) for t in members],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_a_removed_member_leaves_the_model_groups_and_their_picker(
+    client, session, users
+):
+    """A member the owner removes stops counting and is no longer offered, though it
+    still has runs in the benchmark's run groups."""
+    benchmark, versions, _runs = await seed_comparison_evidence(session)
+    kept = versions[1][0]
+    family = {
+        str(t.task_id) for ts in versions.values() for t in ts if t.name == kept.name
+    }
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    await _drop_member(client, benchmark, kept, versions[1])
+    # The member change marked the setup's stored page; the worker rebuilds it.
+    await rebuild_all_marked(worker_sessions(session))
+    current = await _settings(client, url)
+    assert current["unavailable"] is False
+    assert [task["task_name"] for task in current["tasks"]] == [kept.name]
+    assert len(current["task_ids"]) == 1 and current["task_ids"][0] in family
+    page = await client.get(url, headers=as_user(OWNER))
+    assert page.status_code == 200, page.text
+    row = page.json()["items"][0]
+    assert row["task_count"] == 1
+    assert row["evidence"] and {e["task_id"] for e in row["evidence"]} <= family
+
+
+async def test_a_model_setup_whose_tasks_all_left_reads_unavailable(
+    client, session, users
+):
+    """A setup left with no task after its members were removed has nothing to
+    compare, so it reads as unavailable rather than as an empty board."""
+    benchmark, tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    body = _body(settings, [_group()])
+    body["task_ids"] = [str(tasks[0].task_id)]
+    saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
+    assert saved.status_code == 200, saved.text
+    await _drop_member(client, benchmark, tasks[1], tasks)
+    page = await client.get(url, headers=as_user(OWNER))
+    assert page.status_code == 409, page.text
+    assert "left the benchmark" in page.json()["detail"]
+    current = await _settings(client, url)
+    assert current["unavailable"] is True and current["task_ids"] == []
 
 
 @pytest.mark.parametrize("kind", ["standard", "model"])
