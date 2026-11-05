@@ -151,15 +151,16 @@ a detached worktree of beast's clone: it fetches main (trying again for 3.5 minu
 checks out `origin/main`, runs `scripts/coverage_map.py record --if-changed` (the
 bounded recording behind `make coverage-map`), then `scripts/coverage_map.py publish`. A
 night whose main the map already covers records nothing, and a publish of a map the
-remote already holds pushes nothing, so an unchanged main costs a fetch, not a two-hour
-recording. The map lands in that clone's git directory, where beast's own gates read it.
-Publishing waits for any recording still running (it takes the recording's lock), then
-writes the map and its failures file, which must name the same commit, as the one commit
-of the orphan branch `ge-coverage-map`; an empty map is never published over the last
-one. The commit's message names the main commit it maps. It force-pushes that commit
-within 300 seconds, so main's history never grows. The pre-push hook lets a parentless
-commit of just the map's two files, pushed as that branch, through with no receipt, base
-or tests; anything else on that branch is checked like any other push.
+remote already holds, or one older than it holds, pushes nothing, so an unchanged main
+costs a fetch, not a two-hour recording. The map lands in that clone's git directory,
+where beast's own gates read it. Publishing waits for any recording still running (it
+takes the recording's lock), then writes the map and its failures file, which must name
+the same commit, as the one commit of the orphan branch `ge-coverage-map`; an empty map,
+or one over 64 MB, is never published. The commit's message names the main commit it
+maps. It force-pushes that commit within 300 seconds, so main's history never grows. The
+pre-push hook lets a parentless commit of just the map's two files, pushed as that
+branch, through with no receipt, base or tests; anything else on that branch is checked
+like any other push.
 
 Each push's collect step (`run_touched_tests.py --collect`) asks the push's remote for
 the published map: always when the clone has none, otherwise at most once an hour

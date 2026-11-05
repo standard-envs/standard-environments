@@ -183,9 +183,8 @@ def _reader(test: str) -> bool:
 
 
 def parse(text: str, strict: bool = True) -> CoverageMap | None:
-    """A version 1 map from *text*: a full commit id, a zoned recording time, and per
-    source file in the tree the test files that ran it, else `None`; unless *strict*,
-    a reader that is not a test file, and a source left with none, are dropped."""
+    """A version 1 map from *text* (full commit id, zoned time, test-file readers), else
+    `None`; unless *strict*, other readers and sources left without any are dropped."""
     try:
         payload = json.loads(text)
     except (ValueError, RecursionError):
@@ -388,17 +387,23 @@ def publish(remote: str, destination: Path) -> int:
     except (OSError, ValueError):
         texts = ["", ""]
     # An empty map never replaces the last one published: it would select nothing.
-    if (current := _pair(texts)) is None or not current.files:
+    heavy = any(len(text.encode()) > MAX_BYTES for text in texts)
+    if (current := _pair(texts)) is None or not current.files or heavy:
         print(
             "coverage-map: no map and failures file of one commit, naming only test"
             " files, to publish",
             file=sys.stderr,
         )
         return 1
-    # A night whose map is already on the remote pushes nothing.
-    if _fetch(remote) is None and _published() == [text.strip() for text in texts]:
-        print(f"coverage-map: {BRANCH} already holds this map; nothing to publish")
-        return 0
+    # A night whose map, or a newer one, is already on the remote pushes nothing.
+    if _fetch(remote) is None:
+        held = _published()
+        there = _pair(held)
+        if held == [text.strip() for text in texts] or (
+            there is not None and _when(there) > _when(current)
+        ):
+            print(f"coverage-map: {BRANCH} already holds this map or a newer one")
+            return 0
     rows = ""
     for name, text in zip((MAP_NAME, FAILURES_NAME), texts, strict=True):
         blob = subprocess.run(

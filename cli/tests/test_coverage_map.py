@@ -728,7 +728,23 @@ def test_a_night_with_main_unchanged_records_and_publishes_nothing(
     assert "nothing to record" in capsys.readouterr().out
     before = _git(shared.remote, "rev-parse", "ge-coverage-map")
     assert coverage_map.publish("origin", shared.published) == 0
-    assert "nothing to publish" in capsys.readouterr().out
+    assert "already holds this map" in capsys.readouterr().out
+    assert _git(shared.remote, "rev-parse", "ge-coverage-map") == before
+
+
+def test_an_older_or_oversized_map_is_never_published(
+    shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clone whose map is older than the published one leaves it there, and a map
+    over `MAX_BYTES`, which every reader would refuse, is not sent."""
+    _publish(shared, "2026-11-05T03:00:00+00:00")
+    before = _git(shared.remote, "rev-parse", "ge-coverage-map")
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    assert _git(shared.remote, "rev-parse", "ge-coverage-map") == before
+    monkeypatch.setattr(coverage_map, "MAX_BYTES", 100)
+    shared.published.write_text(_map_text(shared.commit, "2026-11-06T03:00:00+00:00"))
+    monkeypatch.chdir(shared.source)
+    assert coverage_map.publish("origin", shared.published) == 1
     assert _git(shared.remote, "rev-parse", "ge-coverage-map") == before
 
 
