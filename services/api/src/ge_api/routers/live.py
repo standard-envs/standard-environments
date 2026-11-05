@@ -35,7 +35,7 @@ async def stream_changes(
     # hidden, and no socket or task exhaustion was measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     headers = dict(request.headers)
-    # Resource access is admitted at subscribe; operator and owner subjects also revalidate
+    # Resource access is admitted at subscribe; owner and operator subjects revalidate
     # before ready or changed frames, and every content re-read goes through REST.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
