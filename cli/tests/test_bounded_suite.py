@@ -342,22 +342,24 @@ def _starts_a_child(
     )
 
 
-#: Runs `RUN_DIR TEST_FILE` through the runner on one lane, as a stoppable process.
+#: Runs `HUP RUN_DIR TEST_FILE` on one lane as a process a terminal started: SIGINT
+#: and SIGTERM at their defaults, SIGHUP at `signal.HUP`, whatever this run inherited.
 STOPPABLE = (
     "import signal, sys\n"
     "from scripts.lanes import bounded_suite\n"
     "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+    "signal.signal(signal.SIGHUP, getattr(signal, sys.argv[1]))\n"
     "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
-    "sys.exit(bounded_suite.run([sys.argv[2:]], budget, [], cwd=sys.argv[1]))\n"
+    "sys.exit(bounded_suite.run([sys.argv[3:]], budget, [], cwd=sys.argv[2]))\n"
 )
 
 
-@pytest.mark.parametrize("stop", ["SIGINT", "SIGTERM", "SIGHUP"])
-def test_a_stopped_run_ends_its_lanes_and_what_their_tests_started(
-    tmp_path: Path, stop: str
-) -> None:
-    """Interrupting or stopping the runner alone must not leave a lane, or a child a
-    test started, running on after it."""
+def _stoppable(
+    tmp_path: Path, hup: str = "SIG_DFL"
+) -> tuple[subprocess.Popen[bytes], int, int]:
+    """A runner with SIGHUP at *hup* whose one test started a child, and the lane's
+    and the child's ids once the test recorded them."""
     record = tmp_path / "pids"
     _write(
         tmp_path,
@@ -367,16 +369,57 @@ def test_a_stopped_run_ends_its_lanes_and_what_their_tests_started(
         },
     )
     runner = subprocess.Popen(
-        [sys.executable, "-c", STOPPABLE, str(tmp_path), str(tmp_path / "test_a.py")],
+        [
+            sys.executable,
+            "-c",
+            STOPPABLE,
+            hup,
+            str(tmp_path),
+            str(tmp_path / "test_a.py"),
+        ],
         cwd=REPO,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     try:
         lane, child = _recorded(record)
+    except BaseException:
+        runner.kill()
+        runner.wait()
+        raise
+    return runner, lane, child
+
+
+@pytest.mark.parametrize("stop", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_a_stopped_run_ends_its_lanes_and_what_their_tests_started(
+    tmp_path: Path, stop: str
+) -> None:
+    """Interrupting or stopping the runner alone must not leave a lane, or a child a
+    test started, running on after it."""
+    runner, lane, child = _stoppable(tmp_path)
+    try:
         runner.send_signal(getattr(signal, stop))
         assert runner.wait(timeout=30) != 0
         assert _ends(lane), "the lane is still running"
+        assert _ends(child), "the child its test started is still running"
+    finally:
+        runner.kill()
+        runner.wait()
+
+
+def test_a_run_whose_caller_ignores_hangups_keeps_going_through_one(
+    tmp_path: Path,
+) -> None:
+    """A run started under `nohup` survives SIGHUP, and still ends its lanes when a
+    signal it does not ignore stops it."""
+    runner, lane, child = _stoppable(tmp_path, hup="SIG_IGN")
+    try:
+        runner.send_signal(signal.SIGHUP)
+        with pytest.raises(subprocess.TimeoutExpired):
+            runner.wait(timeout=2)
+        assert not _ends(lane, seconds=0.1), "the hangup ended the lane"
+        runner.send_signal(signal.SIGTERM)
+        assert runner.wait(timeout=30) != 0
         assert _ends(child), "the child its test started is still running"
     finally:
         runner.kill()
