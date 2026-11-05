@@ -7,9 +7,10 @@
   "analysis": 0.4074,
   "check": 1.0,
   "evidence": 1.0,
-  "hazards": -1.0,
+  "hazards": 0.8095,
   "recommendations": 0.7121,
-  "reward": 0.0,
+  "reward": 0.7471,
   "synthesis": 0.8571
- }
+ },
+ "recomputed": "2026-11-05: dataset 0.12.0's weighted mean over the 2026-11-04 verdicts; no judge re-run"
 }

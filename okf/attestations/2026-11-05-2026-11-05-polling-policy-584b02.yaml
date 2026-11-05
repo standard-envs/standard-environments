@@ -1,0 +1,98 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T16:34:35Z"
+  kind: reread
+  status: pass
+  method: "Read the complete live-events note, the exact Studio, trial, Zero and release polling source locations from the audit, and CLAUDE.md Code rules 10 and 11; no runtime conversion or deployed behavior is attested."
+  details: "Records the specific outstanding timers, qualifies the browser claim, identifies the external plan location and preserves Zero security checks pending server-side proof."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T16:34:36Z"
+  kind: reread
+  status: pass
+  method: "Read only the Implementation Protocol list, including item 17, against CLAUDE.md Code rules 10 and 11; the rest of the runbook was not reread."
+  details: "Item 17 follows the canonical no-polling rule and single bounded recovery reconcile; no runtime change is attested."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T16:47:08Z"
+  kind: reread
+  status: pass
+  method: "Read the complete live-events note, the scheduled sweep registry and dispatcher, identity-sync Compose loop, and Zero lazy rebuild retransform paragraph; source metadata now names the described polling owners. No runtime conversion or deployment is attested."
+  details: "Adds scheduled and identity polling to tracked scope, covers their source owners, and requires replacement of lost lazy rebuild starts as well as server-side revocation and expiry before Zero timers are removed."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T18:58:34Z"
+  kind: reread
+  status: pass
+  method: "Read the additional conversion list and Zero removal gate in live-events.md, and implementation item 17 in agent-and-review.md, against the approved polling plan and CLAUDE.md Code rules 10-11; the rest of these notes was not re-read."
+  details: "Carry durable lazy rebuild retries into the canonical Zero removal gate, preserve permitted non-poll waits in the implementation protocol, and remove dated audit narration."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T18:58:34Z"
+  kind: reread
+  status: pass
+  method: "Read the additional conversion list and Zero removal gate in live-events.md, and implementation item 17 in agent-and-review.md, against the approved polling plan and CLAUDE.md Code rules 10-11; the rest of these notes was not re-read."
+  details: "Carry durable lazy rebuild retries into the canonical Zero removal gate, preserve permitted non-poll waits in the implementation protocol, and remove dated audit narration."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T19:08:39Z"
+  kind: reread
+  status: pass
+  method: "Read the remaining-conversion list and source coverage against infra/beast/ge-release-healer.timer and release_healer.fetch/live_release; the rest of the architecture note was not re-read."
+  details: "Name the release healer as a separate five-minute recovery poll and include its source owners for future impact checks."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T19:34:33Z"
+  kind: reread
+  status: pass
+  method: "Read the conversion list and source metadata against reconcile_workos_identities.run, IdentityLifecycle.reconcile and the DatabasePrincipalRepository import that the executable invokes; the remaining architecture body was not re-read."
+  details: "Track the WorkOS reconciliation executable and implementation owners alongside the launching Compose loop."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T19:45:27Z"
+  kind: reread
+  status: pass
+  method: "Read the working-plan paragraph against the tracked conversion list, removal gates and CLAUDE.md Plans rule; the rest of the note was not re-read."
+  details: "Clarify that repository contributors use the tracked contract and that the external maintainer plan is optional; keep the existing notes checkout layout."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:43:18Z"
+  kind: reread
+  status: pass
+  method: "Read the complete live-events note; checked only the new conversion entries and covers against Task QA wakes and stream reads, CLI follow-up timer/service/script and candidate reads, runner-build status and uncertain-submit loops, Batch Harbor status reads, bake VM loop, BigQuery jobComplete loops, and PR watcher/hook source. Existing browser, Studio, Zero and release behavior was not reverified; no runtime conversion or deployment is attested."
+  details: "Add six verified polling owners and GitHub watcher migration debt; preserve the tracked contract and optional local plan distinction."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:43:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for CLAUDE.md and watcher references and read the pre-push watcher command/arming sections; CLAUDE.md now overrides legacy repeated-watcher arming with event delivery or action-triggered --once snapshots. The complete runbooks and their other source contracts were not reread."
+  details: "CLAUDE.md monitoring policy changes; legacy watcher runbook instructions are explicitly superseded pending authenticated event delivery."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:43:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for CLAUDE.md and watcher references and read the pre-push watcher command/arming sections; CLAUDE.md now overrides legacy repeated-watcher arming with event delivery or action-triggered --once snapshots. The complete runbooks and their other source contracts were not reread."
+  details: "CLAUDE.md monitoring policy changes; legacy watcher runbook instructions are explicitly superseded pending authenticated event delivery."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:56:02Z"
+  kind: reread
+  status: pass
+  method: "Read the conversion-scope paragraph and CLAUDE Code10 against the approved plan: one bounded shared reconcile per application deployment, not one cross-deployment coordinator. Existing owner interfaces retain credentials; independent tooling uses completion or explicit checks. No runtime or infrastructure verification."
+  details: "Clarify the approved deployment boundary without adding per-service or per-tool polling exceptions."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T21:41:54Z"
+  kind: reread
+  status: pass
+  method: "Read only the added Original conversion groups, Other tracked owners, and Test polling families sections against the named current source blocks for timer values and removal boundaries; used the task owner's gVisor probe result and checked that metadata source paths are unique and present. The earlier Browser Live Events and Studio load progress sections were not reread; no runtime conversion or deployment is attested."
+  details: "Track the remaining ranked groups and audited helper owners with current waits and explicit replay, sandbox, cancellation, security, and PostgreSQL lock-proof gates. No runtime behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T21:47:14Z"
+  kind: reread
+  status: pass
+  method: "Read the expanded conversion groups against the approved command-SSE plan and retained sandbox probe results. Clarified that /next remains short claim/replay after actionable events and that the sandbox response was readable when the native wait expired; no file-visibility latency or runtime conversion is claimed. Other sections were not reverified."
+  details: "Preserve the approved runtime command interface and distinguish missing native events from file visibility."
