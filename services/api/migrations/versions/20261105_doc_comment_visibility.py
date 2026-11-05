@@ -23,6 +23,9 @@ BEGIN
         public_change := NEW.public;
     ELSIF TG_TABLE_NAME = 'doc_proposals' THEN
         public_change := NEW.public;
+        IF TG_OP = 'UPDATE' THEN
+            public_change := public_change OR OLD.public;
+        END IF;
     END IF;
     IF public_change THEN PERFORM pg_notify('ge_live_changes', 'docs'); END IF;
     RETURN NULL;
@@ -50,9 +53,31 @@ def upgrade() -> None:
         ) WHERE c.parent_id IS NULL
     """)
     op.execute("""
-        UPDATE doc_comments c SET public = parent.public FROM doc_comments parent
-        WHERE c.parent_id = parent.id
+        WITH RECURSIVE thread AS (
+            SELECT id, public FROM doc_comments WHERE parent_id IS NULL
+            UNION ALL
+            SELECT c.id, thread.public FROM doc_comments c
+            JOIN thread ON c.parent_id = thread.id
+        )
+        UPDATE doc_comments c SET public = thread.public FROM thread
+        WHERE c.id = thread.id AND c.parent_id IS NOT NULL
     """)
+    op.drop_constraint(
+        "fk_doc_comments_parent_thread", "doc_comments", type_="foreignkey"
+    )
+    op.drop_constraint("uq_doc_comments_thread", "doc_comments", type_="unique")
+    op.create_unique_constraint(
+        "uq_doc_comments_thread",
+        "doc_comments",
+        ["page_id", "revision_id", "public", "id"],
+    )
+    op.create_foreign_key(
+        "fk_doc_comments_parent_thread",
+        "doc_comments",
+        "doc_comments",
+        ["page_id", "revision_id", "public", "parent_id"],
+        ["page_id", "revision_id", "public", "id"],
+    )
     op.execute("""
         CREATE FUNCTION doc_comment_audience_immutable() RETURNS trigger
         LANGUAGE plpgsql AS $$
@@ -73,4 +98,18 @@ def downgrade() -> None:
     op.execute(_OLD_NOTIFY)
     op.execute("DROP TRIGGER doc_comment_audience_immutable ON doc_comments")
     op.execute("DROP FUNCTION doc_comment_audience_immutable()")
+    op.drop_constraint(
+        "fk_doc_comments_parent_thread", "doc_comments", type_="foreignkey"
+    )
+    op.drop_constraint("uq_doc_comments_thread", "doc_comments", type_="unique")
     op.drop_column("doc_comments", "public")
+    op.create_unique_constraint(
+        "uq_doc_comments_thread", "doc_comments", ["page_id", "revision_id", "id"]
+    )
+    op.create_foreign_key(
+        "fk_doc_comments_parent_thread",
+        "doc_comments",
+        "doc_comments",
+        ["page_id", "revision_id", "parent_id"],
+        ["page_id", "revision_id", "id"],
+    )

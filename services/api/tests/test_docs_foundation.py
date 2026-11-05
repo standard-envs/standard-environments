@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.script import ScriptDirectory
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from test_live_changes import _heard
 from test_migrations import _alembic_config
 
@@ -217,9 +217,17 @@ def test_comment_audience_backfill_preserves_legacy_threads(database_url: str) -
         command.downgrade(config, "8a63de71c502")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         page_id, revision_id, draft_id = uuid4(), uuid4(), uuid4()
-        private_id, public_id, at_id, private_reply, public_reply, draft_comment = (
-            uuid4() for _ in range(6)
-        )
+        (
+            private_id,
+            public_id,
+            at_id,
+            private_reply,
+            public_reply,
+            private_nested,
+            public_nested,
+            public_deep,
+            draft_comment,
+        ) = (uuid4() for _ in range(9))
         published_at = datetime(2026, 11, 5, 12, tzinfo=UTC)
         before, after = (
             published_at - timedelta(hours=1),
@@ -240,6 +248,9 @@ def test_comment_audience_backfill_preserves_legacy_threads(database_url: str) -
                 (at_id, revision_id, None, published_at),
                 (private_reply, revision_id, private_id, after),
                 (public_reply, revision_id, public_id, after),
+                (private_nested, revision_id, private_reply, after),
+                (public_nested, revision_id, public_reply, after),
+                (public_deep, revision_id, public_nested, after),
                 (draft_comment, draft_id, None, after),
             )
         ]
@@ -273,6 +284,9 @@ def test_comment_audience_backfill_preserves_legacy_threads(database_url: str) -
                 at_id: True,
                 private_reply: False,
                 public_reply: True,
+                private_nested: False,
+                public_nested: True,
+                public_deep: True,
                 draft_comment: False,
             }
             for _ in range(2):
@@ -447,3 +461,215 @@ async def test_docs_draft_subject_is_operator_only(role: Role) -> None:
             principal,
             ("docs", "docs_drafts", "docs:key", "docs_drafts:key"),
         ) == ({"docs", "docs_drafts"} if principal.is_admin else {"docs"})
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "unpublished",
+        "parent_page",
+        "parent_revision",
+        "parent_audience",
+        "page_only",
+        "base_only",
+        "accepted_page",
+        "replace_without_base",
+        "new_page_with_base",
+    ],
+)
+def test_doc_review_integrity(database_url: str, invalid: str) -> None:
+    """Reject incomplete history and cross-thread references; admit valid writes."""
+    with temporary_migrated_database(database_url, purpose="docs-integrity") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        page, other_page, revision, later, other_revision, parent = (
+            uuid4() for _ in range(6)
+        )
+        comment = sa.insert(DocComment).values(
+            page_id=page,
+            revision_id=revision,
+            parent_id=parent,
+            body="Reply",
+            public=True,
+            author_id="docs-foundation",
+        )
+        proposal = sa.insert(DocProposal).values(
+            page_id=page,
+            base_revision_id=revision,
+            kind="replace",
+            target_block_id="intro",
+            blocks="[]",
+            author_id="docs-foundation",
+        )
+        statement = {
+            "unpublished": sa.update(DocPage)
+            .where(DocPage.id == page)
+            .values(published_revision_id=later),
+            "parent_page": comment.values(
+                page_id=other_page, revision_id=other_revision
+            ),
+            "parent_revision": comment.values(revision_id=later),
+            "parent_audience": comment.values(public=False),
+            "page_only": proposal.values(base_revision_id=None),
+            "base_only": proposal.values(page_id=None),
+            "accepted_page": proposal.values(
+                status="accepted", accepted_revision_id=other_revision
+            ),
+            "replace_without_base": proposal.values(
+                page_id=None, base_revision_id=None
+            ),
+            "new_page_with_base": proposal.values(kind="new_page"),
+        }[invalid]
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+                connection.execute(
+                    sa.insert(DocPage), [{"id": page}, {"id": other_page}]
+                )
+                for owner, snapshot in (
+                    (page, revision),
+                    (page, later),
+                    (other_page, other_revision),
+                ):
+                    connection.execute(_revision(owner, snapshot))
+                connection.execute(
+                    sa.insert(DocPublication).values(
+                        revision_id=revision, created_by="docs-foundation"
+                    )
+                )
+                connection.execute(comment.values(id=parent, parent_id=None))
+                connection.execute(comment)
+                connection.execute(
+                    proposal.values(status="accepted", accepted_revision_id=later)
+                )
+                connection.execute(proposal.values(kind="insert"))
+                connection.execute(
+                    proposal.values(
+                        page_id=None,
+                        base_revision_id=None,
+                        kind="new_page",
+                        target_block_id=None,
+                        title="New guide",
+                        slug="new-guide",
+                        status="accepted",
+                        accepted_revision_id=other_revision,
+                    )
+                )
+            constraint = (
+                "fk_doc_pages_publication"
+                if invalid == "unpublished"
+                else "fk_doc_comments_parent_thread"
+                if invalid.startswith("parent_")
+                else "fk_doc_proposals_owned_accepted_revision"
+                if invalid == "accepted_page"
+                else "ck_doc_proposals_kind_base"
+            )
+            with (
+                pytest.raises(sa.exc.IntegrityError, match=constraint),
+                engine.begin() as connection,
+            ):
+                connection.execute(statement)
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.update(DocPage)
+                    .where(DocPage.id == page)
+                    .values(published_revision_id=later)
+                )
+                connection.execute(
+                    sa.insert(DocPublication).values(
+                        revision_id=later, created_by="docs-foundation"
+                    )
+                )
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(
+                        sa.select(DocPage.published_revision_id).where(
+                            DocPage.id == page
+                        )
+                    )
+                    == later
+                )
+        finally:
+            engine.dispose()
+
+
+async def test_publication_pointer_allows_publish_autoflush(isolated_engine) -> None:
+    """Allow the pointer to flush before its publication in the same transaction."""
+    page_id, revision_id = uuid4(), uuid4()
+    async with isolated_engine.begin() as connection:
+        await connection.execute(
+            sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+        )
+        await connection.execute(sa.insert(DocPage).values(id=page_id))
+        await connection.execute(_revision(page_id, revision_id))
+    async with AsyncSession(isolated_engine) as session:
+        page = await session.get(DocPage, page_id)
+        assert page is not None
+        page.published_revision_id = revision_id
+        assert await session.get(DocPublication, revision_id) is None
+        assert not session.is_modified(page)
+        session.add(
+            DocPublication(revision_id=revision_id, created_by="docs-foundation")
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize("schema", ["initial", "head", "downgraded"])
+@pytest.mark.parametrize(
+    "old_public,new_public",
+    [(False, False), (False, True), (True, True), (True, False)],
+)
+async def test_proposal_visibility_updates_notify_both_audiences(
+    database_url: str,
+    schema: str,
+    old_public: bool,
+    new_public: bool,
+) -> None:
+    """A proposal update wakes every audience that could have observed either row."""
+    with temporary_migrated_database(
+        database_url, purpose="docs-proposal-notify"
+    ) as url:
+        config = _alembic_config(url)
+        if schema == "initial":
+            command.downgrade(config, "738f52e4241a")
+            command.upgrade(config, "8a63de71c502")
+        elif schema == "downgraded":
+            command.downgrade(config, "8a63de71c502")
+        engine = create_async_engine(url)
+        proposal_id = uuid4()
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+                await connection.execute(
+                    sa.insert(DocProposal).values(
+                        id=proposal_id,
+                        kind="new_page",
+                        title="New guide",
+                        slug="new-guide",
+                        blocks="[]",
+                        public=old_public,
+                        author_id="docs-foundation",
+                    )
+                )
+            async with _heard(engine) as heard:
+                async with engine.begin() as connection:
+                    await connection.execute(
+                        sa.update(DocProposal)
+                        .where(DocProposal.id == proposal_id)
+                        .values(public=new_public)
+                    )
+                expected = (
+                    {"docs_drafts", "docs"}
+                    if old_public or new_public
+                    else {"docs_drafts"}
+                )
+                assert {
+                    await asyncio.wait_for(heard.get(), 1) for _ in expected
+                } == expected
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(heard.get(), 0.1)
+        finally:
+            await engine.dispose()

@@ -27,6 +27,14 @@ class DocPage(Base):
             use_alter=True,
             name="fk_doc_pages_published",
         ),
+        sa.ForeignKeyConstraint(
+            ["published_revision_id"],
+            ["doc_publications.revision_id"],
+            use_alter=True,
+            name="fk_doc_pages_publication",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
     )
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
     revision_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
@@ -76,10 +84,23 @@ class DocComment(Base):
 
     __tablename__ = "doc_comments"
     __table_args__ = (
+        sa.UniqueConstraint(
+            "page_id", "revision_id", "public", "id", name="uq_doc_comments_thread"
+        ),
         sa.ForeignKeyConstraint(
             ["page_id", "revision_id"],
             ["doc_revisions.page_id", "doc_revisions.id"],
             name="fk_doc_comments_owned_revision",
+        ),
+        sa.ForeignKeyConstraint(
+            ["page_id", "revision_id", "public", "parent_id"],
+            [
+                "doc_comments.page_id",
+                "doc_comments.revision_id",
+                "doc_comments.public",
+                "doc_comments.id",
+            ],
+            name="fk_doc_comments_parent_thread",
         ),
     )
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
@@ -95,9 +116,7 @@ class DocComment(Base):
     end: Mapped[int | None] = mapped_column(sa.Integer)
     original_text: Mapped[str | None] = mapped_column(sa.Text)
     body: Mapped[str] = mapped_column(sa.Text)
-    parent_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("doc_comments.id")
-    )
+    parent_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     resolved: Mapped[bool] = mapped_column(sa.Boolean, default=False)
     public: Mapped[bool] = mapped_column(
         sa.Boolean, default=False, server_default=sa.false()
@@ -115,10 +134,21 @@ class DocProposal(Base):
         sa.CheckConstraint(
             "status IN ('pending', 'accepted', 'rejected')", name="status"
         ),
+        sa.CheckConstraint(
+            "(kind = 'new_page' AND page_id IS NULL AND base_revision_id IS NULL) "
+            "OR (kind IN ('replace', 'insert') AND page_id IS NOT NULL "
+            "AND base_revision_id IS NOT NULL)",
+            name="kind_base",
+        ),
         sa.ForeignKeyConstraint(
             ["page_id", "base_revision_id"],
             ["doc_revisions.page_id", "doc_revisions.id"],
             name="fk_doc_proposals_owned_base_revision",
+        ),
+        sa.ForeignKeyConstraint(
+            ["page_id", "accepted_revision_id"],
+            ["doc_revisions.page_id", "doc_revisions.id"],
+            name="fk_doc_proposals_owned_accepted_revision",
         ),
     )
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)

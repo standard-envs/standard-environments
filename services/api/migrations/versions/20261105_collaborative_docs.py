@@ -74,14 +74,15 @@ users (user_id)
     author_name TEXT, 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
     CONSTRAINT pk_doc_comments PRIMARY KEY (id), 
+    CONSTRAINT uq_doc_comments_thread UNIQUE (page_id, revision_id, id),
     CONSTRAINT fk_doc_comments_page_id FOREIGN KEY(page_id) REFERENCES doc_pages
 (id),
     CONSTRAINT fk_doc_comments_revision_id FOREIGN KEY(revision_id) REFERENCES
 doc_revisions (id),
     CONSTRAINT fk_doc_comments_owned_revision FOREIGN KEY(page_id, revision_id)
 REFERENCES doc_revisions (page_id, id),
-    CONSTRAINT fk_doc_comments_parent_id FOREIGN KEY(parent_id) REFERENCES
-doc_comments (id),
+    CONSTRAINT fk_doc_comments_parent_thread FOREIGN KEY(page_id, revision_id,
+parent_id) REFERENCES doc_comments (page_id, revision_id, id),
     CONSTRAINT fk_doc_comments_author_id FOREIGN KEY(author_id) REFERENCES users
 (user_id)
 )"""
@@ -109,12 +110,18 @@ doc_comments (id),
     CONSTRAINT pk_doc_proposals PRIMARY KEY (id), 
     CONSTRAINT ck_doc_proposals_status CHECK (status IN ('pending', 'accepted',
 'rejected')),
+    CONSTRAINT ck_doc_proposals_kind_base CHECK (
+        (kind = 'new_page' AND page_id IS NULL AND base_revision_id IS NULL)
+        OR (kind IN ('replace', 'insert') AND page_id IS NOT NULL
+            AND base_revision_id IS NOT NULL)),
     CONSTRAINT fk_doc_proposals_page_id FOREIGN KEY(page_id) REFERENCES
 doc_pages (id),
     CONSTRAINT fk_doc_proposals_base_revision_id FOREIGN KEY(base_revision_id)
 REFERENCES doc_revisions (id),
     CONSTRAINT fk_doc_proposals_owned_base_revision FOREIGN KEY
 (page_id, base_revision_id) REFERENCES doc_revisions (page_id, id),
+    CONSTRAINT fk_doc_proposals_owned_accepted_revision FOREIGN KEY
+(page_id, accepted_revision_id) REFERENCES doc_revisions (page_id, id),
     CONSTRAINT fk_doc_proposals_parent_id FOREIGN KEY(parent_id) REFERENCES
 doc_pages (id),
     CONSTRAINT fk_doc_proposals_author_id FOREIGN KEY(author_id) REFERENCES
@@ -145,6 +152,11 @@ revision_id) REFERENCES doc_revisions(page_id, id)"""
         """ALTER TABLE doc_pages ADD CONSTRAINT fk_doc_pages_published FOREIGN KEY (id,
 published_revision_id) REFERENCES doc_revisions(page_id, id)"""
     )
+    op.execute(
+        """ALTER TABLE doc_pages ADD CONSTRAINT fk_doc_pages_publication
+FOREIGN KEY (published_revision_id) REFERENCES doc_publications(revision_id)
+DEFERRABLE INITIALLY DEFERRED"""
+    )
     op.execute("""
         CREATE FUNCTION doc_revision_immutable() RETURNS trigger LANGUAGE
 plpgsql AS $$
@@ -173,6 +185,9 @@ OLD.published_revision_id;
 revision_id = NEW.revision_id);
             ELSIF TG_TABLE_NAME = 'doc_proposals' THEN
                 public_change := NEW.public;
+                IF TG_OP = 'UPDATE' THEN
+                    public_change := public_change OR OLD.public;
+                END IF;
             END IF;
             IF public_change THEN PERFORM pg_notify('ge_live_changes', 'docs');
 END IF;
@@ -194,6 +209,7 @@ def downgrade() -> None:
     bytes."""
     op.execute("""ALTER TABLE doc_pages DROP CONSTRAINT fk_doc_pages_draft""")
     op.execute("""ALTER TABLE doc_pages DROP CONSTRAINT fk_doc_pages_published""")
+    op.execute("""ALTER TABLE doc_pages DROP CONSTRAINT fk_doc_pages_publication""")
     for table in (
         "doc_images",
         "doc_proposals",
