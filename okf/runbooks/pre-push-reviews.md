@@ -8,6 +8,9 @@ timestamp: "2026-11-05T16:59:17+00:00"
 status: stable
 sources:
   - "scripts/review_receipt.py"
+  - "scripts/run_touched_tests.py"
+  - "scripts/import_cache.py"
+  - "cli/tests/test_prepush_scope.py"
   - ".githooks/pre-push"
   - "CLAUDE.md"
   - "AGENTS.md"
@@ -86,7 +89,14 @@ changed tests, the tests that name each changed path, the tests the coverage map
 recorded calling each changed source file, and the tests whose child Python processes
 import it, and its printed selection, including the map's commit and age, is the
 record. A source file no recorded test called selects the tests naming or importing
-it and the recorded readers of the source files importing it. With no map, or one
+it and the recorded readers of the source files importing it. A package
+initializer includes tests importing that package or its submodules. With a usable
+map, a source change must have at least one confirmed reader: a recorded test,
+a test importing or naming it, or a test whose child Python imports it. Generic
+guards and tests added only because they changed since the map do not supply that
+link. A missing link stops the push before checks start; add an affected test that
+imports or reads the source. Empty initializers also require links: adding or
+removing one can change package resolution. With no map, or one
 from a commit this clone lacks, a source file selects its owning suite and every test whose imports reach
 it through any chain of first-party modules and helpers (a literal
 `importlib.import_module` counts as an import), a reached `conftest.py` selecting
@@ -125,6 +135,15 @@ surface. Repository-wide test runs remain disabled.
 The [Pants pilot](pants-pilot.md) stopped at native consumption of the unchanged
 workspace `uv.lock`; it supplies no replacement selector or test result cache.
 The hook and coverage map described here remain the authoritative gate.
+
+Parsed imports are cached in `ge-import-cache.json` beside the coverage map. The
+key includes the exact source text, relative-import package, Python version and
+selector contents. Source or parser-rule changes require fresh parsing. Missing,
+malformed or unreadable cache data uses the parser; failed writes leave the
+selection unchanged. Each selection publishes only its used entries through a
+private file and atomic replacement, so concurrent writers can lose reuse but
+cannot expose a partial file. Selections that need no imports do no cache I/O.
+This cache records no test results and does not refresh or replace the coverage map.
 
 ## Recording the coverage map
 

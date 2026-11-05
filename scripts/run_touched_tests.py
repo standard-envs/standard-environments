@@ -23,6 +23,7 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
     from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
+    from import_cache import ImportCache, cached_imports
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.coverage_map import (
@@ -32,6 +33,7 @@ except ModuleNotFoundError:
         map_path,
         test_roots,
     )
+    from scripts.import_cache import ImportCache, cached_imports
     from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
@@ -449,13 +451,14 @@ def _package_map(tree: str) -> dict[str, str]:
     }
 
 
-def _imported(source: str, package: str) -> set[str]:
+@functools.cache
+def _imported(source: str, package: str) -> frozenset[str]:
     """Dotted names *source* imports anywhere, a `from` naming its submodules and a
     literal `import_module` its module, relative ones resolved against *package*."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError):
-        return set()
+        return frozenset()
     names: set[str] = set()
     for node in ast.walk(module):
         if isinstance(node, ast.Import):
@@ -470,7 +473,12 @@ def _imported(source: str, package: str) -> set[str]:
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 names.add(_absolute(first.value, node))
-    return names
+    return frozenset(names)
+
+
+def _imports_for(source: str, package: str) -> frozenset[str]:
+    """Reuse pure extraction through the active selection's persistent cache."""
+    return cached_imports(source, package, _imported)
 
 
 def _absolute(name: str, call: ast.Call) -> str:
@@ -572,7 +580,7 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     modules = _module_files(tree)
     package = _package_map(tree)
     reached: dict[str, frozenset[str]] = {}
-    imports: dict[str, set[str]] = {}
+    imports: dict[str, frozenset[str]] = {}
 
     def closure(entries: set[str]) -> frozenset[str]:
         """Every tracked file the *entries* import, their parent packages included."""
@@ -591,7 +599,7 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
                     files.add(path)
                     # Launchers share most of their closures, so each file parses once.
                     if path not in imports:
-                        imports[path] = _imported(
+                        imports[path] = _imports_for(
                             _read(tree, path), _package(package, path)
                         )
                     pending.extend(imports[path])
@@ -696,7 +704,7 @@ def _import_names(tree: str) -> dict[str, frozenset[str]]:
         return {}
     package = _package_map(tree)
     return {
-        path: frozenset(_imported(_read(tree, path), _package(package, path)))
+        path: frozenset(_imports_for(_read(tree, path), _package(package, path)))
         for path in map(os.fsdecode, filter(None, names.split(b"\0")))
         if path.startswith((*PYTHON_TEST_ROOTS, "scripts/"))
     }
@@ -768,7 +776,7 @@ def import_readers(path: str) -> list[str]:
 def _test_module_imports(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     """Each test file and helper, conftests aside, with the dotted names it imports."""
     return tuple(
-        (test, frozenset(_imported(text, "")))
+        (test, frozenset(_imports_for(text, "")))
         for test, text in _suite_texts(tree)
         if Path(test).name != "conftest.py"
     )
@@ -780,29 +788,45 @@ def _module_importers(tree: str) -> dict[str, tuple[str, ...]]:
     package = _package_map(tree)
     importers: dict[str, list[str]] = {}
     for path in package:
-        for name in _imported(_read(tree, path), _package(package, path)):
+        for name in _imports_for(_read(tree, path), _package(package, path)):
             importers.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in importers.items()}
 
 
 def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
     """Test files importing *path*'s module, directly or through a helper, and the
-    recorded readers of source files importing it; none for a package `__init__`."""
-    if Path(path).name == "__init__.py":
-        return []
+    recorded readers of source files importing it, including package initializers."""
     tree = str(Path.cwd())
     names = {name for name, paths in _module_files(tree).items() if path in paths}
+    if not names and path.endswith(".py") and not Path(path).exists():
+        names = set(_dotted_names(path))
+    initializer = Path(path).name == "__init__.py"
+
+    def imports_module(imported: frozenset[str] | set[str]) -> bool:
+        """Submodule imports also run their package's initializer."""
+        return bool(names & imported) or (
+            initializer
+            and any(
+                name.startswith(f"{package}.") for name in imported for package in names
+            )
+        )
+
     found = [
         reached
         for test, imported in _test_module_imports(tree)
-        if names & imported
+        if imports_module(imported)
         for reached in (
             [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
         if Path(reached).is_file()
     ]
     importers = _module_importers(tree)
-    sources = {source for name in names for source in importers.get(name, ())}
+    sources = {
+        source
+        for name, files in importers.items()
+        if imports_module({name})
+        for source in files
+    }
     found.extend(
         test
         for source in sorted(sources)
@@ -810,6 +834,14 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
         if Path(test).is_file()
     )
     return list(dict.fromkeys(found))
+
+
+def _mapped_source_readers(path: str) -> list[str]:
+    """Confirmed source readers, before newer tests expand the selection."""
+    current = coverage_map()
+    if current is None:
+        return []
+    return recorded_readers(path) or _readers_by_import(path, current)
 
 
 def mapped_readers(path: str) -> list[str] | None:
@@ -825,10 +857,9 @@ def mapped_readers(path: str) -> list[str] | None:
     # reads a constant at import is missed here and reported by the next recording.
     # Review (#1297): the principal chose this over the owning-suite fallback, which
     # ran on most pushes and made a small PR run thousands of tests.
-    readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
     # A module of models or constants has no function for the map to credit, so its
     # readers come through imports; 131 of 787 source files had no other (2026-10-30).
-    readers = readers or _readers_by_import(path, current)
+    readers = _mapped_source_readers(path)
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
     # The map is only as new as its last recording, so a newer test elsewhere that
@@ -906,6 +937,15 @@ def run_node_packages(paths: list[str]) -> None:
 
 
 def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
+    """Select affected surfaces within one lazy persistent import-cache scope."""
+    with ImportCache(
+        lambda: map_path().with_name("ge-import-cache.json"),
+        lambda: Path(__file__).read_bytes(),
+    ):
+        return _touched_surfaces(paths)
+
+
+def _touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
     python_roots: list[str] = []
     web = False
@@ -963,13 +1003,17 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(tests_reaching(path))
         elif root := python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
-            python_roots.extend(_suites_naming(path))
-            python_roots.extend(launchers_reading(path))
+            named = _suites_naming(path)
+            launchers = launchers_reading(path)
+            python_roots.extend(named)
+            python_roots.extend(launchers)
             mapped = mapped_readers(path)
             if mapped is None:
                 # With no map, the owning suite and every test whose imports reach the
                 # file run; a computed loader no import scan sees stays in the suite.
                 mapped = [*import_readers(path), *recorded_readers(path), root]
+            elif not (named or launchers or _mapped_source_readers(path)):
+                unknown.append(path)
             python_roots.extend(mapped)
         else:
             unknown.append(path)
@@ -1166,7 +1210,8 @@ def execute_gate(paths: list[str]) -> None:
     if unmapped_code:
         raise ValueError(
             f"pre-push: unmapped code {unmapped_code!r}; add an owning test surface "
-            "before pushing; repository-wide test suites are disabled"
+            "or a test importing or reading the source before pushing; "
+            "repository-wide test suites are disabled"
         )
     targets, label = production_gate(paths)
     # Local make must succeed before shared contracts supplement it, as on main.

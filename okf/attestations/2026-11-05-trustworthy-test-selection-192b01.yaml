@@ -1,0 +1,28 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T20:00:34Z"
+  kind: reread
+  status: pass
+  method: "Read the local gate selection and cache paragraphs against touched_surfaces, _readers_by_import, _mapped_source_readers, _empty_package_marker and ImportCache; reviewed the focused regression output and parser-cache experiments. Unchanged judging, release and PR-watcher sections were not re-read."
+  details: "Require confirmed source readers before checks, include meaningful package initializers and committed deletions, and reuse exact parsed imports through the disposable content-addressed local cache. Preserve newer-test expansion and missing-map fallback; correct the obsolete GE_PRE_PUSH_FULL description."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T20:00:34Z"
+  kind: reread
+  status: pass
+  method: "Read the local gate selection and cache paragraphs against touched_surfaces, _readers_by_import, _mapped_source_readers, _empty_package_marker and ImportCache; reviewed the focused regression output and parser-cache experiments. Unchanged judging, release and PR-watcher sections were not re-read."
+  details: "Require confirmed source readers before checks, include meaningful package initializers and committed deletions, and reuse exact parsed imports through the disposable content-addressed local cache. Preserve newer-test expansion and missing-map fallback; correct the obsolete GE_PRE_PUSH_FULL description."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T20:09:57Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate-selection and cache paragraphs against the final source-reader guard, package/deletion import matching, lazy ImportCache lifecycle and regression evidence. Every initializer now requires a confirmed link. Unchanged judging, release and watcher sections were not re-read."
+  details: "Fail before checks when a usable map has no confirmed source reader; guards/newer candidates do not count. Include package/submodule importers and committed deletions. Reuse exact parsed imports through a private atomic local cache, falling back on cache errors. Preserve newer-test expansion and missing-map fallback; remove the unsafe empty-initializer exemption and correct the obsolete GE_PRE_PUSH_FULL description."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T20:09:57Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate-selection and cache paragraphs against the final source-reader guard, package/deletion import matching, lazy ImportCache lifecycle and regression evidence. Every initializer now requires a confirmed link. Unchanged judging, release and watcher sections were not re-read."
+  details: "Fail before checks when a usable map has no confirmed source reader; guards/newer candidates do not count. Include package/submodule importers and committed deletions. Reuse exact parsed imports through a private atomic local cache, falling back on cache errors. Preserve newer-test expansion and missing-map fallback; remove the unsafe empty-initializer exemption and correct the obsolete GE_PRE_PUSH_FULL description."
