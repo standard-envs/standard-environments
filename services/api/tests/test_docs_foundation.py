@@ -595,6 +595,94 @@ def test_doc_review_integrity(database_url: str, invalid: str) -> None:
             engine.dispose()
 
 
+@pytest.mark.parametrize("write", ["insert", "update"])
+@pytest.mark.parametrize(
+    "status,has_result,decision_note,constraint",
+    [
+        ("accepted", False, None, "ck_doc_proposals_accepted_result"),
+        ("pending", True, None, "ck_doc_proposals_accepted_result"),
+        ("rejected", True, "Out of scope", "ck_doc_proposals_accepted_result"),
+        ("rejected", False, None, "ck_doc_proposals_rejected_reason"),
+        ("rejected", False, "", "ck_doc_proposals_rejected_reason"),
+        ("rejected", False, " \t\n ", "ck_doc_proposals_rejected_reason"),
+    ],
+)
+def test_proposal_decisions_require_their_outcome(
+    database_url: str,
+    write: str,
+    status: str,
+    has_result: bool,
+    decision_note: str | None,
+    constraint: str,
+) -> None:
+    """Proposal decisions require an accepted result or a nonblank rejection reason."""
+    with temporary_migrated_database(database_url, purpose="docs-decisions") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        page, other_page, revision, result, new_result, pending = (
+            uuid4() for _ in range(6)
+        )
+        proposal = sa.insert(DocProposal).values(
+            page_id=page,
+            base_revision_id=revision,
+            kind="replace",
+            target_block_id="intro",
+            blocks="[]",
+            author_id="docs-foundation",
+        )
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+                connection.execute(
+                    sa.insert(DocPage), [{"id": page}, {"id": other_page}]
+                )
+                for owner, snapshot in (
+                    (page, revision),
+                    (page, result),
+                    (other_page, new_result),
+                ):
+                    connection.execute(_revision(owner, snapshot))
+                connection.execute(proposal.values(id=pending))
+                connection.execute(
+                    proposal.values(status="accepted", accepted_revision_id=result)
+                )
+                connection.execute(
+                    proposal.values(status="rejected", decision_note="Out of scope")
+                )
+                connection.execute(
+                    proposal.values(
+                        page_id=None,
+                        base_revision_id=None,
+                        kind="new_page",
+                        target_block_id=None,
+                        title="New guide",
+                        slug="new-guide",
+                        status="accepted",
+                        accepted_revision_id=new_result,
+                    )
+                )
+            values = {
+                "status": status,
+                "accepted_revision_id": result if has_result else None,
+                "decision_note": decision_note,
+            }
+            statement = (
+                proposal.values(**values)
+                if write == "insert"
+                else sa.update(DocProposal)
+                .where(DocProposal.id == pending)
+                .values(**values)
+            )
+            with (
+                pytest.raises(sa.exc.IntegrityError, match=constraint),
+                engine.begin() as connection,
+            ):
+                connection.execute(statement)
+        finally:
+            engine.dispose()
+
+
 async def test_publication_pointer_allows_publish_autoflush(isolated_engine) -> None:
     """Allow the pointer to flush before its publication in the same transaction."""
     page_id, revision_id = uuid4(), uuid4()

@@ -111,6 +111,11 @@ public, parent_id) REFERENCES doc_comments (page_id, revision_id, public, id),
     CONSTRAINT pk_doc_proposals PRIMARY KEY (id), 
     CONSTRAINT ck_doc_proposals_status CHECK (status IN ('pending', 'accepted',
 'rejected')),
+    CONSTRAINT ck_doc_proposals_accepted_result CHECK (
+        (status = 'accepted') = (accepted_revision_id IS NOT NULL)),
+    CONSTRAINT ck_doc_proposals_rejected_reason CHECK (
+        status != 'rejected' OR (decision_note IS NOT NULL
+            AND decision_note ~ '[^[:space:]]')),
     CONSTRAINT ck_doc_proposals_kind_base CHECK (
         (kind = 'new_page' AND page_id IS NULL AND base_revision_id IS NULL)
         OR (kind IN ('replace', 'insert') AND page_id IS NOT NULL

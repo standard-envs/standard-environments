@@ -135,6 +135,15 @@ class DocProposal(Base):
             "status IN ('pending', 'accepted', 'rejected')", name="status"
         ),
         sa.CheckConstraint(
+            "(status = 'accepted') = (accepted_revision_id IS NOT NULL)",
+            name="accepted_result",
+        ),
+        sa.CheckConstraint(
+            "status != 'rejected' OR (decision_note IS NOT NULL "
+            "AND decision_note ~ '[^[:space:]]')",
+            name="rejected_reason",
+        ),
+        sa.CheckConstraint(
             "(kind = 'new_page' AND page_id IS NULL AND base_revision_id IS NULL) "
             "OR (kind IN ('replace', 'insert') AND page_id IS NOT NULL "
             "AND base_revision_id IS NOT NULL)",

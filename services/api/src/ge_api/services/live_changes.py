@@ -141,13 +141,15 @@ class LiveStream:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     changed: set[str] = field(default_factory=set)
     resync: bool = False
+    heartbeat: bool = False
 
-    def take(self) -> tuple[list[str], bool]:
-        """Return and clear the subjects changed and the resync mark since last take."""
-        changed, resync = sorted(self.changed), self.resync
+    def take(self) -> tuple[list[str], bool, bool]:
+        """Return and clear changed subjects, resync and timer heartbeat intent."""
+        changed, resync, heartbeat = sorted(self.changed), self.resync, self.heartbeat
         self.changed.clear()
         self.resync = False
-        return changed, resync
+        self.heartbeat = False
+        return changed, resync, heartbeat
 
 
 class LiveWakes:
@@ -205,6 +207,7 @@ class LiveWakes:
     def wake_all(self) -> None:
         """Wake every open stream so a quiet one sends its heartbeat."""
         for stream in self._streams:
+            stream.heartbeat = True
             stream.wake.set()
 
     async def _wake_on_timer(self) -> None:

@@ -39,10 +39,11 @@ may still change within those constraints.
 
 Proposals store their base revision, suggested content, audience and pending, accepted or
 rejected status. Replacement and insertion proposals require a page and base revision
-that belong together; new-page proposals require both unset. An accepted revision must
-belong to the named proposal page. New-page acceptance may name a revision while keeping
-the original page/base pair unset. Image rows store CAS metadata; this change writes no
-image bytes.
+that belong together; new-page proposals require both unset. Accepted proposals require
+a result revision; pending and rejected proposals cannot have one. A rejected proposal
+requires a nonblank decision note. An accepted revision must belong to the named proposal
+page. New-page acceptance names a revision while keeping the original page/base pair
+unset. Image rows store CAS metadata; this change writes no image bytes.
 
 ## Live subjects
 
@@ -66,7 +67,8 @@ former main head removes the documentation tables and all three trigger function
 
 Focused database tests cover this round trip, model/schema parity, immutable records,
 page and contribution revision ownership, publication autoflush, nested threads,
-proposal base kinds, accepted results and notification audiences.
+proposal base kinds, accepted result/status coupling, rejection reasons and notification
+audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Documentation API authorization and browser behavior belong to later rollout steps.

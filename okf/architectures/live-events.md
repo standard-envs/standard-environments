@@ -21,6 +21,7 @@ covers:
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
+  - "services/api/tests/test_live_changes.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
@@ -115,13 +116,26 @@ down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation i
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
 subjects it kept, then one `data:` frame per batch of changed subjects. Operator membership
-comes from that registry, and `refresh_operator_subjects` resolves the current principal through
-`services.identity.principal_for` before ready and each changed batch or resync. OIDC uses the
-durable account policy; local dev-header simulation uses its effective fixture role, matching
-request authentication. This rechecks account policy, not token expiry or API-key revocation;
-subjects can only be removed, never added to the originally admitted set.
-Revoked subjects and queued changes leave `LiveWakes` together;
-ordinary public-only streams and heartbeats perform no principal lookup. A stream that loses
+comes from that registry, and `refresh_operator_subjects` reauthenticates the copied request
+headers through `services.identity.authenticate` before ready and each changed batch or resync.
+The returned account must match the original viewer, and subjects can only be removed from
+the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
+local dev-header simulation still uses its effective fixture role. A revoked or expired
+stream cannot regain subjects; it needs a new connection with fresh credentials.
+
+This uses the same credential and account policy as a fresh request. The API receives
+Authorization or development identity headers; the web bridge turns a browser's AuthKit
+session into an Authorization bearer before forwarding. API-key authentication may update
+its usage timestamp once per five minutes. OIDC verifies JWT signature and expiry with
+cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may
+update signed email or recover missing WorkOS profile fields under its five-minute claim
+cooldown. Streams do not refresh browser credentials or ask WorkOS whether a session was
+logged out; fresh-request authentication does not introspect remote session state either.
+Revoked subjects and queued changes leave `LiveWakes` together. Each stream snapshots
+changed subjects, resync and shared-timer heartbeat intent separately. A private notice
+queued during account lookup may leave a stale wake after revocation, but only explicit
+heartbeat intent emits a heartbeat; pending public changes, resync and timer intent survive.
+Ordinary public-only streams and heartbeats perform no principal lookup. A stream that loses
 all subjects stays open for opaque heartbeats. After a frame it holds
 `BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and

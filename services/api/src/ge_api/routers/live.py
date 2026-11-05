@@ -34,14 +34,16 @@ async def stream_changes(
     # Review note: no per-user stream cap. A tab opens one stream and closes it while
     # hidden, and no socket or task exhaustion was measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    headers = dict(request.headers)
     # Resource access is admitted at subscribe; operator subjects also revalidate
     # before ready or changed frames, and every content re-read goes through REST.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
 
     async def current_principal(user_id: str) -> Principal | None:
-        """Use the configured provider's account policy, including dev fixtures."""
-        return await get_services(request).identity.principal_for(user_id)
+        """Reauthenticate the presented credential for the original account."""
+        current = await get_services(request).identity.authenticate(headers)
+        return current if current is not None and current.user_id == user_id else None
 
     async def frames() -> AsyncIterator[str]:
         """Clear each wake before reading changes, so a notice mid-frame is kept;
@@ -57,7 +59,7 @@ async def stream_changes(
             while not await request.is_disconnected():
                 await live.wake.wait()
                 live.wake.clear()
-                changed, resync = live.take()
+                changed, resync, heartbeat = live.take()
                 if changed or resync:
                     if not revoked:
                         async with factory() as db:
@@ -69,16 +71,14 @@ async def stream_changes(
                     changed = [
                         subject for subject in changed if subject in live.subjects
                     ]
-                    # A rejected notice must neither emit nor close the stream: either
-                    # would expose private write timing; the shared heartbeat continues.
-                    if revoked or (not changed and not resync):
-                        continue
-                if resync:
+                if resync and not revoked:
                     yield "event: resync\ndata: {}\n\n"
                 elif changed:
                     yield f"data: {json.dumps(changed)}\n\n"
                     await asyncio.sleep(BATCH_SECONDS)
-                else:
+                elif heartbeat:
+                    # A stale private wake is not a heartbeat; only the shared timer
+                    # requests one, even when it arrived during an account lookup.
                     yield "event: heartbeat\ndata: {}\n\n"
 
     return StreamingResponse(
