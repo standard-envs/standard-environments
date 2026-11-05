@@ -65,23 +65,27 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
         while True:
             activity.heartbeat()
             now = _now()
+            loop = asyncio.get_running_loop()
             for marker in markers:
-                last = refreshed.setdefault(marker, now)
-                # On the marker pool and bounded: a stalled filesystem must not freeze
-                # every activity's heartbeat; a late refresh counts as a failed one.
+                refreshed.setdefault(marker, now)
+                # On the marker pool, never the loop: a stalled filesystem must not
+                # freeze every activity's heartbeat. One wait covers all markers.
                 if marker not in pending:
-                    pending[marker] = asyncio.get_running_loop().run_in_executor(
+                    pending[marker] = loop.run_in_executor(
                         _MARKER_POOL, os.utime, marker
                     )
-                done, _ = await asyncio.wait({pending[marker]}, timeout=interval)
+            if pending:
+                await asyncio.wait(set(pending.values()), timeout=interval)
+            for marker in markers:
+                future = pending.get(marker)
                 error: BaseException | None = TimeoutError("marker refresh stalled")
-                if done:
+                if future is not None and future.done():
                     error = pending.pop(marker).exception()
                 if error is None:
                     refreshed[marker] = now
                 elif isinstance(error, FileNotFoundError):
                     refreshed.pop(marker, None)  # its attempt already finished
-                elif now - last > _STALE_MARKER_AGE.total_seconds() / 2:
+                elif now - refreshed[marker] > _STALE_MARKER_AGE.total_seconds() / 2:
                     stale.append(marker)
             if stale:
                 # Past half the window a sweep may remove a dir that is still in use.

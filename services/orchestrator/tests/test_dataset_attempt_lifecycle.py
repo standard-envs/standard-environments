@@ -766,7 +766,8 @@ def test_stalled_marker_refreshes_strand_at_most_the_pool_size(
     release = threading.Event()
     armed = threading.Event()
     monkeypatch.setattr(activity, "in_activity", lambda: True)
-    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    beats: list[int] = []
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
     monkeypatch.setattr(
         "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
         timedelta(milliseconds=20),
@@ -785,7 +786,7 @@ def test_stalled_marker_refreshes_strand_at_most_the_pool_size(
         for index in range(5):
             _attempt_root(tmp_path / "envelopes" / f"run-{index}", "curating")
         armed.set()
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.4)
 
     async def scenario() -> None:
         """Run the work with every refresh hanging, then release them."""
@@ -802,3 +803,5 @@ def test_stalled_marker_refreshes_strand_at_most_the_pool_size(
         if thread.name.startswith("curating-marker")
     ]
     assert len(threads) == 2
+    # One bounded wait covers all five markers, so beats stay about one interval apart.
+    assert len(beats) >= 7
