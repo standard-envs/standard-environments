@@ -1711,6 +1711,18 @@
             ],
             "title": "Judge Board Id"
           },
+          "judging": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judging"
+          },
           "regrades": {
             "additionalProperties": {
               "type": "integer"

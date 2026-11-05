@@ -522,6 +522,34 @@ def test_okf_graph_html_snapshot_is_committed_not_ignored() -> None:
     assert 'id="okf-graph-data"' in (repo / snapshot).read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("target", ["lint-web", "test-web", "build-web"])
+def test_web_checks_link_the_zero_sources_to_web_packages(
+    tmp_path: Path, target: str
+) -> None:
+    """The Zero sources the web imports find web's packages in a fresh checkout, as in
+    images/web/Dockerfile, and the link stays out of `git status`."""
+    repo = Path(__file__).parents[2]
+    shutil.copy2(repo / "Makefile", tmp_path / "Makefile")
+    (tmp_path / "web").mkdir()
+    for name in ("package.json", "pnpm-lock.yaml"):
+        (tmp_path / "web" / name).write_text("{}\n")
+    (tmp_path / "web/node_modules").mkdir()
+    (tmp_path / "services/zero").mkdir(parents=True)
+    planned = subprocess.run(
+        ["make", "-n", target], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert planned.returncode == 0, planned.stderr
+    assert "ln -sfn ../../web/node_modules services/zero/node_modules" in planned.stdout
+    subprocess.run(["make", "services/zero/node_modules"], cwd=tmp_path, check=True)
+    link = tmp_path / "services/zero/node_modules"
+    assert link.is_symlink()
+    assert link.resolve() == (tmp_path / "web/node_modules").resolve()
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "--", "services/zero/node_modules"], cwd=repo
+    )
+    assert ignored.returncode == 0
+
+
 def test_full_python_suite_excludes_machine_local_markers() -> None:
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(["make", "-n", "test-py"], cwd=repo, text=True)
@@ -982,6 +1010,7 @@ def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
 
     assert calls == [
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "make <services/zero/node_modules>",
         "pnpm <--dir> <web> <exec> <eslint> <--> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
         "pnpm <--dir> <web> <exec> <vitest> <run> "
@@ -1285,6 +1314,7 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
     assert calls == [
         "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "make <services/zero/node_modules>",
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]
 

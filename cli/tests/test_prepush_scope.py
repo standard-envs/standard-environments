@@ -591,6 +591,24 @@ def test_selected_python_tests_run_through_the_bounded_runner(
     assert "-n" not in command
 
 
+def test_web_tests_link_the_zero_sources_before_vitest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A web test reaching services/zero runs with its packages linked, even when web's
+    own packages are already installed."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "web/node_modules").mkdir(parents=True)
+    (tmp_path / "web/src").mkdir()
+    (tmp_path / "web/src/zero-reads.test.tsx").write_text("")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.execute(["web/src/zero-reads.test.tsx"], lint_web=False)
+    assert commands == [
+        ["make", "services/zero/node_modules"],
+        ["pnpm", "--dir", "web", "exec", "vitest", "run", "src/zero-reads.test.tsx"],
+    ]
+
+
 def test_full_cli_option_cannot_select_repository_wide_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

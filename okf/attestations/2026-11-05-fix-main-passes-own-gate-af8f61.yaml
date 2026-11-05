@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because round_completion.py changed: _regradable's loop now names each trial's job 'job', not 'source', which shadowed its TaskSource parameter and failed mypy; behavior is unchanged. Searched both notes for round_completion, _regradable and regradable; their passages describe what a completion offers, not that variable. Not otherwise re-read."
+  details: "Loop variable rename in _regradable only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because round_completion.py changed: _regradable's loop now names each trial's job 'job', not 'source', which shadowed its TaskSource parameter and failed mypy; behavior is unchanged. Searched both notes for round_completion, _regradable and regradable; their passages describe what a completion offers, not that variable. Not otherwise re-read."
+  details: "Loop variable rename in _regradable only."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/zero-display-sync.md gained one sentence: local checks, the pre-push gate and dispatch Vitest link services/zero/node_modules to web's packages. Searched both notes for node_modules, zod, tsc and link; neither describes how Zero's sources find their packages. Not otherwise re-read."
+  details: "No change to either note's subject."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/zero-display-sync.md gained one sentence: local checks, the pre-push gate and dispatch Vitest link services/zero/node_modules to web's packages. Searched both notes for node_modules, zod, tsc and link; neither describes how Zero's sources find their packages. Not otherwise re-read."
+  details: "No change to either note's subject."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:45Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the Makefile (services/zero/node_modules target, prerequisite of lint-web, test-web and build-web), scripts/run_touched_tests.py ensure_web_dependencies, ci.yml's web-tests job, services/zero/.gitignore and images/web/Dockerfile's same link; test_web_checks_link_the_zero_sources_to_web_packages and test_web_tests_link_the_zero_sources_before_vitest fail before and pass after. The rest of the note was not re-read."
+  details: "Local checks link Zero's sources to web's packages, as the hosted image does."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T01:22:46Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against scripts/run_touched_tests.py touched_surfaces (PYTHON_RUNTIME_INPUTS select _suites_naming readers since #1064), scripts/ci_test_plan.py plan, test_shared_runtime_input_selects_readers_instead_of_every_suite and ci.yml's web-tests job. The rest of the note was not re-read."
+  details: "Shared Python runtime inputs select their readers, not every suite; dispatch Vitest links Zero's sources to web's packages."

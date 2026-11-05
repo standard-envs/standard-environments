@@ -134,14 +134,20 @@ def test_python_gate_retains_runtime_and_diagnostic_headroom():
 
 
 def test_python_type_gate_covers_every_workspace_source_root():
+    """mypy reads every uv workspace member's `src`, and none of the TypeScript ones."""
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
     configured = set(config["tool"]["mypy"]["mypy_path"])
+    members = config["tool"]["uv"]["workspace"]
     workspace = {
-        str(path.relative_to(ROOT))
-        for parent in (ROOT / "packages", ROOT / "services")
-        for path in parent.glob("*/src")
+        str(source.relative_to(ROOT))
+        for pattern in members["members"]
+        for member in ROOT.glob(pattern)
+        if (member / "pyproject.toml").is_file()
+        and str(member.relative_to(ROOT)) not in members["exclude"]
+        for source in [member / "src"]
+        if source.is_dir()
     }
-    workspace.add("cli/src")
+    assert "cli/src" in workspace and "services/zero/src" not in workspace
     assert configured == workspace
 
     recipe = (ROOT / "Makefile").read_text().partition("type-py:\n")[2]
@@ -296,9 +302,14 @@ def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
         assert tools == "packages/ge-okf cli"
 
 
-def test_shared_python_configuration_selects_all_python_but_not_web():
+def test_shared_python_configuration_selects_its_readers_but_not_web():
+    """As the pre-push gate does, a shared input runs the suites of the tests naming it,
+    not every suite and not web."""
     selected = plan(["pyproject.toml"])
-    assert len(selected["matrix"]["include"]) == 7
+    readers = run_touched_tests._suites_naming("pyproject.toml")
+    assert "cli/tests/test_ci_gate.py" in readers
+    assert selected["matrix"] == plan(readers)["matrix"]
+    assert selected["mode"] == "touched PR surfaces"
     assert not selected["web"]
 
 

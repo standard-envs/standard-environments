@@ -110,10 +110,10 @@ coverage-map:
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
 # viewer's derived state. jsdom, no server, no database.
-test-web: web/node_modules
+test-web: web/node_modules services/zero/node_modules
 	cd web && pnpm test
 
-build-web: web/node_modules
+build-web: web/node_modules services/zero/node_modules
 	cd web && pnpm build
 
 # Anything needing a real multi-gigabyte image. Never runs in CI.
@@ -165,7 +165,7 @@ lint-py:
 type-py:
 	uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src packages/ge-cloud-run-identity/src packages/ge-okf/src services/api/src services/gateway-runtime/src services/orchestrator/src services/worker/src cli/src
 
-lint-web: web/node_modules
+lint-web: web/node_modules services/zero/node_modules
 	cd web && pnpm type-check
 	cd web && pnpm lint
 
@@ -175,6 +175,11 @@ lint-web: web/node_modules
 web/node_modules: web/package.json web/pnpm-lock.yaml
 	cd web && pnpm install --frozen-lockfile
 	@touch web/node_modules
+
+# The web imports services/zero's sources, which find their packages through this
+# link to web's, as images/web/Dockerfile links them; an installed folder stays.
+services/zero/node_modules:
+	ln -sfn ../../web/node_modules $@
 
 fmt:
 	uv run ruff format .
