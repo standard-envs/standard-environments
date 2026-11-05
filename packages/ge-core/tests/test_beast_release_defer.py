@@ -607,6 +607,9 @@ def test_a_run_that_ended_is_awaited_and_does_not_stop_the_unit(
 
     assert result.returncode == 0, result.stderr
     assert len(box.calls("temporal workflow result")) == 1
+    (described,) = box.argv("workflow", "describe")
+    assert described[described.index("--workflow-id") + 1] == "dataset-publish-1"
+    assert described[described.index("--run-id") + 1] == "dataset-publish-1-run"
     assert box.calls("systemctl --user restart ge-dataset-orchestrator")
 
 
