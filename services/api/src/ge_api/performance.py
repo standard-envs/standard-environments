@@ -1,4 +1,4 @@
-"""Per-request timings without recording SQL, parameters, URLs or identities."""
+"""Per-request timings and the caller's user id, without SQL, parameters or URLs."""
 
 from __future__ import annotations
 
@@ -29,11 +29,19 @@ class RequestTimings:
     db_connect_ms: float = 0.0
     auth_ms: float = 0.0
     queue_ms: float = 0.0
+    user_id: str | None = None
 
 
 _timings: ContextVar[RequestTimings | None] = ContextVar(
     "request_timings", default=None
 )
+
+
+def record_user(user_id: str) -> None:
+    """Name the authenticated caller in this request's `api_request` line."""
+    timings = _timings.get()
+    if timings is not None:
+        timings.user_id = user_id
 
 
 @contextmanager
@@ -158,6 +166,7 @@ class RequestTimingMiddleware:
                         "db_connect_ms": round(timings.db_connect_ms, 2),
                         "auth_ms": round(timings.auth_ms, 2),
                         "queue_ms": round(timings.queue_ms, 2),
+                        "user": timings.user_id,
                     }
                 ),
             )

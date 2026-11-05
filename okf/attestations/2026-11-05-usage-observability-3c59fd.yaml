@@ -1,0 +1,147 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:20Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the api_request sentence against performance.py (record_user, the user field), deps.py (both dependencies, _READ_POSTS), routers/usage.py, routers/activity.py, services/activity.py (PLUGIN_USE_SOURCES), dashboard.tf and main_vm.tftest.hcl, and the 2026-11-05 probe dashboard and linked-dataset query output. The rest of the note was not re-read."
+  details: "Usage observability (2026-11-05): api_request carries user; page_view line; _Default Log Analytics bucket; six SQL charts; Settings > Activity; covers the new routers, service and web files."
+- note: "okf/architectures/live-events.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:21Z"
+  kind: reread
+  status: pass
+  method: "Read the kinds table row, the migration paragraph and the users rule against live_changes.py (LIVE_KINDS, readable_subjects), 20261105_live_activity_notify.py and test_live_changes.py's activity tests. The rest of the note was not re-read."
+  details: "activity subject (2026-11-05): the owner kind, the live_activity() function and ACTIVITY_TABLES, a users rule."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against services/activity.py's task_qa_sessions source and settings-sections.ts; schemas.py gains only the Activity and PageView models, which this note does not describe. The rest of the note was not re-read."
+  details: "Settings > Activity counts conversational sessions (2026-11-05)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:24Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against app-shell.tsx and page-views-client.ts; no session, cookie or role code changed. The rest of the runbook was not re-read."
+  details: "The shell posts each signed-in page view (2026-11-05)."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:54:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for api_request, user identifiers, dashboard, Log Analytics, _Default, log bucket, performance.py, page view, settings sections and Activity; the only hits (Settings \u2192 Plugins, an owner-only compute-usage route) state nothing this PR changes. The bodies were not otherwise re-read."
+  details: "Named by the impact check because gcp-control-plane.md or task-qa.md changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T19:55:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against dashboard.tf (the usage rows, usage_lines, the _Default bucket config) and the 2026-11-05 upgrade time from gcloud logging buckets describe. The rest of the runbook was not re-read."
+  details: "Dashboard section: the Usage group and an ad-hoc Log Analytics recipe (2026-11-05)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:38:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole Usage observability section after the page-view move against web/src/app/api/usage/page-views/route.ts and its test, page-views-client.ts, app-shell.tsx, deps.py (record_user in get_current_user, get_optional_user and get_draft_author; _READ_POSTS back to main), dashboard.tf (busiest-routes breakdown, docker_log_name from alerting.tf) and main_vm.tftest.hcl, and the covers list against the tree. The 14-query figure is the production /sync/token api_request median read on 2026-11-05; the 2-7 calls per page are the worktree walk's api_request lines between page views. The rest of the note was not re-read."
+  details: "Page views move to the web server (no API call, no query); page_view.user is the WorkOS user id; draft-token requests name their author; busiest routes ranks by count per hour; covers route.ts instead of routers/usage.py."
+- note: "okf/architectures/live-events.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the migration paragraph against the edited 20261105_live_activity_notify.py (ACTIVITY_TABLES with skill2env_generations carrying no update column), services/activity.py PLUGIN_USE_SOURCES, and test_activity_hears_every_table_it_counts, which passed on a freshly migrated test database. The rest of the note was not re-read."
+  details: "skill2env_generations wakes activity on insert and delete only; a test compares installed triggers with PLUGIN_USE_SOURCES."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the page-view sentence against web/src/app/api/usage/page-views/route.ts (withAuth for oidc, devUserFor on loopback) and page-views-client.ts; no session, cookie or role code changed. The rest of the runbook was not re-read."
+  details: "The shell's page view now goes to the web server's own route and logs the WorkOS user id."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Usage paragraph against dashboard.tf's usage_lines prefix and the web route's page_view line; the page_view user is identities.subject, the api_request user the internal id. The rest of the runbook was not re-read."
+  details: "Usage paragraph: page_view lines name the WorkOS user id; join on identities.subject."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T20:39:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Activity sentence against services/activity.py's task_qa_sessions source after the read_activity refactor; schemas.py now only gains the Activity models (PageViewWrite is gone), which this note does not describe. The rest of the note was not re-read."
+  details: "Settings > Activity counts conversational sessions (2026-11-05)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:15:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the record_user bullet against deps.py (get_current_user, get_optional_user, get_draft_author) and routers/sync_reads.py authorize after review round 4; searched routers for principal_for/read_principal: only sync_reads resolves the caller itself (task_qa's read_principal loads a session owner). The rest of the note was not re-read."
+  details: "Zero's /sync/authorize names its user in api_request."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:15:57Z"
+  kind: reread
+  status: pass
+  method: "Read the sync-token security paragraph and the /sync/authorize description against routers/sync_reads.py after adding record_user; the route's auth, caps and answers are unchanged. The rest of the note was not re-read."
+  details: "/sync/authorize names its user in the api_request line (2026-11-05)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:16:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for record_user, api_request, sync/authorize, log line and user id; campaigns.md's three hits concern user ids kept out of the browser and replica, which this change does not touch, and the research note has none. The bodies were not otherwise re-read."
+  details: "zero-display-sync gained one sentence: /sync/authorize names its user in api_request."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:16:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for record_user, api_request, sync/authorize, log line and user id; campaigns.md's three hits concern user ids kept out of the browser and replica, which this change does not touch, and the research note has none. The bodies were not otherwise re-read."
+  details: "zero-display-sync gained one sentence: /sync/authorize names its user in api_request."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T22:05:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings > Activity bullets against activity.tsx and activity-hooks.ts, and the Compute usage page paragraph against compute-usage.tsx (Who, ClosedMonth) and person-name.tsx; did not re-read the metering or close sections, which this round does not touch."
+  details: "Activity dims and marks aria-busy the previous window's counts while a new window loads; both pages pass names.isSuccess as PersonName's settled, so a failed names lookup reads as a dash, not Unnamed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T22:05:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings > Activity bullets against activity.tsx and activity-hooks.ts, and the Compute usage page paragraph against compute-usage.tsx (Who, ClosedMonth) and person-name.tsx; did not re-read the metering or close sections, which this round does not touch."
+  details: "Activity dims and marks aria-busy the previous window's counts while a new window loads; both pages pass names.isSuccess as PersonName's settled, so a failed names lookup reads as a dash, not Unnamed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T22:14:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compute usage page paragraph against person-name.tsx (UNNAMED for a settled lookup with no saved name, a dash when not settled) and compute-usage.tsx's Who and ClosedMonth; the rest of the note was not re-read."
+  details: "Review fix: the names sentence says a person with no saved name reads Unnamed, and a dash shows while names load or after the lookup fails."
