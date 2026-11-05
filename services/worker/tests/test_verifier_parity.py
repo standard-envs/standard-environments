@@ -368,6 +368,54 @@ def test_the_dockerfile_takes_the_judge_clis_only_from_the_build() -> None:
     assert "judge CLIs below their minimum" in text
 
 
+def _judge_minimum_step() -> str:
+    """The Dockerfile's judge-minimum RUN step, as the shell runs it."""
+    joined = VERIFIER_DOCKERFILE.read_text().replace("\\\n", "")
+    (step,) = [
+        line.removeprefix("RUN ")
+        for line in joined.splitlines()
+        if line.startswith("RUN ") and "JUDGE_MINIMUMS" in line
+    ]
+    return step
+
+
+@pytest.mark.parametrize(
+    ("codex", "passes"),
+    [
+        ("codex-cli 0.147.0", False),
+        ("codex-cli 0.159.2", True),
+        ("codex-cli 0.160.0", True),
+    ],
+)
+def test_the_build_fails_when_a_baked_cli_is_below_its_minimum(
+    tmp_path: Path, codex: str, passes: bool
+) -> None:
+    """The image's own minimum step, run against CLIs that print what the real ones do,
+    stops the build for a stale codex and passes one at or above its minimum."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    outputs = {"codex": codex, "claude": "2.1.296 (Claude Code)", "agy": "1.4.2"}
+    for name, output in outputs.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\necho '{output}'\n")
+    (bin_dir / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    for path in bin_dir.iterdir():
+        path.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "JUDGE_MINIMUMS": "agy=1.4.2,claude-code=2.1.296,codex=0.159.2",
+    }
+
+    run = subprocess.run(
+        ["sh", "-c", _judge_minimum_step()], env=env, capture_output=True, text=True
+    )
+
+    assert (run.returncode == 0) is passes, run.stderr
+    if not passes:
+        assert (
+            "judge CLIs below their minimum: ['codex 0.147.0 < 0.159.2']" in run.stderr
+        )
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()

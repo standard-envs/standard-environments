@@ -222,13 +222,14 @@ this fails at the pin move.
 
 ## 2026-11-04 pin move for the judge CLI minimum
 
-The pin moved from `d8fa519c` to `72603e0f`, the head of `patched/v0.24.0` after harbor-patches PRs
-71, 72, 73 and 75 merged (the branch also carries `93b63825`, the sldbench scoring change, and
+The pin moved from `d8fa519c` to `1d2f441c`, the head of `patched/v0.24.0` after harbor-patches PRs
+71, 72, 73, 75 and 76 merged (the branch also carries `93b63825`, the sldbench scoring change, and
 PR 74, langgraph's ATIF trajectory with embedded subagent runs). Before
 `test.sh`, Harbor's verifier runs `judge_cli_minimum.py` in the grading container through the same
 exec, user and env as `test.sh`, whatever the image bakes: a judge CLI below
 `REWARDKIT_JUDGE_MIN_VERSION` is replaced by the pinned artifact for the container's `uname -m`
-(`REWARDKIT_JUDGE_MIN_ARTIFACTS`, a JSON object of `url`, `digest` and `member` per architecture)
+(`REWARDKIT_JUDGE_MIN_ARTIFACTS`, a JSON object of `url`, `digest` and `member` per architecture,
+`arm64` and `amd64` read as `aarch64` and `x86_64`; off Linux none matches)
 once its sha256 or sha512 matches and the staged binary reports the minimum. A machine with no
 pinned artifact, or a failed install, fails the trial with `judge_cli_stale: <cli> <found> is below
 the minimum <min>` instead of a missing reward file. Harbor reads the pins only from the job's

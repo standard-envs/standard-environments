@@ -131,3 +131,17 @@
   status: pass
   method: "Read the evaluation configuration sentence on VERIFIER_RUNNER_ENV against pinned_clis.VERIFIER_RUNNER_ENV (LITELLM_DROP_PARAMS, REWARDKIT_JUDGE_MIN_VERSION, REWARDKIT_JUDGE_MIN_ARTIFACTS) and _safe_retained_env; test_evaluation_config.py passes (108). The rest of the note was not re-read."
   details: "Runner verifier env (2026-11-05): the minimum pins are now the version and the per-architecture artifacts; the sentence still holds."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T04:41:08Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-11-04 pin move section against packages/ge-core/pyproject.toml and uv.lock (1d2f441c) and harbor-patches 1d2f441c: judge_cli_minimum.py and rewardkit/judge_minimum.py map arm64/amd64 to aarch64/x86_64 through MACHINE_ALIASES and match nothing off Linux; test_harbor_pin.py passes at that pin. The rest of the note was not re-read."
+  details: "Alias pin (2026-11-05): the pin is 1d2f441c (adds harbor-patches 76); the artifacts sentence names the uname -m aliases and the Linux-only match."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T04:41:08Z"
+  kind: reread
+  status: pass
+  method: "Read the preview pin sentence against packages/ge-core/pyproject.toml and uv.lock (1d2f441c). The rest of the note was not re-read."
+  details: "Pin provenance (2026-11-05): the preview pin is 1d2f441c."
