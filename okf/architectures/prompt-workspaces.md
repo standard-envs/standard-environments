@@ -100,6 +100,11 @@ since a benchmark has one workspace and only the ticks are per user. The tab doe
 read the caller's own repository sources, since `/repo-sources` lists only the sources
 they own and every non-owner would lose it.
 
+A published Community benchmark reaches every signed-in account as a View share does
+(`benchmark_access(edit=False)` admits `public_benchmark()`): its readers read the committed
+prompts on the read-only page, only the prompts it declares, through the owner's GitHub App
+installation, with no consent beyond the publish (`custom-benchmarks.md`, Publishing).
+
 Overlays belong to whoever builds them, because a launch loads only its caller's. So
 `build_overlays` reuses the workspace's committed overlay through `own_overlay_like` and
 otherwise stores the caller's own copy. Task QA keeps its own owner-or-admin gates, so a

@@ -110,3 +110,10 @@
   status: pass
   method: "Read the section against prompt_workspaces.read_prompt_file (repo.files() lookup, WorkspaceInvalid otherwise) and task_access.public_benchmark; the rest of the note was not re-read."
   details: "Review round (2026-11-05): the published-benchmark section adds that Prompts reads fetch only declared prompt files with the owner's installation token, and that archiving or deleting closes a published benchmark to everyone but the owner, editors and admins."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T19:23:31Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against prompt_discovery.load_base (load_owned with edit=None for reads, benchmark_access admitting public_benchmark), prompt_workspaces._workspace and read_prompt_file; the rest of the note was not re-read."
+  details: "Review round (2026-11-05): a published Community benchmark reaches every signed-in account's Prompts as a View share does: read-only, declared prompts only, through the owner's installation, with no consent beyond the publish."
