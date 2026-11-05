@@ -57,7 +57,15 @@ echo "systemd-run $*" >>"$FAKE/calls"
     "systemctl": """#!/usr/bin/env bash
 echo "systemctl $*" >>"$FAKE/calls"
 case "$2" in
-  is-active) [[ "$4" == ge-dataset-orchestrator || -e "$FAKE/unit-active" ]] ;;
+  is-active)
+    if [[ "$3" == ge-release-apply ]]; then
+      state="$(cat "$FAKE/unit-active" 2>/dev/null || echo inactive)"
+      echo "${state:-active}"
+      [[ "${state:-active}" == active ]]
+      exit
+    fi
+    [[ "$4" == ge-dataset-orchestrator ]] ;;
+  link) [[ ! -e "$FAKE/link-fails" ]] ;;
   show) echo 0 ;;
 esac
 """,
@@ -367,4 +375,60 @@ def test_a_failed_wait_exits_for_systemd_to_back_off_and_restart(box: Box) -> No
     assert result.returncode == 1
     assert len(box.calls("temporal workflow result")) == 1
     assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_unit_held_for_its_restart_delay_counts_as_existing(box: Box) -> None:
+    """`activating` is the state systemd reports during RestartSec; no second unit."""
+    box.running(["dataset-publish-1"])
+    box.run(OLD)
+    (box.fake / "unit-active").write_text("activating")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert box.pending == NEW
+    assert len(box.calls("systemd-run")) == 1
+    assert not (box.state / "release-pending.new").exists()
+
+
+def test_the_listing_follows_the_queue_the_worker_is_configured_with(
+    box: Box,
+) -> None:
+    """The worker reads GE_TEMPORAL__DATASET_TASK_QUEUE from the same env file."""
+    env = box.home / ".config" / "ge" / "orchestrator.env"
+    env.write_text(env.read_text() + "GE_TEMPORAL__DATASET_TASK_QUEUE=other-queue\n")
+
+    box.run(NEW)
+
+    (listing,) = box.calls("temporal workflow list")
+    assert 'TaskQueue="other-queue"' in listing
+
+
+def test_the_unit_skips_a_commit_a_newer_deploy_replaced(box: Box) -> None:
+    """A child that chose OLD finds NEW pending under the lock and does nothing."""
+    box.state.mkdir(parents=True)
+    (box.state / "release-pending").write_text(NEW)
+
+    result = box.run(OLD, GE_RELEASE_APPLYING="1")
+
+    assert result.returncode == 0, result.stderr
+    assert not box.calls("git")
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_failure_after_the_restart_keeps_the_pending_commit(box: Box) -> None:
+    """The healer's units are the last step; their failure must not clear pending."""
+    infra = box.root / "worktree" / "infra" / "beast"
+    infra.mkdir(parents=True)
+    for suffix in ("service", "timer"):
+        (infra / f"ge-release-healer.{suffix}").write_text("")
+    (box.fake / "link-fails").write_text("")
+    box.state.mkdir(parents=True)
+    (box.state / "release-pending").write_text(NEW)
+
+    result = box.run(NEW)
+
+    assert result.returncode != 0
     assert box.pending == NEW
