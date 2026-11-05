@@ -152,7 +152,7 @@ detached worktree of beast's clone: it fetches main, checks out `origin/main`, r
 clone's git directory, where beast's own gates read it. Publishing waits for any
 recording still running (it takes the recording's lock), then writes the map and its
 failures file, which must name the same commit, as the one commit of the orphan
-branch `ge-coverage-map`. The commit's message names the main commit it maps. It
+branch `ge-coverage-map`; an empty map is never published over the last one. The commit's message names the main commit it maps. It
 force-pushes that commit within 300 seconds, so main's history never grows. The
 pre-push hook passes that branch through with no receipt, base or tests, since it
 holds only data.
@@ -165,8 +165,8 @@ map and its failures file into the git directory, together or not at all, only w
 both are version 1 and of the same commit, a full commit id; the map lists, for each
 source file, a list of paths inside the tree, and is not empty; its recording time
 has a zone and is not in the future; this clone holds that commit; and it was
-recorded after the clone's own map. A map whose commit this clone lacks is asked for
-again at the next push, so a fetch of main is all it takes. Otherwise it says why on
+recorded after the clone's own map. A map whose commit this clone lacks, or one that
+arrives while this clone records its own, is asked for again at the next push. Otherwise it says why on
 one line, and the clone's own map, or none, chooses the tests as before. A remote that
 publishes no map says nothing, and no error with the shared map stops a push.
 

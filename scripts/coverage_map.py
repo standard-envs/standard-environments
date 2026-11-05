@@ -350,7 +350,8 @@ def publish(remote: str, destination: Path) -> int:
             os.close(lock)
     except (OSError, ValueError):
         texts = ["", ""]
-    if (current := _pair(texts)) is None:
+    # An empty map never replaces the last one published: it would select nothing.
+    if (current := _pair(texts)) is None or not current.files:
         print(
             "coverage-map: no recorded map and failures file of one commit to publish",
             file=sys.stderr,
@@ -505,7 +506,17 @@ def _refresh(remote: str, destination: Path) -> str | None:
         )
     if local is not None and _when(local) >= _when(published):
         return None
-    _install(destination, texts)
+    lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        # A recording here writes its own pair; this one waits rather than mix them.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            checked.unlink(missing_ok=True)
+            return "coverage-map: a recording is running here; the published map waits"
+        _install(destination, texts)
+    finally:
+        os.close(lock)
     return (
         f"coverage-map: installed the published map at {published.commit[:9]}, "
         f"recorded {published.recorded}"

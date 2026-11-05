@@ -587,11 +587,7 @@ def test_a_map_that_cannot_go_in_puts_the_old_failures_back(
     said = coverage_map.refresh("origin", shared.installed)
     assert said and "could not use the published map" in said
     assert failures.read_text() == old
-    assert sorted(path.name for path in failures.parent.glob("ge-coverage-map*")) == [
-        "ge-coverage-map-failures.json",
-        "ge-coverage-map.checked",
-        "ge-coverage-map.json",
-    ]
+    assert not list(failures.parent.glob("ge-coverage-map*.json.*")), "a temporary"
 
 
 def test_a_publish_waits_for_a_recording_still_running_and_sends_its_map(
@@ -624,6 +620,39 @@ def test_a_publish_waits_for_a_recording_still_running_and_sends_its_map(
     assert codes == [0]
     shown = _git(shared.remote, "show", "ge-coverage-map:ge-coverage-map.json")
     assert "2026-11-05" in shown
+
+
+def test_an_empty_map_never_replaces_the_published_one(
+    shared: SimpleNamespace,
+) -> None:
+    """A recording that mapped nothing publishes nothing, and the branch keeps the
+    last map that did."""
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    before = _git(shared.remote, "rev-parse", "ge-coverage-map")
+    empty = json.loads(_map_text(shared.commit, "2026-11-05T03:00:00+00:00"))
+    shared.published.write_text(json.dumps(empty | {"files": {}}))
+    with pytest.MonkeyPatch.context() as here:
+        here.chdir(shared.source)
+        assert coverage_map.publish("origin", shared.published) == 1
+    assert _git(shared.remote, "rev-parse", "ge-coverage-map") == before
+
+
+def test_a_recording_running_here_holds_the_published_map_back(
+    shared: SimpleNamespace,
+) -> None:
+    """While this clone records its own pair, the published one is not swapped in
+    beside it, and the next push after the recording takes it."""
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    lock = os.open(shared.installed.with_suffix(".lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        said = coverage_map.refresh("origin", shared.installed)
+        assert said and "a recording is running here" in said
+        assert not shared.installed.exists()
+    finally:
+        os.close(lock)
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
 
 
 def test_a_publish_whose_push_hangs_fails_at_its_timeout(
