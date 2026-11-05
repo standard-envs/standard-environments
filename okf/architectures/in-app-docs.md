@@ -81,5 +81,7 @@ Documentation API authorization and browser behavior belong to later rollout ste
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. Malformed link arrays and block type values produce validation
-errors rather than uncaught type errors. This layer defines contracts only; it adds no routes.
+the creation route slug. Backslashes and protocol-relative links are rejected. Comment
+selections require paired, ordered offsets and contributions require nonblank text.
+Malformed link arrays and block type values produce validation errors rather than uncaught
+type errors. This layer defines contracts only; it adds no routes.
