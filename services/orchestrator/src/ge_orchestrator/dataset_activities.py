@@ -8,7 +8,7 @@ import json
 import os
 import stat
 import tomllib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -215,6 +215,41 @@ def _retained_report_is_authoritative(
     )
 
 
+#: The run's stages in the order the workflow reaches them (the table's `stage_closed`).
+_RUN_STAGES = (
+    "queued",
+    "prepare",
+    "convert",
+    "curate",
+    "classify",
+    "publish",
+    "verify",
+    "replay",
+    "cleanup",
+    "complete",
+)
+_FINISHED_STATUSES = ("succeeded", "failed", "cancelled")
+
+
+def _attempt_fence(values: Mapping[str, object]) -> sa.ColumnElement[bool]:
+    """Let a write land only while the run is unfinished and not past its stage, so a
+    timed-out attempt cannot move it back; a finalizer may repeat its own status."""
+    unfinished: sa.ColumnElement[bool] = DatasetPipelineRun.status.not_in(
+        _FINISHED_STATUSES
+    )
+    status = values.get("status")
+    if isinstance(status, str) and status in _FINISHED_STATUSES:
+        unfinished = sa.or_(unfinished, DatasetPipelineRun.status == status)
+    stage = values.get("stage")
+    if not isinstance(stage, str):
+        return unfinished
+    reached = sa.case(
+        {name: rank for rank, name in enumerate(_RUN_STAGES)},
+        value=DatasetPipelineRun.stage,
+    )
+    return sa.and_(unfinished, reached <= _RUN_STAGES.index(stage))
+
+
 def _report_body_digest(report_bytes: bytes) -> str:
     """The persisted row's own integrity check, independent of the receipt (255)."""
     return f"sha256:{hashlib.sha256(report_bytes).hexdigest()}"
@@ -300,6 +335,8 @@ def _curate_candidate(
     attempt_root: Path,
     limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
+    """Curate into `attempt_root` and hold the result to the admission report;
+    a set cancel flag stops the curation between members."""
     metadata = admission_report.product_metadata
     cancelled = _ATTEMPT_CANCELLED.get()
     envelope = curate_dataset(
@@ -352,6 +389,8 @@ def _expected_manifest_digest(
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
 ) -> str:
+    """The manifest digest a fresh curation gives, built in a locked work dir of its
+    own that is dropped afterwards."""
     with _attempt_dir(context.envelope_root, "revalidating") as attempt_root:
         _sweep_abandoned_attempts(context.envelope_root.parent)
         return _curate_candidate(
@@ -536,6 +575,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
+        """Write the run row, refusing an attempt the run has already moved past."""
+        fence = _attempt_fence(values)
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -548,15 +589,20 @@ class DatasetActivities:
         async with session_scope(self._settings) as session:
             result = await session.execute(
                 sa.update(DatasetPipelineRun)
-                .where(DatasetPipelineRun.run_id == UUID(run_id))
+                .where(DatasetPipelineRun.run_id == UUID(run_id), fence)
                 .values(**values)
             )
-            if getattr(result, "rowcount", None) != 1:
-                raise ApplicationError(
-                    "pipeline_run_missing",
-                    type="pipeline_run_missing",
-                    non_retryable=True,
+            if getattr(result, "rowcount", None) == 1:
+                return
+            present = await session.scalar(
+                sa.select(DatasetPipelineRun.run_id).where(
+                    DatasetPipelineRun.run_id == UUID(run_id)
                 )
+            )
+        code = (
+            "pipeline_run_missing" if present is None else "dataset_attempt_superseded"
+        )
+        raise ApplicationError(code, type=code, non_retryable=True)
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
         admission_definition = _admission_contract(context.definition)
@@ -676,6 +722,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_prepare")
     @_heartbeating
     async def prepare(self, request: DatasetWorkflowInput) -> int:
+        """Validate the dataset once, persist the report and mark the run running."""
         context = await self._context(request)
         # The one full-mode validation for this run (254-F), persisted below;
         # a retried attempt reuses it instead of hashing the tree again.
@@ -712,6 +759,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_convert")
     @_heartbeating
     async def convert(self, request: DatasetWorkflowInput) -> int:
+        """Record the convert stage; the bundle is already Harbor-shaped."""
         context = await self._context(request)
         await self._update(request.run_id, stage="convert")
         return context.definition.task_count
@@ -719,6 +767,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_curate")
     @_heartbeating
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+        """Curate the envelope, or revalidate one a previous attempt finished."""
         context = await self._context(request)
         admission_report = await self._load_admission_report(context, request.run_id)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
@@ -804,6 +853,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_classify")
     @_heartbeating
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
+        """Classify every curated task, reusing tasks a previous attempt finished."""
         context = await self._context(request)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         try:
@@ -1098,6 +1148,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_publish")
     @_heartbeating
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
+        """Publish the envelope and record the publication on the run."""
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
         result = await self._publish_once(context, request.run_id)
@@ -1109,6 +1160,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_verify")
     @_heartbeating
     async def verify(self, request: DatasetWorkflowInput) -> None:
+        """Check the publication's task counts against the curated total."""
         context = await self._context(request)
         async with session_scope(self._settings) as session:
             publication = await session.scalar(
@@ -1152,6 +1204,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_replay")
     @_heartbeating
     async def replay(self, request: DatasetWorkflowInput) -> None:
+        """Publish again and require the duplicate of the first publication."""
         context = await self._context(request)
         replay = await self._publish_once(context, request.run_id)
         if replay.status != "duplicate" or replay.dataset_id != str(
@@ -1167,6 +1220,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_cleanup")
     @_heartbeating
     async def cleanup(self, request: DatasetWorkflowInput) -> None:
+        """Mark the run succeeded; the envelope is kept as evidence."""
         # Ticket 124 owns envelope reclamation. Retaining successful evidence is
         # safer than teaching this worker a recursive delete operation.
         await self._update(
@@ -1179,6 +1233,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_mark_failed")
     @_heartbeating
     async def mark_failed(self, request: DatasetFailureInput) -> None:
+        """Mark the run failed with the stage's error code and detail."""
         await self._update(
             request.run_id,
             status="failed",

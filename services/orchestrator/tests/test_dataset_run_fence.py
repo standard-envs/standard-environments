@@ -1,0 +1,203 @@
+"""A timed-out attempt's late run-row write must not undo what its retry recorded."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from hashlib import sha256
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.exceptions import ApplicationError
+
+import ge_api.testing as db_fixtures
+from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+from ge_orchestrator.dataset_activities import _RUN_STAGES, DatasetActivities
+
+#: The API suite's migrated test database and user rows, shared rather than rebuilt.
+database_url = db_fixtures.database_url
+migrated_database = db_fixtures.migrated_database
+engine = db_fixtures.engine
+session = db_fixtures.session
+users = db_fixtures.users
+
+
+def _digest(text: str) -> str:
+    """A digest in the shape the table's digest checks accept."""
+    return f"sha256:{sha256(text.encode()).hexdigest()}"
+
+
+async def _run_at(
+    session: AsyncSession, users: dict[str, str], status: str, stage: str
+) -> UUID:
+    """Insert a run that its latest attempt has left at `status` and `stage`."""
+    definition = DatasetPipelineDefinition(
+        definition_id=uuid4(),
+        catalog_dataset_id="example/a",
+        dataset_root="example/a",
+        tasks_path="example/a/tasks",
+        manifest_path="example/a/tasks/dataset.toml",
+        task_index_path="example/a/task-index.json",
+        source_id="example/source",
+        source_revision="release-1",
+        family="example",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest=_digest("mapping"),
+        catalog_digest=_digest("catalog"),
+        blocked_reasons=[],
+    )
+    session.add(definition)
+    await session.flush()
+    run_id = uuid4()
+    session.add(
+        DatasetPipelineRun(
+            run_id=run_id,
+            definition_id=definition.definition_id,
+            workflow_id=f"dataset-publish-{run_id}",
+            status=status,
+            stage=stage,
+            requested_by=users["admin"],
+            conversion_identity=_digest(str(run_id)),
+        )
+    )
+    await session.flush()
+    return run_id
+
+
+def _activities(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> DatasetActivities:
+    """Dataset activities whose run-row writes go to the test's own session."""
+
+    @asynccontextmanager
+    async def test_session_scope(settings) -> AsyncIterator[AsyncSession]:
+        """Hand out the rolled-back test session the way `session_scope` would."""
+        del settings
+        yield session
+        await session.flush()
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", test_session_scope
+    )
+    return DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+
+
+async def _status_and_stage(session: AsyncSession, run_id: UUID) -> tuple[str, str]:
+    """The row as the database holds it, not as the session cached it."""
+    row = (
+        await session.execute(
+            sa.select(DatasetPipelineRun.status, DatasetPipelineRun.stage).where(
+                DatasetPipelineRun.run_id == run_id
+            )
+        )
+    ).one()
+    return row.status, row.stage
+
+
+def test_the_fence_orders_every_stage_the_table_allows() -> None:
+    """The fence's stage order names exactly the stages `stage_closed` permits."""
+    constraint = next(
+        item
+        for item in DatasetPipelineRun.__table__.constraints
+        if isinstance(item, sa.CheckConstraint) and "stage_closed" in str(item.name)
+    )
+    allowed = set(re.findall(r"'([a-z]+)'", str(constraint.sqltext)))
+
+    assert set(_RUN_STAGES) == allowed
+    assert len(_RUN_STAGES) == len(allowed)
+
+
+@pytest.mark.parametrize(
+    ("status", "stage", "late_write"),
+    [
+        # A late prepare must not reopen a run its retry finished.
+        (
+            "succeeded",
+            "complete",
+            {
+                "preserve_cancel_requested": True,
+                "status": "running",
+                "stage": "prepare",
+            },
+        ),
+        # A late curate must not move a run back from the stage its retry reached.
+        ("running", "classify", {"stage": "curate", "manifest_digest": _digest("m")}),
+        # A late write naming no stage still cannot touch a finished run.
+        ("failed", "publish", {"publication_dataset_id": None}),
+        # A late cleanup must not turn a cancelled run into a succeeded one.
+        ("cancelled", "complete", {"stage": "complete", "status": "succeeded"}),
+    ],
+)
+async def test_a_timed_out_attempts_late_write_is_refused(
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    stage: str,
+    late_write: dict[str, object],
+) -> None:
+    """The retry already moved the run on, so the stale attempt's write is refused."""
+    run_id = await _run_at(session, users, status, stage)
+    activities = _activities(session, monkeypatch)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._update(str(run_id), **late_write)  # type: ignore[arg-type]
+
+    assert caught.value.type == "dataset_attempt_superseded"
+    assert caught.value.non_retryable is True
+    assert await _status_and_stage(session, run_id) == (status, stage)
+
+
+@pytest.mark.parametrize(
+    ("status", "stage", "write", "after"),
+    [
+        # A retry of the current stage rewrites it.
+        ("running", "curate", {"stage": "curate"}, ("running", "curate")),
+        # The next stage moves the run on.
+        ("running", "curate", {"stage": "classify"}, ("running", "classify")),
+        # A finalizer retried after its first attempt landed repeats its status.
+        ("failed", "publish", {"status": "failed"}, ("failed", "publish")),
+        # A cancel requested mid-publish is still finalized.
+        (
+            "cancel_requested",
+            "publish",
+            {"stage": "complete", "status": "cancelled"},
+            ("cancelled", "complete"),
+        ),
+    ],
+)
+async def test_the_current_attempt_and_a_repeated_finalizer_still_write(
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    stage: str,
+    write: dict[str, object],
+    after: tuple[str, str],
+) -> None:
+    """The fence refuses only an attempt the run has moved past."""
+    run_id = await _run_at(session, users, status, stage)
+    activities = _activities(session, monkeypatch)
+
+    await activities._update(str(run_id), **write)
+
+    assert await _status_and_stage(session, run_id) == after
+
+
+async def test_a_write_to_a_missing_run_is_still_named_missing(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that does not exist is not reported as a superseded attempt."""
+    activities = _activities(session, monkeypatch)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._update(str(uuid4()), stage="curate")
+
+    assert caught.value.type == "pipeline_run_missing"

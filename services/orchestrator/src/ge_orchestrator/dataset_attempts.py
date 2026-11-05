@@ -63,8 +63,8 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
             raise
         finally:
             beating.cancel()
-            # Review finding (a second cancel here is swallowed) declined: the work
-            # has already returned, so its result is the attempt's true outcome.
+            # A cancel landing while this waits is dropped: the work has returned,
+            # so its result is the attempt's outcome.
             with suppress(asyncio.CancelledError):
                 await beating
 

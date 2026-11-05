@@ -2120,6 +2120,7 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
 async def test_curate_retries_after_a_transient_partial_attempt(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A retry curates in a fresh work dir; the failed attempt's partial dir is gone."""
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     final_root = tmp_path / "envelopes" / "run-id"
@@ -2198,6 +2199,7 @@ async def test_curate_retries_after_a_transient_partial_attempt(
 async def test_curate_cleans_up_an_interrupted_report_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A report write that fails leaves neither an attempt work dir nor an envelope."""
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     final_root = tmp_path / "envelopes" / "run-id"

@@ -112,6 +112,7 @@ async def _activity(
 
 
 async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
+    """Mark the run cancelled, under the short finalizer retry policy."""
     await workflow.execute_activity(
         "dataset_mark_cancelled",
         DatasetCancellationInput(run_id=request.run_id),
@@ -170,6 +171,7 @@ class CatalogSyncWorkflow:
 class DatasetPublishWorkflow:
     @workflow.run
     async def run(self, request: DatasetWorkflowInput) -> DatasetWorkflowResult:
+        """Run the stages in order; a failure or a cancel finalizes the run row."""
         try:
             inventory_total = await _activity("dataset_prepare", request, int)
             converted_total = await _activity("dataset_convert", request, int)
