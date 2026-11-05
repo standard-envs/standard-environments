@@ -26,17 +26,12 @@ _HEARTBEAT_INTERVAL = timedelta(seconds=30)
 
 
 class _CancelFlag(threading.Event):
-    """A cancel flag whose `cancel` waits for an install in flight to finish."""
+    """A cancel flag set on the loop at once; `install_guard` makes installs atomic."""
 
     def __init__(self) -> None:
-        """Start unset, with the lock an install holds."""
+        """Start unset, with the lock an install holds across its check and rename."""
         super().__init__()
         self.install_guard = threading.Lock()
-
-    def cancel(self) -> None:
-        """Raise the flag once no install is mid-rename."""
-        with self.install_guard:
-            self.set()
 
 
 #: Set when the activity is cancelled, so its thread work stops at a safe point.
@@ -95,8 +90,7 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
         try:
             return await work(*args, **kwargs)
         except asyncio.CancelledError:
-            # Off the loop: `cancel` waits for an install, which must not stall it.
-            threading.Thread(target=cancelled.cancel, daemon=True).start()
+            cancelled.set()  # at once: the install checks it under its own lock
             if stale:
                 raise ApplicationError(
                     f"liveness marker {stale[0].name} could not be refreshed",

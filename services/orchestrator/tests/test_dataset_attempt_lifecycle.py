@@ -206,7 +206,7 @@ async def test_cancelled_attempt_installs_nothing(
         tmp_path / "catalog", context.pipeline, mode="full"
     )
     cancelled = _CancelFlag()
-    cancelled.cancel()
+    cancelled.set()
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.curate_dataset",
         lambda source_root, out_root, **kwargs: _curated_fixture(Path(out_root)),
@@ -415,10 +415,10 @@ async def test_a_failing_marker_refresh_does_not_stop_the_heartbeat(
     assert len(beats) >= 4
 
 
-def test_a_cancel_waits_for_an_install_in_flight(
+def test_a_cancel_during_an_install_is_immediate_and_the_install_completes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The flag cannot be raised between the check and the rename."""
+    """The flag is set without the lock; an install past its check still finishes."""
     _, context, final_root = _heartbeat_context(tmp_path)
     report = validate_dataset_admission(
         tmp_path / "catalog", context.pipeline, mode="full"
@@ -448,18 +448,65 @@ def test_a_cancel_waits_for_an_install_in_flight(
         )
         worker.start()
         assert installing.wait(timeout=30)
-        canceller = threading.Thread(target=flag.cancel)
-        canceller.start()
-        canceller.join(timeout=0.3)
-        assert canceller.is_alive() and not flag.is_set()
+        flag.set()  # returns at once although the install holds the lock
         release.set()
         worker.join(timeout=30)
-        canceller.join(timeout=30)
     finally:
         _ATTEMPT_CANCELLED.reset(token)
 
-    assert flag.is_set()
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+
+
+async def test_a_cancel_just_before_the_install_never_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wrapper raises the flag on the loop, so the install check always sees it."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+    at_barrier = threading.Event()
+    proceed = threading.Event()
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+
+    def curate(source_root, out_root, **kwargs):
+        """Pause just before the thread would reach its install check."""
+        del source_root, kwargs
+        envelope = _curated_fixture(Path(out_root))
+        at_barrier.set()
+        assert proceed.wait(timeout=30)
+        return envelope
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    finished = threading.Event()
+    errors: list[BaseException] = []
+
+    def curate_in_thread() -> None:
+        """The curate activity's thread body, noting how it ended."""
+        try:
+            _curate_atomically(context, report)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    @_heartbeating
+    async def work() -> None:
+        """Await the curation thread the way the curate activity does."""
+        await asyncio.to_thread(curate_in_thread)
+
+    task = asyncio.create_task(work())
+    await asyncio.to_thread(at_barrier.wait, 30)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    proceed.set()  # the thread resumes only after the wrapper has returned
+    assert await asyncio.to_thread(finished.wait, 30)
+
+    assert [str(error) for error in errors] == ["curation attempt was cancelled"]
+    assert not final_root.exists()
+    assert not list(final_root.parent.glob(".run-id.curating-*"))
 
 
 def test_cancelling_does_not_block_the_event_loop_during_an_install(
@@ -489,10 +536,10 @@ def test_cancelling_does_not_block_the_event_loop_during_an_install(
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=2)
-            outcome.append(not flags[0].is_set())
+            outcome.append(flags[0].is_set())
         finally:
             flags[0].install_guard.release()
-        outcome.append(await asyncio.to_thread(flags[0].wait, 5))
+        outcome.append(True)
 
     # A blocked loop never returns, so the scenario runs where it can be abandoned.
     runner = threading.Thread(target=lambda: asyncio.run(scenario()), daemon=True)
