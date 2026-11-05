@@ -36,6 +36,11 @@ per host, subscription-scoped consume/get grants for each controller, and a
 topic-scoped publisher grant for the existing worker. If the default topic already
 exists, import it before applying the reviewed plan; read-only discovery on
 2026-11-05 found it absent. This change does not apply infrastructure.
+The event stack uses `infra/gcpbatch`'s `project_id`; configure the signer's
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__PROJECT` and the worker's recovery topic in
+that same project. The example names `poc.auto.tfvars`' project. Changing the
+project requires updating these activation settings together; this stack does
+not provision events in a separate Cloud Build project.
 
 Deploy the existing control worker with
 `GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC=projects/PROJECT/topics/cloud-builds` and
@@ -55,6 +60,12 @@ wakes only active owners within 300 seconds plus delivery/provider latency when
 the worker and signer are healthy. A full subscriber outage retains activity
 heartbeats until reconnect or the existing deadline; it does not resubmit builds.
 The deadline makes a final provider read before cancelling unfinished work.
+Cancellation with an uncertain create acknowledgement first checks Cloud Build
+directly, even while the subscriber is down. If the build is still absent, the
+existing uncertainty wait and deadline lookup remain; it never authorizes a
+second create. Duplicate tracking retains at most 4,096 recent notice keys,
+including notices received before an owner registers. An evicted duplicate can
+wake another authoritative snapshot; it cannot create or identify a build.
 This source change has no live notification, IAM or deployment attestation.
 
 1. Apply the existing `infra/temporal/provision.sh` before granting controller

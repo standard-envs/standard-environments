@@ -1,13 +1,13 @@
 """Durable notices preserve ownership across races, redelivery and subscriber loss."""
 
 import asyncio
-import concurrent.futures
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.cloud.pubsub_v1.subscriber.futures import StreamingPullFuture
 
 from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_publications import RunnerPublicationConfigurationError
@@ -15,6 +15,19 @@ from ge_orchestrator import runner_build_events as module
 from ge_orchestrator.runner_cloud_build import GoogleCloudBuild
 
 TAG = "ge-runner-" + "a" * 32 + "-1"
+
+
+def streaming_future():
+    """Use the pinned library's real future and its manager-close callback contract."""
+    manager = MagicMock()
+    stream = StreamingPullFuture(manager)
+
+    def finish(error=None):
+        """Complete through the callback the real StreamingPull manager registers."""
+        manager.add_close_callback.call_args.args[0](manager, error)
+
+    manager.close.side_effect = finish
+    return stream, finish
 
 
 @pytest.fixture
@@ -122,6 +135,17 @@ async def test_notice_during_snapshot_cannot_be_lost(config):
 
     await asyncio.wait_for(events.wait_until(TAG, snapshot), 1)
     assert reads == 2 and not events._waiters
+
+
+async def test_unowned_notices_have_bounded_duplicate_retention(config, monkeypatch):
+    """A long-lived signer retains recent duplicate keys within a fixed memory bound."""
+    monkeypatch.setattr(module, "MAX_SEEN_NOTICES", 3, raising=False)
+    events = module.BuildEvents()
+    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
+    for status in ("QUEUED", "WORKING", "SUCCESS", "FAILURE", "CANCELLED"):
+        await events.handle(notice(config, status=status), storage)
+    assert len(events._seen) <= 3
+    assert storage.save_notice.await_count == 5
 
 
 async def test_failed_notice_write_is_nacked_and_redelivered(config):
@@ -268,15 +292,7 @@ async def test_per_host_subscription_and_single_process_lock(
     client.test_iam_permissions.return_value.permissions = [
         "pubsub.subscriptions.consume"
     ]
-    stream = concurrent.futures.Future()
-
-    def cancel():
-        """Finish the fake StreamingPull shutdown like the library does."""
-        if not stream.done():
-            stream.set_result(True)
-        return True
-
-    monkeypatch.setattr(stream, "cancel", cancel)
+    stream, _finish = streaming_future()
     client.subscribe.return_value = stream
     storage = SimpleNamespace(close=AsyncMock())
     monkeypatch.setattr("google.cloud.pubsub_v1.SubscriberClient", lambda **_: client)
@@ -293,6 +309,70 @@ async def test_per_host_subscription_and_single_process_lock(
             async with module.BuildEvents().consume(config, tmp_path, "prod"):
                 pytest.fail("a competing subscriber started")
     assert not events.available and not events._waiters
+
+
+@pytest.mark.parametrize("outcome", ["closed", "failed"])
+async def test_real_stream_future_reconnects_and_resnapshots_active_owner(
+    config, tmp_path, monkeypatch, outcome
+):
+    """Real StreamingPull completion and failure resubscribe before waking owners."""
+    config.events_subscription_prefix = "runner-events"
+    first, finish = streaming_future()
+    second, _finish_second = streaming_future()
+    client = MagicMock()
+    client.get_subscription.return_value.topic = (
+        f"projects/{config.project}/topics/cloud-builds"
+    )
+    client.test_iam_permissions.return_value.permissions = [
+        "pubsub.subscriptions.consume"
+    ]
+    client.subscribe.side_effect = [first, second]
+    storage = SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr("google.cloud.pubsub_v1.SubscriberClient", lambda **_: client)
+    monkeypatch.setattr(module, "controller_credentials", lambda _: None)
+    monkeypatch.setattr(module, "GoogleCloudBuild", lambda _: storage)
+    disconnected, resume, observed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    sleep = asyncio.sleep
+
+    async def backoff(seconds):
+        """Control only failed-stream backoff; owner waits remain event driven."""
+        if seconds == 5:
+            disconnected.set()
+            await resume.wait()
+        else:
+            await sleep(seconds)
+
+    monkeypatch.setattr(module.asyncio, "sleep", backoff)
+    events = module.BuildEvents()
+    reads, ready = 0, False
+
+    async def snapshot():
+        """Observe authoritative reads before disconnect and after resubscription."""
+        nonlocal reads
+        reads += 1
+        observed.set()
+        return ready
+
+    async with events.consume(config, tmp_path, "prod"):
+        owner = asyncio.create_task(events.wait_until(TAG, snapshot))
+        try:
+            await asyncio.wait_for(observed.wait(), 1)
+            await asyncio.to_thread(
+                finish, RuntimeError("stream lost") if outcome == "failed" else None
+            )
+            await asyncio.wait_for(disconnected.wait(), 1)
+            assert not events.available and reads == 1
+            ready = True
+            resume.set()
+            await asyncio.wait_for(owner, 1)
+            assert events.available and reads == 2
+            assert client.subscribe.call_count == 2
+        finally:
+            owner.cancel()
+            await asyncio.gather(owner, return_exceptions=True)
+    assert second.done() and second.cancelled()
+    client.close.assert_called_once()
+    storage.close.assert_awaited_once()
 
 
 def test_missing_subscription_prefix_keeps_settings_compatible_and_refuses_startup(

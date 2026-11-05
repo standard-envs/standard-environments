@@ -1,0 +1,36 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T19:47:45Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and cancellation paragraphs against runner_build_executor.py, runner_build_events.py, runner_build_events.tf, the activation README/example and pinned google-cloud-pubsub2.42.0 future source. Updated cleanup's initial provider lookup, unchanged uncertainty wait,4096-key FIFO bound and same-project activation contract. Other workflow, host and capacity sections were not re-read. The83 direct Python cases and2 scoped mocked Terraform runs passed; no hosted build, deployment or IAM activation was exercised."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T19:47:45Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and cancellation paragraphs against runner_build_executor.py, runner_build_events.py, runner_build_events.tf, the activation README/example and pinned google-cloud-pubsub2.42.0 future source. Updated cleanup's initial provider lookup, unchanged uncertainty wait,4096-key FIFO bound and same-project activation contract. Other workflow, host and capacity sections were not re-read. The83 direct Python cases and2 scoped mocked Terraform runs passed; no hosted build, deployment or IAM activation was exercised."
+- note: "okf/runbooks/temporal-server.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T19:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner_build_event, notice and runner-builder after frontmatter. Read the existing signer-host paragraph in temporal-server only; the rest of either note was not read. Existing host layout, provider budget, retry limits and capacity contract are unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T19:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner_build_event, notice and runner-builder after frontmatter. Read the existing signer-host paragraph in temporal-server only; the rest of either note was not read. Existing host layout, provider budget, retry limits and capacity contract are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T19:48:13Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and cancellation paragraphs against runner_build_executor.py, runner_build_events.py, runner_build_events.tf, the activation README/example and pinned google-cloud-pubsub 2.42.0 future source. Updated cleanup's first provider lookup, retained uncertainty wait, cache bound of 4,096 recent keys and same-project activation contract. Other workflow, host and capacity sections were not re-read. The 83 direct Python cases and 2 scoped mocked Terraform runs passed; no hosted build, deployment or IAM activation was exercised."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T19:48:13Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and cancellation paragraphs against runner_build_executor.py, runner_build_events.py, runner_build_events.tf, the activation README/example and pinned google-cloud-pubsub 2.42.0 future source. Updated cleanup's first provider lookup, retained uncertainty wait, cache bound of 4,096 recent keys and same-project activation contract. Other workflow, host and capacity sections were not re-read. The 83 direct Python cases and 2 scoped mocked Terraform runs passed; no hosted build, deployment or IAM activation was exercised."

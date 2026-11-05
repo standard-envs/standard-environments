@@ -321,7 +321,11 @@ async def _call(operation: Awaitable[Any], checkpoint: dict[str, Any]) -> Any:
 
 
 async def _recover(
-    client: Any, data: dict[str, Any], *, seconds: float | None = None
+    client: Any,
+    data: dict[str, Any],
+    *,
+    seconds: float | None = None,
+    initial_snapshot: bool = False,
 ) -> dict[str, Any]:
     """An uncertain create acknowledgement never authorizes another immediate POST."""
     if seconds is None:
@@ -341,6 +345,9 @@ async def _recover(
             found = matches[0]
         return found is not None
 
+    if initial_snapshot and await snapshot():
+        assert found is not None
+        return found
     try:
         await _wait_for_event(
             build_events.wait_until(data["tag"], snapshot), data, seconds
@@ -658,7 +665,7 @@ async def remote_build(
         if intent is not None:
             data = intent.data
             if data["phase"] == "submitting":
-                build = await _recover(client, data)
+                build = await _recover(client, data, initial_snapshot=True)
                 data = {**data, "phase": "accepted", "build_id": build["id"]}
                 intent = await _call(
                     client.save_intent(name, data, intent.generation), data

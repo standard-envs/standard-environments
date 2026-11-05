@@ -925,9 +925,15 @@ Only active owners recheck; historical intents are not scanned. The 60-second
 uncertain-submit deadline and activity deadline each make one final snapshot
 before refusal or cancellation. No step or log stream is added: runner signing
 retains its existing start/completion contract, and failure reads final step facts.
+Cancel cleanup of an uncertain create first reads Cloud Build directly, including
+while its subscriber is unavailable; an absent build keeps the existing uncertainty
+wait. Duplicate hints retain at most 4,096 recent keys. Eviction can repeat a
+provider snapshot but cannot authorize a create or replace the durable intent.
 Deploy the topic, subscriptions, scoped IAM and worker recovery producer before
 activating the signer; missing subscription settings or readiness fails startup
 before it accepts Temporal activities.
+The event stack's `project_id`, signer's Cloud Build project and worker recovery
+topic must name the same project; the stack provisions no cross-project event bus.
 
 Uncommitted toolchain changes cannot be published under a commit's identity. The contract-specific tag does not overwrite another branch's toolchain.
 

@@ -1,4 +1,5 @@
-# The existing signer hosts consume Cloud Build's default topic independently.
+# The provider, signer Cloud Build settings and recovery topic share project_id.
+# Changing the example project requires updating those activation settings together.
 variable "runner_build_event_instances" {
   type = map(object({
     controller_service_account = string

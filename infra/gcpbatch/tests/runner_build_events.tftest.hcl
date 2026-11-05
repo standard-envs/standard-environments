@@ -30,6 +30,13 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
       }
     }
   }
+  override_resource {
+    target          = google_project_iam_custom_role.runner_build_event_metadata[0]
+    override_during = plan
+    values = {
+      name = "projects/general-envs-poc-20260824/roles/geRunnerBuildEventMetadata"
+    }
+  }
   assert {
     condition = (
       google_pubsub_topic.runner_build_events[0].name == "cloud-builds"
@@ -47,6 +54,12 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
       && google_pubsub_subscription_iam_member.runner_build_consumer["ge-dev-temporal"].subscription == "ge-runner-build-events-ge-dev-temporal"
       && google_project_iam_custom_role.runner_build_event_metadata[0].permissions == toset(["pubsub.subscriptions.get"])
       && google_pubsub_subscription_iam_member.runner_build_metadata["ge-dev-temporal"].subscription == "ge-runner-build-events-ge-dev-temporal"
+      && google_pubsub_subscription_iam_member.runner_build_consumer["signer-staging"].member == "serviceAccount:staging@test.iam.gserviceaccount.com"
+      && google_pubsub_subscription_iam_member.runner_build_consumer["signer-staging"].role == "roles/pubsub.subscriber"
+      && google_pubsub_subscription_iam_member.runner_build_consumer["signer-staging"].subscription == "ge-runner-build-events-signer-staging"
+      && google_pubsub_subscription_iam_member.runner_build_metadata["signer-staging"].member == "serviceAccount:staging@test.iam.gserviceaccount.com"
+      && google_pubsub_subscription_iam_member.runner_build_metadata["signer-staging"].role == google_project_iam_custom_role.runner_build_event_metadata[0].name
+      && google_pubsub_subscription_iam_member.runner_build_metadata["signer-staging"].subscription == "ge-runner-build-events-signer-staging"
     )
     error_message = "Controllers consume and preflight only their host's subscription."
   }

@@ -9,7 +9,7 @@ import logging
 import os
 import re
 import socket
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +23,8 @@ from .runner_cloud_build import GoogleCloudBuild, controller_credentials
 
 logger = logging.getLogger(__name__)
 _TAG = re.compile(r"ge-runner-([0-9a-f]{32})-([1-9][0-9]*)")
+# Eviction can only repeat a provider snapshot; durable intents fence creates.
+MAX_SEEN_NOTICES = 4096
 
 
 def subscription_path(config: RunnerCloudBuildSettings) -> str:
@@ -77,7 +79,7 @@ class BuildEvents:
         """Keep waiter ownership local; GCS intents survive process loss."""
         self.available = False
         self._waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
-        self._seen: set[tuple[str, str, str]] = set()
+        self._seen: OrderedDict[tuple[str, str, str], None] = OrderedDict()
         self._deployment = ""
 
     def connection_changed(self, available: bool) -> None:
@@ -124,7 +126,9 @@ class BuildEvents:
             raise
         key = (notice["tag"], notice["build_id"], notice["status"])
         if key not in self._seen:
-            self._seen.add(key)
+            self._seen[key] = None
+            if len(self._seen) > MAX_SEEN_NOTICES:
+                self._seen.popitem(last=False)
             for event in tuple(self._waiters.get(notice["tag"], ())):
                 event.set()
         message.ack()
@@ -209,6 +213,8 @@ class BuildEvents:
                 nonlocal stream
                 while True:
                     try:
+                        # Pub/Sub 2.42.0 StreamingPullFuture inherits
+                        # concurrent.futures.Future, so wrap_future supports it.
                         await asyncio.wrap_future(stream)
                     except Exception:  # noqa: BLE001 -- reconnect only after transport failure
                         logger.warning(

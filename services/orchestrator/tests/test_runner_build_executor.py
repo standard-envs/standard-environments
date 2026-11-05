@@ -459,6 +459,50 @@ async def test_cancelled_activity_cancels_exact_build_and_source(
     assert service.deleted == [(service.intent.data["source_name"], "1")]
 
 
+@pytest.mark.parametrize("initially_visible", [True, False])
+async def test_cancel_cleanup_finds_accepted_build_while_subscriber_is_down(
+    context, archive_stub, image_request, tmp_path, monkeypatch, initially_visible
+):
+    """Check the provider before waiting for an uncertain cancelled create."""
+    service = ManagedService()
+    create = service.create
+    finds = 0
+    find = service.find
+
+    async def accepted_then_cancelled(config):
+        """Accept one paid build but lose its acknowledgement to cancellation."""
+        await create(config)
+        module.build_events.connection_changed(False)
+        raise asyncio.CancelledError
+
+    async def find_once(tag):
+        """Count the cleanup's authoritative lookup without requiring a subscriber."""
+        nonlocal finds
+        finds += 1
+        if finds == 1 and not initially_visible:
+            return []
+        return await find(tag)
+
+    async def no_event_wait(operation, checkpoint, seconds):
+        """Keep the uncertainty wait after a direct lookup still finds no build."""
+        if finds != 1 or initially_visible:
+            operation.close()
+            raise AssertionError("cleanup waited before checking the provider")
+        module.build_events.connection_changed(True)
+        await operation
+
+    monkeypatch.setattr(service, "create", accepted_then_cancelled)
+    monkeypatch.setattr(service, "find", find_once)
+    monkeypatch.setattr(module, "_wait_for_event", no_event_wait)
+    with pytest.raises(asyncio.CancelledError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert finds == (1 if initially_visible else 2) and len(service.builds) == 1
+    assert service.cancelled == ["1"]
+    assert service.deleted == [(service.intent.data["source_name"], "1")]
+
+
 async def test_accepted_config_mismatch_is_checkpointed_and_cancelled(
     context, archive_stub, image_request, tmp_path, monkeypatch
 ):
