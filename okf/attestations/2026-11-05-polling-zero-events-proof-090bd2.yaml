@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T18:43:24Z"
+  kind: reread
+  status: pass
+  method: "Read the new server-authorization experiment section against auth-events-patch.ts, proof/auth-events.ts, launcher.ts and the retained baseline, candidate and same-group outputs. Read the rest of the note for context; existing deployment and browser claims were not reverified."
+  details: "Local fixed-token mechanism proof only; production authorization and publication timers remain unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T18:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero, zero-display, permission, authorization, retransform, revalidate, poll and interval references after the architecture note gained a separate local experiment. No campaign or historical comparison behavior changed. Neither dependent note was read in full."
+  details: "Named only through the changed Zero architecture note; no production behavior or prior measurement changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T18:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero, zero-display, permission, authorization, retransform, revalidate, poll and interval references after the architecture note gained a separate local experiment. No campaign or historical comparison behavior changed. Neither dependent note was read in full."
+  details: "Named only through the changed Zero architecture note; no production behavior or prior measurement changed."

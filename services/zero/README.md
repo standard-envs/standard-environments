@@ -52,3 +52,63 @@ The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a l
 The client uses a memory-only Zero replica; a full reload is not an offline persistent-cache guarantee.
 
 A schema change reaches an existing pilot through the merge chain alone (publication, image and replica resync); see "Schema changes ship with the merge" in `infra/zero/README.md`. After editing `schema.ts` run `npm run publication` and commit `publication.json`.
+
+## Server authorization experiment
+
+`proof/auth-events.ts` tests a server authorization hook against the exact Zero
+1.11.1 package. It requires an isolated worktree, its own `npm ci`, and an existing
+loopback `ge_test_zero_events` database with logical WAL. SQLite and operator files
+go under `~/.cache/ge-zero-events-proof`; retained logs may go in `.notes`.
+
+Run with `.nvmrc`'s Node from `services/zero`, using an owned Postgres port:
+
+```sh
+export GE_ZERO_PROOF_DB=postgresql://ge:ge@127.0.0.1:5447/ge_test_zero_events
+node --experimental-strip-types proof/auth-events.ts
+GE_ZERO_EVENT_PROOF=1 node --experimental-strip-types proof/auth-events.ts
+```
+
+The first command records three quiet 16-second windows with the unchanged
+five-second maintenance schedule. The second applies `src/auth-events-patch.ts`
+to this worktree's installed package, verifies every source hash before writing,
+and runs the same windows plus revocation, outage, reconnect and expiry cases.
+It refuses other package versions, modified source and shared dependencies.
+`npm ci` restores the original package. The probe's schema has a separate
+TypeScript project because the application declares its production schema as
+Zero's default type: `node node_modules/typescript/bin/tsc -p proof/tsconfig.json`.
+
+The fixture commits a revision with each access change. Zero compares revisions
+from its old and new SQLite snapshots before delivering data changes, then uses
+its existing connection validation and full query retransform. This avoids the
+delivery race between Postgres notifications and logical replication. The hook
+clears cached literal permission filters, retains client rows during an endpoint
+outage, and pauses further data until authorization succeeds. Verified expiry
+sets one deadline per socket; the outgoing send also checks it when a long
+operation delays the timer.
+
+On 2026-11-05, Node 24.22.1, Zero 1.11.1 and isolated native Postgres 18.6 produced
+12 authorization calls in each baseline window and zero in each patched window,
+with the same rows. Two clients used fixed tokens and never refreshed them.
+Same-transaction revocation and data writes, user disablement, endpoint outages,
+principal mismatch and restart catch-up passed. With the endpoint down and no
+writes, both connections entered `needs-auth` 3 ms after expiry without another
+authorization request; a subsequent data write reached neither client.
+
+A separate raw-WebSocket case placed two sockets in one client group, with
+different fixed expiry times and independent message records. The server closed
+the selected background socket in its expiry's millisecond and kept its valid
+peer open. A later write reached only that peer, without another authorization
+read. Grant removal delivered a decoded row deletion; later writes while denied
+delivered no row, and disabling the user closed the remaining socket. These
+clients used Zero's pinned `PokeHandler` to decode frames and had no auth refresh
+or reconnect code.
+
+This is a fixture experiment. The production launcher retains its five-second
+authorization checks and 60-second publication check. Before replacing them,
+production needs revisions scoped to the affected subject or resource, trusted
+expiry from Python's token verifier with token refresh/demotion coverage, durable
+retries for demanded Analyze rebuilds, and publication notifications with
+startup/reconnect fingerprints.
+The fixture's global revision is unsuitable for production: unrelated benchmark
+writes must not reset every active query. Cloud SQL, Linux images and browser
+delivery were not tested by this experiment.

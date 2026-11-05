@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import test from 'node:test';
+import {applyAuthEventsProofPatch} from '../src/auth-events-patch.ts';
+
+const sourceRoot = resolve(import.meta.dirname, '../node_modules/@rocicorp/zero');
+const files = ['zero-protocol/src/query-server.js', 'zero-cache/src/custom-queries/transform-query.js',
+  ...['connection-context-manager', 'snapshotter', 'client-handler', 'view-syncer'].map(name => `zero-cache/src/services/view-syncer/${name}.js`)];
+
+/** Copy only patched package files into a disposable isolated-worktree fixture. */
+async function fixture(): Promise<{root: string; packageRoot: string; remove: () => Promise<void>}> {
+  const directory = join(homedir(), '.cache/ge-zero-events-proof/.worktrees');
+  await mkdir(directory, {recursive: true});
+  const root = await mkdtemp(join(directory, 'patch-'));
+  const packageRoot = join(root, 'node_modules/@rocicorp/zero');
+  await mkdir(packageRoot, {recursive: true});
+  await copyFile(join(sourceRoot, 'package.json'), join(packageRoot, 'package.json'));
+  for (const file of files) {
+    await mkdir(dirname(join(packageRoot, 'out', file)), {recursive: true});
+    await copyFile(join(sourceRoot, 'out', file), join(packageRoot, 'out', file));
+  }
+  return {root, packageRoot, remove: () => rm(root, {recursive: true, force: true})};
+}
+
+test('proof patch applies reproducibly and a second application changes no bytes', async () => {
+  const value = await fixture();
+  try {
+    await applyAuthEventsProofPatch(value.root);
+    const before = await Promise.all(files.map(file => readFile(join(value.packageRoot, 'out', file), 'utf8')));
+    await applyAuthEventsProofPatch(value.root);
+    assert.deepEqual(await Promise.all(files.map(file => readFile(join(value.packageRoot, 'out', file), 'utf8'))), before);
+    assert.ok(before.every(source => source.startsWith('//# ge-auth-events-proof:1\n')));
+  } finally {await value.remove();}
+});
+
+test('source mismatch in the final file refuses every package write', async () => {
+  const value = await fixture();
+  try {
+    const first = join(value.packageRoot, 'out', files[0]);
+    const original = await readFile(first, 'utf8');
+    await writeFile(join(value.packageRoot, 'out', files.at(-1)!), 'unexpected upstream source');
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /Unexpected pinned source/);
+    assert.equal(await readFile(first, 'utf8'), original);
+  } finally {await value.remove();}
+});
+
+test('a matching source with a different package version is refused', async () => {
+  const value = await fixture();
+  try {
+    await writeFile(join(value.packageRoot, 'package.json'), JSON.stringify({version: '1.11.2'}));
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /requires Zero 1.11.1/);
+  } finally {await value.remove();}
+});
+
+test('a dependency symlink cannot patch a shared installation', async () => {
+  const value = await fixture();
+  try {
+    await rm(value.packageRoot, {recursive: true});
+    await symlink(sourceRoot, value.packageRoot, 'dir');
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /refuses shared dependencies/);
+  } finally {await value.remove();}
+});
+
+test('a source-file symlink cannot patch another installation', async () => {
+  const value = await fixture();
+  try {
+    const path = join(value.packageRoot, 'out', files[0]);
+    await rm(path);
+    await symlink(join(sourceRoot, 'out', files[0]), path);
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /refuses shared source files/);
+  } finally {await value.remove();}
+});
