@@ -60,6 +60,9 @@ LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 PROBE_SECONDS = 30
 #: Where this process's cgroup v2 is named, and where that hierarchy is mounted.
 CGROUP = ("/proc/self/cgroup", "/sys/fs/cgroup")
+#: How long ending a lane's scope through the user manager may take before the run
+#: says it could not and goes on.
+SCOPE_SECONDS = 10
 #: The limits the probe scope asks for, and its cgroup's files once they hold.
 PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
 PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
@@ -141,34 +144,99 @@ def lane_scope(budget: Budget, unit: str) -> list[str]:
     return [
         *("systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}"),
         *("-p", f"MemoryMax={share}M", "-p", "MemorySwapMax=0"),
-        # The kernel kills only what passed the share; `supervise` reads that on exit.
+        # The kernel kills only past the share; `supervise` reads that on exit.
         *("-p", f"CPUQuota={cores}%", "-p", "OOMPolicy=continue", "--"),
         *(sys.executable, str(Path(__file__).resolve()), "lane", "--"),
     ]
 
 
-def oom_kills(cgroup: tuple[str, str] = CGROUP) -> int:
-    """How many processes the kernel has killed in this process's cgroup for passing
-    its memory limit, from the cgroup's own `memory.events`."""
+def own_cgroup(cgroup: tuple[str, str] = CGROUP) -> Path:
+    """The cgroup v2 folder of this process, from the name `/proc/self/cgroup` gives."""
     names, mount = cgroup
     rows = Path(names).read_text().splitlines()
     own = next(row for row in rows if row.startswith("0::"))
-    events = Path(mount + own[3:].strip(), "memory.events").read_text()
-    counts = dict(row.split() for row in events.splitlines() if row.strip())
-    return int(counts.get("oom_kill", 0))
+    return Path(mount + own[3:].strip())
+
+
+def memory_events(scope: Path) -> dict[str, int]:
+    """The counts in *scope*'s `memory.events`: `oom` for each time its own limit ran
+    out, `oom_kill` for each of its processes any OOM killer ended."""
+    rows = (scope / "memory.events").read_text().splitlines()
+    return {name: int(count) for name, count in (row.split() for row in rows if row)}
+
+
+def end_the_rest(scope: Path) -> None:
+    """SIGKILL every process in *scope* but this one, a child in another session too,
+    reading the members again until none is left or they keep appearing."""
+    me = os.getpid()
+    for _ in range(100):
+        procs = (scope / "cgroup.procs").read_text().split()
+        if not (others := {int(pid) for pid in procs} - {me}):
+            return
+        for pid in others:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
 
 
 def supervise(command: list[str]) -> int:
-    """Run *command* as the main process of a lane's scope and end as it did, or over
-    budget when the kernel killed anything in the scope for passing its share."""
+    """Run *command* as the main process of a lane's scope, end all else in the scope
+    after it, and exit as it did, or over budget when the scope's own limit ran out."""
+    scope = own_cgroup()
+
+    def stopped(signum: int, _frame: object) -> None:
+        """End the scope's other processes, then stop as SIGTERM's default does."""
+        end_the_rest(scope)
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+        signal.signal(signal.SIGTERM, stopped)
     code = subprocess.call(command)
-    if oom_kills():
+    end_the_rest(scope)
+    events = memory_events(scope)
+    if events.get("oom"):
+        print(
+            f"bounded-suite: this lane passed its share; the kernel stopped "
+            f"{events.get('oom_kill', 0)} of its processes",
+            file=sys.stderr,
+            flush=True,
+        )
         return OVER_BUDGET
+    if events.get("oom_kill"):
+        print(
+            f"bounded-suite: the host ran out of memory and ended "
+            f"{events['oom_kill']} of this lane's processes below its share",
+            file=sys.stderr,
+            flush=True,
+        )
     if code < 0:
         if -code != signal.SIGKILL:
             signal.signal(-code, signal.SIG_DFL)
         os.kill(os.getpid(), -code)
     return code
+
+
+def kill_scope(unit: str) -> None:
+    """SIGKILL all a lane's scope holds once its main process died too abruptly to end
+    it, saying so when the user manager cannot, since what it holds then runs on."""
+    kill = ["systemctl", "--user", "kill", "--signal=SIGKILL", "--", unit]
+    try:
+        done = _RUN(
+            kill,
+            capture_output=True,
+            text=True,
+            timeout=SCOPE_SECONDS,
+            env=os.environ | {"LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"bounded-suite: could not end {unit} ({error!r})", file=sys.stderr)
+        return
+    # A scope that has emptied is unloaded, so systemctl finds nothing to kill.
+    if done.returncode and "not loaded" not in done.stderr:
+        print(
+            f"bounded-suite: could not end {unit}: {done.stderr.strip()}",
+            file=sys.stderr,
+        )
 
 
 def enter(budget: Budget) -> None:
@@ -282,16 +350,12 @@ def guard(
                         os.kill(pid, signal.SIGKILL)
 
 
-def end_lanes(pids: Collection[int], units: Collection[str] = ()) -> None:
-    """End each lane's session with SIGTERM and all left in its scope with SIGKILL,
-    never through `Popen.terminate`, whose poll would reap a lane `os.wait` reports."""
+def end_lanes(pids: Collection[int]) -> None:
+    """Send SIGTERM to each lane's whole session, whose scoped main process then ends
+    the rest of its scope; never `Popen.terminate`, whose poll would reap the lane."""
     for pid in pids:
         with contextlib.suppress(OSError):
             os.killpg(pid, signal.SIGTERM)
-    if units:
-        # A scope holds every descendant, one that left the lane's session included.
-        kill = ["systemctl", "--user", "kill", "--signal=SIGKILL", "--", *units]
-        _RUN(kill, capture_output=True, check=False)
 
 
 class _Stops:
@@ -449,6 +513,8 @@ def run(
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     stops = _Stops()
+    # A token beside the id, so a reused process id never names a scope still held.
+    run_id = f"{os.getpid()}-{os.urandom(3).hex()}"
     with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
         try:
             stops.take()
@@ -459,7 +525,7 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
-                    unit = f"ge-lane-{os.getpid()}-{started}.scope"
+                    unit = f"ge-lane-{run_id}-{started}.scope"
                     scope = lane_scope(budget, unit)
                     command = [
                         *(*scope, python, "-m", "pytest", "-c", "pyproject.toml"),
@@ -487,8 +553,10 @@ def run(
                     continue
                 process, lane, chunk, log, unit = running.pop(pid)
                 # Anything its tests left running goes with it.
-                end_lanes([pid], [unit] if unit else [])
+                end_lanes([pid])
                 process.returncode = code = exit_code(pid, status, over)
+                if unit and code == -signal.SIGKILL:
+                    kill_scope(unit)  # its main process could not end the scope
                 free.append(lane)
                 codes.add(code)
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
@@ -507,10 +575,10 @@ def run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    end_lanes(list(running), [u[4] for u in running.values() if u[4]])
+                    end_lanes(list(running))
         finally:
             stop.set()
-            end_lanes(list(running), [u[4] for u in running.values() if u[4]])
+            end_lanes(list(running))
             stops.restore()
     if fatal:
         return fatal

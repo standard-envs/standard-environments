@@ -59,12 +59,12 @@ def module_files(tree: str) -> dict[str, tuple[str, ...]]:
 
 @functools.cache
 def package_map(tree: str) -> dict[str, str]:
-    """Each tracked module file with its dotted name, for resolving relative imports."""
+    """Each tracked module file with its dotted name, a top-level package's own name
+    included, for resolving relative imports."""
     return {
-        path: name
-        for name, paths in module_files(tree).items()
+        path: dotted_names(path)[-1]
+        for paths in module_files(tree).values()
         for path in paths
-        if "." in name
     }
 
 

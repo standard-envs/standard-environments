@@ -321,6 +321,26 @@ def test_without_a_map_a_relative_dynamic_import_is_resolved_against_its_package
     assert "services/worker/tests/test_other.py" not in gate.import_readers(VISIBLE)
 
 
+def test_without_a_map_a_top_level_package_s_relative_import_reaches_its_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`from .visibility import X` in `ge_api/__init__.py` imports `ge_api.visibility`,
+    so a test that imports only the package reaches the module."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _commit(
+        tmp_path,
+        {
+            VISIBLE: VISIBILITY,
+            "services/api/src/ge_api/__init__.py": "from .visibility import X\n",
+            "services/worker/tests/test_package.py": "import ge_api\n",
+            "services/worker/tests/test_other.py": "import json\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    assert "services/worker/tests/test_package.py" in gate.import_readers(VISIBLE)
+    assert "services/worker/tests/test_other.py" not in gate.import_readers(VISIBLE)
+
+
 def test_without_a_map_a_computed_loader_test_stays_in_the_owning_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

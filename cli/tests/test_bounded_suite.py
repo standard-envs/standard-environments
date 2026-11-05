@@ -90,28 +90,91 @@ def test_each_lane_runs_in_a_scope_of_its_own_share(
     assert bounded_suite.lane_scope(GATE, "ge-lane-1-2.scope") == []
 
 
-def test_the_kernel_s_kills_are_read_from_the_process_s_own_cgroup(
+def test_a_scope_s_events_are_read_from_the_process_s_own_cgroup(
     tmp_path: Path,
 ) -> None:
-    """The count is the `oom_kill` line of the cgroup `/proc/self/cgroup` names."""
+    """The folder is the one `/proc/self/cgroup` names, and its `memory.events` holds
+    the limit's own OOM count apart from every OOM killer's kills."""
     (tmp_path / "cgroup").write_text("1:net_cls:/\n0::/app.slice/ge-lane-1-2.scope\n")
     scope = tmp_path / "fs/app.slice/ge-lane-1-2.scope"
     scope.mkdir(parents=True)
     (scope / "memory.events").write_text("low 0\nmax 87\noom 3\noom_kill 2\n")
-    assert (
-        bounded_suite.oom_kills((str(tmp_path / "cgroup"), str(tmp_path / "fs"))) == 2
-    )
+    found = bounded_suite.own_cgroup((str(tmp_path / "cgroup"), str(tmp_path / "fs")))
+    assert found == scope
+    assert bounded_suite.memory_events(found) == {
+        "low": 0,
+        "max": 87,
+        "oom": 3,
+        "oom_kill": 2,
+    }
 
 
-def test_a_supervised_lane_ends_as_its_command_did_unless_the_kernel_killed_in_it(
+@pytest.mark.parametrize(
+    ("events", "code", "said"),
+    [
+        ({}, 3, ""),
+        ({"oom": 1, "oom_kill": 1}, bounded_suite.OVER_BUDGET, "passed its share"),
+        ({"oom": 0, "oom_kill": 1}, 3, "host ran out of memory"),
+    ],
+)
+def test_a_supervised_lane_is_over_budget_only_when_its_own_limit_ran_out(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    events: dict[str, int],
+    code: int,
+    said: str,
 ) -> None:
-    """A kill in the lane's scope reads as over budget, whatever pytest then said."""
+    """A kill under the scope's own limit reads as over budget; one the host's OOM
+    killer made below the share keeps pytest's own result and says so."""
+    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: tmp_path)
+    monkeypatch.setattr(bounded_suite, "end_the_rest", lambda scope: None)
+    monkeypatch.setattr(bounded_suite, "memory_events", lambda scope: events)
     exits = [sys.executable, "-c", "raise SystemExit(3)"]
-    monkeypatch.setattr(bounded_suite, "oom_kills", lambda: 0)
-    assert bounded_suite.supervise(exits) == 3
-    monkeypatch.setattr(bounded_suite, "oom_kills", lambda: 1)
-    assert bounded_suite.supervise(exits) == bounded_suite.OVER_BUDGET
+    assert bounded_suite.supervise(exits) == code
+    assert said in capsys.readouterr().err
+
+
+def test_ending_the_rest_of_a_scope_spares_only_its_main_process(
+    tmp_path: Path,
+) -> None:
+    """Every other member the scope lists gets SIGKILL, wherever its session is."""
+    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    try:
+        (tmp_path / "cgroup.procs").write_text(f"{os.getpid()}\n{child.pid}\n")
+        bounded_suite.end_the_rest(tmp_path)
+        assert child.wait(timeout=5) == -signal.SIGKILL
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.parametrize(
+    ("systemctl", "said"),
+    [
+        ("exec sleep 30", "could not end"),
+        ("echo 'Failed to kill unit u: Access denied' >&2; exit 1", "Access denied"),
+        ("echo 'Failed to kill unit u: Unit u not loaded.' >&2; exit 1", ""),
+    ],
+)
+def test_ending_a_scope_through_the_user_manager_is_bounded_and_said_when_it_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    systemctl: str,
+    said: str,
+) -> None:
+    """A hung or refusing user manager costs the run at most its timeout and a line
+    on stderr; a scope already gone is no failure."""
+    (tmp_path / "systemctl").write_text(f"#!/bin/sh\n{systemctl}\n")
+    (tmp_path / "systemctl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(bounded_suite, "SCOPE_SECONDS", 0.5)
+    started = time.monotonic()
+    bounded_suite.kill_scope("ge-lane-1-2.scope")
+    assert time.monotonic() - started < 10
+    err = capsys.readouterr().err
+    assert said in err if said else err == ""
 
 
 def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
@@ -401,16 +464,16 @@ STOPPABLE = (
 
 
 def _stoppable(
-    tmp_path: Path, hup: str = "SIG_DFL"
+    tmp_path: Path, hup: str = "SIG_DFL", detached: bool = False
 ) -> tuple[subprocess.Popen[bytes], int, int]:
-    """A runner with SIGHUP at *hup* whose one test started a child, and the lane's
-    and the child's ids once the test recorded them."""
+    """A runner with SIGHUP at *hup* whose one test started a child (in a session of
+    its own when *detached*), and the lane's and the child's ids once recorded."""
     record = tmp_path / "pids"
     _write(
         tmp_path,
         {
             "pyproject.toml": "[tool.pytest.ini_options]\n",
-            "test_a.py": _starts_a_child(record),
+            "test_a.py": _starts_a_child(record, detached=detached),
         },
     )
     runner = subprocess.Popen(
@@ -578,6 +641,40 @@ def test_a_child_that_left_its_session_ends_with_its_lane(tmp_path: Path) -> Non
     assert _one_lane(tmp_path, {"test_a.py": child}, 512) == 0
     (_, detached) = _recorded(record)
     assert _ends(detached), "the detached child outlived its lane"
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_a_stopped_run_ends_a_child_that_left_its_lane_s_session(
+    tmp_path: Path,
+) -> None:
+    """A stop reaches a detached child through its lane's scope, which the lane's
+    main process ends before it stops."""
+    runner, _, child = _stoppable(tmp_path, detached=True)
+    try:
+        runner.send_signal(signal.SIGTERM)
+        assert runner.wait(timeout=30) != 0
+        assert _ends(child), "the detached child outlived the stopped run"
+    finally:
+        runner.kill()
+        runner.wait()
+
+
+@pytest.mark.usefixtures("capped_host")
+def test_a_fatal_chunk_ends_the_other_lane_s_detached_child(tmp_path: Path) -> None:
+    """When one chunk is killed, a detached child in the other lane ends with it."""
+    first = tmp_path / "first"
+    wait = "    for _ in range(1200):\n"
+    wait += f"        if pathlib.Path({str(first)!r}).exists():\n            break\n"
+    wait += "        time.sleep(0.05)\n"
+    files = {
+        "test_a.py": _starts_a_child(first, detached=True),
+        "test_b.py": "import os, pathlib, signal, time\n\n\ndef test_kill():\n"
+        + wait
+        + "    os.kill(os.getpid(), signal.SIGKILL)\n",
+    }
+    assert _run(tmp_path, files, lanes=2) == 128 + 9
+    (_, detached) = _recorded(first)
+    assert _ends(detached), "the other lane's detached child outlived the run"
 
 
 def test_a_reused_process_id_does_not_inherit_an_earlier_over_budget_mark() -> None:
