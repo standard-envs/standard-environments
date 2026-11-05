@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T15:21:12Z"
+  kind: reread
+  status: pass
+  method: "Read each new row and table cell against its cited source: workos-identity-lifecycle.md lines 158-165, deps.get_current_user, api_keys (cap and hourly rate), run_purge_route (admin plus preview token), human_reviews.py line 110 CSP, web/next.config.ts and web/src/proxy.ts (no security headers), config.dev_header_is_local_only, the evidence control row (counted_evidence since 2026-10-19) for the score-counting degradation row, and the runbooks folder list; the degradation rows citing TM-11, TM-13, TM-22, TM-25 and TM-30 restate those rows, not their code. Not checked: WorkOS dashboard settings, load balancer or Cloud Run headers, whether the role comes from the database or the token. The existing 26 rows whose review dates passed were not re-read and keep their dates."
+  details: "Adds TM-31 to TM-35 (account takeover at sign-in, session outliving revocation, no incident runbook, browser security headers, single-approver admin actions), extends TM-13 and TM-22, adds a Degradation policy section, records that the TM-01 dev-header acceptance lapsed on 2026-10-17, and adds six sources."
