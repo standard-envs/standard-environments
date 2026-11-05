@@ -139,7 +139,8 @@ succeeds; verified token expiry uses one deadline and an outgoing-send check.
 
 Two fixed-token clients on Node 24.22.1 and native Postgres 18.6 made 12 actual
 authorization calls per quiet 16-second baseline window and zero in each of three
-patched windows, with equal data. Same-transaction revoke/write, user disable,
+patched windows, with equal data. A normal comparison requires windows and
+successful baseline reads from each client. Same-transaction revoke/write, user disable,
 outage recovery, principal mismatch and cache restart catch-up passed. Quiet
 expiry with the permission endpoint down reached both clients after 3 ms with no
 additional authorization calls or later data delivery.
@@ -148,8 +149,8 @@ Two independent raw sockets in one client group also passed: the selected
 background socket expired in its deadline's millisecond while its valid peer
 received a later write without another authorization call. Revocation delivered
 a row deletion and withheld later writes; disabling the user closed that peer.
-The raw clients decoded actual frames with the pinned `PokeHandler` and never
-refreshed auth or reconnected.
+The raw clients validate text frames against the pinned downstream schema, decode
+pokes with `PokeHandler`, and never refresh auth or reconnect.
 
 The busy-lock case pauses both outgoing sends before the deadline check while a
 real ViewSyncer operation holds its lock, queues another WAL write and releases

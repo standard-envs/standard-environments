@@ -29,6 +29,12 @@ test('proof patch applies reproducibly and a second application changes no bytes
   try {
     await applyAuthEventsProofPatch(value.root);
     const before = await Promise.all(files.map(file => readFile(join(value.packageRoot, 'out', file), 'utf8')));
+    assert.match(before[0], /authorizationExpiresAt: valita_exports\.number\(\)\.optional\(\)/);
+    assert.match(before[1], /invalidateAuthorization\(\)\s*\{\s*this\.#cache\.destroy\(\)/);
+    assert.match(before[2], /revalidateAt: this\.#nextRevalidateAt\(authorizationExpiresAt\)/);
+    assert.match(before[3], /previous\.revision !== current\.revision.*ge-authorization-change/);
+    assert.match(before[4], /if \(!this\.#authorizationAllowed\(\)\) return/);
+    assert.match(before[5], /case "ge-authorization-change": this\.#geAuthorizationPending = true/);
     await applyAuthEventsProofPatch(value.root);
     assert.deepEqual(await Promise.all(files.map(file => readFile(join(value.packageRoot, 'out', file), 'utf8'))), before);
     assert.ok(before.every(source => source.startsWith('//# ge-auth-events-proof:1\n')));
