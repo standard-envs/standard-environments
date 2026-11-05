@@ -2346,8 +2346,16 @@ class CustomBenchmarkRead(BaseModel):
 
     benchmark_id: UUID
     owner_id: str
+    #: The owner's display name, shown on Community cards.
+    owner_name: str | None = None
     can_edit: bool = False
     can_share: bool = False
+    #: Whether the caller may launch runs: Edit access, or a published benchmark.
+    can_launch: bool = False
+    #: Whether the caller is an admin who may publish or unpublish it.
+    can_publish: bool = False
+    #: Published, and the caller is not an admin: its fields and members cannot change.
+    locked: bool = False
     #: A repository keeps it, so whoever reads it can open Prompts; a share may be View.
     has_prompts: bool = False
     name: str
@@ -2360,6 +2368,8 @@ class CustomBenchmarkRead(BaseModel):
     tags: list[str]
     task_count: int
     archived_at: datetime | None
+    #: When an admin published it; null while private.
+    published_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

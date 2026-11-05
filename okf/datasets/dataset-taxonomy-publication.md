@@ -780,6 +780,11 @@ terms (`TaxonomyRegistryRead` in `schemas.py`), so a new term or cap on the
 domain, capability or environment axis needs no client change. A new axis does:
 the API stores only those three key lists, and the form maps only those axes.
 
+A custom benchmark an admin publishes (2026-11-05) still stays out of `/datasets`, the Library and
+`site_counts`: it is listed on its own Community page from `GET /custom-benchmarks?public=true`, which
+filters on the benchmark's own `domain_keys` and `capability_keys`, one key each
+(`okf/datasets/custom-benchmarks.md`, Publishing).
+
 The web task wire now reads the `domains` and `capabilities` assignments, and
 `CorpusTask` exposes the primary keys that prefill a new benchmark. It also reads an
 optional `run_readiness` into `CorpusTask.runReadiness`, left off when the API sends none.

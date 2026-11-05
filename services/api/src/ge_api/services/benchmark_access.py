@@ -27,10 +27,12 @@ from ge_api.services.task_access import (
     benchmark_grant as benchmark_grant,
 )
 from ge_api.services.task_access import (
-    shared_task as shared_task,
+    is_published,
+    public_benchmark,
+    visible_to,
 )
 from ge_api.services.task_access import (
-    visible_to,
+    shared_task as shared_task,
 )
 from ge_core.ports.identity import Principal, Role
 
@@ -48,33 +50,73 @@ def edit_grant_applies(principal: Principal, benchmark: CustomBenchmark) -> bool
 def benchmark_access(
     principal: Principal, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
-    """Owners and operators retain access; other accounts need an explicit grant."""
+    """Owners and operators retain access; other accounts need an explicit grant, or
+    for reads a published benchmark."""
     if principal.is_admin:
         return sa.true()
+    # Review finding (PR 1498, throttle Community Prompts reads before GitHub) declined:
+    # nothing measured shows GitHub quota or load trouble, and no cap is added without
+    # that; a View share already reaches the same read, and readers are signed in.
     return sa.or_(
         CustomBenchmark.owner_id == principal.user_id,
         benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
+        sa.false() if edit else public_benchmark(),
     )
+
+
+def launch_access(principal: Principal) -> sa.ColumnElement[bool]:
+    """Who may launch runs over the benchmark: Edit access, or any signed-in account
+    on a published benchmark."""
+    # Review finding (PR 1498, a lab account's Edit grant launches nothing) does not
+    # hold: each selected task is checked with `runnable_to` next, so a lab account runs
+    # tasks it owns or reaches by publication or direct share, and 409 names the rest
+    # (`test_custom_run_checks_selected_task_execution_rights`).
+    return sa.or_(benchmark_access(principal, edit=True), public_benchmark())
+
+
+def may_launch(benchmark: CustomBenchmark, *, can_edit: bool) -> bool:
+    """`launch_access` for one loaded benchmark; the launch checks liveness itself."""
+    return can_edit or is_published(benchmark)
+
+
+async def lock_in_id_order(
+    session: AsyncSession,
+    where: sa.ColumnElement[bool],
+    exclusive: sa.ColumnElement[bool],
+) -> None:
+    """Lock the benchmarks *where* selects one at a time in id order, exclusively where
+    *exclusive* holds and shared otherwise, so writers mixing both cannot deadlock."""
+    rows = await session.execute(
+        sa.select(CustomBenchmark.benchmark_id, exclusive)
+        .where(where)
+        .order_by(CustomBenchmark.benchmark_id)
+    )
+    for benchmark_id, is_exclusive in rows.tuples().all():
+        await session.execute(
+            sa.select(CustomBenchmark.benchmark_id)
+            .where(CustomBenchmark.benchmark_id == benchmark_id)
+            .with_for_update(read=not is_exclusive)
+        )
 
 
 async def lock_task_benchmark_grants(
     session: AsyncSession, task: Task, principal: Principal
 ) -> None:
-    """Hold granting benchmark rows through a foreign task write and its final check."""
+    """Hold the benchmark rows that open a foreign task through its write and final
+    check: Edit grants exclusively, publications shared so launches go on."""
     if principal.is_admin or task.contributor_id == principal.user_id:
         return
-    await session.execute(
-        sa.select(CustomBenchmark.benchmark_id)
-        .join(
-            CustomBenchmarkTask,
-            CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
-        )
-        .where(
-            CustomBenchmarkTask.task_id == task.task_id,
-            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
-        )
-        .order_by(CustomBenchmark.benchmark_id)
-        .with_for_update(of=CustomBenchmark)
+    edit = benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True)
+    holding = sa.select(CustomBenchmarkTask.benchmark_id).where(
+        CustomBenchmarkTask.task_id == task.task_id
+    )
+    await lock_in_id_order(
+        session,
+        sa.and_(
+            CustomBenchmark.benchmark_id.in_(holding),
+            sa.or_(edit, public_benchmark()),
+        ),
+        edit,
     )
 
 
@@ -110,7 +152,10 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
             sa.or_(
                 CustomBenchmark.owner_id == principal.user_id,
                 sa.and_(
-                    benchmark_grant(principal, CustomBenchmark.benchmark_id),
+                    sa.or_(
+                        benchmark_grant(principal, CustomBenchmark.benchmark_id),
+                        public_benchmark(),
+                    ),
                     ~unapproved,
                 ),
             ),
