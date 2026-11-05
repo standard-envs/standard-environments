@@ -1191,6 +1191,8 @@ async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     assert row.built_image_id is None
 
 
+# Listener-loss lifecycle cases share this module's job/spec fixtures and drive path;
+# moving them solely for file length would duplicate or export those private helpers.
 @pytest.mark.parametrize("max_attempts", [1, 2])
 async def test_unavailable_cancellation_listener_retries_with_pending_spec(
     session, users, tmp_path, monkeypatch, max_attempts

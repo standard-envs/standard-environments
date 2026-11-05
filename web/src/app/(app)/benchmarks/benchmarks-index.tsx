@@ -11,6 +11,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
+import { BenchmarkSections } from "@/components/benchmark-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
 import { IncompleteRoundProgress, contributorsText } from "@/components/round-completion";
@@ -99,9 +100,10 @@ export function BenchmarksIndex() {
             }}
           />
         ) : (
-          <p className="mt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-3">
             <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>
-          </p>
+            <BenchmarkSections current="library" />
+          </div>
         )}
 
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />

@@ -1,5 +1,5 @@
-"""Custom benchmarks, owner-only: another user's answers like a missing one.
-Members arrive through forks or exact owned versions, on create or append."""
+"""Custom benchmarks: another user's answers like a missing one unless shared or
+published. Members arrive through forks or exact owned versions, on create or append."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from ge_api import leaderboard_admission
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     Contributor,
     CoreServices,
@@ -70,6 +71,7 @@ from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
 )
+from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.benchmark_sharing import (
     grant_benchmark,
     require_grant_change,
@@ -95,6 +97,7 @@ from ge_api.services.custom_benchmarks import (
     find_exact,
     list_members,
     list_owned,
+    list_published,
     load_owned,
     owned_detail,
     require_live,
@@ -188,12 +191,44 @@ async def list_custom_benchmarks(
     shared: Annotated[
         bool, Query(description="Select benchmarks shared with the caller.")
     ] = False,
+    public: Annotated[
+        bool,
+        Query(description="Select published benchmarks, newest published first."),
+    ] = False,
+    q: Annotated[
+        str | None,
+        Query(max_length=200, description="With public: name or description text."),
+    ] = None,
+    domain: Annotated[
+        str | None, Query(max_length=128, description="With public: a domain key.")
+    ] = None,
+    capability: Annotated[
+        str | None,
+        Query(max_length=128, description="With public: a capability key."),
+    ] = None,
 ) -> Page[CustomBenchmarkRead]:
-    """Page owned live benchmarks, or recipient benchmarks when shared=true."""
+    """Page owned live benchmarks, recipient benchmarks when shared=true, or the
+    published Community benchmarks when public=true."""
     limit = min(limit, settings.max_page_size)
-    rows, total = await list_owned(
-        session, principal, limit=limit, offset=offset, shared=shared
-    )
+    if shared and public:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="choose shared or public, not both",
+        )
+    if public:
+        rows, total = await list_published(
+            session,
+            principal,
+            limit=limit,
+            offset=offset,
+            q=q,
+            domain=domain,
+            capability=capability,
+        )
+    else:
+        rows, total = await list_owned(
+            session, principal, limit=limit, offset=offset, shared=shared
+        )
     return Page(
         items=[benchmark_read(row, principal) for row in rows],
         total=total,
@@ -255,6 +290,50 @@ async def read_benchmark(
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     return benchmark_read(row, principal)
+
+
+async def _publication(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID, *, published: bool
+) -> CustomBenchmarkRead:
+    """Publish or unpublish, then read the benchmark back as the admin sees it."""
+    try:
+        await set_published(session, principal, benchmark_id, published=published)
+        row = await owned_detail(session, principal, benchmark_id)
+    except (
+        CustomBenchmarkNotFound,
+        CustomBenchmarkInvalid,
+        CustomBenchmarkConflict,
+    ) as exc:
+        raise http_error(exc) from exc
+    await session.commit()
+    return benchmark_read(row, principal)
+
+
+@router.post(
+    "/{benchmark_id}/publish",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="Publish a custom benchmark to every signed-in account (admins)",
+)
+async def publish_benchmark(
+    benchmark_id: UUID, principal: Admin, session: DbSession
+) -> CustomBenchmarkRead:
+    """Opens a live benchmark to every signed-in account: read, run and fork its
+    members; refused while a generated member awaits security approval."""
+    return await _publication(session, principal, benchmark_id, published=True)
+
+
+@router.post(
+    "/{benchmark_id}/unpublish",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="Make a published custom benchmark private again (admins)",
+)
+async def unpublish_benchmark(
+    benchmark_id: UUID, principal: Admin, session: DbSession
+) -> CustomBenchmarkRead:
+    """Returns the benchmark to its owner, operators and named recipients."""
+    return await _publication(session, principal, benchmark_id, published=False)
 
 
 @router.patch(
@@ -674,7 +753,7 @@ async def read_private_round_completion(
     async def plan() -> RoundCompletion:
         """Find the row's round, then plan the work that fills it."""
         row = await owned_detail(session, principal, benchmark_id)
-        require_launchable(row.benchmark, can_edit=row.edit_granted)
+        require_launchable(row.benchmark, can_launch=row.launch_granted)
         found = await private_round_gap(
             session,
             principal,
