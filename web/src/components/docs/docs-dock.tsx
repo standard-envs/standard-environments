@@ -55,7 +55,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
         {visible && <>
           <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
             <strong className="mr-auto">Documentation</strong>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={(event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={/** Update the follow setting. */ (event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
             <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
           </div>
           {docs.appNotice && <p role="status" className="border-b border-border p-3 text-sm text-muted">{docs.appNotice}</p>}

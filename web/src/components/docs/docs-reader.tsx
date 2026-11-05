@@ -85,18 +85,18 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
     pendingTarget.current = undefined;
     docs.select(nextSlug, blockId);
     if (docs.follow) {
-      const selectedPage = tree.data?.find((item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
-      const bindings = selectedPage?.targets.filter((binding) => DOCS_TARGETS.some((target) => target.key === binding.key)) ?? [];
-      const target = blockId ? bindings.find((binding) => binding.block_id === blockId) : bindings[0];
+      const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
+      const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
+      const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
       if (target) docs.showInApp(target.key);
     }
   }
   /** Resolve a followed control after published bindings load. */
-  useEffect(() => {
+  useEffect(/** Follow the latest app target after bindings load. */ () => {
     /** Select the guide bound to the most recently followed control. */
     function resolveTarget() {
       const pending = pendingTarget.current;
-      const binding = pending && DOCS_TARGETS.find((target) => target.key === pending.key);
+      const binding = pending && DOCS_TARGETS.find(/** Find the registered documentation target. */ (target) => target.key === pending.key);
       if (pending && binding) {
         const inDestination = pathname === binding.href || pathname.startsWith(`${binding.href}/`);
         if (!inDestination && (pending.arrived || pathname !== pending.source)) pendingTarget.current = undefined;
@@ -104,15 +104,15 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
       }
       const key = pendingTarget.current?.key ?? docs.contextTarget;
       if (!key) return;
-      const targetPage = tree.data?.find((item) => item.targets.some((target) => target.key === key));
-      const target = targetPage?.targets.find((item) => item.key === key);
+      const targetPage = tree.data?.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
+      const target = targetPage?.targets.find(/** Find this page’s binding for the target. */ (item) => item.key === key);
       if (!targetPage || !target) return;
       pendingTarget.current = undefined;
       docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
     }
-    const listener = (event: Event) => { pendingTarget.current = { key: (event as CustomEvent<string>).detail, source: window.location.pathname, arrived: false }; resolveTarget(); };
+    const listener = /** Record the newly followed documentation target. */ (event: Event) => { pendingTarget.current = { key: (event as CustomEvent<string>).detail, source: window.location.pathname, arrived: false }; resolveTarget(); };
     resolveTarget(); window.addEventListener("ge:docs-target", listener);
-    return () => window.removeEventListener("ge:docs-target", listener);
+    return /** Remove the registered event listener. */ () => window.removeEventListener("ge:docs-target", listener);
   }, [docs, pathname, tree.data]);
   /** Scroll only the documentation passage, leaving the app pane in place. */
   useEffect(/** Scroll the selected documentation passage into view. */ () => {
@@ -157,9 +157,9 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
           </div></header>
           <div ref={article}><DocsBlocks blocks={page.data.blocks} /></div>
-          {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map((target) => {
-            const registered = DOCS_TARGETS.find((item) => item.key === target.key);
-            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={() => docs.showInApp(target.key)}>Show {registered.label} in app</Button>;
+          {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map(/** Offer a button to reveal this app target. */ (target) => {
+            const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
+            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(target.key)}>Show {registered.label} in app</Button>;
           })}</div>}
         </div>}
     </div></section>
