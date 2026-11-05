@@ -4,7 +4,7 @@ title: "Pants pilot: native workspace lockfile admission"
 description: "The November 2026 Pants experiment stopped at unchanged uv.lock consumption."
 resource: "uv.lock"
 tags: [runbook, testing, tooling]
-timestamp: "2026-11-05T16:38:50+00:00"
+timestamp: "2026-11-05T16:59:17+00:00"
 status: draft
 sources:
   - "uv.lock"
@@ -38,7 +38,13 @@ The admission failure stopped graph expansion and test execution.
 was released on 2026-08-27;
 [scie-pants 0.13.2](https://github.com/pantsbuild/scie-pants/releases/tag/v0.13.2)
 on 2026-04-22. Both were stable and older than 14 days on 2026-11-05.
-Newer release candidates were excluded; launcher 0.13.4 was only seven days old.
+Newer release candidates were excluded.
+Stable [Pants 2.33.2](https://github.com/pantsbuild/pants/releases/tag/release_2.33.2)
+was released on 2026-11-01, only four days before the experiment.
+The separate [scie-pants 0.13.4 launcher release](https://api.github.com/repos/pantsbuild/scie-pants/releases/tags/v0.13.4)
+was published on 2026-10-29, only seven days before the experiment. Its official
+release record names `v0.13.4` and marks it stable; launcher and engine versions
+belong to separate release streams.
 The engine's bootstrap interpreter is separate from the application interpreter;
 application code was constrained to `CPython==3.13.12`.
 
