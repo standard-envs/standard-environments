@@ -117,3 +117,10 @@
   status: pass
   method: "Read the changed curate-row clause against _ObjectStore._stop_if_asked and its two calls (each _stage chunk, and before _materialise's copy) and curate_dataset passing should_stop to the store; test_a_stop_request_ends_a_large_file_copy_between_chunks fails with the previous curator. The rest of the note was not re-read."
   details: "Curate row: a cancelled attempt also stops between the 1 MiB chunks of each file copy."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T09:06:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the curate-row clause 'between the 1 MiB chunks of each file it copies' against both copies in _ObjectStore: _stage's read loop and _copy_object (used by _materialise for a file needing its own inode), each polling _stop_if_asked per chunk; test_a_stop_request_ends_an_executable_materialisation_between_chunks fails with the previous curator. The rest of the note was not re-read."
+  details: "The per-chunk cancel now covers the executable-mode materialisation copy as well."

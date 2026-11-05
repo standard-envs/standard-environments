@@ -504,6 +504,8 @@ class _ObjectStore:
         cache: _DigestCache | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
+        """Store objects under `root`; `should_stop`, polled before every copied chunk,
+        makes a copy refuse as `cancelled`."""
         self.root = root
         self._should_stop = should_stop
         self.blobs: dict[str, int] = {}
@@ -607,6 +609,31 @@ class _ObjectStore:
             raise CurationRefused(
                 "cancelled", f"curation attempt was cancelled: {display}"
             )
+
+    def _copy_object(self, source: Path, target: Path, display: str) -> None:
+        """Copy a stored object to a new `target` chunk by chunk, polling `should_stop`;
+        a stopped copy removes its partial file."""
+        reader = os.open(source, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        try:
+            writer = os.open(
+                target,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC,
+                REGULAR_MODE,
+            )
+            try:
+                while True:
+                    self._stop_if_asked(display)
+                    chunk = os.read(reader, _CHUNK)
+                    if not chunk:
+                        break
+                    _write_all(writer, chunk)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+            finally:
+                os.close(writer)
+        finally:
+            os.close(reader)
 
     def discard(self, tree: Path) -> None:
         """Drop an emitted task tree and every link source inside it.
@@ -847,8 +874,7 @@ class _ObjectStore:
             # 0644 by construction, and chmod would follow the link into the
             # object and rewrite every other file sharing it, so this one gets
             # its own inode and becomes the link source for the rest.
-            self._stop_if_asked(display)
-            shutil.copyfile(_object_path(self.root, digest), target)
+            self._copy_object(_object_path(self.root, digest), target, display)
             target.chmod(mode)
             self._links[(digest, mode)] = target
             return
@@ -1404,7 +1430,7 @@ def curate_dataset(
     should_stop: Callable[[], bool] | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a deterministic V1 envelope.
-    `should_stop` is polled per member and file chunk; true refuses as `cancelled`."""
+    `should_stop` is polled per member and per copied chunk; true means `cancelled`."""
     limits = limits or ImportLimits()
     if source_tasks_path.is_absolute() or any(
         part in {"", ".", ".."} for part in source_tasks_path.parts

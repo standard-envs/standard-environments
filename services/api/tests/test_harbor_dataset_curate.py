@@ -1572,6 +1572,44 @@ def test_a_stop_request_ends_a_large_file_copy_between_chunks(
     assert not list((tmp_path / "envelope").glob(".curate-staging/incoming-*"))
 
 
+def test_a_stop_request_ends_an_executable_materialisation_between_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel landing while an executable gets its own inode stops that copy too."""
+    size = 6 * 1024 * 1024
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        extra_files={"environment/tool.bin": (b"y" * size, 0o755)},
+    )
+    import ge_api.services.harbor_dataset_curate as hdc
+
+    written = [0]
+    real_write_all = hdc._write_all
+
+    def counting_write_all(fd: int, data: bytes) -> None:
+        """Count the bytes the curator copies, staging and materialising alike."""
+        written[0] += len(data)
+        real_write_all(fd, data)
+
+    monkeypatch.setattr(hdc, "_write_all", counting_write_all)
+    envelope = tmp_path / "envelope"
+
+    with pytest.raises(CurationRefused) as caught:
+        # Staging writes `size` bytes; the stop lands 2 MiB into the 0755 copy.
+        curate_dataset(
+            source,
+            envelope,
+            should_stop=lambda: written[0] >= size + 2 * 1024 * 1024,
+        )
+
+    assert caught.value.code == "cancelled"
+    assert size < written[0] < 2 * size
+    assert not list(envelope.rglob("tool.bin"))
+
+
 # --- Round 2: origin, the gates' end-to-end tests, and app records -----------
 
 
