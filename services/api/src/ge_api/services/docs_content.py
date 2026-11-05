@@ -118,13 +118,16 @@ def inline_text(content: Any) -> str:
             and isinstance(item.get("href"), str)
             and safe_link(item["href"])
         ):
+            link_content = item.get("content")
+            if not isinstance(link_content, list):
+                raise ValueError("link content must be an inline array")
             if any(
                 span.get("type") != "text"
-                for span in item.get("content", [])
+                for span in link_content
                 if isinstance(span, dict)
             ):
                 raise ValueError("links may contain text only")
-            text.append(inline_text(item.get("content")))
+            text.append(inline_text(link_content))
         else:
             raise ValueError("unsupported inline content")
     return "".join(text)
@@ -256,7 +259,11 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ):
                 raise ValueError("block IDs must be unique identifiers")
             seen.add(key)
-            if len(seen) > 1000 or block.get("type") not in BLOCK_TYPES:
+            if (
+                len(seen) > 1000
+                or not isinstance(block.get("type"), str)
+                or block["type"] not in BLOCK_TYPES
+            ):
                 raise ValueError("unsupported block type or too many blocks")
             props = block.get("props", {})
             if not isinstance(props, dict):

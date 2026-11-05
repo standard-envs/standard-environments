@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-02-contracts"
+  at: "2026-11-05T23:08:31Z"
+  kind: reread
+  status: pass
+  method: "Read the content-contract section against inline_text, validate_blocks and the malformed JSON regressions; persistence and live sections were not reverified."
+  details: "Malformed link content and unhashable block type values now raise document validation errors."

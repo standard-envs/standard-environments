@@ -5,11 +5,22 @@ import io
 import json
 import re
 import warnings
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
 
 from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
@@ -25,8 +36,46 @@ def private_response(response: Response) -> None:
     response.headers["Cache-Control"] = "private, no-store"
 
 
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_BYTES + 64 * 1024
+
+
+class DocsRoute(APIRoute):
+    """Bound image multipart requests before FastAPI parses or spools them."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Leave other documentation request bodies on their existing path."""
+        handler = super().get_route_handler()
+        image_upload = self.path == "/docs/images" and "POST" in (self.methods or set())
+
+        async def bounded(request: Request) -> Response:
+            """Count actual streamed bytes even without a truthful length header."""
+            if image_upload:
+                declared = request.headers.get("content-length", "")
+                significant = declared.lstrip("0") if declared.isdecimal() else ""
+                maximum = str(MAX_IMAGE_REQUEST_BYTES)
+                if len(significant) > len(maximum) or (
+                    len(significant) == len(maximum) and significant > maximum
+                ):
+                    raise HTTPException(413, "documentation image request is too large")
+                body = bytearray()
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > MAX_IMAGE_REQUEST_BYTES:
+                        raise HTTPException(
+                            413, "documentation image request is too large"
+                        )
+                    body.extend(chunk)
+                request._body = bytes(body)
+            return await handler(request)
+
+        return bounded
+
+
 router = APIRouter(
-    prefix="/docs", tags=["docs"], dependencies=[Depends(private_response)]
+    prefix="/docs",
+    tags=["docs"],
+    dependencies=[Depends(private_response)],
+    route_class=DocsRoute,
 )
 MAX_IMAGE_FRAMES = 100
 MAX_IMAGE_DECODED_PIXELS = 25_000_000
@@ -232,8 +281,8 @@ async def upload_image(
 ) -> dict:
     """Verify at most 8 MB of image bytes and retain their shared-CAS metadata."""
     docs.operator(principal)
-    data = await file.read(8 * 1024 * 1024 + 1)
-    if not data or len(data) > 8 * 1024 * 1024:
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    if not data or len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "documentation images must be between 1 byte and 8 MB")
     content_type = await asyncio.to_thread(image_type, data)
     stored = await storage.put_bytes(data, content_type=content_type)
@@ -263,7 +312,19 @@ def read_image(storage: ObjectStorage, digest: str, size: int) -> bytes:
         return reader.read()
 
 
-@router.get("/images/{sha256}")
+@router.get(
+    "/images/{sha256}",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The requested image bytes",
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in ("image/png", "image/jpeg", "image/webp", "image/gif")
+            },
+        }
+    },
+)
 async def get_image(
     sha256: str, principal: CurrentUser, session: DbSession, storage: Storage
 ) -> Response:
