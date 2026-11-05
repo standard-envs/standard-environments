@@ -47,3 +47,10 @@
   status: pass
   method: "Review round 5 on PR 1475 (Graphite): compared TM-35's parenthetical against the TM-23 row in the same note, whose Mitigate cell says 'dual control where warranted'. The rest of the note was not re-read."
   details: "TM-35 quotes TM-23 as listing dual control only where warranted, instead of as Required."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T17:31:22Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 on PR 1475 plus a full pass over every claim this PR adds (TM-13 and TM-22 additions, TM-31 to TM-35, the Degradation policy rows, the TM-01 lapse note). New reads this round: routers/task_qa_sessions.py (IDLE_REAUTHORIZE_SECONDS=60, read_principal), routers/trials.py and services/trial_stream.may_continue_trial_stream (sharing re-checked against the opening principal), routers/live.py (no re-check), api_keys authenticate expires_at, routers/human_reviews.review_document (text/plain), web/src/components/human-review-reader.tsx (srcDoc, sandbox=''), services/human_review_renderer.py (CSP meta), workos-auth-foundation.md WORKOS_COOKIE_MAX_AGE row, main-vm.md Cloudflare tunnel; for TM-31, deps.py 429 paths (per-user slots, not auth limits), an rg for step-up/auth_time/max_age (none), workos-identity-lifecycle.md line 160 (MFA/recovery undecided) and the actor table's credential-stuffing row; for TM-33, the Signed runner publication authority section and services/upload_secrets.py; for the degradation rows, config.dev_header_is_local_only and is_local_environment, and trial_policy.counted_evidence. WorkOS dashboard settings and hosted env values were not checked."
+  details: "TM-32 credits Task QA stream re-authorization, narrows the stream gap to trial and live-event streams, adds key expiry to when a session-minted key stops, and records the web cookie lifetime setting. TM-34 credits the human-review iframe sandbox and the rendered document's CSP meta instead of the route's response header, and names the Cloudflare edge as unchecked."
