@@ -15,6 +15,8 @@ SESSION_COLUMNS = (
 # Authorization sources remain durable; their notifications never lock chat rows.
 AUTH_TABLES = (
     ("users", ("role", "is_active"), "ARRAY['user:' || r.user_id]"),
+    ("identities", ("provider", "subject", "user_id"), "ARRAY['user:' || r.user_id]"),
+    ("identity_deletions", ("provider", "subject"), "ARRAY(SELECT 'user:' || i.user_id FROM identities i WHERE i.provider = r.provider AND i.subject = r.subject)"),
     ("user_capabilities", ("user_id", "capability"), "ARRAY['user:' || r.user_id]"),
     ("user_credentials", ("user_id", "provider", "kind", "expires_at", "revoked_at"), "ARRAY['credential:' || r.credential_id]"),
     ("plugin_settings", ("launch", "credential_id"), "ARRAY['plugin:' || r.plugin]"),
@@ -39,7 +41,7 @@ AUTH_TABLES = (
 
 
 INSERT_INVALIDATES = frozenset({
-    "user_capabilities", "task_shares", "custom_benchmark_shares",
+    "identities", "identity_deletions", "user_capabilities", "task_shares", "custom_benchmark_shares",
     "custom_benchmark_tasks", "run_group_jobs", "run_group_attempt_executions",
     "analysis_jobs", "analysis_trials", "run_group_task_revisions", "draft_revision_runs",
 })
@@ -68,6 +70,7 @@ BEGIN
     END IF;
     IF NEW.generation IS DISTINCT FROM OLD.generation THEN
         NEW.execution_ended_at := NULL;
+        NEW.heartbeat_at := NULL;
     ELSIF OLD.status IN ('starting', 'running') AND NEW.status NOT IN ('starting', 'running') THEN
         NEW.execution_ended_at := clock_timestamp();
     END IF;

@@ -205,6 +205,14 @@ a missing number names its state instead of $0.00.
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.
 
+Task QA backfill requires execution or real broker activity for the latest generation.
+A new generation clears the prior heartbeat, and a terminal timestamp or usage record
+written before `:run` alone cannot create runtime usage. When that generation already has
+an attempt, its recorded launch time supplies the close's start, marked `launch_to_terminal`.
+A missing legacy attempt retains the session-creation start and current-template flags.
+The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
+Existing closes are preserved, including a provider report that the execution never started.
+
 ## Access
 
 Terraform gives the main VM's runtime account `READER` on the `billing_export`

@@ -834,8 +834,10 @@ async def test_interrupt_subscription_ignores_running_replays_and_foreign_turns(
         base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
     )
     try:
+        ready = asyncio.Event()
+        ready.set()
         await runtime._watch_interrupt(
-            SimpleNamespace(interrupt=interrupt), broker, "active"
+            SimpleNamespace(interrupt=interrupt, turn_ready=ready), broker, "active"
         )
         assert interrupted == [True]
     finally:

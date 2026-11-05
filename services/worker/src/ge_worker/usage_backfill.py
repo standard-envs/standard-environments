@@ -3,7 +3,7 @@
 Every record is written with the live key its launch path would have used, so a rerun,
 or an overlap with live records, writes nothing twice. What history cannot say is
 named on the record: a job-level machine type, the plugin job's current template
-shape, a Task QA session's start and last heartbeat.
+shape, a Task QA session's start and terminal or legacy activity close.
 
 Run once after deploy: `uv run python -m ge_worker.usage_backfill`.
 """
@@ -21,7 +21,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission, TaskQaSession
+from ge_api.db.tables import (
+    Analysis,
+    ComputeUsageAttempt,
+    JobProviderPhase,
+    JobSubmission,
+    TaskQaSession,
+)
 from ge_core.adapters.cloud_run_jobs import JobShape
 from ge_core.adapters.factory import gcp_worker_credentials
 from ge_core.lanes import METERED_LANES
@@ -206,13 +212,18 @@ async def backfill_analyses(
 async def backfill_task_qa(
     session: AsyncSession, since: datetime, shape: JobShape | None
 ) -> int:
-    """Covers AE6: each session's latest generation, closed at its last heartbeat."""
+    """Close launched generations at terminal time, with legacy activity fallback."""
     rows = await session.scalars(
         sa.select(TaskQaSession)
         .where(
             TaskQaSession.generation > 0,
             sa.or_(
                 TaskQaSession.execution_ended_at.is_not(None),
+                TaskQaSession.heartbeat_at.is_not(None),
+            ),
+            # A terminal timestamp alone does not prove this generation launched.
+            sa.or_(
+                TaskQaSession.execution.is_not(None),
                 TaskQaSession.heartbeat_at.is_not(None),
             ),
             # A live generation is closed by its own finish, never at a heartbeat.
@@ -223,18 +234,25 @@ async def backfill_task_qa(
     )
     count = 0
     for row in rows:
+        key = task_qa_attempt_key(str(row.session_id), row.generation)
+        recorded_start = await session.scalar(
+            sa.select(ComputeUsageAttempt.started_at).where(
+                ComputeUsageAttempt.attempt_key == key
+            )
+        )
+        started_at = recorded_start or row.created_at
         flags = (
             "backfill",
-            "session_start",
+            "launch_to_terminal" if recorded_start else "session_start",
             "session_terminal_close" if row.execution_ended_at else "heartbeat_close",
-            "current_template_shape",
+            *(("current_template_shape",) if recorded_start is None else ()),
         )
         ended_at = row.execution_ended_at or row.heartbeat_at
         assert ended_at is not None
         await _record(
             session,
             Launch(
-                attempt_key=task_qa_attempt_key(str(row.session_id), row.generation),
+                attempt_key=key,
                 user_id=row.owner_id,
                 feature=conversation_feature(row.plugin),
                 lane=CLOUD_RUN_LANE,
@@ -245,11 +263,11 @@ async def backfill_task_qa(
                 provisioning_model="STANDARD",
                 vcpus=shape.vcpus if shape else None,
                 memory_mib=shape.memory_mib if shape else None,
-                started_at=row.created_at,
+                started_at=started_at,
                 source=UsageSource.BACKFILL,
                 approximations=flags,
             ),
-            running_at=row.created_at,
+            running_at=started_at,
             ended_at=ended_at,
             outcome=AttemptOutcome.FAILED
             if row.status == "failed"

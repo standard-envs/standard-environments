@@ -186,21 +186,48 @@ async def test_quiet_stream_rechecks_every_revocation_source(
 async def test_credential_expiry_is_a_deadline_without_a_revision_write(
     session, active, frames, monkeypatch
 ):
-    """Clock expiry reauthorizes once even when no producer writes another row."""
+    """A controlled clock expires a quiet stream after its ready snapshot."""
+    from ge_api.services import task_qa
+
+    clock = SimpleNamespace(now=datetime.now(UTC))
+
+    class Clock(datetime):
+        """Advance stream expiry only after its authoritative ready snapshot."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Share the controlled instant with stream and credential checks."""
+            return clock.now
+
+    real_health = task_qa.credential_health
+
+    def health(credential):
+        """Keep the real credential policy while controlling its observation time."""
+        return real_health(credential, now=clock.now)
+
     session_id, _, _ = active
     row = await session.get(TaskQaSession, session_id)
-    expiry = datetime.now(UTC) + timedelta(seconds=0.5)
-    await session.execute(
-        sa.update(UserCredential)
-        .where(UserCredential.credential_id == row.credential_id)
-        .values(expires_at=expiry)
-    )
-    await session.commit()
-    iterator, _ = frames
-    await anext(iterator)
-    monkeypatch.setattr(commands, "KEEPALIVE_SECONDS", 1)
+    expiry = clock.now + timedelta(days=1)
+    observer = uuid4()
+    with commands.command_wakes.subscribe(observer) as updated:
+        commands.command_wakes.identify(observer, {f"credential:{row.credential_id}"})
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == row.credential_id)
+            .values(expires_at=expiry)
+        )
+        await session.commit()
+        await asyncio.wait_for(updated.wait(), 1)
+    monkeypatch.setattr(commands, "datetime", Clock)
+    monkeypatch.setattr(task_qa, "credential_health", health)
+    monkeypatch.setattr(commands, "KEEPALIVE_SECONDS", 0)
+    iterator, state = frames
+    assert (await anext(iterator)).startswith("event: ready")
     assert await anext(iterator) == ": keepalive\n\n"
+    assert state["reads"] == 1
+    clock.now = expiry + timedelta(seconds=1)
     assert await anext(iterator) == "event: unavailable\ndata: {}\n\n"
+    assert state["reads"] == 2
 
 
 async def test_reconnect_snapshot_catches_commands_without_relying_on_a_notice(
@@ -606,3 +633,100 @@ def test_subscription_subjects_include_frozen_jobs_and_loaded_source_references(
         "draft:draft",
         "overlay:overlay",
     } == subjects
+
+
+def test_overlapping_snapshots_keep_every_retained_evidence_subscription():
+    """A slower reconnect cannot remove another stream's historical source wake."""
+    wakes, session_id = commands.CommandWakes(), uuid4()
+    with wakes.subscribe(session_id) as older, wakes.subscribe(session_id) as newer:
+        wakes.identify(session_id, {"user:owner", "task:historical", "job:current"})
+        wakes.identify(session_id, {"user:owner", "task:historical"})
+        wakes.receive(None, 0, commands.COMMAND_CHANNEL, "job:current")
+        assert older.is_set() and newer.is_set()
+    assert not wakes.subjects and not wakes.streams
+
+
+async def test_identity_tombstone_wakes_only_the_affected_quiet_runtime(
+    session, active, frames
+):
+    """A provider deletion reaches owner authorization without changing the user row."""
+    from ge_api.db.tables import Identity, IdentityDeletion
+
+    session_id, _, _ = active
+    session.add(Identity(provider="oidc:review", subject="user_review", user_id=ADMIN))
+    await session.commit()
+    iterator, _ = frames
+    await anext(iterator)
+    unrelated = uuid4()
+    with commands.command_wakes.subscribe(unrelated) as other:
+        commands.command_wakes.identify(unrelated, {"user:another-owner"})
+        session.add(
+            IdentityDeletion(
+                provider="oidc:review",
+                subject="user_review",
+                event_id="event_review",
+                deleted_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+        assert (
+            await asyncio.wait_for(anext(iterator), 1)
+            == "event: unavailable\ndata: {}\n\n"
+        )
+        assert not other.is_set()
+    assert await session.scalar(sa.select(User.is_active).where(User.user_id == ADMIN))
+
+
+async def test_identity_mapping_hints_target_initial_previous_and_new_users(
+    isolated_engine,
+):
+    """Identity writes notify mapped accounts without a broadcast."""
+    from ge_api.db.tables import Identity
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as db, db.begin():
+        db.add_all(
+            User(user_id=user, role=Role.ADMIN)
+            for user in ("mapped-a", "mapped-b", "unrelated")
+        )
+    wakes = commands.CommandWakes()
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={commands.COMMAND_CHANNEL: wakes.receive},
+    )
+    await listener.start()
+    ids = [uuid4() for _ in range(3)]
+    try:
+        with (
+            wakes.subscribe(ids[0]) as first,
+            wakes.subscribe(ids[1]) as second,
+            wakes.subscribe(ids[2]) as unrelated,
+        ):
+            for session_id, user in zip(
+                ids, ("mapped-a", "mapped-b", "unrelated"), strict=True
+            ):
+                wakes.identify(session_id, {f"user:{user}"})
+            async with factory() as db, db.begin():
+                db.add(
+                    Identity(
+                        provider="oidc:review",
+                        subject="user_mapping",
+                        user_id="mapped-a",
+                    )
+                )
+            await asyncio.wait_for(first.wait(), 1)
+            assert not second.is_set() and not unrelated.is_set()
+            first.clear()
+            async with factory() as db, db.begin():
+                await db.execute(sa.update(Identity).values(user_id="mapped-b"))
+            await asyncio.wait_for(asyncio.gather(first.wait(), second.wait()), 1)
+            assert not unrelated.is_set()
+            first.clear()
+            second.clear()
+            async with factory() as db, db.begin():
+                await db.execute(sa.delete(Identity))
+            await asyncio.wait_for(second.wait(), 1)
+            assert not first.is_set() and not unrelated.is_set()
+    finally:
+        await listener.close()

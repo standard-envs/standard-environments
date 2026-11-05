@@ -68,7 +68,7 @@ class CommandWakes:
     def identify(self, session_id: UUID, subjects: set[str]) -> None:
         """Scope auth hints after a snapshot; unknown subscriptions accept all."""
         if session_id in self.streams:
-            self.subjects[session_id] = subjects
+            self.subjects[session_id].update(subjects)
 
     def resync(self) -> None:
         """Wake command subscriptions after LISTEN reconnects."""
@@ -175,6 +175,8 @@ async def command_frames(
     capability: str,
 ) -> AsyncIterator[str]:
     """Reauthorize on changes and expiry; wire keepalives never read the database."""
+    # Review 4485005440: command_snapshot owns authorization without Request.
+    # This helper owns HTTP framing and uses Request only for transport lifecycle.
     with command_wakes.subscribe(session_id) as wake:
         first = True
         while True:
@@ -185,6 +187,8 @@ async def command_frames(
                         db, session_id, generation, capability
                     )
             except HTTPException:
+                # Review 4484829072: /next also rejects 404/409 evidence fences and
+                # credential loss; limiting termination to 401/403 weakens those gates.
                 yield "event: unavailable\ndata: {}\n\n"
                 return
             if not command_listener_available(request):
@@ -210,4 +214,5 @@ async def command_frames(
                         else KEEPALIVE_SECONDS,
                     )
                 except TimeoutError:
+                    # Review 4485005450: approved wire heartbeat; no state read occurs.
                     yield ": keepalive\n\n"

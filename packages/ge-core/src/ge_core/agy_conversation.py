@@ -57,6 +57,7 @@ class AgyConversation:
         self.usage: dict[str, Any] = {}
         self.native_usage: dict[str, int] = {}
         self.active = False
+        self.turn_ready = asyncio.Event()
         self.interrupted = False
         self.effort: str | None = None
         self.epoch: str | None = None
@@ -347,6 +348,7 @@ class AgyConversation:
             ).encode()
         )
         await self.process.stdin.drain()
+        self.turn_ready.set()
         text_step: int | None = None
         has_text = False
         try:
@@ -410,6 +412,7 @@ class AgyConversation:
                     }
                     return
         finally:
+            self.turn_ready.clear()
             self.active = False
             self.epoch = None
             await self._cancel_tools()

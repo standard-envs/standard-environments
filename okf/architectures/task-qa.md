@@ -101,6 +101,7 @@ covers:
   - "packages/ge-core/tests/test_agy_event_shapes.py"
   - "packages/ge-core/src/ge_core/plugin_session.py"
   - "packages/ge-core/tests/test_plugin_session.py"
+  - "packages/ge-core/tests/test_plugin_session_review.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "packages/plugins/task-qa/README.md"
   - "packages/plugins/task-qa/ACCEPTANCE.md"
@@ -359,10 +360,15 @@ Active turns accept Stop for their own ID and ignore replayed running-turn comma
 `command_revision` changes in the source transaction for messages, Stop, generation
 and lease changes. PostgreSQL publishes `ge_task_qa_commands` on commit. Authorization
 sources remain durable in their own tables: their writes publish auth hints without
-locking session rows. User, credential, plugin, evidence and membership hints target
+locking session rows. Identity mapping inserts, changes and deletes target their old
+and new user IDs. Identity tombstones target the user mapped by their provider and subject,
+so provider deletion wakes a quiet runtime even when `users.is_active` stays true.
+User, credential, plugin, evidence and membership hints target
 subscribed sessions by current and historical authorized references. Status changes
 for unrelated jobs and analyses do not wake quiet chats. The existing authorization
-read supplies these references without a second history query.
+read supplies these references without a second history query. Overlapping connections
+keep the union of authorized references until their final connection closes; a slower
+snapshot cannot remove another connection's source wake.
 Each auth wake rechecks the durable sources even when the command revision is unchanged.
 Transcript text, answer writes and checkpoints do not trigger command reads. A LISTEN
 reconnect wakes subscriptions to reread durable state; a new HTTP connection always
@@ -371,12 +377,26 @@ fresh authorization read before closing with a reconnect frame. New connections 
 503 before any database read until LISTEN is available again. Wire keepalives every
 15 seconds read no database state.
 Credential expiry is a one-shot authorization deadline. Idle and 6,600-second lifetime
-deadlines remain absolute across keepalives, reconnects and claim retries.
+deadlines bound command waiting across keepalives and reconnects. Once actionable work
+arrives, `/next` completes under its existing bounded HTTP retry rules rather than the
+idle-wait deadline. A response after the lifetime expires retains the claimed turn ID
+for failure cleanup and starts no native turn. Authenticated command data resets the
+consecutive application-error budget; errors separated by healthy connections do
+not exhaust it.
 
-The native turn cancels its interrupt subscription before checkpoint publication.
-A terminal session transition records `execution_ended_at`, and usage backfill prefers
-that timestamp to the last real broker activity. Legacy records retain their heartbeat
-fallback; normal metering still uses Cloud Run's execution timestamps. The release
+The Stop watcher waits for native start acceptance before requesting interruption.
+Codex waits for its start reply; Claude and Antigravity wait for the initial native write.
+Each adapter clears this readiness at turn end, so an early Stop also works on the next
+turn. The interrupt request timeout and shutdown grace follow that boundary. The native
+turn cancels its interrupt subscription before checkpoint publication.
+
+A terminal session transition records `execution_ended_at`. A new generation clears that
+time and the previous generation's heartbeat. Task QA usage backfill requires execution
+or real broker activity; a terminal timestamp or pre-launch usage record alone is not
+runtime proof. It uses the current generation's recorded launch time when available and
+keeps the flagged session-creation fallback for legacy missing-attempt records. Terminal
+time takes precedence over legacy heartbeat close. Existing closes remain immutable;
+normal metering still uses Cloud Run's execution timestamps. The release
 applies the migration and deploys the API before updating the plugin-run job image.
 Existing runtimes retain their two-second `/next` calls until their current
 generations drain, within 110 minutes.

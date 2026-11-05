@@ -21,6 +21,7 @@ from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -466,7 +467,8 @@ async def test_r10a_end_observation_rejects_post_end_artifact_mutation(
         "authority": {
             key: value
             for key, value in trial.harbor_payload.items()
-            if key.startswith("_ge_")
+            # Ingest stamps each record's Harbor commit; the rest is authority.
+            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
         },
         "criteria": [row.criterion_id for row in criteria],
         "rewards": {(row.dimension, row.value) for row in rewards},

@@ -303,3 +303,157 @@ async def test_the_template_is_read_as_the_batch_worker_account(monkeypatch) -> 
     worker = SimpleNamespace(plugin_run_project="general-envs-poc-20260824")
     assert await usage_backfill.current_shape(worker, object()) == SHAPE
     assert seen == {"credentials": "batch-worker"}
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_prelaunch_stop_does_not_backfill_a_compute_attempt(sessions, resumed):
+    """A new or resumed generation stopped before launch has no compute to meter."""
+    session_id = uuid4()
+    now = datetime.now(UTC)
+    async with sessions() as session:
+        row = TaskQaSession(
+            session_id=session_id,
+            owner_id="dev-contributor",
+            plugin_version="1.0.0",
+            model="gpt-6-luna",
+            generation=1 if resumed else 0,
+            status="idle",
+            created_at=now - timedelta(seconds=10),
+            heartbeat_at=now - timedelta(seconds=2) if resumed else None,
+            execution="projects/review/locations/us-east1/jobs/ge-plugin-run/executions/prior"
+            if resumed
+            else None,
+        )
+        session.add(row)
+        await session.commit()
+        row.generation += 1
+        row.status, row.execution = "starting", None
+        await session.commit()
+        row.status = "idle"
+        await session.commit()
+        await session.refresh(row)
+        assert row.execution_ended_at is not None
+        assert row.execution is None and row.heartbeat_at is None
+    await backfill(sessions, now=datetime.now(UTC), shape=SHAPE)
+    assert await _counts(sessions) == (0, 0)
+
+
+async def test_task_qa_backfill_uses_the_current_generation_launch_record(sessions):
+    """A resumed runtime closes from its own launch, not the conversation's creation."""
+    from ge_core.metering.pricing import CLOUD_RUN_LANE
+    from ge_worker.metering import Launch, record_launch, task_qa_attempt_key
+
+    session_id = uuid4()
+    ended = datetime.now(UTC) - timedelta(seconds=2)
+    started = ended - timedelta(seconds=30)
+    key = task_qa_attempt_key(str(session_id), 3)
+    async with sessions() as session, session.begin():
+        session.add(
+            TaskQaSession(
+                session_id=session_id,
+                owner_id="dev-contributor",
+                plugin_version="1.0.0",
+                model="gpt-6-luna",
+                generation=3,
+                status="idle",
+                created_at=started - timedelta(days=1),
+                heartbeat_at=started + timedelta(seconds=1),
+                execution_ended_at=ended,
+                execution="projects/review/locations/us-east1/jobs/ge-plugin-run/executions/current",
+            )
+        )
+        await record_launch(
+            session,
+            Launch(
+                attempt_key=key,
+                user_id="dev-contributor",
+                feature="task_qa",
+                lane=CLOUD_RUN_LANE,
+                subject_kind="task_qa_session",
+                subject_id=str(session_id),
+                machine_type=None,
+                region="us-east1",
+                provisioning_model="STANDARD",
+                started_at=started,
+                vcpus=Decimal(4),
+                memory_mib=16384,
+            ),
+        )
+    await backfill(sessions, now=datetime.now(UTC), shape=SHAPE)
+    async with sessions() as session:
+        attempt, close = (
+            await session.execute(
+                sa.select(ComputeUsageAttempt, ComputeUsageClose).join(
+                    ComputeUsageClose
+                )
+            )
+        ).one()
+    assert attempt.started_at == started and attempt.source == UsageSource.LIVE
+    assert (attempt.vcpus, attempt.memory_mib) == (Decimal(4), 16384)
+    assert close.running_at == started and close.ended_at == ended
+    assert "session_start" not in close.approximations
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_terminal_time_does_not_create_or_lengthen_an_unlaunched_attempt(
+    sessions, closed
+):
+    """A pre-:run usage record alone cannot turn a failed launch into runtime usage."""
+    from ge_core.metering.pricing import CLOUD_RUN_LANE
+    from ge_worker.metering import (
+        Launch,
+        record_close,
+        record_launch,
+        task_qa_attempt_key,
+    )
+
+    now, session_id = datetime.now(UTC), uuid4()
+    key = task_qa_attempt_key(str(session_id), 1)
+    async with sessions() as session, session.begin():
+        session.add(
+            TaskQaSession(
+                session_id=session_id,
+                owner_id="dev-contributor",
+                plugin_version="1.0.0",
+                model="gpt-6-luna",
+                generation=1,
+                status="starting",
+                created_at=now,
+            )
+        )
+        await record_launch(
+            session,
+            Launch(
+                attempt_key=key,
+                user_id="dev-contributor",
+                feature="task_qa",
+                lane=CLOUD_RUN_LANE,
+                subject_kind="task_qa_session",
+                subject_id=str(session_id),
+                machine_type=None,
+                region="us-east1",
+                provisioning_model="STANDARD",
+                started_at=now,
+            ),
+        )
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(TaskQaSession)
+            .where(TaskQaSession.session_id == session_id)
+            .values(status="failed")
+        )
+        if closed:
+            await record_close(
+                session,
+                key,
+                running_at=None,
+                ended_at=now,
+                outcome=AttemptOutcome.NEVER_STARTED,
+            )
+    await backfill(sessions, now=datetime.now(UTC), shape=SHAPE)
+    assert await _counts(sessions) == (1, 1 if closed else 0)
+    if closed:
+        async with sessions() as session:
+            close = await session.scalar(sa.select(ComputeUsageClose))
+        assert close.running_at is None and close.ended_at == now
+        assert close.outcome == AttemptOutcome.NEVER_STARTED

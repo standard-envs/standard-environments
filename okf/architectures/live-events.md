@@ -126,10 +126,11 @@ A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration
 
 Each Docker subprocess races completion, that cancellation wait and its deadline.
 Cancellation stops the process group during base checks, builds and certification.
-A listener disconnect or worker shutdown interrupts the wait and stops the subprocess;
-the existing preparation deferral restores the launch attempt and retains the pending
-build spec. Initial connection failure follows the same retry path. Reconnection
-subscribes every channel before waking all remaining waits for fresh state reads.
+Before composition, a listener availability check defers an unstarted build without
+charging its launch attempt. Listener loss or worker shutdown during a Docker wait
+stops and reaps the subprocess, then uses the charged attempt's normal retry budget.
+An exhausted attempt fails both the job and its build spec; the original start time
+is retained. Reconnection subscribes every channel before waking remaining waits.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
 
