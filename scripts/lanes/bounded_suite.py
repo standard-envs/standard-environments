@@ -192,7 +192,10 @@ def supervise(record: Path, command: list[str]) -> int:
     if scope.name != record.name:
         print(f"bounded-suite: a lane runs only in {record.name}", file=sys.stderr)
         return 2
-    record.write_text(str(scope))
+    # Renamed into place, so the runner reads the whole folder or none.
+    part = record.with_name(f"{record.name}.part")
+    part.write_text(str(scope))
+    part.replace(record)
 
     def orphaned(_signum: int, _frame: object) -> None:
         """End all the scope holds, this process last: no runner is left to."""
@@ -204,7 +207,16 @@ def supervise(record: Path, command: list[str]) -> int:
     if (runner := os.environ.get(RUNNER)) and os.getppid() != int(runner):
         orphaned(ORPHANED, None)  # it died before the kernel could be asked to say
     code = subprocess.call(command)
-    events = memory_events(scope)
+    try:
+        events = memory_events(scope)
+    except OSError as error:
+        print(
+            f"bounded-suite: could not read this lane's memory events ({error}); "
+            "its result is pytest's own",
+            file=sys.stderr,
+            flush=True,
+        )
+        events = {}
     if events.get("oom"):
         print(
             f"bounded-suite: this lane passed its share; the kernel stopped "

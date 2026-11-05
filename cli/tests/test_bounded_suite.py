@@ -151,6 +151,30 @@ def test_a_supervised_lane_is_over_budget_only_when_its_own_limit_ran_out(
     assert record.read_text() == str(scope)
 
 
+def test_a_lane_whose_memory_events_cannot_be_read_keeps_pytest_s_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Without its scope's `memory.events` a lane still exits as pytest did, and says
+    why it could not tell an OOM."""
+    scope = tmp_path / "ge-lane-1-2.scope"
+    scope.mkdir()
+    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: scope)
+    monkeypatch.setattr(bounded_suite, "on_parent_death", lambda signum: None)
+    monkeypatch.delenv(bounded_suite.RUNNER, raising=False)
+    exits = [sys.executable, "-c", "raise SystemExit(1)"]
+    record = tmp_path / "records" / scope.name
+    record.parent.mkdir()
+    handler = signal.getsignal(bounded_suite.ORPHANED)
+    try:
+        assert bounded_suite.supervise(record, exits) == 1
+    finally:
+        signal.signal(bounded_suite.ORPHANED, handler)
+    assert "could not read this lane's memory events" in capsys.readouterr().err
+    assert [path.name for path in record.parent.iterdir()] == [scope.name]
+
+
 def _scope(
     tmp_path: Path, unit: str, members: list[int], kill: bool, named: str = ""
 ) -> Path:
