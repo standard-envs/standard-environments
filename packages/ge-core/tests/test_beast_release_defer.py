@@ -590,14 +590,18 @@ def test_every_configured_tls_setting_reaches_the_cli_with_its_value(box: Box) -
         assert flag in listing
 
 
-def test_a_run_that_ended_failed_is_awaited_and_does_not_stop_the_unit(
-    box: Box,
+@pytest.mark.parametrize(
+    "status",
+    ["COMPLETED", "FAILED", "CANCELED", "TERMINATED", "TIMED_OUT", "CONTINUED_AS_NEW"],
+)
+def test_a_run_that_ended_is_awaited_and_does_not_stop_the_unit(
+    box: Box, status: str
 ) -> None:
-    """`result` fails for a failed workflow; describe says it is over, so go on."""
+    """`result` fails for a run that did not complete; describe says it is over."""
     box.running(["dataset-publish-1"])
     box.run(NEW)
     (box.fake / "result-fails").write_text("")
-    (box.fake / "describe-status").write_text("FAILED")
+    (box.fake / "describe-status").write_text(status)
 
     result = _apply(box)
 
