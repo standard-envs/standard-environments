@@ -27,6 +27,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const [open, updateOpen] = useState(false);
   const [follow, updateFollow] = useState(false);
   const initialized = useRef(false);
+  const revealingFocus = useRef(false);
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
@@ -83,6 +84,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     if (!open || !follow) return;
     /** Follow declared targets without canceling the app's ordinary interactions. */
     function followTarget(event: MouseEvent | FocusEvent) {
+      if (revealingFocus.current) return;
       const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
       const key = element?.dataset.docsTarget;
       const target = DOCS_TARGETS.find((item) => item.key === key);
@@ -104,31 +106,43 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       const node = document.querySelector<HTMLElement>(`[data-docs-target="${pendingTarget}"]`);
       if (!node) return;
       node.scrollIntoView({ block: "center", behavior: "smooth" });
-      node.focus({ preventScroll: true });
+      revealingFocus.current = true;
+      try { node.focus({ preventScroll: true }); } finally { revealingFocus.current = false; }
       node.animate?.([{ outline: "3px solid var(--accent)" }, { outline: "3px solid transparent" }], { duration: 1800 });
+      if (!open) setSelection((previous) => previous.pathname === window.location.pathname ? previous : { ...previous, pathname: window.location.pathname });
       setPendingTarget(undefined);
+      setAppNotice(undefined);
     }
     reveal();
     const observer = new MutationObserver(reveal);
     observer.observe(document.body, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [pendingTarget, pathname]);
+  }, [pendingTarget, pathname, open]);
   const showInApp = useCallback((key: string) => {
     const target = DOCS_TARGETS.find((item) => item.key === key);
     if (!target) return;
-    if (window.matchMedia?.(DOCS_MODAL_QUERY).matches) setOpen(false);
     const mounted = document.querySelector<HTMLElement>(`[data-docs-target="${key}"]`);
+    // A narrow reveal dismisses the modal; keep its choice without a query that reopens it.
+    if (window.matchMedia?.(DOCS_MODAL_QUERY).matches) {
+      setOpen(false);
+      setSelection((previous) => ({ ...previous, pathname: mounted ? window.location.pathname : target.href }));
+    }
     if (mounted) { setAppNotice(undefined); setPendingTarget(key); }
     else {
-      // Context-dependent run controls need an accessible benchmark selected by the reader.
-      setAppNotice(key.startsWith("run-") ? "Choose a benchmark and open its run setup to see this control." : undefined);
-      const page = docsRouteTarget(target.href);
-      setPendingTarget(page?.key || key);
-      router.push(target.href);
+      setAppNotice("contextNotice" in target ? target.contextNotice : undefined);
+      setPendingTarget(key);
+      const current = new URL(window.location.href);
+      const destination = new URL(target.href, current);
+      for (const name of ["docs", "docsBlock"]) {
+        const value = current.searchParams.get(name);
+        if (value !== null) destination.searchParams.set(name, value);
+      }
+      router.push(`${destination.pathname}${destination.search}${destination.hash}`);
     }
   }, [router, setOpen]);
   const selectedSlug = selection.slug || undefined;
-  const contextTarget = selection.slug && (!follow || selection.pathname === pathname) ? undefined : docsRouteTarget(pathname)?.key;
+  const keepSelection = Boolean(searchParams.get("docs")) || Boolean(selection.slug && (!follow || selection.pathname === pathname));
+  const contextTarget = keepSelection ? undefined : docsRouteTarget(pathname)?.key;
   const value = useMemo(() => ({ contextTarget, open, setOpen, slug, selectedSlug, blockId: selection.blockId, select, follow, setFollow, showInApp, appNotice }), [contextTarget, open, setOpen, slug, selectedSlug, selection.blockId, select, follow, setFollow, showInApp, appNotice]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
 }

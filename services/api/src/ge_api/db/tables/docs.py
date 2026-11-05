@@ -92,6 +92,9 @@ class DocComment(Base):
         sa.Uuid, sa.ForeignKey("doc_comments.id")
     )
     resolved: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    public: Mapped[bool] = mapped_column(
+        sa.Boolean, default=False, server_default=sa.false()
+    )
     author_id: Mapped[str] = mapped_column(sa.Text, sa.ForeignKey("users.user_id"))
     author_name: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()

@@ -11,9 +11,9 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageSequence, UnidentifiedImageError
 
-from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
+from ge_api.db.tables.docs import DocImage, DocPage, DocPublication, DocRevision
 from ge_api.deps import CurrentUser, DbSession, Storage
 from ge_api.services import docs
 from ge_core.ports.storage import ObjectStorage
@@ -27,6 +27,9 @@ def private_response(response: Response) -> None:
 router = APIRouter(
     prefix="/docs", tags=["docs"], dependencies=[Depends(private_response)]
 )
+MAX_IMAGE_FRAMES = 100
+MAX_IMAGE_DECODED_PIXELS = 25_000_000
+
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100_000)]
 
@@ -217,13 +220,28 @@ def image_type(data: bytes) -> str:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as image:
                 content_type = allowed.get(image.format or "")
-                if content_type is None or image.width * image.height > 25_000_000:
+                if (
+                    content_type is None
+                    or image.width * image.height > MAX_IMAGE_DECODED_PIXELS
+                ):
                     raise HTTPException(
                         422, "image must be PNG, JPEG, WebP or GIF under 25 megapixels"
                     )
                 image.verify()
             with Image.open(io.BytesIO(data)) as image:
-                image.load()
+                decoded_pixels = 0
+                for number, frame in enumerate(ImageSequence.Iterator(image), start=1):
+                    decoded_pixels += frame.width * frame.height
+                    if (
+                        number > MAX_IMAGE_FRAMES
+                        or decoded_pixels > MAX_IMAGE_DECODED_PIXELS
+                    ):
+                        raise HTTPException(
+                            422,
+                            f"images allow at most {MAX_IMAGE_FRAMES} frames and "
+                            f"{MAX_IMAGE_DECODED_PIXELS} total decoded pixels",
+                        )
+                    frame.load()
     except (
         UnidentifiedImageError,
         OSError,
@@ -320,12 +338,16 @@ async def seed_pages(principal: CurrentUser, session: DbSession) -> dict:
     docs.operator(principal)
     await docs.write_lock(session)
     source = json.loads((Path(__file__).parents[1] / "docs_seed.json").read_text())
-    rows = await session.execute(
-        sa.select(DocPage, DocRevision).join(
-            DocRevision, DocRevision.id == DocPage.revision_id
-        )
+    current = sa.select(DocRevision.slug, DocRevision.page_id).join(
+        DocPage, DocRevision.id == DocPage.revision_id
     )
-    known = {revision.slug: page.id for page, revision in rows}
+    published = sa.select(DocRevision.slug, DocRevision.page_id).join(
+        DocPublication, DocPublication.revision_id == DocRevision.id
+    )
+    known: dict[str, UUID] = {
+        slug: page_id
+        for slug, page_id in await session.execute(current.union(published))
+    }
     created = []
     for entry in source:
         if entry["slug"] in known:

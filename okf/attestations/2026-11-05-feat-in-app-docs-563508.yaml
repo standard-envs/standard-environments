@@ -117,3 +117,10 @@
   status: pass
   method: "Read scoped paper colors, compact reader and shared block typography, navigation collapse, docs entry fallback, selection provenance/history and published target following against the note. Reviewed red/green regressions and native Safari route, pointer and800px viewport evidence; no production or physical mobile behavior is attested."
   details: "Adds gray document paper and compact typography; guide navigation remains available. Credentials guide follows to Settings, app routes follow guides, automatic selection replaces history, and custom-only collections open without a hardcoded guide."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T19:44:13Z"
+  kind: reread
+  status: pass
+  method: "Read shared image validation, animated upload decoding, seed alias ownership, immutable comment audiences and follow-up migration against API/privacy/schema tests. Read table headers and formatting, editor seed routing and onChange coverage, contextual reveal intent/URL/focus handling and mobile parity against focused regressions. Native Safari verified retained run-guide URL, formatted table preview and private seed destination; no production or physical touch claim."
+  details: "Fixes validated current-head review findings. Draft threads remain private through publication; image and table metadata retain their contracts; contextual navigation preserves the reader choice. One parent-lookup performance claim was disproved by a one-SELECT identity-map regression."

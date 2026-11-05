@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
-import type { DocsPage, DocsPageSummary } from "@/data/docs-client";
-import { DocsProvider } from "@/lib/docs-context";
+import { docsPageSummarySchema, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
+import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock } from "./docs-dock";
 
 const requests = vi.hoisted(() => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), push: vi.fn(), pathname: "/benchmarks" }));
@@ -21,15 +21,22 @@ const metadata: DocsPageSummary = { id: "custom", slug: "custom-guide", title: "
 const guide: DocsPage = { ...metadata, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "text", text: "A published custom guide." }] }] };
 const clients: QueryClient[] = [];
 
+/** Expose the normal app trigger and the selection retained while its modal reader is closed. */
+function Application() {
+  const docs = useDocs();
+  return <><p>Working application</p><button onClick={() => docs.setOpen(true)}>Open Docs</button><output data-testid="retained-passage">{docs.slug}:{docs.blockId}</output></>;
+}
+
 /** Exercise the real provider, dock and reader together with only API responses replaced. */
 function openWorkspace() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   clients.push(client);
-  return { client, ...render(<QueryClientProvider client={client}><DocsProvider><DocsDock><p>Working application</p></DocsDock></DocsProvider></QueryClientProvider>) };
+  return { client, ...render(<QueryClientProvider client={client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>) };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  Element.prototype.scrollIntoView = vi.fn();
   requests.pathname = "/benchmarks";
   localStorage.clear(); localStorage.setItem("ge.docs.open", "true");
   window.history.replaceState(null, "", "/benchmarks");
@@ -40,7 +47,7 @@ beforeEach(() => {
   });
   requests.request.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 30 });
 });
-afterEach(() => { clients.splice(0).forEach((client) => client.clear()); });
+afterEach(() => { clients.splice(0).forEach((client) => client.clear()); vi.unstubAllGlobals(); });
 
 it("opens the first published custom guide without requiring imported seed pages", async () => {
   openWorkspace();
@@ -72,7 +79,7 @@ it("follows a manually selected credentials guide to Settings when Scroll to sel
   await screen.findByRole("heading", { name: "Custom guide" });
   fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
   fireEvent.click(screen.getByRole("link", { name: "Credentials/account setup" }));
-  await waitFor(() => expect(requests.push).toHaveBeenCalledWith("/settings"));
+  await waitFor(() => expect(requests.push).toHaveBeenCalledWith("/settings?docs=credentials"));
 });
 
 it("restores a contextual guide after Back without adding another history entry", async () => {
@@ -99,6 +106,83 @@ it("follows header app navigation to its published guide after a manual guide ch
   fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
   window.history.pushState(null, "", "/settings");
   requests.pathname = "/settings";
-  view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><p>Working application</p></DocsDock></DocsProvider></QueryClientProvider>);
+  view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
   expect(await screen.findByRole("heading", { name: "Credentials" })).toBeVisible();
+});
+
+it("keeps a chosen run guide when revealing the fallback app workspace focuses it", async () => {
+  const run: DocsPage = { ...metadata, id: "run-guide", slug: "run-guide", title: "Starting a run", position: 1, targets: [{ key: "run-agent", block_id: "agent" }], blocks: [{ id: "agent", type: "heading", content: [{ type: "text", text: "Agent setup" }] }] };
+  requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "benchmarks", block_id: null }] }, docsPageSummarySchema.parse(run)], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "run-guide" ? run : guide);
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
+  fireEvent.click(screen.getByRole("link", { name: "Starting a run" }));
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(view.client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "Starting a run" })).toBeVisible();
+  expect(new URL(window.location.href).searchParams.get("docs")).toBe("run-guide");
+});
+
+it("preserves a reader-selected passage across its app route reveal and follows later header navigation", async () => {
+  const run: DocsPage = { ...metadata, id: "run-guide", slug: "run-guide", title: "Starting a run", position: 1, targets: [{ key: "run-agent", block_id: "agent" }], blocks: [{ id: "agent", type: "heading", content: [{ type: "text", text: "Agent setup" }] }] };
+  const benchmarks: DocsPageSummary = { ...metadata, id: "benchmarks", slug: "benchmarks", title: "Benchmark library", position: 2, targets: [{ key: "benchmarks", block_id: null }] };
+  requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "tasks", block_id: null }] }, docsPageSummarySchema.parse(run), benchmarks], total: 3, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === "run-guide" ? run : slug === "benchmarks" ? { ...benchmarks, blocks: [] } : guide);
+  requests.pathname = "/tasks";
+  window.history.replaceState(null, "", "/tasks?docs=run-guide&docsBlock=agent");
+  localStorage.setItem("ge.docs.follow", "true");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Starting a run" });
+  fireEvent.click(screen.getByRole("link", { name: "Agent setup" }));
+  await waitFor(() => expect(requests.push).toHaveBeenCalled());
+  const destination = String(requests.push.mock.calls.at(-1)![0]);
+  await act(async () => {
+    window.history.pushState(null, "", destination);
+    requests.pathname = "/benchmarks";
+    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  });
+  await waitFor(() => expect(view.client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "Starting a run" })).toBeVisible();
+  const url = new URL(window.location.href);
+  expect(url.pathname).toBe("/benchmarks");
+  expect(url.searchParams.get("docs")).toBe("run-guide");
+  expect(url.searchParams.get("docsBlock")).toBe("agent");
+  await act(async () => {
+    window.history.pushState(null, "", "/tasks");
+    requests.pathname = "/tasks";
+    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  });
+  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+});
+
+it.each([
+  { key: "settings", destination: "/settings", routeKey: undefined },
+  { key: "run-agent", destination: "/benchmarks", routeKey: "benchmarks" },
+  { key: "task-qa", destination: "/tasks", routeKey: "tasks" },
+])("retains a mobile reader's chosen passage after revealing $key and reopening Docs", async ({ key, destination, routeKey }) => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const chosen: DocsPage = { ...guide, id: "chosen", slug: "chosen-guide", title: "Chosen guide", targets: [{ key, block_id: "bound" }], blocks: [{ id: "bound", type: "heading", content: [{ type: "text", text: "Bound passage" }] }, { id: "chosen", type: "heading", content: [{ type: "text", text: "Chosen passage" }] }] };
+  const generic = { ...metadata, targets: routeKey ? [{ key: routeKey, block_id: null }] : [] };
+  requests.pages.mockResolvedValue({ items: [generic, docsPageSummarySchema.parse(chosen)], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => slug === chosen.slug ? chosen : { ...generic, blocks: [] });
+  requests.pathname = "/registry";
+  window.history.replaceState(null, "", "/registry?docs=chosen-guide&docsBlock=chosen");
+  localStorage.setItem("ge.docs.follow", "true");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Chosen guide" });
+  fireEvent.click(screen.getByRole("button", { name: /^Show .+ in app$/ }));
+  expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
+  expect(requests.push).toHaveBeenCalledWith(destination);
+  expect(window.location.search).toBe("");
+  await act(async () => {
+    window.history.pushState(null, "", destination);
+    requests.pathname = destination;
+    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open Docs" }));
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(view.client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "Chosen guide" })).toBeVisible();
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("chosen-guide:chosen");
 });

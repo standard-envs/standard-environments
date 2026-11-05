@@ -19,7 +19,7 @@ from ge_api.db.tables.docs import DocRevision
 from ge_api.services import docs
 from ge_api.services.docs import PageIn
 from ge_api.services.live_changes import readable_subjects
-from ge_api.testing import as_user
+from ge_api.testing import as_user, statement_log
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = as_user("dev-admin")
@@ -884,3 +884,480 @@ async def test_proposal_admission_preserves_existing_child_targets(
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["targets"] == page["targets"]
     assert accepted.json()["blocks"][0]["children"][0]["id"] == "linked-child"
+
+
+def image_block(sha="a" * 64):
+    """Reference documentation image metadata through the real authenticated route."""
+    return {
+        "id": "proposed-image",
+        "type": "image",
+        "props": {"url": f"/api/ge/docs/images/{sha}"},
+        "children": [],
+    }
+
+
+@pytest.mark.parametrize("kind", ["insert", "new_page"])
+@pytest.mark.parametrize("uploaded", [False, True])
+async def test_proposal_images_require_existing_metadata(client, users, kind, uploaded):
+    """Image proposals need uploaded CAS metadata before they enter the review queue."""
+    sha = "a" * 64
+    if uploaded:
+        content = io.BytesIO()
+        Image.new("RGB", (2, 2), "blue").save(content, "PNG")
+        image = await client.post(
+            "/docs/images",
+            headers=ADMIN,
+            files={"file": ("proposal.png", content.getvalue(), "image/png")},
+        )
+        assert image.status_code == 200, image.text
+        sha = image.json()["sha256"]
+    body = {"kind": kind, "blocks": [image_block(sha)]}
+    if kind == "insert":
+        page = await create(client)
+        await publish(client, page)
+        body.update(
+            page_id=page["id"],
+            base_revision_id=page["revision_id"],
+            target_block_id="intro",
+        )
+    else:
+        body.update(title="Proposed illustrated guide", slug="illustrated-guide")
+    response = await client.post("/docs/proposals", headers=READER, json=body)
+    assert response.status_code == (200 if uploaded else 422), response.text
+    queued = (await client.get("/docs/proposals", headers=READER)).json()
+    assert queued["total"] == (1 if uploaded else 0)
+    if uploaded:
+        expected = (
+            {"expected_revision_id": page["revision_id"]} if kind == "insert" else {}
+        )
+        accepted = await client.post(
+            f"/docs/proposals/{response.json()['id']}/accept",
+            headers=ADMIN,
+            json=expected,
+        )
+        assert accepted.status_code == 200, accepted.text
+
+
+def animation_bytes(format, frames):
+    """Encode distinct real animation frames without a decoder or metadata mock."""
+    images = [
+        Image.new("RGB", (2, 2), (i % 256, i * 47 % 256, i * 91 % 256))
+        for i in range(frames)
+    ]
+    output = io.BytesIO()
+    images[0].save(
+        output,
+        format,
+        save_all=True,
+        append_images=images[1:],
+        duration=20,
+        loop=0,
+        lossless=True,
+    )
+    return output.getvalue()
+
+
+@pytest.mark.parametrize("format", ["GIF", "WEBP"])
+@pytest.mark.parametrize("budget", ["frames", "decoded_pixels"])
+async def test_animated_image_uploads_bound_all_decoded_frames(
+    client, users, monkeypatch, format, budget
+):
+    """Reject small files whose aggregate animation work exceeds the decoded budget."""
+    from ge_api.routers import docs as docs_router
+
+    if budget == "decoded_pixels":
+        monkeypatch.setattr(docs_router, "MAX_IMAGE_DECODED_PIXELS", 12, raising=False)
+    data = animation_bytes(format, 101 if budget == "frames" else 4)
+    assert len(data) < 8 * 1024 * 1024
+    with Image.open(io.BytesIO(data)) as image:
+        assert image.n_frames == (101 if budget == "frames" else 4)
+    response = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={
+            "file": (f"animation.{format.lower()}", data, f"image/{format.lower()}")
+        },
+    )
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("format", ["GIF", "WEBP"])
+async def test_small_animated_image_uploads_remain_supported(client, users, format):
+    """Valid short animations remain supported alongside static documentation images."""
+    data = animation_bytes(format, 3)
+    response = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={
+            "file": (f"animation.{format.lower()}", data, f"image/{format.lower()}")
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["content_type"] == f"image/{format.lower()}"
+    stored = await client.get(
+        f"/docs/images/{response.json()['sha256']}", headers=ADMIN
+    )
+    assert stored.content == data
+
+
+async def test_seed_recognizes_renamed_published_guides(client, users):
+    """Renaming a published seed guide cannot make a later import recreate it."""
+    initial = await client.post("/docs/seed", headers=ADMIN)
+    assert initial.status_code == 200, initial.text
+    original = initial.json()["created"][0]
+    await publish(client, original)
+    renamed = await edit(
+        client, original, slug="renamed-seed-guide", title="Operator-authored title"
+    )
+    await publish(client, renamed)
+    repeated = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json() == {"created": [], "skipped": 7}
+    current = await client.get(
+        f"/docs/pages/by-id/{original['id']}?view=draft", headers=ADMIN
+    )
+    assert current.json()["revision_id"] == renamed["revision_id"]
+    assert current.json()["title"] == "Operator-authored title"
+
+
+async def test_seed_alias_retains_parent_identity_for_new_guides(
+    client, users, monkeypatch
+):
+    """New seed children resolve their renamed parent's historical published slug."""
+    from ge_api.routers import docs as docs_router
+
+    source = [{"slug": "seed-parent", "title": "Parent guide", "blocks": [block()]}]
+    seed_path = Path(docs_router.__file__).parents[1] / "docs_seed.json"
+    original_read = Path.read_text
+
+    def seed_source(path, *args, **kwargs):
+        """Read evolving seed content only from the configured source path."""
+        return (
+            json.dumps(source)
+            if path == seed_path
+            else original_read(path, *args, **kwargs)
+        )
+
+    monkeypatch.setattr(Path, "read_text", seed_source)
+    first = await client.post("/docs/seed", headers=ADMIN)
+    assert first.status_code == 200, first.text
+    parent = first.json()["created"][0]
+    await publish(client, parent)
+    renamed = await edit(client, parent, slug="renamed-parent")
+    await publish(client, renamed)
+    source.append(
+        {
+            "slug": "seed-child",
+            "title": "Child guide",
+            "parent_slug": "seed-parent",
+            "blocks": [block()],
+        }
+    )
+    repeated = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["skipped"] == 1
+    assert len(repeated.json()["created"]) == 1
+    assert repeated.json()["created"][0]["parent_id"] == parent["id"]
+
+
+async def test_private_draft_threads_stay_private_after_publication(client, users):
+    """Publishing content cannot publish private thread text or inherited replies."""
+    page = await create(client)
+    root = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={"revision_id": page["revision_id"], "body": "Private operator concern"},
+    )
+    assert root.status_code == 200, root.text
+    thread = root.json()
+    await publish(client, page)
+    visible = await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    assert visible.json()["items"] == []
+    denied = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "parent_id": thread["id"],
+            "body": "Guessing a private thread ID",
+        },
+    )
+    assert denied.status_code == 404, denied.text
+    private_reply = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": page["revision_id"],
+            "parent_id": thread["id"],
+            "body": "Private reply after publication",
+        },
+    )
+    assert private_reply.status_code == 200, private_reply.text
+    assert (
+        await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    ).json()["items"] == []
+    assert (await client.get("/docs/comments", headers=ADMIN)).json()["total"] == 2
+    public_root = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={"revision_id": page["revision_id"], "body": "Public reader question"},
+    )
+    assert public_root.status_code == 200, public_root.text
+    public_reply = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": page["revision_id"],
+            "parent_id": public_root.json()["id"],
+            "body": "Public operator response",
+        },
+    )
+    assert public_reply.status_code == 200, public_reply.text
+    visible = (
+        await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    ).json()
+    assert {item["body"] for item in visible["items"]} == {
+        "Public reader question",
+        "Public operator response",
+    }
+
+
+async def test_private_thread_decisions_only_notify_operators_after_publish(
+    isolated_engine,
+):
+    """A formerly draft thread keeps its private notification audience after publish."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    principal = Principal(user_id="docs-private-events", role=Role.ADMIN)
+    async with factory() as writer:
+        writer.add(User(user_id=principal.user_id, role=Role.ADMIN))
+        await writer.commit()
+        page = await docs.create_page(
+            writer,
+            principal,
+            PageIn(slug="private-events", title="Private events", blocks=[block()]),
+        )
+        comment = await docs.add_comment(
+            writer,
+            principal,
+            page["id"],
+            docs.CommentIn(
+                revision_id=page["revision_id"], body="Private before publish"
+            ),
+        )
+        await docs.publish_page(
+            writer,
+            principal,
+            page["id"],
+            docs.Expected(expected_revision_id=page["revision_id"]),
+        )
+    async with _heard(isolated_engine) as heard:
+        async with factory() as writer:
+            await docs.resolve_comment(
+                writer, principal, comment["id"], docs.ResolveIn(resolved=True)
+            )
+        assert await asyncio.wait_for(heard.get(), 5) == "docs_drafts"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+        async with factory() as writer:
+            await docs.add_comment(
+                writer,
+                principal,
+                page["id"],
+                docs.CommentIn(
+                    revision_id=page["revision_id"],
+                    parent_id=comment["id"],
+                    body="Private after publish",
+                ),
+            )
+        assert await asyncio.wait_for(heard.get(), 5) == "docs_drafts"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+
+
+async def test_reply_parent_lookup_uses_identity_map(client, users, session):
+    """Two parent get calls reuse one loaded instance and issue only one SELECT."""
+    page = await create(client)
+    await publish(client, page)
+    comment = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={"revision_id": page["revision_id"], "body": "A public thread"},
+    )
+    assert comment.status_code == 200, comment.text
+    session.expunge_all()
+    with statement_log(session) as statements:
+        response = await client.post(
+            f"/docs/pages/{page['id']}/comments",
+            headers=READER,
+            json={
+                "revision_id": page["revision_id"],
+                "parent_id": comment.json()["id"],
+                "body": "Public reply",
+            },
+        )
+    assert response.status_code == 200, response.text
+    parent_reads = [sql for sql in statements if "FROM doc_comments" in sql]
+    assert len(parent_reads) == 1, parent_reads
+
+
+async def test_document_image_metadata_validation_uses_one_query(
+    client, users, session
+):
+    """Distinct uploaded image references are checked by one bounded metadata query."""
+    blocks = []
+    for index, color in enumerate(("red", "green", "blue")):
+        data = io.BytesIO()
+        Image.new("RGB", (2, 2), color).save(data, "PNG")
+        response = await client.post(
+            "/docs/images",
+            headers=ADMIN,
+            files={"file": ("image.png", data.getvalue(), "image/png")},
+        )
+        assert response.status_code == 200, response.text
+        blocks.append(image_block(response.json()["sha256"]) | {"id": f"image-{index}"})
+    with statement_log(session) as statements:
+        await docs.validate_images(session, blocks)
+    metadata_reads = [sql for sql in statements if "FROM doc_images" in sql]
+    assert len(metadata_reads) == 1, metadata_reads
+
+
+def test_comment_audience_migration_preserves_legacy_threads(database_url):
+    """Backfill root audiences and retain inherited privacy without losing comments."""
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from alembic import command
+    from test_migrations import _alembic_config
+
+    from ge_api.db.tables.docs import DocComment, DocPage, DocPublication
+    from ge_api.testing import temporary_migrated_database
+
+    with temporary_migrated_database(
+        database_url, purpose="docs-comment-audience"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "8a63de71c502")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            page_id, revision_id, draft_id = uuid4(), uuid4(), uuid4()
+            (
+                private_id,
+                public_id,
+                private_reply_id,
+                public_reply_id,
+                draft_comment_id,
+            ) = [uuid4() for _ in range(5)]
+            published_at = datetime(2026, 11, 5, 12, tzinfo=UTC)
+            before, after = (
+                published_at - timedelta(hours=1),
+                published_at + timedelta(hours=1),
+            )
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.insert(User).values(user_id="legacy-docs", role=Role.ADMIN)
+                )
+                connection.execute(sa.insert(DocPage).values(id=page_id))
+                for rev in (revision_id, draft_id):
+                    connection.execute(
+                        sa.insert(DocRevision).values(
+                            id=rev,
+                            page_id=page_id,
+                            slug="legacy-guide",
+                            title="Legacy guide",
+                            position=0,
+                            blocks="[]",
+                            targets="[]",
+                            source_refs="[]",
+                            search_text="Legacy guide",
+                            created_by="legacy-docs",
+                        )
+                    )
+                connection.execute(
+                    sa.insert(DocPublication).values(
+                        revision_id=revision_id,
+                        created_by="legacy-docs",
+                        created_at=published_at,
+                    )
+                )
+                connection.execute(
+                    sa.update(DocPage)
+                    .where(DocPage.id == page_id)
+                    .values(revision_id=draft_id, published_revision_id=revision_id)
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO doc_comments (id, page_id, revision_id, body, "
+                        "parent_id, resolved, author_id, created_at) "
+                        "VALUES (:id, :page, :revision, :body, :parent, false, "
+                        "'legacy-docs', :created)"
+                    ),
+                    [
+                        {
+                            "id": private_id,
+                            "page": page_id,
+                            "revision": revision_id,
+                            "body": "Private root",
+                            "parent": None,
+                            "created": before,
+                        },
+                        {
+                            "id": public_id,
+                            "page": page_id,
+                            "revision": revision_id,
+                            "body": "Public root",
+                            "parent": None,
+                            "created": after,
+                        },
+                        {
+                            "id": private_reply_id,
+                            "page": page_id,
+                            "revision": revision_id,
+                            "body": "Private later reply",
+                            "parent": private_id,
+                            "created": after,
+                        },
+                        {
+                            "id": public_reply_id,
+                            "page": page_id,
+                            "revision": revision_id,
+                            "body": "Public later reply",
+                            "parent": public_id,
+                            "created": after,
+                        },
+                        {
+                            "id": draft_comment_id,
+                            "page": page_id,
+                            "revision": draft_id,
+                            "body": "Unpublished root",
+                            "parent": None,
+                            "created": after,
+                        },
+                    ],
+                )
+            command.upgrade(config, "head")
+            with engine.connect() as connection:
+                audiences = dict(
+                    connection.execute(
+                        sa.select(DocComment.id, DocComment.public)
+                    ).all()
+                )
+            assert audiences == {
+                private_id: False,
+                public_id: True,
+                private_reply_id: False,
+                public_reply_id: True,
+                draft_comment_id: False,
+            }
+            with (
+                pytest.raises(sa.exc.DBAPIError, match="audience is immutable"),
+                engine.begin() as connection,
+            ):
+                connection.execute(
+                    sa.update(DocComment)
+                    .where(DocComment.id == private_id)
+                    .values(public=True)
+                )
+        finally:
+            engine.dispose()

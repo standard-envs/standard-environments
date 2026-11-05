@@ -73,7 +73,12 @@ function NewPage() {
   /** Seed only guides that are not already present. */
   async function seed() {
     setBusy(true); setError("");
-    try { await seedDocsPages(); router.push("/docs?view=draft"); }
+    try {
+      const result = await seedDocsPages() as { created: DocsPage[] };
+      const page = result.created[0] ?? (await fetchDocsPages("draft")).items[0];
+      if (page) router.replace(`/docs/${page.id}/edit`);
+      else { setError("No documentation drafts are available to open."); setBusy(false); }
+    }
     catch (error) { setError(errorMessage(error)); setBusy(false); }
   }
   return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} onChange={(event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={() => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={() => void seed()}>Import initial guides as drafts</button></div>;

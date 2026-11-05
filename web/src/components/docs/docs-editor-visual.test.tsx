@@ -206,6 +206,32 @@ describe("documentation editor", () => {
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
   });
 
+  it("opens the first newly imported draft using its stable ID", async () => {
+    const imported = { ...page, id: "20b8fe94-1e32-4e2c-85e3-d47e164462ad" };
+    api.seedDocsPages.mockResolvedValue({ created: [imported], skipped: 2 });
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${imported.id}/edit`));
+    expect(api.fetchDocsPages).not.toHaveBeenCalled();
+  });
+
+  it("opens an existing private draft when every initial guide was already present", async () => {
+    api.seedDocsPages.mockResolvedValue({ created: [], skipped: 3 });
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
+    expect(api.fetchDocsPages).toHaveBeenCalledWith("draft");
+  });
+
+  it("saves changed BlockNote content from the editor change callback", async () => {
+    await load();
+    const changedBlocks = [{ id: "intro", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Changed in the editor" }] }];
+    editor.document = changedBlocks;
+    fireEvent.click(screen.getByRole("button", { name: "Change content" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.saveDocsPage).toHaveBeenCalledWith(page.id, "revision-1", expect.objectContaining({ blocks: changedBlocks })));
+  });
+
   it("inserts a diagram after the selected block without replacing its stable identity", async () => {
     await load();
     fireEvent.click(screen.getByRole("button", { name: "Insert diagram" }));

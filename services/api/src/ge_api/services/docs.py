@@ -691,11 +691,24 @@ async def validate_snapshot(
             raise HTTPException(409, f"parent page must have a {view} revision")
         seen.add(cursor)
         cursor = parents[cursor]
-    for block in walk_blocks(body.blocks):
-        if block["type"] == "image":
-            sha = IMAGE_PATH.fullmatch(block["props"]["url"])
-            if sha is None or await session.get(DocImage, sha[1]) is None:
-                raise HTTPException(422, "image has not been uploaded")
+    await validate_images(session, body.blocks)
+
+
+async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -> None:
+    """Require uploaded metadata for every validated document image reference."""
+    digests = {
+        block["props"]["url"].rsplit("/", 1)[-1]
+        for block in walk_blocks(blocks)
+        if block["type"] == "image"
+    }
+    if digests:
+        uploaded = set(
+            await session.scalars(
+                sa.select(DocImage.sha256).where(DocImage.sha256.in_(digests))
+            )
+        )
+        if digests - uploaded:
+            raise HTTPException(422, "image has not been uploaded")
 
 
 def walk_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -882,6 +895,7 @@ def comment_out(comment: DocComment, current: DocRevision) -> dict[str, Any]:
         "body": comment.body,
         "parent_id": comment.parent_id,
         "resolved": comment.resolved,
+        "public": comment.public,
         "author_id": comment.author_id,
         "author_name": comment.author_name,
         "created_at": comment.created_at,
@@ -916,7 +930,8 @@ async def comments(
         statement = statement.where(DocComment.resolved == resolved)
     if view == "published":
         statement = statement.where(
-            sa.exists().where(DocPublication.revision_id == DocComment.revision_id)
+            DocComment.public.is_(True),
+            sa.exists().where(DocPublication.revision_id == DocComment.revision_id),
         )
     total = (
         await session.scalar(
@@ -961,22 +976,21 @@ async def add_comment(
         parent = await session.get(DocComment, body.parent_id)
         if parent is None or parent.page_id != page_id or parent.parent_id is not None:
             raise HTTPException(422, "reply must belong to a root thread on this page")
-        if (
-            not principal.is_admin
-            and await session.get(DocPublication, parent.revision_id) is None
-        ):
+        if not principal.is_admin and not parent.public:
             raise HTTPException(404, "documentation thread not found")
         revision = await session.get(DocRevision, parent.revision_id)
         if revision is None:
             raise HTTPException(404, "documentation revision not found")
     else:
-        _, revision = await revision_for_collaboration(
+        page, revision = await revision_for_collaboration(
             session, principal, page_id, body.revision_id
         )
     values = body.model_dump()
     if not body.body.strip():
         raise HTTPException(422, "comment body cannot be empty")
     if body.parent_id:
+        # The first lookup retains parent, so the identity map serves this get without
+        # another SELECT, as test_reply_parent_lookup_uses_identity_map measures.
         parent = await session.get(DocComment, body.parent_id)
         if parent is None or parent.page_id != page_id or parent.parent_id is not None:
             raise HTTPException(
@@ -984,6 +998,7 @@ async def add_comment(
             )
         if parent.revision_id != body.revision_id:
             raise HTTPException(409, "reply must retain its thread's original revision")
+        public = parent.public
         values.update(
             resolved=parent.resolved,
             block_id=parent.block_id,
@@ -991,6 +1006,8 @@ async def add_comment(
             start=parent.start,
             end=parent.end,
         )
+    else:
+        public = revision.id == page.published_revision_id
     original = block_map(json.loads(revision.blocks)).get(values["block_id"])
     if values["block_id"] is not None and original is None:
         raise HTTPException(422, "comment block is not in this revision")
@@ -1010,6 +1027,7 @@ async def add_comment(
         raise HTTPException(422, "selected text must belong to the anchored block")
     comment = DocComment(
         **values,
+        public=public,
         page_id=page_id,
         original_text=original,
         author_id=principal.user_id,
@@ -1127,6 +1145,7 @@ async def add_proposal(
         await page_revision(
             session, body.parent_id, "draft" if principal.is_admin else "published"
         )
+    await validate_images(session, body.blocks)
     values = body.model_dump(exclude={"blocks"})
     public = (
         not principal.is_admin

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
 
@@ -7,12 +7,12 @@ const navigation = vi.hoisted(() => ({ pathname: "/benchmarks" }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => navigation.pathname, useRouter: () => ({ push }) }));
 
 /** Expose the context and an ordinary stateful app action. */
-function Workspace() {
+function Workspace({ qaOpen = false }: { qaOpen?: boolean }) {
   const docs = useDocs();
-  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><button onClick={() => docs.setOpen(!docs.open)}>Docs</button><button onClick={() => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={() => push("normal-action")}>Settings action</button><button onClick={() => docs.select("results", "score")}>Read score</button><button onClick={() => docs.showInApp("run-agent")}>Show setup</button></>;
+  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={() => docs.setOpen(!docs.open)}>Docs</button><button onClick={() => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={() => push("normal-action")}>Settings action</button><button onClick={() => docs.select("results", "score")}>Read score</button><button onClick={() => docs.showInApp("run-agent")}>Show setup</button><button onClick={() => docs.showInApp("settings")}>Reveal settings</button><button onClick={() => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}</>;
 }
 
-beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); });
+beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
 
 it("follows declared targets only when opted in without cancelling their action", () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
@@ -96,4 +96,27 @@ it("follows a new app route after a manual guide selection only when opted in", 
   navigation.pathname = "/settings";
   view.rerender(<DocsProvider><Workspace /></DocsProvider>);
   expect(screen.getByTestId("context-target")).toHaveTextContent("settings");
+});
+
+it("preserves a reader-selected passage during reveal focus and still follows later user focus", () => {
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Read score"));
+  fireEvent.click(screen.getByText("Follow"));
+  fireEvent.click(screen.getByText("Reveal settings"));
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("passage")).toHaveTextContent("score");
+  fireEvent.focusIn(screen.getByText("Settings action"));
+  expect(screen.getByRole("status")).toHaveTextContent("credentials");
+});
+
+it("keeps a contextual QA reveal pending until the actual conversation control mounts", async () => {
+  navigation.pathname = "/tasks";
+  window.history.replaceState(null, "", "/tasks?docs=task-qa");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show QA"));
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task and open its Task QA conversation");
+  expect(screen.getByText("Task list")).not.toHaveFocus();
+  view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  await waitFor(() => expect(screen.getByText("QA conversation")).toHaveFocus());
+  expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
 });

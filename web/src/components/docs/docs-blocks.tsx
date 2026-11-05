@@ -44,6 +44,23 @@ export function docsImageUrl(value: unknown): string | undefined {
   return match ? `${API_BASE_URL}/docs/images/${match[1]}` : undefined;
 }
 
+/** Preserve BlockNote table geometry, header relationships, and supported cell styles. */
+function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[] | undefined> }) {
+  const widths = content.columnWidths?.map((width) => typeof width === "number" && width > 0 && width <= 4096 ? width : undefined);
+  return <div className="overflow-auto"><table className={`border-collapse text-left ${widths?.some((width) => width !== undefined) ? "" : "w-full"}`}>
+    {widths?.length ? <colgroup>{widths.map((width, index) => <col key={index} style={width === undefined ? undefined : { width }} />)}</colgroup> : null}
+    <tbody>{content.rows.map((row, index) => <tr key={index}>{row.cells.map((cell, column) => {
+      const props = Array.isArray(cell) ? undefined : cell.props;
+      const headerRow = index < (content.headerRows ?? 0);
+      const headerColumn = column < (content.headerCols ?? 0);
+      const Cell = headerRow || headerColumn ? "th" : "td";
+      const alignment = props?.textAlignment;
+      const backgroundColor = colors[String(props?.backgroundColor)];
+      return <Cell key={column} scope={headerRow ? "col" : headerColumn ? "row" : undefined} colSpan={Number(props?.colspan ?? 1)} rowSpan={Number(props?.rowspan ?? 1)} className={`border border-border p-2 ${headerRow || headerColumn ? "bg-panel font-semibold" : ""}`} style={{ textAlign: alignment === "left" || alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined }}>{inlineContent(Array.isArray(cell) ? cell : cell.content)}</Cell>;
+    })}</tr>)}</tbody>
+  </table></div>;
+}
+
 /** Render a single read-only block using its persisted ID as its deep-link anchor. */
 function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: { block: DocsBlock; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; listNumber?: number }) {
   const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
@@ -63,7 +80,7 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
   } else if (block.type === "divider") {
     body = <hr className="border-border" />;
   } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
-    body = <div className="overflow-auto"><table className="w-full border-collapse text-left"><tbody>{block.content.rows.map((row, index) => <tr key={index}>{row.cells.map((cell, column) => <td key={column} colSpan={Array.isArray(cell) ? undefined : Number(cell.props?.colspan ?? 1)} rowSpan={Array.isArray(cell) ? undefined : Number(cell.props?.rowspan ?? 1)} className="border border-border p-2">{inlineContent(Array.isArray(cell) ? cell : cell.content)}</td>)}</tr>)}</tbody></table></div>;
+    body = <Table content={block.content} />;
   } else if (block.type === "bulletListItem" || block.type === "numberedListItem" || block.type === "checkListItem") {
     body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "checkListItem" ? (block.props?.checked ? "☑" : "☐") : block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else {

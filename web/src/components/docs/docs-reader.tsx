@@ -112,7 +112,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
     if (docs.follow) {
       const selectedPage = tree.data?.find((item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
       const bindings = selectedPage?.targets.filter((binding) => DOCS_TARGETS.some((target) => target.key === binding.key)) ?? [];
-      const target = (blockId ? bindings.find((binding) => binding.block_id === blockId) : undefined) ?? bindings[0];
+      const target = blockId ? bindings.find((binding) => binding.block_id === blockId) : bindings[0];
       if (target) docs.showInApp(target.key);
     }
   }

@@ -163,6 +163,15 @@ describe("documentation reader", () => {
     expect(state.showInApp).toHaveBeenCalledWith("settings");
   });
 
+  it("keeps an unbound section selected without revealing an unrelated app target", async () => {
+    state.follow = true;
+    state.pages.mockResolvedValue({ items: [{ ...summary(), targets: [{ key: "settings", block_id: "another-section" }] }], total: 1, limit: 100, offset: 0 });
+    mount(<DocsReader slug="guide" compact />);
+    fireEvent.click(await screen.findByRole("link", { name: "First section" }));
+    expect(state.select).toHaveBeenCalledWith("guide", "section");
+    expect(state.showInApp).not.toHaveBeenCalled();
+  });
+
   it("honors initial route context while retaining explicit guide navigation", async () => {
     state.contextTarget = "benchmarks";
     state.pages.mockResolvedValue({ items: [{ ...summary(), slug: "custom-guide", targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1, limit: 100, offset: 0 });

@@ -1,3 +1,5 @@
+const RUN_SETUP_NOTICE = "Choose a benchmark and open its run setup to see this control.";
+
 /** The shared destinations documentation may reveal, never operational actions. */
 export const DOCS_TARGETS = [
   { key: "benchmarks", label: "Benchmark library", href: "/benchmarks", slug: "benchmarks" },
@@ -8,10 +10,10 @@ export const DOCS_TARGETS = [
   { key: "settings", label: "Credentials and settings", href: "/settings", slug: "credentials" },
   { key: "review", label: "Human review", href: "/review", slug: "results" },
   { key: "registry", label: "Registry", href: "/registry", slug: "getting-started" },
-  { key: "task-qa", label: "Task QA conversation", href: "/tasks", slug: "task-qa" },
-  { key: "run-agent", label: "Run setup: Agent", href: "/benchmarks", slug: "starting-runs" },
-  { key: "run-grading", label: "Run setup: Grading", href: "/benchmarks", slug: "starting-runs" },
-  { key: "run-execution", label: "Run setup: Execution", href: "/benchmarks", slug: "starting-runs" },
+  { key: "task-qa", label: "Task QA conversation", href: "/tasks", slug: "task-qa", contextNotice: "Choose a task and open its Task QA conversation to see this control." },
+  { key: "run-agent", label: "Run setup: Agent", href: "/benchmarks", slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-grading", label: "Run setup: Grading", href: "/benchmarks", slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-execution", label: "Run setup: Execution", href: "/benchmarks", slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
 
 /** The nearest registered route family, including its detail pages. */
