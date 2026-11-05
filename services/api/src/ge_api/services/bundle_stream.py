@@ -116,10 +116,13 @@ class _Collected:
 class _QueueReader(io.RawIOBase):
     """A forward-only file over chunks put on a queue; `_END` ends it."""
 
-    def __init__(self, chunks: queue.Queue[Any]) -> None:
-        """Read the chunks put on *chunks*."""
+    def __init__(
+        self, chunks: queue.Queue[Any], on_dequeue: Callable[[], None]
+    ) -> None:
+        """Read *chunks*, calling the thread-safe *on_dequeue* when space opens."""
         super().__init__()
         self._chunks = chunks
+        self._on_dequeue = on_dequeue
         self._buffer = b""
         self._ended = False
 
@@ -131,6 +134,7 @@ class _QueueReader(io.RawIOBase):
         """Fill *target* from the next queued chunk; 0 at end of upload."""
         while not self._buffer and not self._ended:
             item = self._chunks.get()
+            self._on_dequeue()
             if item is _END:
                 self._ended = True
             else:
@@ -504,20 +508,34 @@ async def stream_into[T](
 ) -> T:
     """*store* run on a reader of the chunks of *body* as they arrive, with no spool;
     *body* itself is closed as soon as it is left, not any source it wraps."""
+    loop = asyncio.get_running_loop()
+    capacity = asyncio.Event()
+
+    def dequeued() -> None:
+        """Wake the producer on its event loop after the reader consumes a chunk."""
+        loop.call_soon_threadsafe(capacity.set)
+
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
-    reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
+    reader = io.BufferedReader(_QueueReader(chunks, dequeued), buffer_size=1024 * 1024)
     consumer = asyncio.ensure_future(store(reader))
+
+    def consumed(_done: asyncio.Future[T]) -> None:
+        """Release a producer whose store stopped without consuming another chunk."""
+        capacity.set()
+
+    consumer.add_done_callback(consumed)
 
     async def put(item: object) -> None:
         """Queue *item* for the reader, waiting while the queue is full."""
         while True:
+            capacity.clear()
             try:
                 chunks.put_nowait(item)
                 return
             except queue.Full:
                 if consumer.done():
                     return
-                await asyncio.sleep(0.005)
+                await capacity.wait()
 
     async def finish() -> T:
         """Hand the reader its end, then the store's result."""

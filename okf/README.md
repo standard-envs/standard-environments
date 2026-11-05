@@ -174,6 +174,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Harbor Update](runbooks/harbor-update.md)
 - [Pre-push reviews](runbooks/pre-push-reviews.md)
 - [Human preference reviews from a repository](runbooks/repository-human-review.md)
+- [Runbook: Aikido Findings](runbooks/aikido-findings.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
