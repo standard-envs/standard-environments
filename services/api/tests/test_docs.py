@@ -726,3 +726,45 @@ async def test_published_slug_alias_resolves_current_snapshot_without_draft_leak
     assert collision.status_code == 409
     by_id = await client.get(f"/docs/pages/by-id/{first['id']}", headers=READER)
     assert by_id.json()["slug"] == "renamed-link"
+
+
+@pytest.mark.parametrize("operation", ["create", "edit", "proposal"])
+async def test_creation_route_slug_is_reserved_at_every_admission(
+    client, users, operation
+):
+    """The creation route cannot become a page slug through edits or suggestions."""
+    body = {"slug": "new", "title": "A real title", "blocks": [block()]}
+    if operation == "edit":
+        page = await create(client)
+        response = await client.put(
+            f"/docs/pages/{page['id']}",
+            headers=ADMIN,
+            json=body | {"expected_revision_id": page["revision_id"]},
+        )
+    else:
+        path = "/docs/proposals" if operation == "proposal" else "/docs/pages"
+        response = await client.post(
+            path,
+            headers=READER if operation == "proposal" else ADMIN,
+            json=body | ({"kind": "new_page"} if operation == "proposal" else {}),
+        )
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("title", ["   ", "\t\n"])
+async def test_blank_new_page_proposal_titles_are_rejected_on_submission(
+    client, users, title
+):
+    """Reject blank titles before a proposal can reach operator acceptance."""
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "slug": "valid-proposal",
+            "title": title,
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0

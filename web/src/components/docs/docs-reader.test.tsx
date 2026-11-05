@@ -168,15 +168,25 @@ describe("documentation contributions", () => {
     mount(<DocsProposals />);
     fireEvent.click(await screen.findByRole("button", { name: "Review suggestion" }));
     fireEvent.click(screen.getByRole("button", { name: "Accept into draft" }));
-    await waitFor(() => expect(state.push).toHaveBeenCalledWith("/docs/accepted-guide/edit"));
+    await waitFor(() => expect(state.push).toHaveBeenCalledWith("/docs/page-id/edit"));
     expect(state.page).not.toHaveBeenCalled();
   });
 
   it("exposes unpublished imported drafts through explicit editor links", async () => {
     state.request.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 30 });
     mount(<DocsFeedbackQueue pages={[{ ...summary(), slug: "imported-guide", title: "Imported guide", published_revision_id: null }]} />);
-    expect(screen.getByRole("link", { name: "Edit Imported guide" })).toHaveAttribute("href", "/docs/imported-guide/edit");
+    expect(screen.getByRole("link", { name: "Edit Imported guide" })).toHaveAttribute("href", "/docs/page-id/edit");
     expect(screen.getByText("Never published")).toBeVisible();
     await screen.findByText("No unresolved comments.");
   });
+});
+
+it("drops cached private proposals when the same viewer loses operator access", async () => {
+  state.request.mockImplementation(async () => ({ items: state.admin ? [{ ...proposal(), blocks: [{ id: "private", type: "paragraph", content: [{ type: "text", text: "Operator-only suggestion" }] }] }] : [], total: state.admin ? 1 : 0, limit: 30, offset: 0 }));
+  const view = mount(<DocsProposals />);
+  expect(await screen.findByText("Operator-only suggestion")).toBeInTheDocument();
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsProposals /></QueryClientProvider>);
+  expect(screen.queryByText("Operator-only suggestion")).not.toBeInTheDocument();
+  expect(await screen.findByText("No pending suggestions.")).toBeInTheDocument();
 });

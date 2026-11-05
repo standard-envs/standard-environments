@@ -45,8 +45,17 @@ edits and moves. Cloud SQL stores immutable revisions with draft and publication
 pointers. Expected-revision guards refuse stale writes. Draft metadata, source
 references and draft-only assets are not available through reader APIs.
 
+Editing links use stable page IDs, so changing a draft slug leaves them usable.
+Pending local edits survive in-app history navigation in memory for the current
+operator. Role changes, sign-out and shell unmount clear recovery. A changed
+server revision blocks automatic saving of a recovered draft.
+
 Accepting a proposal writes a draft revision. It does not publish that revision.
 Revision history allows an operator to restore earlier content into a new draft.
+Page creation, edits and proposals reserve the creation slug `new`; new-page
+proposals require a nonblank title before admission. Proposal caches separate
+reader and operator audiences, including changes to the same account's role.
+
 The initial seven guides import as drafts only when their slugs do not exist;
 manual edits remain authoritative, with no automatic OKF synchronization.
 

@@ -16,6 +16,7 @@ import { useIdentity } from "@/lib/identity";
 import { DocsBlocks, docsImageUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
+import { forgetDocsRecovery, readDocsRecovery, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity } from "./docs-editor-recovery";
 
 const button = "rounded-md border border-border px-3 py-2 text-sm hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50";
 const input = "mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm";
@@ -60,7 +61,7 @@ function NewPage() {
   /** Create a private draft and open its editor. */
   async function create() {
     setBusy(true); setError("");
-    try { const page = await createDocsPage({ title, slug }); router.replace(`/docs/${page.slug}/edit`); }
+    try { const page = await createDocsPage({ title, slug }); router.replace(`/docs/${page.id}/edit`); }
     catch (error) { setError(errorMessage(error)); setBusy(false); }
   }
   /** Seed only guides that are not already present. */
@@ -74,17 +75,20 @@ function NewPage() {
 
 /** Fetch private documentation only after verifying operator capabilities. */
 export function DocsEditorVisual({ slug }: { slug: string }) {
-  const { capabilities } = useIdentity();
+  const { capabilities, identity } = useIdentity();
   const [page, setPage] = useState<DocsPage | null>(null);
   const [pages, setPages] = useState<DocsPageSummary[]>([]);
   const [error, setError] = useState("");
+  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
   useEffect(() => {
+    setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
     if (!capabilities.isAdmin || slug === "new") return;
     const controller = new AbortController();
     /** Load the complete page tree for reparenting without truncating large collections. */
     async function load() {
       try {
-        const page = await fetchDocsPage(slug, "draft", controller.signal);
+        const isId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(slug);
+        const page = isId ? await fetchDocsPageById(slug, "draft", controller.signal) : await fetchDocsPage(slug, "draft", controller.signal);
         const all: DocsPageSummary[] = [];
         let offset = 0;
         while (!controller.signal.aborted) {
@@ -93,42 +97,47 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
           offset += batch.items.length;
           if (offset >= batch.total || batch.items.length === 0) break;
         }
-        if (!controller.signal.aborted) { setPage(page); setPages(all); }
-      } catch (error) { if (!controller.signal.aborted) setError(errorMessage(error)); }
+        if (!controller.signal.aborted) {
+          window.history.replaceState(window.history.state, "", `/docs/${page.id}/edit`);
+          setPage(page); setPages(all); setError(""); setLoadedIdentity(identity.userId);
+        }
+      } catch (error) { if (!controller.signal.aborted) { setError(errorMessage(error)); setLoadedIdentity(identity.userId); } }
     }
     void load();
     return () => controller.abort();
-  }, [slug, capabilities.isAdmin]);
+  }, [slug, capabilities.isAdmin, identity.userId]);
   if (!capabilities.isAdmin) return <p className="p-8">Documentation editing is available to operators.</p>;
   if (slug === "new") return <NewPage />;
-  if (error) return <div className="p-8"><p role="alert">{error}</p><Link href="/docs">Back to documentation</Link></div>;
-  return page ? <EditorDocument key={page.id} initial={page} pages={pages} /> : <p className="p-8 text-muted">Loading private draft…</p>;
+  if (error && loadedIdentity === identity.userId) return <div className="p-8"><p role="alert">{error}</p><Link href="/docs">Back to documentation</Link></div>;
+  return page && loadedIdentity === identity.userId ? <EditorDocument key={`${identity.userId}:${page.id}`} initial={page} pages={pages} userId={identity.userId} /> : <p className="p-8 text-muted">Loading private draft…</p>;
 }
 
 /** Edit one private draft with serialized saves and explicit revision-aware publication. */
-function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPageSummary[] }) {
+function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: DocsPageSummary[]; userId: string }) {
+  const [recovery] = useState(() => readDocsRecovery(userId, initial.id));
+  const recoveredConflict = Boolean(recovery && recovery.baseRevisionId !== initial.revision_id);
   const [page, setPage] = useState(initial);
-  const [draft, setDraft] = useState(() => docsDraft(initial));
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState(() => recovery?.draft ?? docsDraft(initial));
+  const [dirty, setDirty] = useState(Boolean(recovery));
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState(recoveredConflict);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(recovery ? "Recovered your unsaved local draft." : "");
   const [preview, setPreview] = useState(false);
   const [history, setHistory] = useState<DocsRevision[] | null>(null);
   const [historyTotal, setHistoryTotal] = useState(0);
   const [selectedRevision, setSelectedRevision] = useState<DocsRevision | null>(null);
-  const revision = useRef(initial.revision_id);
+  const revision = useRef(recovery?.baseRevisionId ?? initial.revision_id);
   const local = useRef(draft);
-  const generation = useRef(0);
+  const generation = useRef(recovery ? 1 : 0);
   const savedGeneration = useRef(0);
   const savingPromise = useRef<Promise<DocsPage | null> | null>(null);
-  const halted = useRef(false);
+  const halted = useRef(recoveredConflict);
   const historyDialog = useRef<HTMLDialogElement>(null);
   const editor = useCreateBlockNote({
     schema: docsEditorSchema,
-    initialContent: initial.blocks.length ? initial.blocks as EditorBlock[] : undefined,
+    initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
     uploadFile: uploadDocsImage,
     resolveFileUrl: async (url) => docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
@@ -141,8 +150,9 @@ function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPage
     local.current = { ...local.current, ...patch };
     local.current.targets = docsLiveTargets(local.current);
     generation.current += 1;
+    rememberDocsRecovery(userId, initial.id, local.current, revision.current);
     setDraft(local.current); setDirty(true); setNotice(""); setError("");
-  }, []);
+  }, [userId, initial.id]);
 
   /** Save one snapshot; edits made during the request remain marked unsaved. */
   const save = useCallback(async (): Promise<DocsPage | null> => {
@@ -151,10 +161,12 @@ function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPage
     if (generation.current === savedGeneration.current) return null;
     const snapshot = local.current;
     const version = generation.current;
+    const baseRevisionId = revision.current;
     setSaving(true); setError("");
-    const request = saveDocsPage(initial.id, revision.current, snapshot).then((saved) => {
+    const request = saveDocsPage(initial.id, baseRevisionId, snapshot).then((saved) => {
       revision.current = saved.revision_id;
       savedGeneration.current = version;
+      savedDocsRecovery(userId, initial.id, snapshot, baseRevisionId, saved.revision_id);
       setPage(saved); setDirty(generation.current !== version);
       return saved;
     }).catch((error: unknown) => {
@@ -164,7 +176,7 @@ function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPage
     }).finally(() => { savingPromise.current = null; setSaving(false); });
     savingPromise.current = request;
     return request;
-  }, [initial.id]);
+  }, [initial.id, userId]);
 
   useEffect(() => {
     if (!dirty || saving || conflict || busy || error) return;
@@ -199,6 +211,7 @@ function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPage
     editor.replaceBlocks(editor.document, next.blocks.length ? next.blocks as EditorBlock[] : [{ type: "paragraph" }]);
     revision.current = next.revision_id; local.current = docsDraft(next);
     generation.current = 0; savedGeneration.current = 0; halted.current = false;
+    forgetDocsRecovery(userId, initial.id);
     setPage(next); setDraft(local.current); setDirty(false); setConflict(false); setError("");
   }
 
@@ -224,6 +237,7 @@ function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPage
       const latest = await fetchDocsPageById(page.id, "draft");
       if (keepLocal) {
         revision.current = latest.revision_id; halted.current = false; setConflict(false);
+        rememberDocsRecovery(userId, initial.id, local.current, latest.revision_id);
         const saved = await save();
         if (saved) setNotice("Your local version was saved over the latest draft. Review it before publishing.");
       } else applyPage(latest);
@@ -240,7 +254,7 @@ function EditorDocument({ initial, pages }: { initial: DocsPage; pages: DocsPage
   const sections = docsSections(draft.blocks);
   return <section className="docs-editor fixed inset-0 z-50 flex flex-col bg-bg text-text">
     <header className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
-      <Link className={button} href={`/docs/${page.slug}`}>← Close editor</Link><span className="mr-auto text-sm text-muted" role="status">{saving ? "Saving private draft…" : dirty ? "Unsaved changes" : "Private draft saved"}</span>
+      <Link className={button} href="/docs">← Close editor</Link><span className="mr-auto text-sm text-muted" role="status">{saving ? "Saving private draft…" : dirty ? "Unsaved changes" : "Private draft saved"}</span>
       <button className={button} onClick={() => void openHistory()} disabled={busy}>History</button><button className={button} onClick={() => setPreview(!preview)}>{preview ? "Edit content" : "Preview"}</button><button className={button} onClick={() => void save()} disabled={busy || saving || !dirty || conflict}>Save draft</button><button className={`${button} bg-accent text-accent-foreground`} disabled={busy || conflict || !draft.title.trim()} onClick={() => void publish()}>{busy ? "Working…" : "Publish"}</button>
     </header>
     {(error || notice) && <p className={`border-b border-border px-5 py-3 text-sm ${error ? "text-danger" : "text-muted"}`} role={error ? "alert" : "status"}>{error || notice}</p>}

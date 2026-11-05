@@ -3,16 +3,19 @@ import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } 
 import { ApiRequestError } from "@/data/client";
 import type { DocsPage } from "@/data/docs-client";
 import { DocsEditorVisual } from "./docs-editor-visual";
+import { clearDocsRecovery, readDocsRecovery } from "./docs-editor-recovery";
 
 const api = vi.hoisted(() => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn() }));
 const editor = vi.hoisted(() => ({ document: [] as unknown[], replaceBlocks: vi.fn() }));
+const auth = vi.hoisted(() => ({ userId: "operator-a" }));
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("@/data/docs-client", () => api);
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ capabilities: { isAdmin: true } }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ capabilities: { isAdmin: true }, identity: auth }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@blocknote/react", () => ({ useCreateBlockNote: () => editor, FilePanelController: () => null }));
 vi.mock("@blocknote/ariakit", () => ({ BlockNoteView: ({ onChange }: { onChange: () => void }) => <button onClick={onChange}>Change content</button> }));
 
-const page: DocsPage = { id: "page-1", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision-1", published_revision_id: null, blocks: [{ id: "intro", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Introduction" }] }], targets: [], updated_at: "2026-11-05T12:00:00Z" };
+const page: DocsPage = { id: "10b8fe94-1e32-4e2c-85e3-d47e164462ad", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision-1", published_revision_id: null, blocks: [{ id: "intro", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Introduction" }] }], targets: [], updated_at: "2026-11-05T12:00:00Z" };
 const nativeShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 beforeAll(() => {
   /** Supply jsdom's missing dialog opening behavior; the browser owns focus trapping. */
@@ -22,10 +25,11 @@ beforeAll(() => {
 afterAll(() => { if (nativeShowModal) Object.defineProperty(HTMLDialogElement.prototype, "showModal", nativeShowModal); else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal"); });
 
 /** Load the actual editor state machine with only the rich-text engine stubbed. */
-async function load() { render(<DocsEditorVisual slug="guide" />); await screen.findByDisplayValue("Guide"); }
+async function load() { const mounted = render(<DocsEditorVisual slug="guide" />); await screen.findByDisplayValue("Guide"); return mounted; }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearDocsRecovery(); auth.userId = "operator-a";
   editor.document = page.blocks;
   api.fetchDocsPage.mockResolvedValue(page);
   api.fetchDocsPageById.mockResolvedValue({ ...page, slug: "renamed", revision_id: "revision-latest" });
@@ -85,6 +89,7 @@ describe("documentation editor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Save my version over latest draft" }));
     await waitFor(() => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "revision-latest", expect.objectContaining({ title: "Local title" })));
     expect(api.fetchDocsPageById).toHaveBeenCalledWith(page.id, "draft");
+    await waitFor(() => expect(readDocsRecovery(auth.userId, page.id)).toBeUndefined());
   });
 
   it("restores a historical revision as a private draft without publishing", async () => {
@@ -107,5 +112,95 @@ describe("documentation editor", () => {
     const navigate = new MouseEvent("click", { bubbles: true, cancelable: true });
     screen.getByRole("link", { name: /Close editor/ }).dispatchEvent(navigate);
     expect(navigate.defaultPrevented).toBe(true);
+  });
+
+  it("recovers unsaved work after browser-history navigation unmounts the editor", async () => {
+    const mounted = await load();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Keep after Back" } });
+    window.history.pushState(null, "", "/docs");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    mounted.unmount();
+    api.fetchDocsPageById.mockResolvedValue(page);
+    const recovered = render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("Keep after Back");
+    expect(screen.getByText("Recovered your unsaved local draft.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(readDocsRecovery(auth.userId, page.id)).toBeUndefined());
+    recovered.unmount();
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("Guide");
+    expect(screen.queryByText("Recovered your unsaved local draft.")).not.toBeInTheDocument();
+  });
+
+  it("halts recovered work when the server revision changed during browser-history navigation", async () => {
+    const mounted = await load();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Local before Back" } });
+    window.history.pushState(null, "", "/docs");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    mounted.unmount();
+    api.fetchDocsPageById.mockResolvedValue({ ...page, title: "Another operator", revision_id: "server-new" });
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("Local before Back");
+    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+    vi.useFakeTimers(); await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(api.saveDocsPage).not.toHaveBeenCalled();
+    expect(screen.getByText(/Another operator changed this draft/)).toBeVisible();
+  });
+
+  it("keeps newer recovered edits when a save from the unmounted editor completes", async () => {
+    const mounted = await load();
+    let resolve: (value: DocsPage) => void = () => {};
+    api.saveDocsPage.mockReturnValueOnce(new Promise<DocsPage>((done) => { resolve = done; }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "First snapshot" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    mounted.unmount(); api.fetchDocsPageById.mockResolvedValue(page);
+    const recovered = render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("First snapshot");
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Newer local snapshot" } });
+    await act(async () => resolve({ ...page, title: "First snapshot", revision_id: "saved-in-background" }));
+    expect(readDocsRecovery(auth.userId, page.id)).toMatchObject({ draft: { title: "Newer local snapshot" }, baseRevisionId: "saved-in-background" });
+    recovered.unmount();
+    api.fetchDocsPageById.mockResolvedValue({ ...page, title: "First snapshot", revision_id: "saved-in-background" });
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("Newer local snapshot");
+    expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+  });
+
+  it("does not recover another identity's private edits or retain them after sign-out", async () => {
+    const mounted = await load();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Private to A" } });
+    mounted.unmount(); auth.userId = "operator-b";
+    const other = await load();
+    expect(screen.queryByDisplayValue("Private to A")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Private to B" } });
+    other.unmount(); clearDocsRecovery();
+    await load();
+    expect(screen.queryByDisplayValue("Private to B")).not.toBeInTheDocument();
+  });
+
+  it("keeps a stable page ID route after an unpublished slug rename and reload", async () => {
+    const mounted = await load();
+    expect(window.location.pathname).toBe(`/docs/${page.id}/edit`);
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/docs");
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "renamed-draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.saveDocsPage).toHaveBeenCalledWith(page.id, page.revision_id, expect.objectContaining({ slug: "renamed-draft" })));
+    mounted.unmount();
+    api.fetchDocsPageById.mockResolvedValue({ ...page, slug: "renamed-draft", revision_id: "revision-2" });
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("renamed-draft");
+    expect(api.fetchDocsPageById).toHaveBeenLastCalledWith(page.id, "draft", expect.any(AbortSignal));
+    expect(api.fetchDocsPage).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe(`/docs/${page.id}/edit`);
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/docs");
+  });
+
+  it("opens a newly created page using its stable ID", async () => {
+    api.createDocsPage.mockResolvedValue(page);
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
   });
 });

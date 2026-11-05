@@ -173,7 +173,7 @@ export function DocsReader({ slug, compact = false }: { slug?: string; compact?:
         {!selectedSlug && !tree.isPending && <p className="text-sm text-muted">No documentation has been published yet.</p>}
         {page.data && <div key={page.data.id} className="space-y-6">
           <header className="space-y-2"><div className="flex flex-wrap items-start justify-between gap-2"><h2 className="text-2xl font-semibold">{page.data.title}</h2>
-            {capabilities.isAdmin && <Link className="text-sm text-accent" href={`/docs/${encodeURIComponent(page.data.slug)}/edit`}>Edit draft</Link>}
+            {capabilities.isAdmin && <Link className="text-sm text-accent" href={`/docs/${encodeURIComponent(page.data.id)}/edit`}>Edit draft</Link>}
           </div><p className="text-xs text-muted">Updated {new Date(page.data.updated_at).toLocaleDateString()}</p></header>
           {headings.length > 0 && <nav aria-label="On this page" className="rounded border border-border-soft p-3"><h3 className="mb-1 text-xs font-semibold text-muted">On this page</h3>{headings.map((block) => <a key={block.id} className="block py-1 text-sm text-accent" href={`#${encodeURIComponent(block.id)}`} onClick={(event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
           <div ref={article} onMouseUp={() => { if (article.current) { const selected = selectedDocsAnchor(article.current, window.getSelection()); if (selected) setAnchorSelection({ slug: page.data!.slug, revisionId: page.data!.revision_id, anchor: selected }); } }}>

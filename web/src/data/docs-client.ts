@@ -71,8 +71,8 @@ export async function fetchDocsPage(slug: string, view: DocsView = "published", 
 }
 
 /** Recover a draft by stable ID even when another operator changed its slug. */
-export async function fetchDocsPageById(id: string, view: DocsView = "draft"): Promise<DocsPage> {
-  return docsPageSchema.parse(await docsRequest(`/pages/by-id/${encodeURIComponent(id)}?view=${view}`));
+export async function fetchDocsPageById(id: string, view: DocsView = "draft", signal?: AbortSignal): Promise<DocsPage> {
+  return docsPageSchema.parse(await docsRequest(`/pages/by-id/${encodeURIComponent(id)}?view=${view}`, { signal }));
 }
 
 /** Create a new private draft page. */

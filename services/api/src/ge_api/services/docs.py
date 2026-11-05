@@ -6,13 +6,20 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 
@@ -28,6 +35,7 @@ from ge_core.ports.identity import Principal
 
 IMAGE_PATH = re.compile(r"^/api/ge/docs/images/([a-f0-9]{64})$")
 SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+RESERVED_SLUGS = frozenset({"new"})
 View = Literal["published", "draft"]
 BLOCK_TYPES = {
     "paragraph",
@@ -41,6 +49,20 @@ BLOCK_TYPES = {
     "table",
     "divider",
 }
+
+
+def validate_slug(value: str) -> str:
+    """Keep application routes unavailable to all document slug admission paths."""
+    if value in RESERVED_SLUGS:
+        raise ValueError("this slug is reserved for documentation creation")
+    return value
+
+
+DocSlug = Annotated[
+    str,
+    Field(min_length=1, max_length=100, pattern=SLUG),
+    AfterValidator(validate_slug),
+]
 
 
 class Input(BaseModel):
@@ -359,7 +381,7 @@ class Target(Input):
 class PageIn(Input):
     """A full document snapshot; navigation metadata changes with its content."""
 
-    slug: str = Field(min_length=1, max_length=100, pattern=SLUG)
+    slug: DocSlug
     title: str = Field(min_length=1, max_length=200)
     parent_id: UUID | None = None
     position: int = Field(default=0, ge=0, le=100_000)
@@ -431,7 +453,7 @@ class ProposalIn(Input):
     target_block_id: str | None = Field(default=None, max_length=100)
     blocks: list[dict[str, Any]] = Field(min_length=1)
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    slug: str | None = Field(default=None, max_length=100, pattern=SLUG)
+    slug: DocSlug | None = None
     parent_id: UUID | None = None
     position: int = Field(default=0, ge=0, le=100_000)
 
@@ -451,6 +473,7 @@ class ProposalIn(Input):
                 or self.target_block_id
                 or not self.slug
                 or not self.title
+                or not self.title.strip()
             ):
                 raise ValueError(
                     "new page proposals require title and slug without a base page"

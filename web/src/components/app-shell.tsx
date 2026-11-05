@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BookOpen, Boxes, Command, Sparkles } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { CommandPalette, openCommandPalette } from "@/components/command-palette";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { clearDocsRecovery, setDocsRecoveryIdentity } from "@/components/docs/docs-editor-recovery";
 import { DocsDock } from "@/components/docs/docs-dock";
 import { SITE_NAME } from "@/lib/site";
 
@@ -29,6 +30,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   const docs = useDocs();
   const pathname = usePathname();
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
+  useEffect(() => {
+    setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
+    return clearDocsRecovery;
+  }, [identity.userId, capabilities.isAdmin]);
   const nav = visibleNav(identity, capabilities);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
 
@@ -99,7 +104,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         </Button>}
 
         {/* No name here: a person's name shows on the runs and tasks they own. */}
-        {isDevelopment === false && <form action={async () => { await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
+        {isDevelopment === false && <form action={async () => { clearDocsRecovery(); await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
         <Button variant="ghost" size="icon" data-docs-trigger aria-label="Open documentation" aria-expanded={docs.open} onClick={() => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
         <Button

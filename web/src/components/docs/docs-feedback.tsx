@@ -73,7 +73,7 @@ function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsP
     },
     onSuccess: async (acceptedDraft) => {
       await client.invalidateQueries({ queryKey: ["docs"] });
-      if (acceptedDraft) router.push(`/docs/${encodeURIComponent(acceptedDraft.slug)}/edit`);
+      if (acceptedDraft) router.push(`/docs/${encodeURIComponent(acceptedDraft.id)}/edit`);
     },
   });
   const stale = Boolean(draft.data && draft.data.revision_id !== proposal.base_revision_id);
@@ -96,7 +96,7 @@ function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsP
         <div className="flex flex-wrap gap-2">
           <Button disabled={decision.isPending || (proposal.kind !== "new_page" && (!draft.data || stale))} onClick={() => decision.mutate(true)}>Accept into draft</Button>
           <Button variant="ghost" disabled={decision.isPending || !reason.trim()} onClick={() => decision.mutate(false)}>Reject</Button>
-          {(draft.data || page) && <Link className="self-center text-accent" href={`/docs/${encodeURIComponent(draft.data?.slug ?? page!.slug)}/edit`}>Open editor</Link>}
+          {(draft.data || page) && <Link className="self-center text-accent" href={`/docs/${encodeURIComponent(draft.data?.id ?? page!.id)}/edit`}>Open editor</Link>}
         </div>
       </div>}
     </>}
@@ -106,7 +106,8 @@ function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsP
 /** Show proposals with explicit status filtering and bounded pagination. */
 export function DocsProposals({ page, pages }: { page?: DocsPageSummary; pages?: DocsPageSummary[] }) {
   const [status, setStatus] = useState("pending");
-  const queryKey = ["docs", "proposals", page?.id ?? "all", status];
+  const { identity, capabilities } = useIdentity();
+  const queryKey = ["docs", "proposals", identity.userId, capabilities.isAdmin ? "operator" : "reader", page?.id ?? "all", status];
   const proposals = useInfiniteQuery({
     queryKey, initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => fetchDocsProposals(page?.id, status, pageParam, signal),
@@ -127,7 +128,8 @@ export function DocsProposals({ page, pages }: { page?: DocsPageSummary; pages?:
 
 /** Collect unresolved discussions and suggestions for documentation operators. */
 export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsPageSummary[]; publishedPages?: DocsPageSummary[] }) {
-  const queryKey = ["docs", "comments", "queue"];
+  const { identity, capabilities } = useIdentity();
+  const queryKey = ["docs", "comments", "queue", identity.userId, capabilities.isAdmin ? "operator" : "reader"];
   const comments = useInfiniteQuery({
     queryKey, initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => fetchDocsComments(undefined, pageParam, signal),
@@ -140,7 +142,7 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
       <h3 className="font-semibold">Drafts</h3>
       {pages.length === 0 && <p className="text-sm text-muted">No draft pages yet.</p>}
       {pages.map((page) => <div key={page.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <Link className="text-accent" href={`/docs/${encodeURIComponent(page.slug)}/edit`}>Edit {page.title}</Link>
+        <Link className="text-accent" href={`/docs/${encodeURIComponent(page.id)}/edit`}>Edit {page.title}</Link>
         <span className="text-xs text-muted">{page.published_revision_id === null ? "Never published" : page.revision_id === page.published_revision_id ? "Published" : "Unpublished changes"}</span>
       </div>)}
     </nav>
@@ -152,7 +154,7 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
       const page = pages.find((item) => item.id === comment.page_id);
       const published = publishedPages.find((item) => item.id === comment.page_id);
       return <div key={comment.id} className="space-y-1">
-        {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={`/docs/${encodeURIComponent(published.slug)}${comment.block_id ? `#${encodeURIComponent(comment.block_id)}` : ""}`}>Read published</Link>}<Link className="text-accent" href={`/docs/${encodeURIComponent(page.slug)}/edit`}>Edit draft</Link></div>}
+        {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={`/docs/${encodeURIComponent(published.slug)}${comment.block_id ? `#${encodeURIComponent(comment.block_id)}` : ""}`}>Read published</Link>}<Link className="text-accent" href={`/docs/${encodeURIComponent(page.id)}/edit`}>Edit draft</Link></div>}
         <DocsCommentCard comment={comment} />
       </div>;
     })}

@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
   details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T17:18:53Z"
+  kind: reread
+  status: pass
+  method: "Read recovery store, editor autosave/conflict reconciliation, stable-ID editing links, AppShell identity cleanup and audience-scoped proposal query keys against the updated note. Reviewed failing-before/passing-after tests for reserved slugs, blank proposals, navigation recovery, changed server revisions and role downgrade caches. No rendered browser acceptance was available."
+  details: "Addresses four headless-review findings and a reproduced cache privacy issue; private drafts survive same-identity in-app history navigation without auto-overwriting a changed revision."
