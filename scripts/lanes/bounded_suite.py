@@ -58,13 +58,14 @@ SKIPPED = frozenset(
 )
 #: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
 LOGS = Path.home() / ".cache" / "ge-bounded-suite"
-#: How long a probe, or holding the run, may wait on the user bus before giving up.
+#: How long the scope probe, or a call for the run's slice, may wait on a user bus.
 PROBE_SECONDS = 30
 #: Where this process's cgroup v2 is named, and where that hierarchy is mounted.
 CGROUP = ("/proc/self/cgroup", "/sys/fs/cgroup")
 #: Set on a capped run, naming the slice that holds it and its lanes to the budget.
 SLICE = "GE_BOUNDED_SUITE_SLICE"
-#: Asks the user manager for a scope and the slice it starts in, as one transaction.
+#: Asks the user manager for transient units: a name, a mode, properties, and the
+#: units started with it in the same transaction.
 START_UNITS = (
     *("busctl", "--user", "call", "org.freedesktop.systemd1"),
     *("/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager"),
@@ -79,25 +80,19 @@ ORPHANED = signal.SIGUSR1
 PR_SET_PDEATHSIG = 1
 #: How long ending a scope member by member may take before the run says what is left.
 EMPTY_SECONDS = 5
-#: The limits the probe scope and slice ask for, and their cgroups' files once held.
-PROBE = Budget("probe", lanes=1, memory_mb=64, cpus=1, background=False)
-PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=100%")
+#: The limits the probe scope asks for, and its cgroup's files once they hold.
+PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
 #: What a lane's scope adds: an OOM kill that leaves the scope running, which systemd
 #: refuses for scopes before 253; there the run keeps its cap and samples each lane.
 LANE_POLICY = ("-p", "OOMPolicy=continue")
-PROBE_SHOWS = ["67108864", "100000", "100000", "0"]
-#: Both probes' scripts end by printing one cgroup's limits.
-_CGROUP_LIMITS = (
+PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
+#: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
+PROBE_READ = (
+    "import pathlib\n"
     "line = next(l for l in open('/proc/self/cgroup') if l.startswith('0::'))\n"
-    "path = pathlib.Path('/sys/fs/cgroup' + line[3:].strip()){}\n"
+    "path = pathlib.Path('/sys/fs/cgroup' + line[3:].strip())\n"
     "names = ('memory.max', 'cpu.max', 'memory.swap.max')\n"
     "print(*((path / name).read_text().strip() for name in names))\n"
-)
-#: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
-PROBE_READ = "import pathlib\n" + _CGROUP_LIMITS.format("")
-#: Run before the probe slice holds it: prints those of its slice once told it does.
-PROBE_HELD = "import pathlib, sys\nsys.stdin.readline()\n" + _CGROUP_LIMITS.format(
-    ".parent"
 )
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
@@ -122,53 +117,43 @@ class Lock(Protocol):
 
 @functools.cache
 def capped() -> bool:
-    """Whether a slice here holds its memory, swap and CPU limits: one asked for them
-    must show them in its own cgroup, or the run takes the per-lane share."""
-    if platform.system() != "Linux" or not all(
-        map(shutil.which, ("busctl", "systemd-run"))
-    ):
-        return False
-    probe = subprocess.Popen(
-        [sys.executable, "-c", PROBE_HELD],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        if hold(probe.pid, PROBE, f"probe_{os.getpid()}_{os.urandom(3).hex()}"):
-            shown, _ = probe.communicate("\n", timeout=PROBE_SECONDS)
-            return shown.split() == PROBE_SHOWS
-        return False
-    except subprocess.TimeoutExpired:
-        return False
-    finally:
-        probe.kill()
-        probe.communicate()
+    """Whether a user scope here holds its memory, swap and CPU limits, as the run's
+    slice must: one asked for them shows them, or the run takes the per-lane share."""
+    return shutil.which("busctl") is not None and _probe(PROBE_LIMITS)
 
 
-def hold(pid: int, budget: Budget, name: str) -> str | None:
-    """Move process *pid* into a new scope in a new slice that holds *budget*, and that
-    systemd stops once nothing in it runs; the slice, or None if *pid* is not there."""
-    held, scope = f"app-ge_bounded_{name}.slice", f"ge-bounded-{name}.scope"
-    start = [
-        *(*START_UNITS, scope, "fail", "3", "PIDs", "au", "1", str(pid)),
-        *("Slice", "s", held, "CollectMode", "s", "inactive-or-failed", "1", held),
-        *("4", "MemoryMax", "t", str(budget.memory_mb << 20), "MemorySwapMax", "t"),
-        *("0", "CPUQuotaPerSecUSec", "t", str(budget.cpus * 1_000_000)),
-        # One transaction with the scope that needs it: never stopped before it starts.
+def pin(budget: Budget) -> str | None:
+    """Start a slice holding *budget*, which systemd stops once nothing in it runs, with
+    a scope holding this process to keep it up until the run's own scope starts."""
+    token = f"{os.getpid()}_{os.urandom(3).hex()}"
+    held = f"app-ge_bounded_{token}.slice"
+    pinning = ("PIDs", "au", "1", str(os.getpid()), "Slice", "s", held)
+    started = _start_units(
+        *(f"ge-bounded-{token}.scope", "fail", "3", *pinning),
+        *("CollectMode", "s", "inactive-or-failed", "1", held, "4", *_limits(budget)),
         *("StopWhenUnneeded", "b", "true"),
-    ]
-    deadline = time.monotonic() + PROBE_SECONDS
+    )
+    return held if started else None
+
+
+def _limits(budget: Budget) -> tuple[str, ...]:
+    """A slice's memory, swap and CPU limits for *budget*, as the bus takes them."""
+    return (
+        *("MemoryMax", "t", str(budget.memory_mb << 20), "MemorySwapMax", "t", "0"),
+        *("CPUQuotaPerSecUSec", "t", str(budget.cpus * 1_000_000)),
+    )
+
+
+def _start_units(*call: str) -> bool:
+    """Whether the user manager took the transient units *call* names; their start
+    jobs run after it answers."""
     try:
-        done = subprocess.run(start, capture_output=True, timeout=PROBE_SECONDS)
-        while done.returncode == 0 and time.monotonic() < deadline:
-            rows = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
-            if any(row.endswith(f"/{scope}") for row in rows):
-                return held
-            time.sleep(0.01)
+        done = subprocess.run(
+            [*START_UNITS, *call], capture_output=True, timeout=PROBE_SECONDS
+        )
     except (OSError, subprocess.TimeoutExpired):
-        pass
-    return None
+        return False
+    return done.returncode == 0
 
 
 @functools.cache
@@ -349,17 +334,23 @@ def end_scope(record: Path) -> None:
 
 
 def enter(budget: Budget) -> None:
-    """Hold this process inside *budget* unless it already is; the process that runs
-    the lanes gives each an even share `rss_budget` holds where no scope holds one."""
+    """Run this process again inside *budget* unless it already is; the process that
+    runs the lanes gives each an even share `rss_budget` holds where no scope does."""
     if os.environ.get(INSIDE) != budget.name:
         os.environ[INSIDE] = budget.name
+        prefix = priority(budget)
         if capped():
-            name = f"{os.getpid()}_{os.urandom(3).hex()}"
-            if (held := hold(os.getpid(), budget, name)) is None:
-                print("bounded-suite: systemd did not hold the run", file=sys.stderr)
+            if (held := pin(budget)) is None:
+                print(
+                    "bounded-suite: systemd did not start the run's slice",
+                    file=sys.stderr,
+                )
                 raise SystemExit(2)
             os.environ[SLICE] = held
-        if prefix := priority(budget):
+            # systemd-run waits for its own start job, which the slice is pinned until.
+            scope = ("systemd-run", "--user", "--scope", "--quiet", "--collect")
+            prefix = [*scope, f"--slice={held}", "--", *prefix]
+        if prefix:
             sys.stdout.flush()
             os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
     # Decided after the exec, by the probes `lane_scope` reads, so the two agree.

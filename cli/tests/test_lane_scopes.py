@@ -64,14 +64,15 @@ def test_a_systemd_refusing_the_lane_policy_keeps_the_cap_and_samples_each_lane(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
-    held: list[bounded_suite.Budget] = []
+    pinned: list[bounded_suite.Budget] = []
 
-    def hold(pid: int, budget: bounded_suite.Budget, name: str) -> str:
-        """Record the budget the run asked to be held to."""
-        held.append(budget)
-        return f"app-ge_bounded_{name}.slice"
+    def pin(budget: bounded_suite.Budget) -> str:
+        """Note the budget the run's slice is to hold."""
+        pinned.append(budget)
+        return "app-ge_bounded_1_abcdef.slice"
 
-    monkeypatch.setattr(bounded_suite, "hold", hold)
+    monkeypatch.setattr(bounded_suite, "pin", pin)
+    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: None)
     for name in (bounded_suite.INSIDE, bounded_suite.SHARE, bounded_suite.SLICE):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
@@ -83,7 +84,7 @@ def test_a_systemd_refusing_the_lane_policy_keeps_the_cap_and_samples_each_lane(
         record = Path("logs", "ge-lane-1-2.scope")
         assert bool(bounded_suite.lane_scope(GATE, record)) is not refused
         bounded_suite.enter(GATE)
-        assert held == [GATE]
+        assert pinned == [GATE]
         assert (os.environ.get(bounded_suite.SHARE) == "1024") is refused
     finally:
         bounded_suite.lane_scopes.cache_clear()
@@ -101,17 +102,17 @@ def _bare_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_share_is_decided_by_the_process_that_runs_the_lanes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A recording execs itself at a lower priority; the process after the exec probes
-    for lane scopes once, and that answer gives both each lane's scope and the share."""
+    """The runner execs itself into its slice; the process after the exec probes for
+    lane scopes once, and that answer gives both each lane's scope and the share."""
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
-    monkeypatch.setattr(bounded_suite, "hold", lambda *_: "app-ge_bounded_1.slice")
+    monkeypatch.setattr(bounded_suite, "pin", lambda _: "app-ge_bounded_1_abcdef.slice")
     started: list[list[str]] = []
     monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
     _bare_environment(monkeypatch)
     recording = bounded_suite.BUDGETS["recording"]
     monkeypatch.setattr(bounded_suite, "lane_scopes", lambda: True)
     bounded_suite.enter(recording)
-    assert started, "a recording runs again at its own priority"
+    assert started, "the run starts again in its slice"
     # The process after the exec probes afresh, and here its probe fails.
     monkeypatch.delenv(bounded_suite.SHARE, raising=False)
     monkeypatch.setattr(bounded_suite, "lane_scopes", lambda: False)
@@ -121,18 +122,19 @@ def test_the_share_is_decided_by_the_process_that_runs_the_lanes(
     assert bounded_suite.lane_scope(recording, Path("logs", "ge-lane-1-2.scope")) == []
 
 
-def test_a_run_systemd_does_not_hold_stops_rather_than_running_uncapped(
+def test_a_run_whose_slice_systemd_did_not_take_stops_before_any_lane(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Once the probe found a slice holds its limits, a run whose own slice systemd
-    did not start ends with 2 before any lane runs outside it."""
+    """Once the probe found a slice holds its limits, a run whose own slice the user
+    manager refused ends with 2 rather than running its lanes outside one."""
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
-    monkeypatch.setattr(bounded_suite, "hold", lambda *_: None)
+    monkeypatch.setattr(bounded_suite, "pin", lambda _: None)
+    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: pytest.fail("ran"))
     _bare_environment(monkeypatch)
     with pytest.raises(SystemExit) as stopped:
         bounded_suite.enter(GATE)
     assert stopped.value.code == 2
-    assert "did not hold the run" in capsys.readouterr().err
+    assert "did not start the run's slice" in capsys.readouterr().err
     assert bounded_suite.SLICE not in os.environ
 
 
@@ -396,30 +398,20 @@ def test_a_scoped_lane_s_parent_is_its_runner(tmp_path: Path) -> None:
     assert int(printed) == lane.pid
 
 
-#: Enters a 64 MB budget and prints its slice, the slice it names for its lanes and
-#: that slice's `memory.max`, then the status of a lane with a 512 MB share using 200.
+#: Enters a 64 MB budget, which execs it into its slice, then prints that slice, the
+#: slice it names, its `memory.max` and `StopWhenUnneeded`, and a 512 MB lane's status.
 ENTERED = """import os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import bounded_suite as b
 b.enter(b.Budget("t", 1, 64, 1, background=False))
 held = b.own_cgroup().parent
-print(held.name, os.environ[b.SLICE], (held / "memory.max").read_text().strip())
+show = ["systemctl", "--user", "show", "--value", "-p", "StopWhenUnneeded", held.name]
+stops = subprocess.run(show, capture_output=True, text=True).stdout.strip()
+print(held.name, os.environ[b.SLICE], (held / "memory.max").read_text().strip(), stops)
 lane = b.lane_scope(b.Budget("t", 1, 512, 1, background=False), Path(sys.argv[2]))
 print(subprocess.run([*lane, sys.executable, "-c", "bytearray(200 << 20)"]).returncode)
 """
-
-
-def _stopped(unit: str, seconds: float = 10) -> bool:
-    """Whether the user manager shows *unit* inactive within *seconds*."""
-    deadline = time.monotonic() + seconds
-    show = ["systemctl", "--user", "show", "--property=ActiveState", "--value", unit]
-    while time.monotonic() < deadline:
-        state = subprocess.run(show, capture_output=True, text=True, check=False)
-        if state.stdout.strip() == "inactive":
-            return True
-        time.sleep(0.1)
-    return False
 
 
 @pytest.mark.usefixtures("capped_host")
@@ -427,25 +419,26 @@ def test_the_runner_and_its_lanes_share_one_slice_of_the_budget(
     tmp_path: Path,
 ) -> None:
     """The run and each lane's scope sit in one slice capped at the whole budget, so a
-    lane within its share still ends at the run's total; the slice ends with them."""
+    lane within its share still ends at the run's total; systemd stops it after them."""
+    script = tmp_path / "entered.py"
+    script.write_text(ENTERED)
     record = tmp_path / f"ge-lane-slice-{os.getpid()}-{os.urandom(3).hex()}.scope"
     unset = (bounded_suite.INSIDE, bounded_suite.SLICE, bounded_suite.RUNNER)
     environment = {k: v for k, v in os.environ.items() if k not in unset}
     lanes = Path(bounded_suite.__file__).parent
     done = subprocess.run(
-        [sys.executable, "-c", ENTERED, str(lanes), str(record)],
+        [sys.executable, str(script), str(lanes), str(record)],
         env=environment,
         capture_output=True,
         text=True,
         timeout=60,
         check=False,
     )
-    held, named, memory, code = done.stdout.split()
+    held, named, memory, stops, code = done.stdout.split()
     assert held == named and held.startswith("app-ge_bounded_"), done.stdout
-    assert memory == str(64 << 20)
+    assert memory == str(64 << 20) and stops == "yes"
     assert int(code) == -signal.SIGKILL, done.stderr
     assert "at the run's total" in done.stderr
-    assert _stopped(held), "the run's slice outlived it"
 
 
 @pytest.mark.usefixtures("capped_host")

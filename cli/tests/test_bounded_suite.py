@@ -60,29 +60,36 @@ def test_files_sharing_a_module_name_never_share_a_chunk(
 def test_a_capped_machine_holds_the_run_and_its_lanes_in_one_slice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Linux holds the runner and every lane to the budget in one slice, the gate at its
-    own priority in place; only a recording yields its cores."""
+    """Linux runs the runner again in a scope in a slice of its own that holds it and
+    every lane to the budget; only a recording yields its cores."""
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
     monkeypatch.setattr(bounded_suite, "lane_scopes", lambda: True)
+    pinned: list[bounded_suite.Budget] = []
+
+    def pin(budget: bounded_suite.Budget) -> str:
+        """Note the budget the run's slice is to hold."""
+        pinned.append(budget)
+        return "app-ge_bounded_1_abcdef.slice"
+
+    monkeypatch.setattr(bounded_suite, "pin", pin)
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
-    held: list[tuple[int, bounded_suite.Budget]] = []
-
-    def hold(pid: int, budget: bounded_suite.Budget, name: str) -> str:
-        """Record whom the run asked to hold, within which budget."""
-        held.append((pid, budget))
-        return f"app-ge_bounded_{name}.slice"
-
-    monkeypatch.setattr(bounded_suite, "hold", hold)
     started: list[list[str]] = []
     monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
     for name in (bounded_suite.INSIDE, bounded_suite.SHARE, bounded_suite.SLICE):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
     bounded_suite.enter(GATE)
-    assert held == [(os.getpid(), GATE)] and not started
+    held = os.environ[bounded_suite.SLICE]
+    assert started == [
+        [
+            *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
+            *(f"--slice={held}", "--", sys.executable, *sys.argv),
+        ]
+    ]
+    assert pinned == [GATE] and held == "app-ge_bounded_1_abcdef.slice"
     assert bounded_suite.SHARE not in os.environ
     lane = bounded_suite.lane_scope(GATE, Path("logs", "ge-lane-1-2.scope"))
-    assert f"--slice={os.environ[bounded_suite.SLICE]}" in lane
+    assert f"--slice={held}" in lane
     recording = bounded_suite.priority(bounded_suite.BUDGETS["recording"])
     assert recording[:3] == ["nice", "-n", "19"]
     assert bounded_suite.priority(GATE) == []
@@ -109,21 +116,19 @@ def test_a_hung_user_bus_leaves_the_run_uncapped_rather_than_stuck(
 
 @pytest.mark.parametrize(
     ("shows", "holds"),
-    [("67108864 100000 100000 0", True), ("max 100000 100000 0", False), ("", False)],
+    [("67108864 50000 100000 0", True), ("max 50000 100000 0", False), ("", False)],
 )
-def test_a_slice_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
+def test_a_scope_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shows: str, holds: bool
 ) -> None:
-    """A user manager without the memory controller still starts a slice asked for
-    `MemoryMax`, so only the slice's own cgroup files say the limit holds."""
-    for tool in ("busctl", "systemd-run"):
-        (tmp_path / tool).write_text("#!/bin/sh\nexit 1\n")
+    """A user manager without the memory controller still starts a scope asked for
+    `MemoryMax`, so only the scope's own cgroup files say the limit holds."""
+    tools = {"busctl": "", "systemd-run": f"echo '{shows}'\n"}
+    for tool, does in tools.items():
+        (tmp_path / tool).write_text(f"#!/bin/sh\n{does}")
         (tmp_path / tool).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(bounded_suite, "hold", lambda *_: "app-ge_bounded_1.slice")
-    shown = f"import sys\nsys.stdin.readline()\nprint({shows!r})\n"
-    monkeypatch.setattr(bounded_suite, "PROBE_HELD", shown)
     bounded_suite.capped.cache_clear()
     try:
         assert bounded_suite.capped() is holds

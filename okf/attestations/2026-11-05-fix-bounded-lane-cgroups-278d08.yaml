@@ -40,3 +40,10 @@
   status: pass
   method: "Read the gate and recording paragraphs against bounded_suite.capped, hold, lane_scope, enter, priority and supervise, and against test_the_runner_and_its_lanes_share_one_slice_of_the_budget (a 512 MB lane ends at its run's 64 MB slice, which systemd then stops) and test_the_share_is_decided_by_the_process_that_runs_the_lanes, which fails on c906921c1's enter; the rest of the note was not re-read."
   details: "The runner and its lane scopes sit in one slice of the run's own, capped at the whole budget and started with the runner's scope in one StartTransientUnit call; the process after a recording's exec decides both each lane's scope and the fallback share."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T12:36:01Z"
+  kind: reread
+  status: pass
+  method: "Read the gate paragraph's slice and fallback sentences against bounded_suite.capped, pin, _start_units, enter and lane_scope, and against test_the_runner_and_its_lanes_share_one_slice_of_the_budget (run three times on beast) and test_a_run_whose_slice_systemd_did_not_take_stops_before_any_lane; a pinned process SIGKILLed on beast left its slice inactive. The rest of the note was not re-read."
+  details: "The slice starts with a scope holding the runner, which keeps it up while the runner execs into systemd-run --scope --slice=; systemd-run waits for its own start job, so no loop re-reads /proc; the probe is a scope again, and a host without busctl stays uncapped."
