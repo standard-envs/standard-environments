@@ -44,6 +44,8 @@ Temporal schedule declarations; it records each named worker sweep separately.
 Comprehension bodies, later iterables and filters are loop contexts; obtaining
 their outer iterable once is not. Timed contexts use the APIs' `delay` and `when`
 keywords as well as positional arguments.
+Lambda defaults use the enclosing loop context; each lambda body starts without
+it and can introduce its own comprehension loop.
 An indefinite event wait and a deadline outside a loop do not count as polling.
 A per-item deadline inside a loop is a candidate whose `blocking` row explains it.
 Shell scanning finds literal `while`, `until` and `for` loops with sleeps, including
@@ -58,7 +60,11 @@ settings, JavaScript example strings and literal `None` timeouts are excluded.
 Deployment settings also recognize adjacent `name`/`value` environment entries
 and Docker's space-separated `ENV` form. Production `*.Dockerfile` files have the
 same scanner and gate coverage as the default name. Quoted shell hashes remain
-data, so they cannot hide later waits. An assigned function's literal internal
+data, so they cannot hide later waits. Quoted shell loop keywords are also data,
+including across newlines; `$()` command substitutions keep their own quote
+context so executed waits remain visible. YAML literal blocks keep quote context
+within their indented body; surrounding scalar lines are masked separately.
+An assigned function's literal internal
 name remains available for direct recursion; flat destructured parameters are
 recognized for functions and arrows.
 Zero 1.11.1 treats a defined zero interval as due now, so zero remains a security
@@ -70,6 +76,7 @@ nonempty strings, and validated policy state retains only the positive counts.
 This syntax guard does not prove that polling is absent. Dynamic aliases,
 interprocedural waits, indirect or mutually recursive timers, generated commands,
 non-block JavaScript loops and timer APIs not named in the scanner still need
-review. Nested destructuring and computed JavaScript names also
+review. Shell here-documents, backtick substitutions and `case` patterns are not
+parsed as shell grammar. Nested destructuring and computed JavaScript names also
 remain outside this lexical scanner. A replacement wait at the same owner and kind can preserve its count;
 review must assess behavior as well as the inventory diff.

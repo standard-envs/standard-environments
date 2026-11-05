@@ -493,6 +493,73 @@ def test_followup_quoted_shell_hashes_do_not_hide_waits(source):
 
 
 @pytest.mark.parametrize(
+    "source,count",
+    [
+        ('while true; do echo "done"; read_state; sleep 5; done', 1),
+        ('while true; do echo "sleep 5 done"; sleep 5; sleep 10; done', 2),
+        ('echo "while true; do sleep 5; done"', 0),
+        ('while true; do sleep "5"; done', 1),
+        ('while true; do echo "done\nstill data"; sleep 5; done', 1),
+        ('echo "while true; do\nsleep 5; done"', 0),
+        ('echo "$(while true; do sleep "5"; done)"', 1),
+        ('echo "$(echo "$(while true; do sleep 5; done)")"', 1),
+        ('echo "$(echo "done"; while true; do sleep 5; done)"', 1),
+        ("echo '$(while true; do sleep 5; done)'", 0),
+        (r'while true; do echo "say \"done\""; sleep 5; done', 1),
+    ],
+)
+def test_shell_loop_keywords_inside_quoted_data_are_ignored(source, count):
+    """Ignore shell syntax in quoted arguments while counting real delayed loops."""
+    assert sum(policy.shell_sites("infra/example.sh", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "body,count",
+    [
+        ('while true; do\n  echo "done\n  still data"\n  sleep 5\ndone', 1),
+        ('echo "while true; do\nsleep 5; done"', 0),
+    ],
+)
+def test_yaml_shell_blocks_keep_their_own_quote_context(body, count):
+    """Workflow titles cannot open shell quotes across multiline run blocks."""
+    source = (
+        "steps:\n  - name: Wait for worker's readiness\n    run: |\n"
+        + "".join(f"      {line}\n" for line in body.splitlines())
+        + "  - name: Report worker's readiness\n    run: echo ready\n"
+    )
+    sites = policy.shell_sites(".github/workflows/example.yml", source)
+    assert sum(sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        (
+            "for item in items:\n callbacks.append(lambda: time.sleep(1))\n",
+            0,
+        ),
+        (
+            "for item in items:\n"
+            " callbacks.append(lambda delay=time.sleep(1): delay)\n",
+            1,
+        ),
+        (
+            "for item in items:\n"
+            " callbacks.append(lambda: [time.sleep(1) for _ in items])\n",
+            1,
+        ),
+    ],
+)
+def test_lambda_body_has_its_own_loop_scope(source, count):
+    """Lambda defaults keep their defining scope; body comprehensions add loops."""
+    sites = policy.scan_source("services/api/src/example.py", source)
+    assert (
+        sum(value for site, value in sites.items() if site.kind == "loop-sleep")
+        == count
+    )
+
+
+@pytest.mark.parametrize(
     "expression,kind",
     [
         ("[await asyncio.sleep(1) for item in items]", "loop-sleep"),

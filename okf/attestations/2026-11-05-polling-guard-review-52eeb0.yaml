@@ -12,3 +12,10 @@
   status: pass
   method: "Read the full polling-policy note against current merged-main source and the follow-up scanner, gate classifier and ledger edits. Verified actual Dockerfile inclusion, JS binding/parameter ownership, quote-aware shell handling, Python comprehension/timeout semantics and pinned Zero numeric environment parsing. Existing remaining runtime waits, deployed authorization behavior and other gate contracts were not re-verified."
   details: "Follow-up common forms have failing-before regressions; retired the merged event-driven bundle queue sleep and retained the same two Zero token-renewal candidates under their qualified owner."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review"
+  at: "2026-11-05T21:20:52Z"
+  kind: reread
+  status: pass
+  method: "Read the full polling-policy note against lambda traversal, shell quote masking, YAML literal-block boundaries and their regression tests. Confirmed exact current inventory parity without editing allowances; other scanner families and deployed runtime waits were not re-verified."
+  details: "Lambda defaults retain enclosing loop context while bodies reset it. Quoted shell data cannot change loop depth, nested $() commands remain visible, and workflow scalar titles cannot carry quote context into literal run blocks."

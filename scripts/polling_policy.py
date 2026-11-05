@@ -134,6 +134,16 @@ class PythonSites(ast.NodeVisitor):
     visit_FunctionDef = named
     visit_AsyncFunctionDef = named
 
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        """Keep defaults in the enclosing scope and reset only the lambda body."""
+        for default in (*node.args.defaults, *node.args.kw_defaults):
+            if default is not None:
+                self.visit(default)
+        old_loops = self.loops
+        self.loops = 0
+        self.visit(node.body)
+        self.loops = old_loops
+
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
         """Include bounded loops; their retry or batch purpose needs an explicit row."""
         self.loops += 1
@@ -229,12 +239,68 @@ def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") 
     )
 
 
+def mask_shell(source: str) -> str:
+    """Mask quoted data and comments while retaining `$()` command substitutions."""
+    masked = ["\n" if char == "\n" else " " for char in source]
+    quote = ""
+    parentheses = 0
+    contexts: list[tuple[str, int]] = []
+    offset = 0
+    while offset < len(source):
+        char = source[offset]
+        if quote == "'":
+            if char == quote:
+                quote = ""
+        elif char == "\\":
+            offset += 2
+            continue
+        elif source.startswith("$(", offset):
+            contexts.append((quote, parentheses))
+            quote, parentheses = "", 1
+            offset += 2
+            continue
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in {"'", '"'}:
+            quote = char
+        elif char == "#" and (offset == 0 or source[offset - 1] in " \t\r\n;()&|"):
+            end = source.find("\n", offset)
+            offset = len(source) if end == -1 else end
+            continue
+        else:
+            masked[offset] = char
+            if contexts and char in {"(", ")"}:
+                parentheses += 1 if char == "(" else -1
+                if not parentheses:
+                    quote, parentheses = contexts.pop()
+        offset += 1
+    return "".join(masked)
+
+
 def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site]:
     """Find literal shell loop waits, including strings embedded in other files."""
     sites: Counter[Site] = Counter()
     depth = 0
     owner = symbol
-    for line in configuration_source(source, javascript=False).splitlines():
+    chunks = [[source]]
+    if Path(path).suffix in {".yaml", ".yml"}:
+        chunks = []
+        block_indent: int | None = None
+        for line in source.splitlines(keepends=True):
+            indent = len(line) - len(line.lstrip())
+            if block_indent is None or (line.strip() and indent <= block_indent):
+                chunks.append([])
+                block_indent = (
+                    indent
+                    if re.fullmatch(
+                        r"\s*(?:-\s*)?[\w-]+:\s*\|[+-]?(?:\s+#.*)?\s*", line
+                    )
+                    else None
+                )
+            chunks[-1].append(line)
+    shell = "".join(mask_shell("".join(chunk)) for chunk in chunks)
+    for line in shell.splitlines():
         function = re.match(r"\s*(?:function\s+)?([\w-]+)\s*\(\s*\)\s*\{", line)
         if function:
             owner = f"{symbol}.{function[1]}"
