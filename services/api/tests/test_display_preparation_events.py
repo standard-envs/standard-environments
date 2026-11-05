@@ -83,6 +83,7 @@ async def queue(isolated_engine, monkeypatch):
         stop=asyncio.Event(),
         reads=0,
         notices=asyncio.Queue(),
+        waits=asyncio.Queue(),
     )
     original_prepare = preparation.prepare_one_display
     original_wait = preparation._wait_for_display_change
@@ -104,6 +105,7 @@ async def queue(isolated_engine, monkeypatch):
             if task is asyncio.current_task()
         )
         state.delay = delay
+        state.waits.put_nowait((delay, asyncio.get_running_loop().time()))
         state.idle.set()
         await original_wait(event, stop, delay)
 
@@ -247,6 +249,36 @@ async def test_earlier_committed_deadline_replaces_existing_timer(queue):
         )
         await session.commit()
     await asyncio.wait_for(queue.worked.wait(), 2)
+
+
+async def test_deleting_the_only_future_request_cancels_its_deadline(queue):
+    """A committed deletion parks the consumer before its now-stale deadline."""
+    _, request_id = await enqueue(queue, delay=5)
+    await asyncio.wait_for(queue.notices.get(), 5)
+    start(queue)
+    delay, waiting_at = await asyncio.wait_for(queue.waits.get(), 5)
+    assert delay is not None and delay > 0
+    deadline = waiting_at + delay
+
+    async with queue.factory() as session, session.begin():
+        await session.execute(
+            sa.delete(DisplayProjectionJob).where(
+                DisplayProjectionJob.job_id == request_id
+            )
+        )
+    assert (
+        await asyncio.wait_for(queue.notices.get(), 5)
+        == preparation.DISPLAY_QUEUE_SUBJECT
+    )
+    next_delay, _ = await asyncio.wait_for(queue.waits.get(), 5)
+    assert next_delay is None
+    assert asyncio.get_running_loop().time() < deadline
+    assert not queue.worked.is_set()
+
+    reads = queue.reads
+    await asyncio.sleep(max(0, deadline - asyncio.get_running_loop().time()) + 0.05)
+    assert queue.reads == reads
+    preparation.store_task_display.assert_not_awaited()
 
 
 async def test_exhausted_foreign_lease_publishes_failure_then_stays_idle(queue):

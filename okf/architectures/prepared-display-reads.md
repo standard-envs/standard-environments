@@ -79,8 +79,10 @@ Startup and listener reconnect drain that queue; listener loss parks the consume
 until reconnect without fallback reads. Each database session closes before an idle
 wait. One timer tracks the earliest eligible request's stored `available_at`, covering
 failed retries and another worker's lease expiry, and queue changes replace that timer.
-Claims and deadline calculations use the database clock. Failed database operations
-back off from one to thirty seconds while the listener is available; exhausted
+Claims and deadline calculations use the database clock. The deadline read uses
+`FOR UPDATE NOWAIT` so a locked due request raises a database failure instead of
+scheduling repeated zero-delay reads. That failure also schedules recovery after an
+unchanged unlock, which emits no notification. Failed database operations back off from one to thirty seconds while the listener is available; exhausted
 unleased requests do not schedule a deadline. Shutdown interrupts idle waits and
 lets active preparation finish.
 
@@ -90,8 +92,10 @@ one initial claim and two five-second polls. Each equivalent run afterward made
 two startup SELECTs (claim and earliest deadline), then no timer-triggered queue
 reads. Queue rows were unchanged before and after both measurements. The local
 PostgreSQL notification tests cover source-trigger writes, rollback, retry and lease
-deadlines, generation fencing, row-lock recovery and listener reconnect. Cold-cache
-and deployed measurements were not run.
+deadlines, generation fencing, row-lock recovery and listener reconnect. They also
+delete the sole future request, observe a wait with no deadline, and verify that the
+old deadline produces no additional queue read. Cold-cache and deployed measurements
+were not run.
 
 Credential mutations increment one indexed user scrub generation, without deleting
 or enqueuing that user's historical trials. Every prepared REST metadata or chunk
