@@ -70,3 +70,10 @@
   status: pass
   method: "Read the lane-shutdown sentences against bounded_suite.run (start_new_session, end_lanes after each reap, on a fatal chunk and in its finally, the SIGTERM and SIGHUP handlers) and against test_a_stopped_run_ends_its_lanes_and_what_their_tests_started and test_a_fatal_chunk_ends_every_lane_s_children_and_its_own, which failed before the change and pass after; the rest of the note was not re-read."
   details: "Lanes lead their own sessions; a finished lane's leftovers end with it, and a killed chunk, Ctrl-C, SIGTERM or SIGHUP ends every lane's process group."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-05T01:26:19Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-shutdown sentences against bounded_suite._Stops (take only signals at their default, hold a stop while a lane starts) and run, and against test_a_run_whose_caller_ignores_hangups_keeps_going_through_one (fails on c622adda6's runner) and test_a_stop_while_a_lane_starts_still_ends_that_lane (fails on c25cf9201's), both passing now; the rest of the note was not re-read."
+  details: "A signal the caller ignores stays ignored; a stop landing as a lane starts waits until the lane is recorded."

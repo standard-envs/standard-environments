@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -71,9 +71,11 @@ PROBE_READ = (
 )
 #: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
 CONTINUE = frozenset({0, 1, 5})
-#: Signals that stop a run, unless ignored; lanes lead their own sessions, so a stop
-#: sent to the runner's group never reaches them and the runner ends them itself.
-STOPS = (signal.SIGTERM, signal.SIGHUP)
+#: Signals that stop a run where the caller left their default; lanes lead their own
+#: sessions, so a stop sent to the runner's group never reaches them.
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+#: Those defaults: Python's own for SIGINT, the system's for the rest.
+DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
 
 
 class Lock(Protocol):
@@ -245,9 +247,52 @@ def end_lanes(pids: Collection[int]) -> None:
             os.killpg(pid, signal.SIGTERM)
 
 
-def _stopped(signum: int, _frame: object) -> None:
-    """Raise on a stop signal, so the run's cleanup ends every lane before it exits."""
-    raise SystemExit(128 + signum)
+class _Stops:
+    """The stop signals a run takes from the main thread: each raises as its default
+    would, except while a lane starts, when it waits until the lane is recorded."""
+
+    def __init__(self) -> None:
+        """Nothing taken or held yet."""
+        self.taken: list[int] = []
+        self.held: list[int] = []
+        self.starting = False
+
+    def take(self) -> None:
+        """Handle each stop at its default, so the run's cleanup ends its lanes."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for signum in STOPS:
+            if signal.getsignal(signum) in DEFAULTS:
+                self.taken.append(signum)
+                signal.signal(signum, self.stopped)
+
+    def stopped(self, signum: int, _frame: object) -> None:
+        """Raise as the default does, or hold the signal while a lane starts."""
+        if self.starting:
+            self.held.append(signum)
+        elif signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        else:
+            raise SystemExit(128 + signum)
+
+    @contextlib.contextmanager
+    def starting_lane(self) -> Iterator[None]:
+        """Hold stops while a lane starts and is recorded, then raise the first."""
+        self.starting = True
+        try:
+            yield
+        finally:
+            self.starting = False
+        if self.held:
+            self.stopped(self.held[0], None)
+
+    def restore(self) -> None:
+        """Give every taken signal its default back."""
+        for signum in self.taken:
+            if signum == signal.SIGINT:
+                signal.signal(signum, signal.default_int_handler)
+            else:
+                signal.signal(signum, signal.SIG_DFL)
 
 
 def exit_code(pid: int, status: int, over: set[int]) -> int:
@@ -356,16 +401,10 @@ def run(
         threading.Thread(target=guard, args=args, daemon=True).start()
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
-    main = threading.current_thread() is threading.main_thread()
-    taken = [
-        signum
-        for signum in STOPS
-        if main and signal.getsignal(signum) == signal.SIG_DFL
-    ]
+    stops = _Stops()
     with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
         try:
-            for signum in taken:
-                signal.signal(signum, _stopped)
+            stops.take()
             while pending or running:
                 stepping = lock is not None and not fatal and lock.queued()
                 while pending and free and not fatal and not stepping:
@@ -373,19 +412,20 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
-                    process = subprocess.Popen(
-                        [
-                            *(python, "-m", "pytest", "-c", "pyproject.toml"),
-                            *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
-                        ],
-                        cwd=cwd,
-                        stdout=log.open("wb"),
-                        stderr=subprocess.STDOUT,
-                        env=environment
-                        | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
-                        start_new_session=True,
-                    )
-                    running[process.pid] = (process, lane, chunk, log)
+                    with stops.starting_lane():
+                        process = subprocess.Popen(
+                            [
+                                *(python, "-m", "pytest", "-c", "pyproject.toml"),
+                                *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                            ],
+                            cwd=cwd,
+                            stdout=log.open("wb"),
+                            stderr=subprocess.STDOUT,
+                            env=environment
+                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                            start_new_session=True,
+                        )
+                        running[process.pid] = (process, lane, chunk, log)
                 if not running:
                     if not (stepping and lock is not None):
                         break
@@ -419,8 +459,7 @@ def run(
         finally:
             stop.set()
             end_lanes(list(running))
-            for signum in taken:
-                signal.signal(signum, signal.SIG_DFL)
+            stops.restore()
     if fatal:
         return fatal
     # As one pytest session would: 5 only when no chunk collected a test.

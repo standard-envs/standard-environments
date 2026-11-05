@@ -109,7 +109,8 @@ share runs again a file at a time, and one the memory cap kills, or a single fil
 over its share, stops it at once. Each lane leads its own session: whatever a
 finished lane's tests left running is ended with it, and a stop (a killed chunk,
 or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
-process group, so no test or child it started outlives the run. Where no cgroup
+process group, so no test or child it started outlives the run; a signal the
+caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no cgroup
 scope holds (the probe checks the scope's own `memory.max`, `memory.swap.max` and
 `cpu.max`), the lane count is the CPU
 bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the

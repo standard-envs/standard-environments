@@ -426,6 +426,47 @@ def test_a_run_whose_caller_ignores_hangups_keeps_going_through_one(
         runner.wait()
 
 
+#: Runs `PID_FILE RUN_DIR TEST_FILE` on one lane, sending itself SIGTERM just after
+#: the lane's process exists and before `run` can record it, then writing its id.
+STOPPED_AT_START = (
+    "import os, signal, subprocess, sys\n"
+    "from scripts.lanes import bounded_suite\n"
+    "start = subprocess.Popen\n"
+    "def started(*args, **kwargs):\n"
+    "    lane = start(*args, **kwargs)\n"
+    "    open(sys.argv[1], 'w').write(str(lane.pid))\n"
+    "    os.kill(os.getpid(), signal.SIGTERM)\n"
+    "    return lane\n"
+    "subprocess.Popen = started\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+    "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+    "sys.exit(bounded_suite.run([sys.argv[3:]], budget, [], cwd=sys.argv[2]))\n"
+)
+
+
+def test_a_stop_while_a_lane_starts_still_ends_that_lane(tmp_path: Path) -> None:
+    """A stop that lands once a lane's process exists, but before the runner records
+    it, waits until it is recorded, so the cleanup ends that lane too."""
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "test_a.py": _starts_a_child(tmp_path / "pids"),
+        },
+    )
+    record = tmp_path / "lane"
+    runner = subprocess.run(
+        [sys.executable, "-c", STOPPED_AT_START, str(record), str(tmp_path)]
+        + [str(tmp_path / "test_a.py")],
+        cwd=REPO,
+        capture_output=True,
+        timeout=60,
+    )
+    assert runner.returncode == 128 + signal.SIGTERM, runner.stderr[-2000:]
+    (lane,) = _recorded(record)
+    assert _ends(lane), "the lane started as the stop landed is still running"
+
+
 def test_a_fatal_chunk_ends_every_lane_s_children_and_its_own(tmp_path: Path) -> None:
     """When one chunk is killed, the run stops at once, and neither the other lane's
     test children nor the ones the killed chunk left behind keep running."""
