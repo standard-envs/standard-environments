@@ -33,3 +33,10 @@
   status: pass
   method: "Read the hook sentence against .githooks/pre-push (parent count and the two-file tree) and test_the_hook_lets_the_published_map_through_unchecked, and the lingering lines against loginctl on beast (Linger=yes); the rest of the note was not re-read."
   details: "Only a parentless commit of the map's two files skips the hook on that branch; the install notes that the user timer needs lingering, which beast has."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T04:17:20Z"
+  kind: reread
+  status: pass
+  method: "Read only the two changed sentences (the hook's map exception, and where a clone's map comes from) against .githooks/pre-push, coverage_map.refresh and the collect step; the rest of the note was not re-read."
+  details: "The receipt step names the one hook exception, a parentless commit of the map's two files pushed as ge-coverage-map; the map paragraph says a clone installs the nightly published map at its next push."

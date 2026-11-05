@@ -721,9 +721,10 @@ def test_a_published_map_at_a_commit_the_clone_lacks_is_not_installed(
         ("ge-coverage-map", False, (), 0),
         ("ge-coverage-map", True, (), 1),
         ("ge-coverage-map", False, ("run.py",), 1),
+        ("ge-coverage-map", False, ("folders",), 1),
         ("feature", False, (), 1),
     ],
-    ids=["map", "map-with-history", "map-with-code", "branch"],
+    ids=["map", "map-with-history", "map-with-code", "map-of-folders", "branch"],
 )
 def test_the_hook_lets_the_published_map_through_unchecked(
     tmp_path: Path,
@@ -746,10 +747,17 @@ def test_the_hook_lets_the_published_map_through_unchecked(
         (tooling / "scripts" / name).write_text(stub + "sys.exit(1)\n")
     repo = tmp_path / "repo"
     _git(tmp_path, "init", "-q", str(repo))
-    rows = ""
-    for name in (coverage_map.MAP_NAME, coverage_map.FAILURES_NAME, *names):
-        blob = _git(repo, "hash-object", "-w", "--stdin", stdin="{}\n")
-        rows += f"100644 blob {blob}\t{name}\n"
+    blob = _git(repo, "hash-object", "-w", "--stdin", stdin="{}\n")
+    entry = f"100644 blob {blob}"
+    if names == ("folders",):
+        # Folders named as the map's two files, each holding anything at all.
+        entry = f"040000 tree {_git(repo, 'mktree', stdin=f'{entry}\trun.py\n')}"
+        names = ()
+    rows = "".join(
+        f"{entry}\t{name}\n"
+        for name in (coverage_map.MAP_NAME, coverage_map.FAILURES_NAME)
+    )
+    rows += "".join(f"100644 blob {blob}\t{name}\n" for name in names)
     tree = _git(repo, "mktree", stdin=rows)
     head = _git(repo, "commit-tree", tree, "-m", "map")
     if parented:

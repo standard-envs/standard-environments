@@ -1107,3 +1107,32 @@ def test_import_readers_skip_a_package_file_and_a_conftest_folder(
     assert package == []
     model, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/rows.py"])
     assert model == ["services/api/tests/test_rows.py"]
+
+
+@pytest.mark.parametrize("note", ["coverage-map: installed the published map", None])
+def test_the_collect_step_asks_for_the_shared_map_before_anything_reads_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    note: str | None,
+) -> None:
+    """Each push's first step asks the push's remote for the published map and says
+    what came of it, before any later step reads the map."""
+    asked: list[str] = []
+
+    def refresh(remote: str) -> str | None:
+        """Note that the remote was asked."""
+        asked.append(remote)
+        return note
+
+    def read() -> None:
+        """Note that the map was read."""
+        asked.append("read")
+
+    monkeypatch.setattr(gate, "refresh", refresh)
+    monkeypatch.setattr(gate, "coverage_map", read)
+    updates = tmp_path / "updates"
+    updates.write_text("")
+    assert gate.collect_paths("upstream", updates, tmp_path / "paths") == 1
+    assert asked == ["upstream"]
+    assert capsys.readouterr().err == (f"{note}\n" if note else "")
