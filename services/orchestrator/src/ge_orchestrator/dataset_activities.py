@@ -356,8 +356,8 @@ def _expected_manifest_digest(
     limits: ImportLimits | None = None,
 ) -> str:
     attempt_root = _attempt_root(context.envelope_root, "revalidating")
-    _sweep_finished_run(context.envelope_root)
     try:
+        _sweep_finished_run(context.envelope_root)
         return _curate_candidate(
             context, admission_report, attempt_root, limits
         ).manifest_digest
@@ -373,12 +373,12 @@ def _curate_atomically(
     """Build in a work dir of its own so overlapping attempts never touch each other."""
     final_root = context.envelope_root
     attempt_root = _attempt_root(final_root, "curating")
-    for kind in ("revalidating", "curating"):
-        _sweep_stale_attempts(final_root.parent, f".*.{kind}-*")
-        _sweep_stale_attempts(final_root.parent, f".*.{kind}")
     cancelled = _ATTEMPT_CANCELLED.get()
     guard = nullcontext() if cancelled is None else cancelled.install_guard
     try:
+        for kind in ("revalidating", "curating"):
+            _sweep_stale_attempts(final_root.parent, f".*.{kind}-*")
+            _sweep_stale_attempts(final_root.parent, f".*.{kind}")
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)

@@ -591,3 +591,31 @@ async def test_an_attempt_that_cannot_refresh_its_marker_stops_with_a_named_erro
     assert caught.value.type == "curating_marker_stale"
     assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
     assert clock[0] < 1_000_000.0 + 100 * 120  # stopped well before the work ended
+
+
+def test_a_failing_sweep_still_drops_the_attempts_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Housekeeping that raises must not leave the attempt's own marker behind."""
+    _, context, final_root = _heartbeat_context(tmp_path)
+    report = validate_dataset_admission(
+        tmp_path / "catalog", context.pipeline, mode="full"
+    )
+
+    def refuse(*args, **kwargs):
+        """Fail like a sweep that cannot stat a marker."""
+        raise PermissionError("marker")
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._sweep_finished_run", refuse
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._sweep_stale_attempts", refuse
+    )
+
+    with pytest.raises(PermissionError):
+        _expected_manifest_digest(context, report)
+    with pytest.raises(PermissionError):
+        _curate_atomically(context, report)
+
+    assert not list(final_root.parent.glob(".run-id.*"))
