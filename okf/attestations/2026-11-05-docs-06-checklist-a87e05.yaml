@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-renderer-review"
+  at: "2026-11-05T23:07:54Z"
+  kind: reread
+  status: pass
+  method: "Read the checklist sentence against the renderer and its checked and unchecked accessibility regression. Other note sections were not reread. Applied ce-noslop to the added sentence."

@@ -15,7 +15,7 @@ covers:
 
 The typed client validates page and hierarchy responses before use. The shared
 block renderer preserves block anchors, formatted text, table headers, widths and
-merged cells. Invalid preview spans are limited before table layout. Image URLs
+merged cells. Read-only checklist controls expose their checked state. Invalid preview spans are limited before table layout. Image URLs
 must name the authenticated documentation image route.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
