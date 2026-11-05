@@ -20,10 +20,27 @@ resource "google_pubsub_topic" "runner_build_events" {
   depends_on = [google_project_service.apis]
 }
 
+resource "google_pubsub_topic" "runner_build_recovery" {
+  count      = length(google_pubsub_topic.runner_build_events)
+  name       = "ge-runner-build-recovery"
+  labels     = local.labels
+  depends_on = [google_project_service.apis]
+}
+
 resource "google_pubsub_subscription" "runner_build_events" {
   for_each                   = var.runner_build_event_instances
   name                       = "${var.runner_build_events_subscription_prefix}-${each.key}"
   topic                      = google_pubsub_topic.runner_build_events[0].id
+  labels                     = merge(local.labels, { ge-deployment = each.value.deployment })
+  ack_deadline_seconds       = 60
+  message_retention_duration = "604800s"
+  expiration_policy { ttl = "" }
+}
+
+resource "google_pubsub_subscription" "runner_build_recovery" {
+  for_each                   = var.runner_build_event_instances
+  name                       = "${var.runner_build_events_subscription_prefix}-${each.key}-recovery"
+  topic                      = google_pubsub_topic.runner_build_recovery[0].id
   labels                     = merge(local.labels, { ge-deployment = each.value.deployment })
   ack_deadline_seconds       = 60
   message_retention_duration = "604800s"
@@ -38,8 +55,8 @@ resource "google_pubsub_topic_iam_member" "cloud_build_publishes_events" {
 }
 
 resource "google_pubsub_topic_iam_member" "worker_reconciles_runner_builds" {
-  count  = length(google_pubsub_topic.runner_build_events)
-  topic  = google_pubsub_topic.runner_build_events[0].name
+  count  = length(google_pubsub_topic.runner_build_recovery)
+  topic  = google_pubsub_topic.runner_build_recovery[0].name
   role   = "roles/pubsub.publisher"
   member = "serviceAccount:${google_service_account.worker.email}"
 }
@@ -65,10 +82,28 @@ resource "google_pubsub_subscription_iam_member" "runner_build_metadata" {
   member       = "serviceAccount:${each.value.controller_service_account}"
 }
 
+resource "google_pubsub_subscription_iam_member" "runner_recovery_consumer" {
+  for_each     = var.runner_build_event_instances
+  subscription = google_pubsub_subscription.runner_build_recovery[each.key].name
+  role         = "roles/pubsub.subscriber"
+  member       = "serviceAccount:${each.value.controller_service_account}"
+}
+
+resource "google_pubsub_subscription_iam_member" "runner_recovery_metadata" {
+  for_each     = var.runner_build_event_instances
+  subscription = google_pubsub_subscription.runner_build_recovery[each.key].name
+  role         = google_project_iam_custom_role.runner_build_event_metadata[0].name
+  member       = "serviceAccount:${each.value.controller_service_account}"
+}
+
 output "runner_build_event_subscriptions" {
   value = { for host, sub in google_pubsub_subscription.runner_build_events : host => sub.id }
 }
 
 output "runner_build_events_recovery_topic" {
-  value = try(google_pubsub_topic.runner_build_events[0].id, null)
+  value = try(google_pubsub_topic.runner_build_recovery[0].id, null)
+}
+
+output "runner_build_recovery_subscriptions" {
+  value = { for host, sub in google_pubsub_subscription.runner_build_recovery : host => sub.id }
 }

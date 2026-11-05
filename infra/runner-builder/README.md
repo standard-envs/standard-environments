@@ -31,10 +31,11 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
 Before activating the event-driven signer, plan `infra/gcpbatch` with
 `runner_build_event_instances` naming each existing hostname, its controller
 service account and deployment. The current production hostname is
-`ge-dev-temporal`. This opt-in creates `cloud-builds`, one seven-day subscription
-per host, subscription-scoped consume/get grants for each controller, and a
-topic-scoped publisher grant for the existing worker. If the default topic already
-exists, import it before applying the reviewed plan; read-only discovery on
+`ge-dev-temporal`. This opt-in creates `cloud-builds` for provider events and
+`ge-runner-build-recovery` for lower-trust worker hints, with one seven-day
+subscription per topic per host. Controllers receive subscription-scoped
+consume/get grants; the existing worker can publish only to the recovery topic.
+If the default topic already exists, import it before applying the reviewed plan; read-only discovery on
 2026-11-05 found it absent. This change does not apply infrastructure.
 The event stack uses `infra/gcpbatch`'s `project_id`; configure the signer's
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__PROJECT` and the worker's recovery topic in
@@ -43,21 +44,29 @@ project requires updating these activation settings together; this stack does
 not provision events in a separate Cloud Build project.
 
 Deploy the existing control worker with
-`GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC=projects/PROJECT/topics/cloud-builds` and
+`GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC=projects/PROJECT/topics/ge-runner-build-recovery` and
 keep its estate reconcile enabled (300 seconds by default). Verify that it
 publishes a `ge.runner-build.reconcile` hint for the signer's deployment, then set
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__EVENTS_SUBSCRIPTION_PREFIX` to the Terraform
-prefix and activate the signer. Its subscription suffix comes from the hostname;
-its existing systemd `StateDirectory` holds the process lock. Startup verifies
-the subscription topic and consume permission before taking Temporal work.
+prefix and activate the signer. Its provider subscription suffix comes from the
+hostname; the recovery subscription appends `-recovery`. Its existing systemd
+`StateDirectory` holds the process lock. Startup verifies both subscription topics
+and consume permissions before taking Temporal work.
 Neither setting is enabled by a missing value. The default build configuration
 and trusted digest stay unchanged, so existing accepted intents remain adoptable.
 
-Provider notices are wake hints, with only tag, build ID and status stored in GCS
-before ACK. Reconnect and newly registered owners fetch an authoritative snapshot;
+Provider notices are wake hints. The signer checks their tag, project, region and
+sequence against the durable intent before storing minimal GCS sidecars and ACK.
+An accepted ID must match; a submitting intent may still lack its build ID. Reconnect and newly registered owners fetch an authoritative snapshot;
 ACK followed by a crash cannot lose the generation-fenced intent. Shared repair
-wakes only active owners within 300 seconds plus delivery/provider latency when
-the worker and signer are healthy. A full subscriber outage retains activity
+wakes only active owners, with at most one recovery wake per signer every 300
+seconds regardless of publisher-provided identities. Recovery callbacks neither
+parse build status nor write GCS sidecars. Each stream has separate flow control;
+recovery permits one outstanding message. An early hint remains pending until
+the next admission deadline; its one-shot timer ends after that received batch.
+Idle recovery creates no timer or reads. With the default worker schedule,
+a missed notice is repaired within 300 seconds plus delivery/provider latency
+when the worker and signer are healthy. A full subscriber outage retains activity
 heartbeats until reconnect or the existing deadline; it does not resubmit builds.
 The deadline makes a final provider read before cancelling unfinished work.
 Cancellation with an uncertain create acknowledgement first checks Cloud Build

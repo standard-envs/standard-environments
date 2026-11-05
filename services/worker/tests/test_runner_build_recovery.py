@@ -6,11 +6,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import ValidationError
 
+from ge_core.config import Settings
 from ge_worker import runner_build_events as module
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
-TOPIC = "projects/runner-project/topics/cloud-builds"
+TOPIC = "projects/runner-project/topics/ge-runner-build-recovery"
 
 
 async def test_recovery_uses_existing_worker_identity_and_exact_namespace(monkeypatch):
@@ -20,7 +21,7 @@ async def test_recovery_uses_existing_worker_identity_and_exact_namespace(monkey
     client = factory.return_value
     monkeypatch.setattr(module, "gcp_worker_credentials", credentials)
     monkeypatch.setattr("google.cloud.pubsub_v1.PublisherClient", factory)
-    settings = SimpleNamespace(deployment="prod")
+    settings = Settings(_env_file=None, deployment_name="prod")
     await module.publish_build_reconcile(TOPIC, settings)
     credentials.assert_awaited_once_with(settings)
     factory.assert_called_once_with(credentials=credentials.return_value)
@@ -40,7 +41,7 @@ async def test_unconfigured_recovery_creates_no_client(monkeypatch):
     """Existing deployments parse and run before the producer-first opt-in."""
     factory = MagicMock()
     monkeypatch.setattr("google.cloud.pubsub_v1.PublisherClient", factory)
-    await module.publish_build_reconcile(None, SimpleNamespace())
+    await module.publish_build_reconcile(None, Settings(_env_file=None))
     factory.assert_not_called()
     assert (
         WorkerSettings(build_events_recovery_topic="").build_events_recovery_topic
@@ -52,6 +53,7 @@ async def test_unconfigured_recovery_creates_no_client(monkeypatch):
     "settings",
     [
         {"build_events_recovery_topic": "projects/runner-project/topics/other"},
+        {"build_events_recovery_topic": "projects/runner-project/topics/cloud-builds"},
         {"build_events_recovery_topic": TOPIC, "reconcile_interval_seconds": 0},
     ],
 )

@@ -33,7 +33,13 @@ def install_worker(monkeypatch, module, settings):
     monkeypatch.setattr(module, "Worker", worker)
     if hasattr(module, "build_events"):
         consumer = MagicMock()
-        consumer.return_value.__aenter__ = AsyncMock()
+
+        async def enter_events():
+            """Preflight must run before any Temporal connection or worker starts."""
+            connection.assert_not_awaited()
+            worker.assert_not_called()
+
+        consumer.return_value.__aenter__ = AsyncMock(side_effect=enter_events)
         consumer.return_value.__aexit__ = AsyncMock(return_value=False)
         monkeypatch.setattr(module.build_events, "consume", consumer)
     monkeypatch.setattr(module.asyncio, "Event", lambda: stop)
@@ -146,6 +152,8 @@ async def test_runner_worker_registers_only_trusted_build_execution(
 
     settings = signing_settings(tmp_path, monkeypatch)
     _, worker = install_worker(monkeypatch, runner_main, settings)
+    state_directory = tmp_path / "state"
+    monkeypatch.setenv("STATE_DIRECTORY", str(state_directory))
     monkeypatch.setattr(
         "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
     )
@@ -153,6 +161,10 @@ async def test_runner_worker_registers_only_trusted_build_execution(
         runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
     )
     await runner_main.run()
+    runner_main.build_events.consume.assert_called_once_with(
+        settings.runner_publication.cloud_build, state_directory, "prod"
+    )
+    runner_main.build_events.consume.return_value.__aenter__.assert_awaited_once()
     registered = worker.call_args.kwargs
     assert registered["task_queue"] == settings.temporal.runner_image_task_queue
     assert registered["workflows"] == [RunnerImageWorkflow]
@@ -282,8 +294,7 @@ async def test_signing_worker_refuses_missing_managed_executor(monkeypatch, tmp_
 async def test_template_requires_operator_pinned_managed_toolchain(
     monkeypatch, tmp_path
 ):
-    """The template supplies required settings and polls only after a real
-    digest is set."""
+    """The template supplies required settings; a pinned digest enables startup."""
     from pathlib import Path
 
     from dotenv import dotenv_values

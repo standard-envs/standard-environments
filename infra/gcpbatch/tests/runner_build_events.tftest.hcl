@@ -11,6 +11,8 @@ run "existing_signers_opt_in_without_a_new_host" {
     condition = (
       length(google_pubsub_topic.runner_build_events) == 0
       && length(google_pubsub_subscription.runner_build_events) == 0
+      && length(google_pubsub_topic.runner_build_recovery) == 0
+      && length(google_pubsub_subscription.runner_build_recovery) == 0
     )
     error_message = "No signer event resources are created until existing instances are named."
   }
@@ -37,10 +39,28 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
       name = "projects/general-envs-poc-20260824/roles/geRunnerBuildEventMetadata"
     }
   }
+  override_resource {
+    target          = google_pubsub_topic.runner_build_recovery[0]
+    override_during = plan
+    values          = { id = "projects/general-envs-poc-20260824/topics/ge-runner-build-recovery" }
+  }
+  override_resource {
+    target          = google_service_account.worker
+    override_during = plan
+    values = {
+      email = "worker@test.iam.gserviceaccount.com"
+      name  = "projects/general-envs-poc-20260824/serviceAccounts/worker@test.iam.gserviceaccount.com"
+    }
+  }
   assert {
     condition = (
       google_pubsub_topic.runner_build_events[0].name == "cloud-builds"
       && toset([for sub in google_pubsub_subscription.runner_build_events : sub.name]) == toset(["ge-runner-build-events-ge-dev-temporal", "ge-runner-build-events-signer-staging"])
+      && google_pubsub_topic.runner_build_recovery[0].name == "ge-runner-build-recovery"
+      && toset([for sub in google_pubsub_subscription.runner_build_recovery : sub.name]) == toset(["ge-runner-build-events-ge-dev-temporal-recovery", "ge-runner-build-events-signer-staging-recovery"])
+      && alltrue([for sub in google_pubsub_subscription.runner_build_recovery :
+        sub.topic == google_pubsub_topic.runner_build_recovery[0].id && sub.message_retention_duration == "604800s" && sub.expiration_policy[0].ttl == "" && sub.ack_deadline_seconds == 60
+      ])
       && alltrue([for sub in google_pubsub_subscription.runner_build_events :
         sub.message_retention_duration == "604800s" && sub.expiration_policy[0].ttl == "" && sub.ack_deadline_seconds == 60
       ])
@@ -60,6 +80,14 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
       && google_pubsub_subscription_iam_member.runner_build_metadata["signer-staging"].member == "serviceAccount:staging@test.iam.gserviceaccount.com"
       && google_pubsub_subscription_iam_member.runner_build_metadata["signer-staging"].role == google_project_iam_custom_role.runner_build_event_metadata[0].name
       && google_pubsub_subscription_iam_member.runner_build_metadata["signer-staging"].subscription == "ge-runner-build-events-signer-staging"
+      && alltrue([for host, instance in var.runner_build_event_instances :
+        google_pubsub_subscription_iam_member.runner_recovery_consumer[host].member == "serviceAccount:${instance.controller_service_account}"
+        && google_pubsub_subscription_iam_member.runner_recovery_consumer[host].subscription == "ge-runner-build-events-${host}-recovery"
+        && google_pubsub_subscription_iam_member.runner_recovery_consumer[host].role == "roles/pubsub.subscriber"
+        && google_pubsub_subscription_iam_member.runner_recovery_metadata[host].member == "serviceAccount:${instance.controller_service_account}"
+        && google_pubsub_subscription_iam_member.runner_recovery_metadata[host].subscription == "ge-runner-build-events-${host}-recovery"
+        && google_pubsub_subscription_iam_member.runner_recovery_metadata[host].role == google_project_iam_custom_role.runner_build_event_metadata[0].name
+      ])
     )
     error_message = "Controllers consume and preflight only their host's subscription."
   }
@@ -68,7 +96,9 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
       google_pubsub_topic_iam_member.cloud_build_publishes_events[0].member == "serviceAccount:service-123@gcp-sa-cloudbuild.iam.gserviceaccount.com"
       && google_pubsub_topic_iam_member.cloud_build_publishes_events[0].role == "roles/pubsub.publisher"
       && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].role == "roles/pubsub.publisher"
-      && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].topic == "cloud-builds"
+      && google_pubsub_topic_iam_member.cloud_build_publishes_events[0].topic == "cloud-builds"
+      && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].topic == "ge-runner-build-recovery"
+      && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].member == "serviceAccount:worker@test.iam.gserviceaccount.com"
     )
     error_message = "Cloud Build publishes state; the existing worker publishes only recovery hints."
   }

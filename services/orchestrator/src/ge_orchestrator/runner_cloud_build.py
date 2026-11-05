@@ -164,6 +164,19 @@ class GoogleCloudBuild:
     async def save_notice(self, notice: dict[str, str]) -> None:
         """Persist only provider identity and status before acknowledging a notice."""
         _, _, invocation, sequence = notice["tag"].split("-", 3)
+        intent = await self.load_intent(f"runner-builds/{invocation}/intent.json")
+        if intent is None:
+            return
+        data = intent.data
+        if (
+            data.get("project") != self.config.project
+            or data.get("location") != self.config.location
+            or data.get("tag") != notice["tag"]
+            or data.get("sequence") != int(sequence)
+            or data.get("phase") not in {"submitting", "accepted"}
+            or data.get("build_id", notice["build_id"]) != notice["build_id"]
+        ):
+            return
         name = (
             f"runner-builds/{invocation}/events/{sequence}/"
             f"{notice['build_id']}/{notice['status']}.json"

@@ -598,12 +598,18 @@ configuration refusals before evaluation launch attempts. The repeatable
 [runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
 step; subsequent contract changes still trigger automatic builds. An explicitly configured controller account must differ from the managed-build
 account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before taking work.
-The existing signer preflights its per-host Cloud Build subscription before
-starting the Temporal worker. Generation-fenced GCS intents survive subscriber
-loss and activity retries; registered owners snapshot after notifications,
+The existing signer preflights its per-host provider and recovery subscriptions
+before starting the Temporal worker. Cloud Build alone publishes provider events;
+the worker publishes lower-trust hints on `ge-runner-build-recovery`. Recovery
+hints wake only active owners, never write sidecars and coalesce into one wake
+per 300 seconds per signer. Each ingress has its own flow control; recovery
+permits one outstanding message. An early hint waits on one one-shot deadline;
+idle recovery creates no timer or reads. Provider sidecars require a matching
+durable intent and accepted ID when known; submitting intents may lack that ID.
+Generation-fenced GCS intents survive subscriber loss and activity retries; registered owners snapshot after notifications,
 reconnect and the existing estate reconcile's shared recovery hint. This adds no
 signer database access. The [worker runbook](../runbooks/worker-loop.md) records
-the 300-second repair budget, deadlines and producer-first rollout.
+the recovery budget, deadlines and producer-first rollout.
 Cancellation of an uncertain create first looks for the exact accepted build
 without depending on subscriber availability, then keeps its existing uncertainty
 wait if still absent. The signer retains at most 4,096 recent notice keys for

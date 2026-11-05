@@ -138,7 +138,7 @@ class WorkerSettings(BaseSettings):
     #: One runner-build recovery hint per existing estate reconcile, never per build.
     build_events_recovery_topic: str | None = Field(
         default=None,
-        pattern=r"^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/cloud-builds$",
+        pattern=r"^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/ge-runner-build-recovery$",
     )
 
     @field_validator(

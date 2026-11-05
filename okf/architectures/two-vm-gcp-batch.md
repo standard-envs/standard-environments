@@ -589,8 +589,10 @@ Cloud Build state changes wake the existing signer through a durable per-host
 Pub/Sub subscription, with minimal immutable GCS hints written before ACK.
 The generation-fenced submission intent remains the adoption authority; provider
 GETs verify results after registration, notifications and reconnects. The existing
-300-second estate reconcile publishes one recovery hint for active build owners.
-The signer gains no database access. See the producer-first rollout and outage
+300-second estate reconcile publishes lower-trust hints on the separate
+`ge-runner-build-recovery` topic. The worker cannot publish provider events.
+The signer coalesces recovery into at most one active-owner wake per 300 seconds
+and never stores recovery payloads. The signer gains no database access. See the producer-first rollout and outage
 budget in [the worker runbook](../runbooks/worker-loop.md).
 
 Every phase's Batch job runs the toolchain image's bootstrap, which installs the

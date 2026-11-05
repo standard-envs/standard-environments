@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 from ge_core.adapters.factory import gcp_worker_credentials
+from ge_core.config import Settings
 from ge_core.runner_build_events import RECONCILE_TYPE
 
 
-async def publish_build_reconcile(topic: str | None, settings: Any) -> None:
+async def publish_build_reconcile(topic: str | None, settings: Settings) -> None:
     """Publish one deployment-scoped hint with the worker's existing credentials."""
     if not topic:
         return
