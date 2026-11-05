@@ -331,6 +331,27 @@ async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
     assert skipped == []
 
 
+async def test_leased_oldest_row_does_not_hide_a_ready_row(session) -> None:
+    """Apply the request lease predicate before the bounded row candidate page."""
+    user_id = await _user(session)
+    await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+    await claim_listings(session, lease=timedelta(minutes=10), limit=1)
+    await session.execute(
+        sa.update(UserCliModels).values(updated_at=sa.func.now() - timedelta(days=1))
+    )
+    await request_listing(
+        session, user_id=user_id, harness="claude-code", credential_id=B, version="1.0"
+    )
+
+    claims = await claim_listings(session, lease=timedelta(minutes=10), limit=1)
+
+    assert [(claim.harness, claim.credential_id) for claim in claims] == [
+        ("claude-code", B)
+    ]
+
+
 async def test_a_claim_locks_only_the_rows_it_can_lease(isolated_engine) -> None:
     """PR 624 review: a sweep with `limit=1` leaves other waiting rows free for the
     next sweep and for `request_listing` while its transaction is open."""

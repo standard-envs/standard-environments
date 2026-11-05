@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -28,8 +28,10 @@ from ge_api.services.user_cli_models import (
     ListingClaim,
     claim_listings,
     drop_credential_listings,
+    next_listing_delay,
     record_listing,
 )
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.cli_listing import (
     ListingKind,
     ListingResult,
@@ -52,7 +54,9 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["LISTING_LEASE", "ListingDeps", "run_listing_sweep"]
+__all__ = ["LISTING_LEASE", "ListingDeps", "run_listing_consumer", "run_listing_sweep"]
+
+LISTING_QUEUE_SUBJECT = "queue:cli-model-listing"
 
 #: How long a claimed listing may take before another sweep may take it over;
 #: a request whose two leases both expired is recorded failed.
@@ -83,6 +87,44 @@ class _Started:
 
     secret: str
     secret_ref: str
+
+
+async def _wait_for_listing_change(
+    changed: asyncio.Event, stop: asyncio.Event, delay: float | None
+) -> None:
+    """Wait for a committed request, shutdown, or an actual lease/retry deadline."""
+    waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
+    try:
+        await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waits:
+            wait.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+
+
+async def run_listing_consumer(
+    sessions: async_sessionmaker[AsyncSession],
+    list_pending: Callable[[], Awaitable[int]],
+    stop: asyncio.Event,
+) -> None:
+    """Drain requests on startup and reconnect, retaining expired-lease recovery."""
+    backoff = 1.0
+    with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            delay = None
+            if worker_wakes.available:
+                try:
+                    if await list_pending():
+                        backoff = 1.0
+                        continue
+                    async with sessions() as session:
+                        delay = await next_listing_delay(session)
+                    backoff = 1.0
+                except Exception:  # noqa: BLE001 -- retry a failed queue operation
+                    logger.exception("cli listing queue unavailable")
+                    delay, backoff = backoff, min(30.0, backoff * 2)
+            await _wait_for_listing_change(changed, stop, delay)
 
 
 async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:

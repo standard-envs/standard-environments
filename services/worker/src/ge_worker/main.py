@@ -43,7 +43,7 @@ from ge_api.services.task_share_invalidation import TaskShareAuthorizationListen
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.watched_groups import launch_watched_groups
-from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
+from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, worker_wakes
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
@@ -60,6 +60,7 @@ from ge_worker.activities import (
 )
 from ge_worker.analyze_rebuild import AnalyzeRebuildActivities
 from ge_worker.batch_events import build_event_consumer
+from ge_worker.cli_model_listing import run_listing_consumer
 from ge_worker.control_lease import (
     ControlLease,
     ControlLeaseHeld,
@@ -140,7 +141,10 @@ async def serve(settings: WorkerSettings) -> None:
         TrialStreamAuthorizationCache(),
         cloud_sql_instance=database.cloud_sql_instance,
         cloud_sql_impersonate=database.cloud_sql_impersonate,
-        channels={LIVE_CHANNEL: worker_wakes.receive},
+        channels={
+            LIVE_CHANNEL: worker_wakes.receive,
+            QUEUE_CHANNEL: worker_wakes.receive,
+        },
         on_reconnect=(worker_wakes.resync,),
         on_disconnect=(worker_wakes.disconnect,),
     )
@@ -309,6 +313,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            listings = (
+                asyncio.create_task(
+                    run_listing_consumer(sessionmaker, service.list_cli_models, stop)
+                )
+                if "control" in queues and services.settings.cli_model_listing_enabled
+                else None
+            )
             # Provider events set a row's look and wake its workflow; with no
             # subscription configured the provider reconcile finds every change.
             events = (
@@ -361,7 +372,10 @@ async def serve(settings: WorkerSettings) -> None:
             failed = asyncio.create_task(fail_fast.wait())
             consumers = {
                 name: task
-                for name, task in (("display", preparation),)
+                for name, task in (
+                    ("display preparation", preparation),
+                    ("cli listing", listings),
+                )
                 if task is not None
             }
             watched: set[asyncio.Task[Any]] = {stopped, failed}
@@ -373,13 +387,9 @@ async def serve(settings: WorkerSettings) -> None:
                 for name, consumer in consumers.items():
                     if consumer in completed and not stop.is_set():
                         if consumer.cancelled():
-                            raise WorkerFailFast(
-                                f"{name} preparation consumer was cancelled"
-                            )
+                            raise WorkerFailFast(f"{name} consumer was cancelled")
                         consumer.result()
-                        raise WorkerFailFast(
-                            f"{name} preparation consumer stopped unexpectedly"
-                        )
+                        raise WorkerFailFast(f"{name} consumer stopped unexpectedly")
             finally:
                 stop.set()
                 await listener.close()

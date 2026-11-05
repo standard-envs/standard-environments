@@ -23,6 +23,7 @@ __all__ = [
     "ListingClaim",
     "claim_listings",
     "drop_credential_listings",
+    "next_listing_delay",
     "read_listing",
     "record_listing",
     "request_listing",
@@ -210,17 +211,29 @@ async def claim_listings(
 ) -> list[ListingClaim]:
     """Lease up to `limit` waiting requests, oldest rows first, skipping rows another
     sweep holds; a request whose `max_attempts` leases all expired is retired."""
+    now = await database_now(session)
     rows = list(
         await session.scalars(
             sa.select(UserCliModels)
             .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
-            .order_by(UserCliModels.updated_at)
+            .where(
+                sa.text("""EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(user_cli_models.requested) request
+                    WHERE (request->>'claimed_until')::timestamptz IS NULL
+                    OR (request->>'claimed_until')::timestamptz <= :listing_now
+                )""").bindparams(
+                    sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
+                )
+            )
+            .order_by(
+                UserCliModels.updated_at, UserCliModels.user_id, UserCliModels.harness
+            )
             .limit(limit)
             .with_for_update(skip_locked=True)
             .execution_options(populate_existing=True)
         )
     )
-    now = await database_now(session)
     claims: list[ListingClaim] = []
     for row in rows:
         kept: list[dict[str, Any]] = []
@@ -274,6 +287,25 @@ async def claim_listings(
             row.updated_at = now
     await session.flush()
     return claims
+
+
+async def next_listing_delay(session: AsyncSession) -> float | None:
+    """Read the earliest pending request's lease deadline; contention must retry."""
+    deadline = sa.literal_column(
+        "(SELECT min(COALESCE((request->>'claimed_until')::timestamptz, "
+        "clock_timestamp())) "
+        "FROM jsonb_array_elements(user_cli_models.requested) request)",
+        type_=sa.DateTime(timezone=True),
+    )
+    delay = await session.scalar(
+        sa.select(sa.extract("epoch", deadline - sa.func.clock_timestamp()))
+        .select_from(UserCliModels)
+        .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
+        .order_by(deadline, UserCliModels.user_id, UserCliModels.harness)
+        .limit(1)
+        .with_for_update(nowait=True)
+    )
+    return max(0.0, float(delay)) if delay is not None else None
 
 
 async def drop_credential_listings(

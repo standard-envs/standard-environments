@@ -84,6 +84,24 @@ async def test_a_disabled_estate_sweep_is_never_scheduled(temporal) -> None:
     assert "remote-lane-reconcile.prod" not in await _schedule_ids(temporal.client)
 
 
+async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
+    """Startup removes the old timer while its workflow activity remains callable."""
+    from ge_worker.schedules import Sweep, _schedule
+
+    legacy = Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models")
+    await temporal.client.create_schedule(
+        "cli-model-listing.prod", _schedule(legacy, "control", 120, PROD)
+    )
+    await ensure_schedules(
+        temporal.client, "control", WorkerSettings(), deployment=PROD
+    )
+
+    assert not await _exists(temporal.client, "cli-model-listing.prod")
+    assert all(
+        row.method != "list_cli_models" for row in housekeeping(WorkerSettings())
+    )
+
+
 async def test_a_sweep_the_settings_disable_is_removed(temporal) -> None:
     """Schedules outlive the process that made them; a row gone from
     `housekeeping(settings)` must not keep firing on its old cadence."""

@@ -576,14 +576,14 @@ async def test_a_host_whose_image_bakes_no_cli_records_it_unrun(
     assert row.requested == []
 
 
-def test_the_sweep_is_a_housekeeping_schedule_every_thirty_seconds() -> None:
-    """The sweep is a housekeeping schedule every thirty seconds."""
+def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
+    """Committed requests wake the consumer rather than a thirty-second Schedule."""
     from ge_worker.schedules import housekeeping
     from ge_worker.settings import WorkerSettings
 
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    assert rows["cli-model-listing"].every == timedelta(seconds=30)
-    assert rows["cli-model-listing"].method == "list_cli_models"
+    assert "cli-model-listing" not in rows
+    assert all(row.method != "list_cli_models" for row in rows.values())
 
 
 async def test_the_listing_rows_are_unchanged_by_a_sweep_with_nothing_requested(

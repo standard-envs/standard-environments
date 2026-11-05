@@ -23,6 +23,7 @@ covers:
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
+  - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
   - "web/src/lib/live-events.test-support.tsx"
@@ -131,6 +132,15 @@ build spec. Initial connection failure follows the same retry path. Reconnection
 subscribes every channel before waking all remaining waits for fresh state reads.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
+
+The same worker listener also subscribes to private `ge_worker_queues` notices.
+The CLI listing consumer registers `queue:cli-model-listing` before reading its
+durable JSON requests and drains again after reconnect. Its SQL trigger notifies
+inserts, deletions and changes to `requested`, including lease claims and results.
+The browser listener does not subscribe to this channel. Only an enabled control
+worker runs listings; its original writer still checks the credential and secret
+before saving. Empty queues wait for a notice, reconnect or shutdown; pending
+leases retain their actual expiry deadline, and failed database operations back off.
 
 ## Browser: one EventSource, many queries
 
