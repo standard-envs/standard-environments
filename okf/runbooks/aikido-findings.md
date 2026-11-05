@@ -1,0 +1,128 @@
+---
+type: runbook
+title: "Runbook: Aikido Findings"
+description: "Fix an Aikido dependency finding the way #622, #884, #1124, #1165 and #1439 did: every locked copy, exact versions per major line, regenerated lockfiles, a floor test, a research note and an attestation."
+resource: "cli/tests/test_aikido_dependency_floors.py"
+tags:
+  - runbook
+  - security
+  - dependencies
+  - aikido
+timestamp: "2026-11-05T21:00:00Z"
+status: draft
+sources:
+  - "cli/tests/test_aikido_dependency_floors.py"
+  - "scripts/check_dependency_policy.py"
+  - "pyproject.toml"
+  - "infra/litellm/pyproject.toml"
+  - "web/pnpm-workspace.yaml"
+  - "ramp-up/pnpm-workspace.yaml"
+  - "landing/pnpm-workspace.yaml"
+  - ".nvmrc"
+related:
+  - "okf/research/aikido-2026-10-05.md"
+  - "okf/research/aikido-2026-10-20.md"
+  - "okf/research/aikido-2026-10-23.md"
+  - "okf/research/aikido-2026-10-25.md"
+  - "okf/research/aikido-undici-2026-11-03.md"
+  - "okf/runbooks/pre-push-reviews.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Runbook: Aikido Findings
+
+Every Aikido dependency fix in this repository has followed the same steps, and this note writes them down.
+They come from #622 (pyjwt), #884 (LiteLLM), #1124 (Next.js, sharp, tinypool and seroval), #1165 (certifi, Pillow, DOMPurify and Node.js) and #1439 (Undici), and from their notes under `okf/research/aikido-*.md`.
+Human sessions and the alert-triage bot follow them alike.
+
+## 1. Read the finding
+
+- The Aikido email names the package and the severity, but no CVE and no version.
+  The issue page on `app.aikido.dev` lists the advisories Aikido groups under the issue and the version it recommends.
+  On the current Free plan the Aikido REST API refuses every read with HTTP 402, so the page is the source.
+- Take the advisory detail from the maintainer's advisories, GitHub advisories or OSV, and read each advisory's affected ranges per major line.
+  Aikido's recommended version names one line. The fix covers every affected line (#1439: 7.30.1 for 7.x and 8.12.2 for 8.x).
+- The email text only points to the issue; the facts come from the issue page and the advisories.
+
+## 2. Find every locked copy
+
+Search every lockfile, not just the one the finding names:
+
+| Ecosystem | Lockfiles |
+| --- | --- |
+| Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
+| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml` |
+| npm | `services/zero/package-lock.json` |
+
+For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
+Count nested copies too, such as a copy inside another package's own `node_modules`.
+
+## 3. Choose the fixed version for each major line
+
+- Take the lowest release that fixes every advisory on that line, and keep the major line the copy already uses.
+- Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
+  Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved.
+- A fix newer than 14 days needs the principal's approval and the advisories recorded beside the exception:
+  - uv: a cutoff under `[tool.uv.exclude-newer-package]` in `pyproject.toml` (and `infra/litellm/pyproject.toml` when it locks the package), with a comment naming the advisory and the approval date.
+    Both files keep `exclude-newer = "2 weeks"`.
+  - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
+    `minimumReleaseAge` stays `20160`.
+  - npm (`services/zero`): nothing in that root enforces the cooldown, so check the date by hand and record it in the research note.
+  - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
+- When the finding is in Node.js, move `.nvmrc` and every image and task pin with it (Dependencies rule 4); `test_every_node_pin_follows_nvmrc` fails when a pin differs from `.nvmrc`.
+
+## 4. Pin it
+
+- A direct dependency gets an exact pin: `==` in `pyproject.toml`, an exact version in `package.json`.
+  `scripts/check_dependency_policy.py` refuses anything looser.
+- A transitive copy gets an exact override in the root's `package.json`:
+  - pnpm roots (`web`, `landing`, `ramp-up`) keep overrides under `pnpm.overrides`;
+  - `services/zero` (npm) keeps them under top-level `overrides`.
+- When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
+- The research note names the parent that pins the vulnerable release. An override stays after that parent moves, because a `pinned` floor row requires it (#1124's `sharp` override is the example).
+
+## 5. Regenerate the lockfiles
+
+Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install` in each pnpm root, `npm install` in `services/zero`.
+Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile`, `npm ci`) and read the installed versions back.
+
+## 6. Raise the floor test
+
+Add or raise the package's rows in `cli/tests/test_aikido_dependency_floors.py`, so a later lockfile cannot bring the vulnerable release back:
+
+- Python copies: a `(lockfile, package, floor)` row in `test_aikido_security_floor`.
+- Node copies: a `(lockfile, package, floor, pinned)` row in `test_node_security_floor`; `pinned` says whether the manifest must carry a pin or override.
+- A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum (`UNDICI_FLOORS` and `test_undici_security_floor` are the pattern, with `test_undici_floor_checks_nested_copies` for nested copies).
+
+Run the test against the old lockfiles first and keep the failure, then against the new ones (Tests rule 2).
+
+## 7. Write the research note
+
+Add `okf/research/aikido-<package or date>-<date>.md` with:
+
+- the Aikido issue id and link, and every advisory with its CVE and GHSA ids;
+- each affected path with its version before and after;
+- the publish dates against the 14-day rule, and any exception with its approval;
+- whether the runtime (`.nvmrc`, Dockerfiles) needs a change;
+- the deployment boundary: a merged fix changes future installs and builds, not running containers or an existing landing deployment;
+- what was verified, and what was not run.
+
+Then record the stamp in the PR's own attestation file:
+
+```bash
+uv run ge-okf attest okf/research/aikido-<...>.md --by "<agent>/<branch>" --method "<what was read and run, and what was not>"
+```
+
+## 8. Open the PR
+
+- Work on a branch named for the issue (`fix/aikido-<issue id>`), in a worktree (Git rule 1).
+- The branch changes more than Markdown, so its first push needs the headless review receipt (Git rule 6) and goes through the pre-push hook (Git rule 11).
+- The PR body names the issue, the advisories, every lockfile changed and the floor rows added.
+- The principal merges.
+
+## After the merge
+
+- An image rebuild, a deployment and an Aikido rescan each need their own evidence; the merge alone proves none of them.
+- None of the five fixes marked the issue solved or ignored in Aikido.

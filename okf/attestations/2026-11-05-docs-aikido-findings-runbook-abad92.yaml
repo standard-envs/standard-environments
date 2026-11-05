@@ -1,0 +1,14 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T19:22:37Z"
+  kind: reread
+  status: pass
+  method: "Read each step against the five PRs' changed files (gh pr view), okf/research/aikido-2026-10-05/20/23/25 and aikido-undici-2026-11-03, cli/tests/test_aikido_dependency_floors.py (row shapes, UNDICI_FLOORS, nested-copy and nvmrc tests), scripts/check_dependency_policy.py (exact pins, pnpm minimumReleaseAge 20160), pyproject.toml and infra/litellm/pyproject.toml (exclude-newer, exclude-newer-package), the three pnpm-workspace.yaml files and the four package.json override sections. The Aikido 402 on the Free plan comes from the deep-alert-triage plan's recorded probe, not re-run. No fix was performed with the runbook."
+  details: "New runbook: the steps every Aikido dependency fix has followed (#622, #884, #1124, #1165, #1439)."
+- note: "okf/README.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T19:22:39Z"
+  kind: reread
+  status: pass
+  method: "Checked only the new index line: its link resolves to okf/runbooks/aikido-findings.md and its text matches that note's title; strict validation passes. The rest of the index was not re-read."
+  details: "Runbooks list gains Runbook: Aikido Findings."
