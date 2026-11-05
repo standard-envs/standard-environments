@@ -121,6 +121,10 @@ leaked Docker call fails at once instead of waiting on this machine's engine. Do
 explicit verification through the hook. Review-round fixes cover their affected
 surface. Repository-wide test runs remain disabled.
 
+The [Pants pilot](pants-pilot.md) stopped at native consumption of the unchanged
+workspace `uv.lock`; it supplies no replacement selector or test result cache.
+The hook and coverage map described here remain the authoritative gate.
+
 ## Recording the coverage map
 
 Only `make coverage-map` records the map (`scripts/coverage_map.py record`, from
