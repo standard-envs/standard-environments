@@ -73,7 +73,6 @@
     {"path": "services/api/src/ge_api/routers/task_qa_sessions.py", "symbol": "stream.frames", "kind": "loop-sleep", "count": 1, "category": "outstanding", "reason": "Existing loop-sleep in stream.frames; purpose audit and event conversion remain outstanding."},
     {"path": "services/api/src/ge_api/routers/trials.py", "symbol": "stream_trial.relay_events", "kind": "loop-sleep", "count": 1, "category": "outstanding", "reason": "Existing loop-sleep in stream_trial.relay_events; purpose audit and event conversion remain outstanding."},
     {"path": "services/api/src/ge_api/services/bundle_stream.py", "symbol": "_consume", "kind": "loop-timeout", "count": 1, "category": "blocking", "reason": "Waits for input chunks; this is a blocking consumer, not a periodic state read."},
-    {"path": "services/api/src/ge_api/services/bundle_stream.py", "symbol": "stream_into.put", "kind": "loop-sleep", "count": 1, "category": "outstanding", "reason": "Existing loop-sleep in stream_into.put; purpose audit and event conversion remain outstanding."},
     {"path": "services/api/src/ge_api/services/dataset_images.py", "symbol": "HeartbeatingShell.run", "kind": "loop-timeout", "count": 1, "category": "outstanding", "reason": "Existing loop-timeout in HeartbeatingShell.run; purpose audit and event conversion remain outstanding."},
     {"path": "services/api/src/ge_api/services/display_preparation.py", "symbol": "run_display_preparation", "kind": "loop-timeout", "count": 1, "category": "outstanding", "reason": "Existing loop-timeout in run_display_preparation; purpose audit and event conversion remain outstanding."},
     {"path": "services/api/src/ge_api/services/endpoints.py", "symbol": "reprobe_stale_endpoints", "kind": "loop-timeout", "count": 1, "category": "blocking", "reason": "Waits on an in-flight probe event within the caller deadline."},
@@ -127,7 +126,7 @@
     {"path": "web/src/components/studio-load-form.tsx", "symbol": "readWithRetries", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Delay follows a failed operation; successful unchanged state does not schedule another read."},
     {"path": "web/src/data/task-qa-client.ts", "symbol": "connect", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Reconnects the failed event stream; successful events drive state reads."},
     {"path": "web/src/lib/live-events.tsx", "symbol": "open", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Reconnects the failed event stream; successful events drive state reads."},
-    {"path": "web/src/lib/zero-reads.tsx", "symbol": "connect", "kind": "recursive-timeout", "count": 2, "category": "lease-expiry", "reason": "Renews the dedicated expiring sync token and retries a failed authorization connection."},
+    {"path": "web/src/lib/zero-reads.tsx", "symbol": "ZeroReadProvider.connect", "kind": "recursive-timeout", "count": 2, "category": "lease-expiry", "reason": "Renews the dedicated expiring sync token and retries a failed authorization connection."},
     {"path": "web/src/modules/grade-panel/module.tsx", "symbol": "useAnimatedScore", "kind": "interval", "count": 1, "category": "sampling", "reason": "Advances a bounded local score animation without a server read."}
   ]
 }

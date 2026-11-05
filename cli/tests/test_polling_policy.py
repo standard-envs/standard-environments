@@ -415,3 +415,135 @@ def test_runtime_polling_inventory_matches_reviewed_rows() -> None:
     assert not policy.violations(
         policy.inventory(policy.ROOT), policy.read_policy(policy.POLICY)
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "const poll = function tick() { setTimeout(tick, 1000); };",
+        "const poll = function tick() { setTimeout(poll, 1000); };",
+        "const poll = ({id}) => { setTimeout(() => poll({id}), 1000); };",
+        "function poll({id}) { setTimeout(() => poll({id}), 1000); }",
+        "const poll = function tick({id}) { setTimeout(() => tick({id}), 1000); };",
+    ],
+)
+def test_followup_common_function_bindings_keep_recursive_timers(source):
+    """Assigned names, internal names and flat destructuring retain direct recursion."""
+    sites = policy.scan_source("services/zero/src/example.ts", source)
+    assert (
+        sum(count for site, count in sites.items() if site.kind == "recursive-timeout")
+        == 1
+    )
+
+
+def test_followup_preserves_callback_parameter_types():
+    """The studio retry helper retains its owner with function-typed arguments."""
+    source = (
+        "function readWithRetries(read: () => Promise<void>, stopped: () => boolean) "
+        "{ setTimeout(() => readWithRetries(read, stopped), 1000); }"
+    )
+    assert policy.scan_source("web/src/example.ts", source) == Counter(
+        {policy.Site("web/src/example.ts", "readWithRetries", "recursive-timeout"): 1}
+    )
+
+
+@pytest.mark.parametrize("api,keyword", [("timeout", "delay"), ("timeout_at", "when")])
+@pytest.mark.parametrize("value,count", [("5", 1), ("None", 0)])
+def test_followup_asyncio_timeout_keyword_names(api, keyword, value, count):
+    """Use each timing API's real keyword while preserving None as indefinite."""
+    source = (
+        "async def run():\n while True:\n"
+        f"  async with asyncio.{api}({keyword}={value}):\n"
+        "   await read()\n"
+    )
+    sites = policy.scan_source("services/api/src/example.py", source)
+    assert sum(n for site, n in sites.items() if site.kind == "loop-timeout") == count
+
+
+def test_followup_actual_custom_dockerfile_is_a_scanner_and_gate_input():
+    """The checked-in production toolchain Dockerfile has the same guard as images."""
+    path = "infra/runner-builder/toolchain.Dockerfile"
+    assert (policy.ROOT / path).is_file()
+    assert policy.runtime_source(path)
+    assert (
+        "cli/tests/test_polling_policy.py"
+        in run_touched_tests._shared_guard_readers(path)
+    )
+
+
+@pytest.mark.parametrize("value,count", [("true", 1), ("false", 0)])
+def test_followup_space_separated_docker_environment(value, count):
+    """Docker ENV key value declarations enable the same setting as key=value."""
+    sites = policy.scan_source(
+        "images/example/Dockerfile", f"ENV WATCHFILES_FORCE_POLLING {value}\n"
+    )
+    assert sum(sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "while true; do echo '# waiting'; sleep 1; done",
+        'while true; do echo "# waiting"; sleep 1; done # comment',
+    ],
+)
+def test_followup_quoted_shell_hashes_do_not_hide_waits(source):
+    """A quoted hash does not start a shell comment or swallow later commands."""
+    assert sum(policy.shell_sites("infra/example.sh", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "expression,kind",
+    [
+        ("[await asyncio.sleep(1) for item in items]", "loop-sleep"),
+        ("{await asyncio.sleep(1) for item in items}", "loop-sleep"),
+        ("(await asyncio.sleep(1) for item in items)", "loop-sleep"),
+        (
+            "{item: await asyncio.wait_for(read(item), 5) for item in items}",
+            "loop-timeout",
+        ),
+        (
+            "[item for item in items if await asyncio.wait_for(ready(item), 5)]",
+            "loop-timeout",
+        ),
+    ],
+)
+def test_followup_comprehension_bodies_count_repeated_waits(expression, kind):
+    """Native comprehension bodies and filters are bounded loop contexts."""
+    sites = policy.scan_source(
+        "services/api/src/example.py", f"async def run():\n return {expression}\n"
+    )
+    assert sum(count for site, count in sites.items() if site.kind == kind) == 1
+
+
+def test_followup_comprehension_outer_iterable_deadline_is_one_shot():
+    """Fetching a comprehension's outer iterable once is not a repeated wait."""
+    source = (
+        "async def run():\n return [item for item in "
+        "await asyncio.wait_for(read_items(), 5)]\n"
+    )
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+@pytest.mark.parametrize("commented", [False, True])
+def test_followup_javascript_template_shell_commands(commented):
+    """Literal template shell commands count; the same text in a comment does not."""
+    source = "const script = `while true; do sleep 1; done`;"
+    sites = policy.scan_source(
+        "scripts/example.mjs", ("// " if commented else "") + source
+    )
+    assert sum(
+        count for site, count in sites.items() if site.kind == "shell-loop-sleep"
+    ) == (0 if commented else 1)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS", "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS"],
+)
+def test_followup_zero_environment_word_undefined_is_not_a_disabled_interval(name):
+    """Environment text is parsed as a numeric interval, not JavaScript undefined."""
+    assert (
+        sum(policy.scan_source("infra/example.yaml", f"{name}: undefined").values())
+        == 1
+    )

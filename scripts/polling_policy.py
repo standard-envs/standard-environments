@@ -35,6 +35,7 @@ CATEGORIES = {
     "security",
     "blocking",
 }
+type JavaScriptOwner = tuple[int, int, str, tuple[str, ...]]
 
 
 @dataclass(frozen=True, order=True)
@@ -143,6 +144,29 @@ class PythonSites(ast.NodeVisitor):
     visit_AsyncFor = loop
     visit_While = loop
 
+    def comprehension(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> None:
+        """Count bodies and filters after evaluating the outer iterable once."""
+        self.visit(node.generators[0].iter)
+        self.loops += 1
+        for index, generator in enumerate(node.generators):
+            if index:
+                self.visit(generator.iter)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.loops -= 1
+
+    visit_ListComp = comprehension
+    visit_SetComp = comprehension
+    visit_DictComp = comprehension
+    visit_GeneratorExp = comprehension
+
     def visit_Call(self, node: ast.Call) -> None:
         """Count loop waits and timer APIs; standalone deadlines do not recur."""
         name = dotted(node.func)
@@ -157,7 +181,7 @@ class PythonSites(ast.NodeVisitor):
                 and timed_argument(
                     node,
                     1 if tail == "wait_for" else 0,
-                    "when" if tail == "timeout_at" else "timeout",
+                    {"timeout": "delay", "timeout_at": "when"}.get(tail, "timeout"),
                 )
             )
             or (
@@ -210,8 +234,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     sites: Counter[Site] = Counter()
     depth = 0
     owner = symbol
-    for line in source.splitlines():
-        line = re.sub(r"#.*", "", line)
+    for line in configuration_source(source, javascript=False).splitlines():
         function = re.match(r"\s*(?:function\s+)?([\w-]+)\s*\(\s*\)\s*\{", line)
         if function:
             owner = f"{symbol}.{function[1]}"
@@ -268,15 +291,22 @@ def closing(source: str, start: int, left: str, right: str) -> int:
     return len(source)
 
 
-def javascript_owners(source: str) -> list[tuple[int, int, str]]:
+def javascript_owners(source: str) -> list[JavaScriptOwner]:
     """Locate named functions, block arrows and methods for stable site ownership."""
+    parameters = r"\((?:[^{};]|\{[^{};]*\})*\)"
     patterns = (
-        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?function(?:\s+[\w$]+)?\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
-        r"\bfunction\s+([\w$]+)\s*(?:<[^{};]*>)?\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
-        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^{};]*\)|[\w$]+)\s*(?::[^{};=]+)?\s*=>\s*\{",
-        r"\b([\w$]+)\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?function(?:\s+([\w$]+))?\s*"
+        + parameters
+        + r"\s*(?::[^{};=]+)?\s*\{",
+        r"\bfunction\s+([\w$]+)\s*(?:<[^{};]*>)?\s*"
+        + parameters
+        + r"\s*(?::[^{};=]+)?\s*\{",
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:"
+        + parameters
+        + r"|[\w$]+)\s*(?::[^{};=]+)?\s*=>\s*\{",
+        r"\b([\w$]+)\s*" + parameters + r"\s*(?::[^{};=]+)?\s*\{",
     )
-    spans: dict[int, tuple[int, int, str]] = {}
+    spans: dict[int, JavaScriptOwner] = {}
     for pattern in patterns:
         for match in re.finditer(pattern, source):
             if match[1] in {
@@ -290,12 +320,19 @@ def javascript_owners(source: str) -> list[tuple[int, int, str]]:
             }:
                 continue
             start = match.end() - 1
-            spans.setdefault(start, (start, closing(source, start, "{", "}"), match[1]))
+            names = tuple(name for name in match.groups() if name)
+            spans.setdefault(
+                start, (start, closing(source, start, "{", "}"), match[1], names)
+            )
     for match in re.finditer(
-        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^{};]*\)|[\w$]+)\s*=>\s*(?!\s*\{)([^;\n]+)",
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:"
+        + parameters
+        + r"|[\w$]+)\s*=>\s*(?!\s*\{)([^;\n]+)",
         source,
     ):
-        spans.setdefault(match.start(), (match.start(), match.end(), match[1]))
+        spans.setdefault(
+            match.start(), (match.start(), match.end(), match[1], (match[1],))
+        )
     return list(spans.values())
 
 
@@ -319,7 +356,9 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
         symbol = ".".join(span[2] for span in reversed(enclosing)) or "<module>"
         body = masked[match.end() : closing(masked, match.end() - 1, "(", ")")]
         recursive = any(
-            re.search(rf"\b{re.escape(span[2])}\b", body) for span in enclosing
+            re.search(rf"\b{re.escape(name)}\b", body)
+            for span in enclosing
+            for name in span[3]
         )
         owner_start = enclosing[0][0] if enclosing else -1
         in_loop = any(owner_start < start < match.start() < end for start, end in loops)
@@ -373,6 +412,11 @@ def scan_source(path: str, source: str) -> Counter[Site]:
         ):
             if config_enabled(name, match[1]):
                 sites[Site(path, name, "polling-config")] += 1
+        for match in re.finditer(
+            rf"(?im)^\s*ENV\s+{re.escape(name)}\s+['\"]?([^\s,'\";}}]+)", config
+        ):
+            if config_enabled(name, match[1]):
+                sites[Site(path, name, "polling-config")] += 1
     return sites
 
 
@@ -390,8 +434,8 @@ def configuration_source(source: str, *, javascript: bool) -> str:
 
 
 def config_enabled(name: str, value: str) -> bool:
-    """Zero 1.11.1 disables only undefined intervals; defined zero is due now.
-    ConnectionContextManagerImpl applies this to both authorization deadlines."""
+    """Zero env options default to 300 s; text undefined is invalid.
+    A numeric zero is due now; constructor-level undefined is a separate API."""
     return name != "WATCHFILES_FORCE_POLLING" or value.lower() not in {
         "false",
         "0",

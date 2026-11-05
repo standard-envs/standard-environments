@@ -134,6 +134,7 @@ def polling_runtime_source(path: str) -> bool:
             ".yml",
         }
         or file.name in {"Makefile", "Dockerfile"}
+        or file.name.endswith(".Dockerfile")
     ):
         return False
     return path.startswith(

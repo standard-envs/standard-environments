@@ -5,3 +5,10 @@
   status: pass
   method: "Read the full polling-policy runbook against polling_policy.py, its ledger, the shared polling_runtime_source classifier, guard selection and reader discovery. Added only verified review fixes and one exact outstanding pre-push file wait; runtime event conversion and unrelated gate contracts were not re-verified."
   details: "JSX, extensionless hooks, common lexical forms, None waits, examples and strict allowance counts now share focused regression coverage."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review"
+  at: "2026-11-05T20:38:45Z"
+  kind: reread
+  status: pass
+  method: "Read the full polling-policy note against current merged-main source and the follow-up scanner, gate classifier and ledger edits. Verified actual Dockerfile inclusion, JS binding/parameter ownership, quote-aware shell handling, Python comprehension/timeout semantics and pinned Zero numeric environment parsing. Existing remaining runtime waits, deployed authorization behavior and other gate contracts were not re-verified."
+  details: "Follow-up common forms have failing-before regressions; retired the merged event-driven bundle queue sleep and retained the same two Zero token-renewal candidates under their qualified owner."
