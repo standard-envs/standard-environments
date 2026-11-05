@@ -36,5 +36,5 @@ Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions. A reveal may open a safe list route and wait for its
 control; choosing another guide or leaving the destination route family cancels
 the pending reveal. The initial route transition and navigation within that family
-keep it pending. On narrow screens the reader closes before showing the app.
+keep it pending. On narrow screens the reader closes before showing the app, and any pending reveal guidance remains visible above the workspace.
 Manual selections add browser history entries; automatic following replaces them.

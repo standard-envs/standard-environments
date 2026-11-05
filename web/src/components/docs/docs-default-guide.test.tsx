@@ -186,3 +186,14 @@ it.each([
   expect(screen.getByRole("heading", { name: "Chosen guide" })).toBeVisible();
   expect(screen.getByTestId("retained-passage")).toHaveTextContent("chosen-guide:chosen");
 });
+
+it("keeps the mobile reveal guidance visible while the requested QA control is pending", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const chosen: DocsPage = { ...guide, targets: [{ key: "task-qa", block_id: "intro" }] };
+  requests.pages.mockResolvedValue({ items: [docsPageSummarySchema.parse(chosen)], total: 1, offset: 0, limit: 100 });
+  requests.page.mockResolvedValue(chosen);
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("button", { name: "Show Task QA conversation in app" }));
+  expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
+  expect(screen.getByText("Choose a task and open its Task QA conversation to see this control.")).toBeVisible();
+});

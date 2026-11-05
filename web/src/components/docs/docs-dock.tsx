@@ -58,7 +58,10 @@ export function DocsDock({ children }: { children: ReactNode }) {
         </>}
       </aside>
       {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
-      <div key="workspace" className="h-full min-h-0 min-w-0 overflow-hidden" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>{children}</div>
+      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>
+        {narrow && !visible && docs.appNotice && <p role="status" className="shrink-0 border-b border-border bg-panel p-3 text-sm text-muted">{docs.appNotice}</p>}
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+      </div>
     </div>
   );
 }
