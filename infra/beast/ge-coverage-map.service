@@ -9,8 +9,8 @@ WorkingDirectory=%h/Projects/general-environments/.worktrees/coverage-map-nightl
 # uv, and gh, which signs the publish push in as the owner.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # A user unit cannot wait for the system's network, and a run caught up at boot may
-# start before it: four tries, each cut off at 60 s, over at most 7.5 minutes, then
-# the night is skipped.
+# start before it: four tries, each cut off at 60 s (killed 10 s later if it lingers),
+# over at most about 8 minutes, then the night is skipped.
 ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; timeout -k 10 60 git fetch --quiet origin main && exit 0; done; exit 1'
 ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main
 # The bounded recording `make coverage-map` runs, skipped when the map covers main.

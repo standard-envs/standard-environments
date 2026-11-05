@@ -148,7 +148,7 @@ Beast records main's map and publishes it, so a clone that never recorded one st
 the mapped selection. `infra/beast/ge-coverage-map.service`, started at 03:00 by
 `ge-coverage-map.timer` (`Persistent=true`), runs in `.worktrees/coverage-map-nightly`,
 a detached worktree of beast's clone: it fetches main (four tries, each cut off at 60
-seconds, within 7.5 minutes), checks out `origin/main`, runs `scripts/coverage_map.py
+seconds, within about 8 minutes), checks out `origin/main`, runs `scripts/coverage_map.py
 record --if-changed` (the bounded recording behind `make coverage-map`), then
 `scripts/coverage_map.py publish`. A night on which the clone already holds a map and
 failures file of main's commit that it could publish records nothing; a recording

@@ -96,3 +96,16 @@
   status: pass
   method: "Read the coverage-map paragraph against infra/beast/ge-coverage-map.service, whose fetch tries are now each cut off at 60 s; the paragraph names neither the tries nor their bound, so nothing in it changed. The rest of the runbook was not re-read."
   details: "Attestation only: the nightly service bounds each fetch try."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T06:30:17Z"
+  kind: reread
+  status: pass
+  method: "Read the nightly fetch clause against infra/beast/ge-coverage-map.service (timeout -k 10 60, waits of 0, 30, 60 and 120 s); the rest of the note was not re-read."
+  details: "The tries' bound counts the 10-second kill grace: about 8 minutes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T06:30:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The service's comment changed only in how it states the fetch tries' bound; the paragraph here names neither."
