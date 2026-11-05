@@ -8,11 +8,15 @@ import * as identityStore from "@/lib/identity-store";
 
 import { AppShell } from "./app-shell";
 
+const navigation = vi.hoisted(() => ({ pathname: "/tasks" }));
+const pageViews = vi.hoisted(() => ({ sendPageView: vi.fn() }));
+
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
-  usePathname: () => "/tasks",
+  usePathname: () => navigation.pathname,
   useRouter: () => ({ push: vi.fn() }),
 }));
+vi.mock("@/data/page-views-client", () => pageViews);
 
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 
@@ -24,6 +28,32 @@ function renderShell(verified?: Identity) {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  navigation.pathname = "/tasks";
+  pageViews.sendPageView.mockClear();
+});
+
+describe("AppShell page views", () => {
+  it("sends one page view per pathname, on first load and on each navigation", () => {
+    const shell = <AppShell><p>workspace</p></AppShell>;
+    const { rerender } = render(shell);
+    expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"]]);
+
+    rerender(<AppShell><p>workspace again</p></AppShell>);
+    expect(pageViews.sendPageView).toHaveBeenCalledTimes(1);
+
+    navigation.pathname = "/runs/0b8e";
+    rerender(<AppShell><p>workspace</p></AppShell>);
+    expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"], ["/runs/0b8e"]]);
+  });
+});
+
+it("does not record extra page views when the documentation dock opens and closes", async () => {
+  localStorage.clear();
+  const user = userEvent.setup();
+  renderShell();
+  await user.click(screen.getByRole("button", { name: "Open documentation" }));
+  await user.click(screen.getByRole("button", { name: "Close documentation" }));
+  expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"]]);
 });
 
 describe("AppShell own name", () => {

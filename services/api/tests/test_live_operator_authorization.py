@@ -581,3 +581,58 @@ async def test_reauthentication_cannot_transfer_a_stream_to_another_account(
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         await frames.aclose()
+
+
+async def test_owner_demotion_restricts_activity_but_keeps_operator_subjects(
+    isolated_engine, monkeypatch
+) -> None:
+    """A Dev may still hear operator changes but not owner-only activity."""
+    monkeypatch.setitem(LIVE_KINDS, "other_owner", "owner")
+    factory, wakes, frames = await _stream(
+        isolated_engine,
+        monkeypatch,
+        Role.ADMIN,
+        subjects=["activity", "docs_drafts", "other_owner"],
+    )
+    assert await anext(frames) == (
+        'event: ready\ndata: ["activity", "docs_drafts", "other_owner"]\n\n'
+    )
+    async with factory() as writer, writer.begin():
+        await set_role(writer, "operator", Role.DEV)
+    pending = asyncio.create_task(anext(frames))
+    try:
+        wakes.notify("activity")
+        wakes.notify("other_owner")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        assert "activity" not in wakes._by_subject
+        assert "other_owner" not in wakes._by_subject
+        wakes.notify("docs_drafts")
+        assert await asyncio.wait_for(pending, timeout=5) == 'data: ["docs_drafts"]\n\n'
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()
+
+
+async def test_owner_only_stream_reauthenticates_revoked_credentials(
+    isolated_engine, monkeypatch
+) -> None:
+    """An owner-only subscription stops when the account becomes inactive."""
+    factory, wakes, frames = await _stream(
+        isolated_engine, monkeypatch, Role.ADMIN, subjects=["activity"]
+    )
+    assert await anext(frames) == 'event: ready\ndata: ["activity"]\n\n'
+    await _revoke(factory, "inactive")
+    pending = asyncio.create_task(anext(frames))
+    try:
+        wakes.notify("activity")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        assert "activity" not in wakes._by_subject
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ge_api.services.docs_content import PageIn
 
@@ -57,3 +58,21 @@ def test_real_blocknote_editor_fixture_round_trips():
         targets=[{"key": "whole-page", "block_id": None}],
     )
     assert document.blocks == blocks
+
+
+@pytest.mark.parametrize("content", [None, 42])
+def test_malformed_link_content_is_a_validation_error(content):
+    """Malformed JSON link payloads produce document validation errors."""
+    paragraph = block()
+    paragraph["content"] = [{"type": "link", "href": "/docs", "content": content}]
+    with pytest.raises(ValidationError):
+        PageIn(slug="guide", title="Guide", blocks=[paragraph])
+
+
+@pytest.mark.parametrize("kind", [[], {}])
+def test_unhashable_block_types_are_validation_errors(kind):
+    """Array and object block types are invalid document inputs."""
+    paragraph = block()
+    paragraph["type"] = kind
+    with pytest.raises(ValidationError):
+        PageIn(slug="guide", title="Guide", blocks=[paragraph])

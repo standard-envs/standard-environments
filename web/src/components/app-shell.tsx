@@ -18,6 +18,7 @@ import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock, useDocsNarrow } from "@/components/docs/docs-dock";
 import { clearDocsRecovery, setDocsRecoveryIdentity } from "@/components/docs/docs-editor-recovery";
+import { sendPageView } from "@/data/page-views-client";
 import { SITE_NAME } from "@/lib/site";
 
 /** Share documentation state across the header, reader and app routes. */
@@ -38,6 +39,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   }, [identity.userId, capabilities.isAdmin]);
   const nav = visibleNav(identity, capabilities);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
+  // One page view per signed-in page, on first load and on each client navigation.
+  useEffect(() => sendPageView(pathname), [pathname]);
 
   return (
     <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">
