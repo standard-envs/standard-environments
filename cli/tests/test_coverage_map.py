@@ -813,7 +813,7 @@ def test_a_recording_that_ends_while_a_push_fetches_keeps_its_map(
 
 
 def test_a_remote_named_like_an_option_runs_nothing(
-    shared: SimpleNamespace, tmp_path: Path
+    shared: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A remote name git could read as `--upload-pack` reaches it only as a name."""
     marker = tmp_path / "ran"
@@ -824,9 +824,31 @@ def test_a_remote_named_like_an_option_runs_nothing(
     published.with_name(coverage_map.FAILURES_NAME).write_text(
         _failures_text(shared.commit)
     )
+    remote = f"--receive-pack=touch {marker}"
+    assert coverage_map.publish(remote, published) == 1  # its fetch refuses the name
+    # Past the fetch, as for a first publish, the push refuses it too.
+    monkeypatch.setattr(coverage_map, "_fetch", lambda remote: "")
     with pytest.raises(subprocess.CalledProcessError):
-        coverage_map.publish(f"--receive-pack=touch {marker}", published)
+        coverage_map.publish(remote, published)
     assert not marker.exists()
+
+
+def test_a_publish_that_cannot_read_the_remote_pushes_nothing(
+    shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unable to see what the remote holds, a publish could overwrite a newer map, so
+    it pushes nothing; a remote with no map yet takes the first one."""
+    shared.published.write_text(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    shared.published.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    monkeypatch.chdir(shared.source)
+    monkeypatch.setattr(coverage_map, "_fetch", lambda remote: "origin did not answer")
+    assert coverage_map.publish("origin", shared.published) == 1
+    assert not _git(shared.remote, "branch", "--list", "ge-coverage-map")
+    monkeypatch.setattr(coverage_map, "_fetch", lambda remote: "")
+    assert coverage_map.publish("origin", shared.published) == 0
+    assert _git(shared.remote, "branch", "--list", "ge-coverage-map")
 
 
 def test_a_publish_whose_push_hangs_fails_at_its_timeout(

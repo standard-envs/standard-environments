@@ -395,8 +395,12 @@ def publish(remote: str, destination: Path) -> int:
             file=sys.stderr,
         )
         return 1
-    # A night whose map, or a newer one, is already on the remote pushes nothing.
-    if _fetch(remote) is None:
+    # A night whose map, or a newer one, is already on the remote pushes nothing, and
+    # one that cannot see the remote's pushes nothing rather than overwrite it blind.
+    if failed := _fetch(remote):
+        print(f"coverage-map: cannot read {BRANCH} ({failed}); publishing nothing")
+        return 1
+    if failed is None:
         held = _published()
         there = _pair(held)
         if held == [text.strip() for text in texts] or (

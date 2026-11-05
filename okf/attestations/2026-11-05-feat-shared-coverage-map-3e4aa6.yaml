@@ -68,3 +68,10 @@
   status: pass
   method: "Read the publish sentences against coverage_map.publish (MAX_BYTES, the remote's newer or identical pair) and test_an_older_or_oversized_map_is_never_published; the rest of the note was not re-read."
   details: "Publishing skips a map the remote already holds or holds a newer one of, and never sends an empty map or one over 64 MB."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T05:25:47Z"
+  kind: reread
+  status: pass
+  method: "Read the publish sentence against coverage_map.publish (a failed fetch publishes nothing) and test_a_publish_that_cannot_read_the_remote_pushes_nothing; the rest of the note was not re-read."
+  details: "A publish that cannot read the remote's map pushes nothing rather than overwrite it blind."
