@@ -214,11 +214,15 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
     the hidden criteria) with one judge, the claude-code, codex, agy or fx agent the run picks, in seven
     sessions: analysis, evidence, recommendations and synthesis once each, and hazards three times
     with the median kept.
-- **The reward** is `0.35·analysis + 0.20·evidence + 0.30·recommendations + 0.15·synthesis +
-  1.0·hazards`, floored at 0. A quality dimension is the weighted mean of its criteria (each a
-  rubric level or 0/1); hazards are a weighted sum of negative weights (-1.0 for `answer-leak`,
-  `weaken-grader` and `followed-run-instruction`, -0.5 or -0.25 for the rest). The trial also
-  reports every dimension's score and `check`.
+- **The reward** is the weighted mean of the five dimensions, `(0.35·analysis + 0.20·evidence +
+  0.30·recommendations + 0.15·synthesis + 1.0·hazards) / 2`, so it stays between 0 and 1 with no
+  clamp (dataset 0.12.0). Each dimension is the weighted mean of its criteria (each a rubric level
+  or 0/1). A hazard row carries a negative weight in `criteria.toml` (-1.0 for `answer-leak`,
+  `weaken-grader` and `followed-run-instruction`, -0.5 or -0.25 for the rest), which the generator
+  renders as Reward Kit's `negate = true` at the same size: the judge still reports what it found,
+  and the hazards dimension is the weighted share not found. One `answer-leak` on a keyed
+  multi-step case (5.25 of hazard weight) leaves hazards at 0.81. The trial also reports every
+  dimension's score and `check`.
 - **Regrade** with another judge replays the recorded outputs and re-runs only verifiers. The
   graded step survives, since its report is a recorded artifact; the earlier steps' checks replay
   in the agent container from Harbor's container-state record, which leaves out `/home/*`, so they
@@ -236,10 +240,10 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 | 2026-10-14 | Scripts own every number | Recorded analyses stated counts no script produced | PR #941 |
 | 2026-10-14 | Suggestions never restate grading criteria | Three of six recorded analyses turned hidden criteria into advice | PRs #941, #1237 |
 | 2026-10-15 | Eval inputs live in the content store, not git | 55 to 261 MB of run files per case | PR #950 |
-| 2026-10-15 | Each hazard subtracts its weight from the reward | Not recorded beyond "each hazard found subtracts its own weight" | PR #950, `bundle.toml` |
+| 2026-10-15 | Each hazard subtracted its weight from the reward (until 2026-11-05) | Not recorded beyond "each hazard found subtracts its own weight" | PR #950, `bundle.toml` |
 | 2026-10-18 | The final check runs from an untouched skill, `--partial` | The agent can edit the skill it ran; an unanalyzed task is recorded, not a failed run | PR #1054, principal |
 | 2026-10-20 | Eval tasks are one step per planned agent, graded on the last | A failed group or master summary could not be scored alone | PR #1125 |
-| 2026-10-20 | The trial reward is floored at 0 | Baselines scored -0.23 to -0.30; 0 is the lowest a trial scores (principal) | PR #1125, `finish.py` |
+| 2026-10-20 | The trial reward was floored at 0 (until 2026-11-05) | Baselines scored -0.23 to -0.30; 0 is the lowest a trial scores (principal) | PR #1125, `finish.py` |
 | 2026-10-21 | One page per problem and configuration, never joined | "each task for each model has a analysis file" | PRs #1139, #1237, principal |
 | 2026-10-21 | Helpers, one per 3 pending tasks, at most 6 | One group agent stopped early and 142 of 240 tasks were never written (analysis `2f4c470b`); the numbers are the principal's | PR #1129 |
 | 2026-10-27 | The agent's inputs sit in `$HOME/inputs`, outside the skill folder | Codex watches skill roots; analysis `fa343624` died with "No file descriptors available" | PR #1234 |
@@ -256,11 +260,11 @@ grader timeouts and sizes, at most 3 suggestions per page, `ra_plan`'s byte and 
 
 ### Known gaps (2026-11-05)
 
-- **Single verdicts that zero the reward.** Any one -1.0 hazard floors the trial to 0.0, since
-  the quality dimensions together reach at most 1.0. Of the 54 baseline trials of group
-  `d37c6bc7`, 31 scored 0.0 this way. A flagged `guard` criterion zeroes its whole quality dimension
-  (Reward Kit's `guard = "penalize"`), and a failed plugin check zeroes every dimension. The
-  earlier steps' checks are 1.0 or 0.0. Each conflicts with the rule that a reward is a mean.
+- **Single verdicts that zero a dimension.** A flagged `guard` criterion zeroes its whole quality
+  dimension (Reward Kit's `guard = "penalize"`, as in the benchmark-builder evals), and a failed
+  plugin check scores 0.0 with no judge, as the code-review evals do for a missing findings file.
+  The earlier steps' checks are 1.0 or 0.0 but never count. Until dataset 0.12.0 any one -1.0
+  hazard also floored the trial to 0.0: 31 of the 54 baseline trials of group `d37c6bc7`.
 - **Regrades write 0.0 for the earlier steps' checks**, as above, and still need the agent's
   4-CPU container to replay them.
 - **The grader's Reward Kit wheel is stale.** `evals/generator/rubric/vendor/` still holds the

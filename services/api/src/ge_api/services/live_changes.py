@@ -33,9 +33,9 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 
-#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its REST read in
-#: `REST_READS`, `self` only the viewer's own id, `open` names no row.
-LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open"]] = {
+#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its `REST_READS`
+#: read, `self` only the viewer's own id, `open` names no row, `owner` the owner alone.
+LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "owner"]] = {
     "job": "sync",
     "trial": "sync",
     "run_group": "sync",
@@ -48,6 +48,7 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open"]] = {
     "scores": "open",
     "pipelines": "open",
     "community": "open",
+    "activity": "owner",
 }
 
 
@@ -83,7 +84,11 @@ async def readable_subjects(
     for subject in subjects:
         kind, _, key = subject.partition(":")
         rule = LIVE_KINDS.get(kind)
-        if rule == "open" and not key or rule == "self" and key == principal.user_id:
+        if (
+            (rule == "open" and not key)
+            or (rule == "self" and key == principal.user_id)
+            or (rule == "owner" and not key and principal.is_owner)
+        ):
             allowed.add(subject)
         elif rule in ("sync", "rest"):
             try:
