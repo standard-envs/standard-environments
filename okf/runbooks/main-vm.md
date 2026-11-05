@@ -532,9 +532,10 @@ dispatches that workflow once. Its decisions are in
 
 Beast also records main's coverage map each night that main moved and publishes it for
 every clone's pre-push gate: `ge-coverage-map.timer` starts
-`ge-coverage-map-publish.service` at 03:00, after `ge-coverage-map-record.service`, in
-`.worktrees/coverage-map-nightly`, a detached worktree of the clone reset to
-`origin/main` before each run. Its install, the branch it pushes and what a gate does
+`ge-coverage-map-publish.service` at 03:00, after `ge-coverage-map-record.service`
+records in `.worktrees/coverage-map-nightly`, a detached worktree of the clone reset to
+`origin/main` before each run; the publish runs main's publisher, copied out of git
+where the recording cannot write it. Its install, the branch it pushes and what a gate does
 with it are under "Sharing the coverage map" in [pre-push-reviews](pre-push-reviews.md);
 `journalctl --user -u 'ge-coverage-map-*'` shows each night's run.
 

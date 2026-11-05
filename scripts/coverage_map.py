@@ -58,6 +58,14 @@ NO_HOOKS = ("git", "-c", "core.hooksPath=/dev/null")
 PUSH_SECONDS = 300
 #: The most a published map or failures file may weigh; a full map is about 4 MB.
 MAX_BYTES = 64 << 20
+#: A GitHub git source in `uv.lock`: owner and repository, neither led by a dot.
+GITHUB_SOURCE = re.compile(
+    r'^source = \{ git = "https://github\.com/([A-Za-z0-9][\w.-]*)/'
+    r'([A-Za-z0-9][\w.-]*?)(?:\.git)?[?#"]',
+    re.MULTILINE,
+)
+#: How long cloning or updating one dependency's mirror may take.
+MIRROR_SECONDS = 300
 #: Beside the map: the maps it replaced, named by recording time and commit, so a
 #: branch behind the newest map still selects through one in its own history.
 KEPT_NAME = "ge-coverage-maps"
@@ -595,6 +603,32 @@ def _run_ended(
     return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 
+def mirror(ref: str, root: Path) -> int:
+    """Clone or update under *root* a mirror of each GitHub git source in *ref*'s
+    `uv.lock`, so a sync with no credential reads them there; 1 if one failed."""
+    sources = sorted(set(GITHUB_SOURCE.findall(_git("show", f"{ref}:uv.lock"))))
+    environment = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
+    failed = 0
+    for owner, name in sources:
+        target = root / owner / f"{name}.git"
+        command = [*NO_HOOKS, "-C", str(target), "fetch", "--quiet", "--prune"]
+        if not target.is_dir():
+            source = f"https://github.com/{owner}/{name}"
+            command = [*NO_HOOKS, "clone", "--mirror", "--quiet", "--", source]
+            command.append(str(target))
+        try:
+            done = _run_ended(
+                command, MIRROR_SECONDS, env=environment, stdin=subprocess.DEVNULL
+            )
+            why = done.stderr.strip() if done.returncode else ""
+        except subprocess.TimeoutExpired:
+            why = f"no answer within {MIRROR_SECONDS} s"
+        if why:
+            print(f"coverage-map: cannot mirror {owner}/{name}: {why}", file=sys.stderr)
+            failed = 1
+    return failed
+
+
 def _published() -> list[str]:
     """The map and failures file last fetched into `FETCHED`, each empty when it is
     missing or heavier than `MAX_BYTES`."""
@@ -721,7 +755,7 @@ def _refresh(remote: str, destination: Path) -> str | None:
 
 def main() -> int:
     """`record [--ref REF] [--if-changed]` writes the map, `publish [--remote REMOTE]`
-    pushes it, by default where clones read, and `show PATH` prints a file's tests."""
+    pushes it, `mirror REF ROOT` mirrors REF's GitHub dependencies, `show PATH` reads"""
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     record_parser = commands.add_parser("record")
@@ -729,6 +763,9 @@ def main() -> int:
     record_parser.add_argument("--if-changed", action="store_true")
     publish_parser = commands.add_parser("publish")
     publish_parser.add_argument("--remote")
+    mirror_parser = commands.add_parser("mirror")
+    mirror_parser.add_argument("ref")
+    mirror_parser.add_argument("root", type=Path)
     show_parser = commands.add_parser("show")
     show_parser.add_argument("path")
     args = parser.parse_args()
@@ -741,6 +778,8 @@ def main() -> int:
         except subprocess.CalledProcessError as error:
             print(f"coverage-map: publish failed: {error.stderr}", file=sys.stderr)
             return 1
+    if args.command == "mirror":
+        return mirror(args.ref, args.root)
     current = load(map_path())
     if current is None:
         print("coverage-map: none recorded", file=sys.stderr)

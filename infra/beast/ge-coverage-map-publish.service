@@ -7,9 +7,11 @@ After=ge-coverage-map-record.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/Projects/general-environments/.worktrees/coverage-map-nightly
-# uv, and gh, which signs the publish push in as the owner.
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-# Pushes nothing when the pair fails its checks or the remote already holds this map.
-ExecStart=%h/.local/bin/uv run --frozen --no-sync python scripts/coverage_map.py publish
+# The root checkout: its git directory holds the map, and its config is read-only to
+# the recording; /usr/bin tools only, gh among them, which signs the push in.
+WorkingDirectory=%h/Projects/general-environments
+Environment=PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=%h/.gitconfig GIT_NO_REPLACE_OBJECTS=1
+# main's publisher as the record unit copied it out of git; no worktree code or venv.
+# `-E -s`, not `-I`: `-I` would drop the folder that holds its two sibling modules.
+ExecStart=/usr/bin/python3 -E -s %h/.local/share/ge-coverage-map/publisher/coverage_map.py publish --remote origin
 TimeoutStartSec=15min

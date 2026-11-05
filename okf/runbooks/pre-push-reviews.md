@@ -147,20 +147,27 @@ that file as a reader.
 Beast records main's map and publishes it, so a clone that never recorded one still gets
 the mapped selection. `ge-coverage-map.timer` (`Persistent=true`) starts
 `infra/beast/ge-coverage-map-publish.service` at 03:00, which requires
-`ge-coverage-map-record.service` to succeed first; both run in
-`.worktrees/coverage-map-nightly`, a detached worktree of beast's clone. The record unit
-fetches main (four tries, each ended at 60 seconds by `SIGTERM` alone, so git removes
-its ref locks, within 7.5 minutes), checks out `origin/main`, installs the dependencies,
-the private Harbor fork among them, with `uv sync --no-install-workspace`, and runs
-`scripts/coverage_map.py record --if-changed` (the bounded recording behind `make
-coverage-map`) with `InaccessiblePaths=` hiding `~/.config/gh`, `~/.ssh`,
-`~/.git-credentials` and `/usr/bin/gh`, so main's tests run with no GitHub or SSH
-credential in reach. Its fetch and dependency steps (`+`) run outside that sandbox: they
-need gh's credential helper and run no workspace code, and every git step there runs
-with `core.hooksPath=/dev/null`, so no hook main merged runs where the credentials are.
-The publish unit then runs only `scripts/coverage_map.py publish` (`uv run --no-sync`,
-so nothing is built), which pushes to the map remote below unless `--remote` names
-another. A night on which the clone already holds a map and failures file of main's
+`ge-coverage-map-record.service` to succeed first. The record unit runs in
+`.worktrees/coverage-map-nightly`, a detached worktree of beast's clone, and only its
+first step (`+`) runs outside its sandbox, with gh's credential: in the root checkout,
+with `/usr/bin` tools only, git's hooks and replaced objects off, and no user git config
+but `~/.gitconfig`, it fetches main (four tries, each ended at 60 seconds by `SIGTERM`
+alone, so git removes its ref locks, within 7.5 minutes), copies main's
+`scripts/coverage_map.py` and the two modules it imports out of git into
+`~/.local/share/ge-coverage-map/publisher/`, and runs that copy's `mirror` command, which
+clones or updates under `~/.local/share/ge-coverage-map/mirrors/` each GitHub git source
+in main's `uv.lock` (the private Harbor fork). The rest runs sandboxed:
+`InaccessiblePaths=` hides `~/.config/gh`, `~/.ssh`, `~/.git-credentials` and
+`/usr/bin/gh`, and `ReadOnlyPaths=` keeps `~/.local/share/ge-coverage-map`,
+`~/.config/systemd`, `~/.gitconfig` and the clone's `.git/config` as they are. It checks
+out `origin/main` with hooks off, runs `uv sync --frozen` with git's
+`url.<mirrors>.insteadOf` set for `https://github.com/`, so the fork comes from its
+mirror, and runs `scripts/coverage_map.py record --if-changed` (the bounded recording
+behind `make coverage-map`), whose own sync finds the fork in uv's cache. The publish
+unit runs only that copied publisher, with `/usr/bin/python3 -E -s` (`-I` would drop the
+folder holding its two imports) from the root checkout and `PATH=/usr/bin:/bin`, and
+pushes to `origin`: no code from the worktree, its venv or the user site runs where gh's
+credential is. A night on which the clone already holds a map and failures file of main's
 commit that it could publish records nothing; a recording stopped between the two files
 leaves no such pair, so the next night records again, and the night's recording, finding
 this clone's map lock held, waits for it and then decides, while a plain `make
@@ -217,9 +224,12 @@ The published map is trusted as main is: only the repository's writers can push 
 it can narrow which of the tree's test files a gate selects but never send it to any
 other file. Nothing signs it, so a writer could publish a map that names fewer readers;
 a GitHub ruleset that lets only the owner update `ge-coverage-map`, the account beast
-publishes as, closes that. main's tests run as beast's account, as every pre-push gate runs
-a PR's code; only the nightly recording hides the credentials, and a separate account for
-both is out of scope here.
+publishes as, closes that. The recording's sandbox keeps the credentialed steps from running or reading anything
+main's tests wrote, but it is no credential boundary on beast: the account has
+passwordless `sudo` and is in the `docker` and `lxd` groups, and a test can start an
+unsandboxed unit through the user manager, as the bounded runner does for its scopes;
+each reaches the credentials. main's tests run as beast's account, as every pre-push gate
+runs a PR's code, and a separate account without those for both is out of scope here.
 
 Install on beast once, after the change merges:
 
@@ -228,10 +238,16 @@ cd ~/Projects/general-environments
 git fetch origin main
 git worktree add --detach .worktrees/coverage-map-nightly origin/main
 units=.worktrees/coverage-map-nightly/infra/beast
-systemctl --user link "$PWD/$units/ge-coverage-map-record.service" \
-  "$PWD/$units/ge-coverage-map-publish.service" "$PWD/$units/ge-coverage-map.timer"
+mkdir -p ~/.config/systemd/user
+install -m 644 -t ~/.config/systemd/user "$units/ge-coverage-map-record.service" \
+  "$units/ge-coverage-map-publish.service" "$units/ge-coverage-map.timer"
+systemctl --user daemon-reload
 systemctl --user enable --now ge-coverage-map.timer
 ```
+
+The units are copied, never linked: the nightly worktree is the recording's to write, and
+a linked unit would run what it left there. Copy them again, then `systemctl --user
+daemon-reload`, after a change to them merges.
 
 A user timer runs while no one is logged in only for a user who lingers; beast's account
 does (`loginctl show-user "$USER" -p Linger` says `yes`), else run `loginctl

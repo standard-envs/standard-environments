@@ -7,15 +7,29 @@ Description=GE nightly coverage map: record
 Type=oneshot
 WorkingDirectory=%h/Projects/general-environments/.worktrees/coverage-map-nightly
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-# `+` steps run outside the sandbox, for gh's credential helper, with git hooks off;
-# four fetch tries over 7.5 minutes, each ended at 60 s by SIGTERM: git drops its locks.
-ExecStartPre=+/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; timeout 60 git -c core.hooksPath=/dev/null fetch --quiet origin main && exit 0; done; exit 1'
+# The one `+` step, with gh's credential: /usr/bin tools in the root checkout, no hook,
+# no replaced object, no user config but ~/.gitconfig; four fetch tries, each SIGTERM'd.
+ExecStartPre=+/usr/bin/env PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=%h/.gitconfig \
+  GIT_NO_REPLACE_OBJECTS=1 /bin/sh -c 'set -e; cd %h/Projects/general-environments; \
+  for wait in 0 30 60 120; do sleep $$wait; \
+    timeout 60 git -c core.hooksPath=/dev/null fetch --quiet origin main && break; \
+    [ $$wait != 120 ]; done; \
+  d=%h/.local/share/ge-coverage-map; mkdir -p $$d/publisher/lanes; \
+  for f in coverage_map.py suite_lock.py lanes/bounded_suite.py; do \
+    git -c core.hooksPath=/dev/null show origin/main:scripts/$$f >$$d/publisher/$$f; done; \
+  exec python3 -E -s $$d/publisher/coverage_map.py mirror origin/main $$d/mirrors'
 ExecStartPre=/usr/bin/git -c core.hooksPath=/dev/null checkout --quiet --detach --force origin/main
-# Dependencies only, the private Harbor fork among them; no workspace code runs here.
-ExecStartPre=+%h/.local/bin/uv sync --frozen --quiet --no-install-workspace
+# Sandboxed like the recording: git dependencies on GitHub come from the mirrors.
+ExecStartPre=/usr/bin/env GIT_CONFIG_COUNT=1 \
+  GIT_CONFIG_KEY_0=url.file://%h/.local/share/ge-coverage-map/mirrors/.insteadOf \
+  GIT_CONFIG_VALUE_0=https://github.com/ %h/.local/bin/uv sync --frozen --quiet
 # The bounded recording `make coverage-map` runs, skipped when the map covers main;
-# main's tests run as this account, with no GitHub or SSH credential in reach.
+# its own sync in a scratch worktree finds the mirrored dependencies in uv's cache.
 ExecStart=%h/.local/bin/uv run --frozen python scripts/coverage_map.py record --if-changed
+# No GitHub or SSH credential in reach, and read-only: what a credentialed step later
+# runs or reads (publisher, mirrors, installed units, git config).
 InaccessiblePaths=-%h/.config/gh -%h/.ssh -%h/.git-credentials -/usr/bin/gh
+ReadOnlyPaths=%h/.local/share/ge-coverage-map %h/.config/systemd %h/.gitconfig \
+  %h/Projects/general-environments/.git/config
 # A full recording takes about 2 hours, and it hands the lock to each queued gate.
 TimeoutStartSec=8h
