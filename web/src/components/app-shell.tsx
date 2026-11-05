@@ -33,7 +33,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const narrow = useDocsNarrow();
   const docsModal = docs.open && narrow && !(pathname.startsWith("/docs/") && pathname.endsWith("/edit"));
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
-  useEffect(() => {
+  useEffect(/** Scope recovery to the current operator. */ () => {
     setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
     return clearDocsRecovery;
   }, [identity.userId, capabilities.isAdmin]);
@@ -109,9 +109,9 @@ function ShellContent({ children }: { children: ReactNode }) {
         </Button>}
 
         {/* No name here: a person's name shows on the runs and tasks they own. */}
-        {isDevelopment === false && <form action={async () => { clearDocsRecovery(); await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
+        {isDevelopment === false && <form action={/** Clear private caches and sign out the current account. */ async () => { clearDocsRecovery(); await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
-        <Button type="button" variant="ghost" size="icon" data-docs-trigger aria-label="Open documentation" aria-expanded={docs.open} onClick={() => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
+        <Button type="button" variant="ghost" size="icon" data-docs-trigger aria-label="Open documentation" aria-expanded={docs.open} onClick={/** Toggle documentation visibility. */ () => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
         <Button
           variant="ghost"
           size="icon"

@@ -3,18 +3,18 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock } from "./docs-dock";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => "/benchmarks", useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("next/dynamic", () => ({ default: () => function Reader() { return <p>Guide content</p>; } }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search), usePathname: /** Return the mocked pathname. */ () => "/benchmarks", useRouter: /** Return the mocked router. */ () => ({ push: vi.fn() }) }));
+vi.mock("next/dynamic", /** Replace the lazy reader with a test fixture. */ () => ({ default: /** Supply the mocked reader component. */ () => /** Render the reader fixture. */ function Reader() { return <p>Guide content</p>; } }));
 
 /** Keep an uncontrolled app form mounted while manipulating its documentation. */
 function Workspace() {
   const docs = useDocs();
-  return <><button data-docs-trigger onClick={() => docs.setOpen(!docs.open)}>Docs</button><DocsDock><label>Task filter<input defaultValue="original" /></label></DocsDock></>;
+  return <><button data-docs-trigger onClick={/** Toggle documentation visibility. */ () => docs.setOpen(!docs.open)}>Docs</button><DocsDock><label>Task filter<input defaultValue="original" /></label></DocsDock></>;
 }
 
-beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); });
+beforeEach(/** Reset dock fixtures before each test. */ () => { localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); });
 
-it("keeps the app visible beside the reader through repeated open and close clicks", () => {
+it("keeps the app visible beside the reader through repeated open and close clicks", /** Keeps the app visible beside the reader through repeated open and close clicks. */ () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
   const input = screen.getByRole("textbox", { name: "Task filter" });
   fireEvent.change(input, { target: { value: "unsaved selection" } });

@@ -18,5 +18,5 @@ export const DOCS_TARGETS = [
 
 /** The nearest registered route family, including its detail pages. */
 export function docsRouteTarget(pathname: string) {
-  return DOCS_TARGETS.find((target) => pathname === target.href || pathname.startsWith(`${target.href}/`));
+  return DOCS_TARGETS.find(/** Match the route or one of its detail pages. */ (target) => pathname === target.href || pathname.startsWith(`${target.href}/`));
 }

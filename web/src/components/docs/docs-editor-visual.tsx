@@ -41,7 +41,7 @@ function DocsImagePanel({ blockId }: FilePanelProps) {
 
 /** Guard both browser exits and internal anchor navigation while edits are unsaved. */
 function useUnsavedDocs(dirty: boolean) {
-  useEffect(() => {
+  useEffect(/** Guard unsaved documentation during navigation. */ () => {
     if (!dirty) return;
     /** Ask the browser to protect an unsaved document on refresh or close. */
     function unload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
@@ -52,7 +52,7 @@ function useUnsavedDocs(dirty: boolean) {
     }
     window.addEventListener("beforeunload", unload);
     document.addEventListener("click", navigate, true);
-    return () => { window.removeEventListener("beforeunload", unload); document.removeEventListener("click", navigate, true); };
+    return /** Remove the registered event listener. */ () => { window.removeEventListener("beforeunload", unload); document.removeEventListener("click", navigate, true); };
   }, [dirty]);
 }
 
@@ -70,7 +70,7 @@ function NewPage() {
     try { const page = await createDocsPage({ title, slug }); router.replace(`/docs/${page.id}/edit`); }
     catch (error) { setError(errorMessage(error)); setBusy(false); }
   }
-  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} onChange={(event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={() => void create()}>Create private draft</button></div>;
+  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button></div>;
 }
 
 /** Fetch private documentation only after verifying operator capabilities. */
@@ -80,7 +80,7 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
   const [pages, setPages] = useState<DocsPageSummary[]>([]);
   const [error, setError] = useState("");
   const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
-  useEffect(() => {
+  useEffect(/** Scope recovery to the current operator. */ () => {
     setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
     if (!capabilities.isAdmin || slug === "new") return;
     const controller = new AbortController();
@@ -104,7 +104,7 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
       } catch (error) { if (!controller.signal.aborted) { setError(errorMessage(error)); setLoadedIdentity(identity.userId); } }
     }
     void load();
-    return () => controller.abort();
+    return /** Cancel the pending documentation request. */ () => controller.abort();
   }, [slug, capabilities.isAdmin, identity.userId]);
   if (!capabilities.isAdmin) return <p className="p-8">Documentation editing is available to operators.</p>;
   if (slug === "new") return <NewPage />;
@@ -114,10 +114,10 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
 
 /** Edit one private draft with serialized saves and explicit revision-aware publication. */
 function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: DocsPageSummary[]; userId: string }) {
-  const [recovery] = useState(() => readDocsRecovery(userId, initial.id));
+  const [recovery] = useState(/** Load this operator’s recoverable draft. */ () => readDocsRecovery(userId, initial.id));
   const recoveredConflict = Boolean(recovery && recovery.baseRevisionId !== initial.revision_id);
   const [page, setPage] = useState(initial);
-  const [draft, setDraft] = useState(() => recovery?.draft ?? docsDraft(initial));
+  const [draft, setDraft] = useState(/** Initialize from recovery or the server draft. */ () => recovery?.draft ?? docsDraft(initial));
   const [dirty, setDirty] = useState(Boolean(recovery));
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -145,15 +145,15 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
     schema: docsEditorSchema,
     initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
     uploadFile: uploadDocsImage,
-    resolveFileUrl: async (url) => docsImageUrl(url) ?? "",
+    resolveFileUrl: /** Resolve authenticated image URLs for the editor. */ async (url) => docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });
   useUnsavedDocs(dirty);
-  useEffect(() => { if (history !== null && !historyDialog.current?.open) historyDialog.current?.showModal?.(); }, [history]);
-  useEffect(() => { if (diagramOpen && !diagramDialog.current?.open) diagramDialog.current?.showModal?.(); }, [diagramOpen]);
+  useEffect(/** Open the revision history dialog. */ () => { if (history !== null && !historyDialog.current?.open) historyDialog.current?.showModal?.(); }, [history]);
+  useEffect(/** Open the diagram dialog. */ () => { if (diagramOpen && !diagramDialog.current?.open) diagramDialog.current?.showModal?.(); }, [diagramOpen]);
 
   /** Track user changes independently from whichever revision is currently saving. */
-  const change = useCallback((patch: Partial<DocsDraft>) => {
+  const change = useCallback(/** Track the latest local draft changes. */ (patch: Partial<DocsDraft>) => {
     local.current = { ...local.current, ...patch };
     local.current.targets = docsLiveTargets(local.current);
     generation.current += 1;
@@ -189,7 +189,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   }
 
   /** Save one snapshot; edits made during the request remain marked unsaved. */
-  const save = useCallback(async (): Promise<DocsPage | null> => {
+  const save = useCallback(/** Save the current draft against its base revision. */ async (): Promise<DocsPage | null> => {
     if (halted.current) return null;
     if (savingPromise.current) return savingPromise.current;
     if (generation.current === savedGeneration.current) return null;
@@ -197,25 +197,25 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
     const version = generation.current;
     const baseRevisionId = revision.current;
     setSaving(true); setError("");
-    const request = saveDocsPage(initial.id, baseRevisionId, snapshot).then((saved) => {
+    const request = saveDocsPage(initial.id, baseRevisionId, snapshot).then(/** Record the saved revision while retaining newer edits. */ (saved) => {
       revision.current = saved.revision_id;
       savedGeneration.current = version;
       savedDocsRecovery(userId, initial.id, snapshot, baseRevisionId, saved.revision_id);
       setPage(saved); setDirty(generation.current !== version);
       return saved;
-    }).catch((error: unknown) => {
+    }).catch(/** Halt saving on revision conflict and report the error. */ (error: unknown) => {
       if (error instanceof ApiRequestError && error.status === 409) { halted.current = true; setConflict(true); }
       setError(errorMessage(error));
       return null;
-    }).finally(() => { savingPromise.current = null; setSaving(false); });
+    }).finally(/** Release the completed save request. */ () => { savingPromise.current = null; setSaving(false); });
     savingPromise.current = request;
     return request;
   }, [initial.id, userId]);
 
-  useEffect(() => {
+  useEffect(/** Schedule autosave after edits settle. */ () => {
     if (!dirty || saving || conflict || busy || error) return;
-    const timer = setTimeout(() => { void save(); }, 900);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(/** Save the draft after the edit delay. */ () => { void save(); }, 900);
+    return /** Cancel the pending save deadline. */ () => clearTimeout(timer);
   }, [draft, dirty, saving, conflict, busy, error, save]);
 
   /** Publish only after every current local change has a saved revision. */
@@ -236,7 +236,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   /** Load revision history on demand instead of issuing background reads. */
   async function openHistory(offset = 0) {
     setError("");
-    try { const result = await fetchDocsHistory(initial.id, offset); setHistory((current) => offset ? [...(current ?? []), ...result.items] : result.items); setHistoryTotal(result.total); }
+    try { const result = await fetchDocsHistory(initial.id, offset); setHistory(/** Append earlier revisions to the displayed history. */ (current) => offset ? [...(current ?? []), ...result.items] : result.items); setHistoryTotal(result.total); }
     catch (error) { setError(errorMessage(error)); }
   }
 
@@ -289,22 +289,22 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   return <section className="docs-editor fixed inset-0 z-50 flex flex-col bg-bg text-text">
     <header className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
       <Link className={button} href="/docs">← Close editor</Link><span className="mr-auto text-sm text-muted" role="status">{saving ? "Saving private draft…" : dirty ? "Unsaved changes" : "Private draft saved"}</span>
-      <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload documentation image" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void insertImage(file); }} />
-      <button className={button} disabled={busy || preview} onClick={pickImage}>Insert image</button><button className={button} disabled={busy || preview} onClick={() => { insertionAnchor.current = editor.getTextCursorPosition().block.id; setDiagramOpen(true); }}>Insert diagram</button>
-      <button className={button} onClick={() => void openHistory()} disabled={busy}>History</button><button className={button} onClick={() => setPreview(!preview)}>{preview ? "Edit content" : "Preview"}</button><button className={button} onClick={() => void save()} disabled={busy || saving || !dirty || conflict}>Save draft</button><button className={`${button} bg-accent text-accent-foreground`} disabled={busy || conflict || !draft.title.trim()} onClick={() => void publish()}>{busy ? "Working…" : "Publish"}</button>
+      <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload documentation image" className="hidden" onChange={/** Upload the selected image. */ (event) => { const file = event.target.files?.[0]; if (file) void insertImage(file); }} />
+      <button className={button} disabled={busy || preview} onClick={pickImage}>Insert image</button><button className={button} disabled={busy || preview} onClick={/** Keep the insertion point and open the diagram picker. */ () => { insertionAnchor.current = editor.getTextCursorPosition().block.id; setDiagramOpen(true); }}>Insert diagram</button>
+      <button className={button} onClick={/** Load revision history. */ () => void openHistory()} disabled={busy}>History</button><button className={button} onClick={/** Toggle the document preview. */ () => setPreview(!preview)}>{preview ? "Edit content" : "Preview"}</button><button className={button} onClick={/** Save the current draft. */ () => void save()} disabled={busy || saving || !dirty || conflict}>Save draft</button><button className={`${button} bg-accent text-accent-foreground`} disabled={busy || conflict || !draft.title.trim()} onClick={/** Publish the saved revision. */ () => void publish()}>{busy ? "Working…" : "Publish"}</button>
     </header>
     {(error || notice) && <p className={`border-b border-border px-5 py-3 text-sm ${error ? "text-danger" : "text-muted"}`} role={error ? "alert" : "status"}>{error || notice}</p>}
-    {conflict && <div className="flex flex-wrap items-center gap-3 border-b border-warning bg-warning/10 px-5 py-3 text-sm"><p className="mr-auto">Another operator changed this draft. Your local edits are preserved. Choose which version to keep.</p><button className={button} onClick={download}>Download local draft</button><button className={button} disabled={busy} onClick={() => void resolveConflict(false)}>Load server draft</button><button className={button} disabled={busy} onClick={() => void resolveConflict(true)}>Save my version over latest draft</button></div>}
+    {conflict && <div className="flex flex-wrap items-center gap-3 border-b border-warning bg-warning/10 px-5 py-3 text-sm"><p className="mr-auto">Another operator changed this draft. Your local edits are preserved. Choose which version to keep.</p><button className={button} onClick={download}>Download local draft</button><button className={button} disabled={busy} onClick={/** Replace local edits with the server draft. */ () => void resolveConflict(false)}>Load server draft</button><button className={button} disabled={busy} onClick={/** Save the local draft over the latest revision. */ () => void resolveConflict(true)}>Save my version over latest draft</button></div>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <aside className="w-72 shrink-0 space-y-5 overflow-y-auto border-r border-border p-5 max-md:w-56">
-        <h2 className="text-sm font-semibold">Page settings</h2><fieldset disabled={busy} className="space-y-4"><label className="block text-sm">Title<input className={input} value={draft.title} onChange={(event) => change({ title: event.target.value })} /></label><label className="block text-sm">URL slug<input className={input} value={draft.slug} onChange={(event) => change({ slug: event.target.value })} /></label><label className="block text-sm">Parent page<select className={input} value={draft.parent_id ?? ""} onChange={(event) => change({ parent_id: event.target.value || null })}><option value="">Top level</option>{docsParentChoices(pages, page.id).map((parent) => <option key={parent.id} value={parent.id}>{parent.title}</option>)}</select></label><label className="block text-sm">Order among siblings<input className={input} type="number" min="0" step="1" value={draft.position} onChange={(event) => change({ position: Number(event.target.value) })} /></label></fieldset>
-        <div className="border-t border-border pt-4"><h2 className="text-sm font-semibold">Product links</h2><p className="my-2 text-xs text-muted">Connect each product destination to this page or one of its sections.</p><fieldset disabled={busy} className="space-y-3">{DOCS_TARGETS.map((target) => <label key={target.key} className="block text-xs">{target.label}<select className={input} value={draft.targets.find((binding) => binding.key === target.key)?.block_id ?? (draft.targets.some((binding) => binding.key === target.key) ? "page" : "none")} onChange={(event) => change({ targets: [...draft.targets.filter((binding) => binding.key !== target.key), ...(event.target.value === "none" ? [] : [{ key: target.key, block_id: event.target.value === "page" ? null : event.target.value }])] })}><option value="none">Unlinked</option><option value="page">This page</option>{sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}</select></label>)}</fieldset></div>
+        <h2 className="text-sm font-semibold">Page settings</h2><fieldset disabled={busy} className="space-y-4"><label className="block text-sm">Title<input className={input} value={draft.title} onChange={/** Update the title setting. */ (event) => change({ title: event.target.value })} /></label><label className="block text-sm">URL slug<input className={input} value={draft.slug} onChange={/** Update the slug setting. */ (event) => change({ slug: event.target.value })} /></label><label className="block text-sm">Parent page<select className={input} value={draft.parent_id ?? ""} onChange={/** Update the draft’s parent page. */ (event) => change({ parent_id: event.target.value || null })}><option value="">Top level</option>{docsParentChoices(pages, page.id).map(/** Offer this page as a parent. */ (parent) => <option key={parent.id} value={parent.id}>{parent.title}</option>)}</select></label><label className="block text-sm">Order among siblings<input className={input} type="number" min="0" step="1" value={draft.position} onChange={/** Update the draft’s sibling position. */ (event) => change({ position: Number(event.target.value) })} /></label></fieldset>
+        <div className="border-t border-border pt-4"><h2 className="text-sm font-semibold">Product links</h2><p className="my-2 text-xs text-muted">Connect each product destination to this page or one of its sections.</p><fieldset disabled={busy} className="space-y-3">{DOCS_TARGETS.map(/** Offer a section binding for this product target. */ (target) => <label key={target.key} className="block text-xs">{target.label}<select className={input} value={draft.targets.find(/** Find the registered documentation target. */ (binding) => binding.key === target.key)?.block_id ?? (draft.targets.some(/** Check whether this target is registered. */ (binding) => binding.key === target.key) ? "page" : "none")} onChange={/** Replace this product target’s section binding. */ (event) => change({ targets: [...draft.targets.filter(/** Keep bindings for other targets. */ (binding) => binding.key !== target.key), ...(event.target.value === "none" ? [] : [{ key: target.key, block_id: event.target.value === "page" ? null : event.target.value }])] })}><option value="none">Unlinked</option><option value="page">This page</option>{sections.map(/** Offer this section as a target destination. */ (section) => <option key={section.id} value={section.id}>{section.label}</option>)}</select></label>)}</fieldset></div>
         <p className="text-xs text-muted">Drafts are private to operators. Publishing makes this revision visible to readers.</p>
-        {!!draft.source_refs?.length && <div className="border-t border-border pt-4"><h2 className="text-sm font-semibold">Source references</h2><ul className="mt-2 space-y-1 break-words text-xs text-muted">{draft.source_refs.map((source) => <li key={source}>{source}</li>)}</ul></div>}
+        {!!draft.source_refs?.length && <div className="border-t border-border pt-4"><h2 className="text-sm font-semibold">Source references</h2><ul className="mt-2 space-y-1 break-words text-xs text-muted">{draft.source_refs.map(/** Show a source reference. */ (source) => <li key={source}>{source}</li>)}</ul></div>}
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto p-6 md:p-10"><div className="mx-auto max-w-4xl"><h1 className="mb-7 text-3xl font-semibold">{draft.title || "Untitled page"}</h1>{preview ? <DocsBlocks blocks={draft.blocks} /> : <BlockNoteView editor={editor} editable={!busy} onChange={() => change({ blocks: editor.document as DocsBlock[] })} theme="light" filePanel={false}><FilePanelController filePanel={DocsImagePanel} /></BlockNoteView>}</div></main>
+      <main className="min-w-0 flex-1 overflow-y-auto p-6 md:p-10"><div className="mx-auto max-w-4xl"><h1 className="mb-7 text-3xl font-semibold">{draft.title || "Untitled page"}</h1>{preview ? <DocsBlocks blocks={draft.blocks} /> : <BlockNoteView editor={editor} editable={!busy} onChange={/** Track the current editor blocks. */ () => change({ blocks: editor.document as DocsBlock[] })} theme="light" filePanel={false}><FilePanelController filePanel={DocsImagePanel} /></BlockNoteView>}</div></main>
     </div>
-    {diagramOpen && <dialog ref={diagramDialog} aria-label="Insert diagram" onClose={() => setDiagramOpen(false)} className="fixed inset-0 m-auto max-h-[90dvh] w-[min(68rem,94vw)] max-w-none overflow-auto rounded-xl border border-border bg-bg p-0 text-text shadow-xl"><header className="flex flex-wrap items-center gap-3 border-b border-border p-5"><h2 className="mr-auto text-lg font-semibold">Insert diagram</h2><button className={button} onClick={() => setDiagramOpen(false)}>Cancel</button><button className={`${button} bg-accent text-accent-foreground`} disabled={!diagramSource.trim()} onClick={insertDiagram}>Insert into page</button></header><div className="grid gap-6 p-5 md:grid-cols-2"><div><label className="block text-sm">Start from a template<select className={input} defaultValue="Flowchart" onChange={(event) => { const source = diagramTemplates[event.target.value as keyof typeof diagramTemplates]; setDiagramSource(source); setDiagramPreview(source); }}>{Object.keys(diagramTemplates).map((name) => <option key={name}>{name}</option>)}</select></label><label className="mt-4 block text-sm">Diagram source<textarea className={`${input} min-h-72 font-mono leading-6`} maxLength={20_000} spellCheck={false} value={diagramSource} onChange={(event) => setDiagramSource(event.target.value)} /></label><p className="mt-2 text-xs text-muted">Use Mermaid syntax. Include accTitle and accDescr to describe the diagram for screen readers.</p><button className={`${button} mt-4`} onClick={() => setDiagramPreview(diagramSource)}>Preview diagram</button></div><div><h3 className="text-sm font-medium">Preview</h3><DocsDiagram code={diagramPreview} /><p className="text-xs text-muted">The diagram stays editable in the page as a Mermaid code block. The page preview and published guide show the rendered diagram.</p></div></div></dialog>}
-    {history !== null && <dialog ref={historyDialog} aria-label="Revision history" onClose={() => { setHistory(null); setSelectedRevision(null); }} className="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col bg-bg text-text"><header className="flex items-center gap-3 border-b border-border p-4"><h2 className="mr-auto text-xl font-semibold">Revision history</h2><button className={button} disabled={!selectedRevision || busy || conflict} onClick={() => void restore()}>Restore as draft</button><button className={button} onClick={() => { setHistory(null); setSelectedRevision(null); }}>Close history</button></header><div className="flex min-h-0 flex-1"><nav className="w-72 overflow-auto border-r border-border p-4">{history.map((entry) => <button key={entry.id} onClick={() => setSelectedRevision(entry)} className={`mb-2 w-full rounded border border-border p-3 text-left text-sm ${selectedRevision?.id === entry.id ? "bg-panel" : ""}`}><span className="block font-medium">{entry.title}</span><span className="text-xs text-muted">{new Date(entry.created_at).toLocaleString()}{entry.id === page.published_revision_id ? " · Published" : ""}</span></button>)}{history.length < historyTotal && <button className={button} onClick={() => void openHistory(history.length)}>Load earlier revisions</button>}</nav><article className="min-w-0 flex-1 overflow-auto p-8">{selectedRevision ? <><h2 className="mb-4 text-2xl font-semibold">{selectedRevision.title}</h2><DocsBlocks blocks={selectedRevision.blocks} idPrefix="history-" /></> : <p className="text-muted">Select a revision to preview it.</p>}</article></div></dialog>}
+    {diagramOpen && <dialog ref={diagramDialog} aria-label="Insert diagram" onClose={/** Close the diagram picker. */ () => setDiagramOpen(false)} className="fixed inset-0 m-auto max-h-[90dvh] w-[min(68rem,94vw)] max-w-none overflow-auto rounded-xl border border-border bg-bg p-0 text-text shadow-xl"><header className="flex flex-wrap items-center gap-3 border-b border-border p-5"><h2 className="mr-auto text-lg font-semibold">Insert diagram</h2><button className={button} onClick={/** Close the diagram picker. */ () => setDiagramOpen(false)}>Cancel</button><button className={`${button} bg-accent text-accent-foreground`} disabled={!diagramSource.trim()} onClick={insertDiagram}>Insert into page</button></header><div className="grid gap-6 p-5 md:grid-cols-2"><div><label className="block text-sm">Start from a template<select className={input} defaultValue="Flowchart" onChange={/** Load the selected Mermaid template. */ (event) => { const source = diagramTemplates[event.target.value as keyof typeof diagramTemplates]; setDiagramSource(source); setDiagramPreview(source); }}>{Object.keys(diagramTemplates).map(/** Offer a Mermaid diagram template. */ (name) => <option key={name}>{name}</option>)}</select></label><label className="mt-4 block text-sm">Diagram source<textarea className={`${input} min-h-72 font-mono leading-6`} maxLength={20_000} spellCheck={false} value={diagramSource} onChange={/** Update the Mermaid source. */ (event) => setDiagramSource(event.target.value)} /></label><p className="mt-2 text-xs text-muted">Use Mermaid syntax. Include accTitle and accDescr to describe the diagram for screen readers.</p><button className={`${button} mt-4`} onClick={/** Preview the current Mermaid source. */ () => setDiagramPreview(diagramSource)}>Preview diagram</button></div><div><h3 className="text-sm font-medium">Preview</h3><DocsDiagram code={diagramPreview} /><p className="text-xs text-muted">The diagram stays editable in the page as a Mermaid code block. The page preview and published guide show the rendered diagram.</p></div></div></dialog>}
+    {history !== null && <dialog ref={historyDialog} aria-label="Revision history" onClose={/** Close history and clear the selected revision. */ () => { setHistory(null); setSelectedRevision(null); }} className="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col bg-bg text-text"><header className="flex items-center gap-3 border-b border-border p-4"><h2 className="mr-auto text-xl font-semibold">Revision history</h2><button className={button} disabled={!selectedRevision || busy || conflict} onClick={/** Restore the selected revision as a draft. */ () => void restore()}>Restore as draft</button><button className={button} onClick={/** Close history and clear the selected revision. */ () => { setHistory(null); setSelectedRevision(null); }}>Close history</button></header><div className="flex min-h-0 flex-1"><nav className="w-72 overflow-auto border-r border-border p-4">{history.map(/** Show a revision in the history list. */ (entry) => <button key={entry.id} onClick={/** Select this revision for preview. */ () => setSelectedRevision(entry)} className={`mb-2 w-full rounded border border-border p-3 text-left text-sm ${selectedRevision?.id === entry.id ? "bg-panel" : ""}`}><span className="block font-medium">{entry.title}</span><span className="text-xs text-muted">{new Date(entry.created_at).toLocaleString()}{entry.id === page.published_revision_id ? " · Published" : ""}</span></button>)}{history.length < historyTotal && <button className={button} onClick={/** Load earlier revisions. */ () => void openHistory(history.length)}>Load earlier revisions</button>}</nav><article className="min-w-0 flex-1 overflow-auto p-8">{selectedRevision ? <><h2 className="mb-4 text-2xl font-semibold">{selectedRevision.title}</h2><DocsBlocks blocks={selectedRevision.blocks} idPrefix="history-" /></> : <p className="text-muted">Select a revision to preview it.</p>}</article></div></dialog>}
   </section>;
 }
