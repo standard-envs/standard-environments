@@ -17,6 +17,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/data/page-views-client", () => pageViews);
+vi.mock("next/dynamic", () => ({ default: () => () => <p>Guide content</p> }));
 
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 
