@@ -1,4 +1,4 @@
-"""Install agy 1.2.14, the build pinned for this machine, checked against its digest."""
+"""Install agy 1.4.2, the build pinned for this machine, checked against its digest."""
 
 import hashlib
 import io
@@ -10,17 +10,17 @@ BUILDS = {
     "arm64": {
         "url": (
             "https://github.com/google-antigravity/antigravity-cli/releases/d"
-            "ownload/1.2.14/agy_cli_linux_arm64.tar.gz"
+            "ownload/1.4.2/agy_cli_linux_arm64.tar.gz"
         ),
-        "digest": "sha256:3b40c3baab245b43a41007c1db64df51f5f162b6059fcc4a4504731f2689d301",
+        "digest": "sha256:08dd4a2ca52d531fef1dfae4ec2fbafcd56342bfa694c8193a60da2b26fb1898",
         "member": "antigravity",
     },
     "x86_64": {
         "url": (
             "https://github.com/google-antigravity/antigravity-cli/releases/d"
-            "ownload/1.2.14/agy_cli_linux_x64.tar.gz"
+            "ownload/1.4.2/agy_cli_linux_x64.tar.gz"
         ),
-        "digest": "sha256:68cf4d221cb62e0289245439d3d37f599bdc8e0c4e1e3dae03f326463a0c26dc",
+        "digest": "sha256:6395837ac0e193dd3fe50f1228e1c4aea345ca99636d54404ab7e74397d4091c",
         "member": "antigravity",
     },
 }

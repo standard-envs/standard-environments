@@ -11,7 +11,7 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 # Installed here, not in the node stage: claude-code's install script places a native binary
 # for this OS and npm links it; `claude --version` fails the build if the link is broken.
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
- && npm install -g @anthropic-ai/claude-code@2.1.285 @openai/codex@0.160.0 \
+ && npm install -g @anthropic-ai/claude-code@2.1.296 @openai/codex@0.159.2 \
  && claude --version && codex --version
 COPY vendor/harbor_rewardkit-0.1.8-py3-none-any.whl /opt/grader/
 RUN pip install --no-cache-dir uv==0.13.5 \

@@ -33,7 +33,7 @@ for _path in (str(SRC), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from ge_core.pinned_clis import UPDATE_OFF  # noqa: E402
+from ge_core.pinned_clis import UPDATE_OFF, PinnedCli, pinned_cli  # noqa: E402
 from snapshot import build_case_repo, git_env  # noqa: E402
 
 from review_core.contracts.models import REVIEWERS  # noqa: E402
@@ -59,6 +59,23 @@ UPDATE_OFF_ENV = " ".join(f"{k}={v}" for env in UPDATE_OFF.values() for k, v in 
 
 class GenerationError(Exception):
     """An input is unusable or a case may not become a task."""
+
+
+def _judge_cli(name: str) -> PinnedCli:
+    """The platform's pinned row for one judge CLI a grader bakes."""
+    if (row := pinned_cli(name)) is None:
+        raise GenerationError(f"pinned_clis.toml pins no {name}")
+    return row
+
+
+#: The graders' judge CLIs at the platform's pins: Harbor holds every CLI judge to that version,
+#: and a grader's network cannot fetch an upgrade (judge_cli_stale).
+JUDGE_CLIS = {name: _judge_cli(name) for name in ("claude-code", "codex", "agy")}
+#: The npm packages a grader installs for its claude-code and codex judges.
+JUDGE_NPM = " ".join(
+    f"{package}@{JUDGE_CLIS[name].version}"
+    for name, package in (("claude-code", "@anthropic-ai/claude-code"), ("codex", "@openai/codex"))
+)
 
 
 # --- golden rows -------------------------------------------------------------------------
@@ -220,7 +237,7 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 # Installed here, not in the node stage: claude-code's install script places a native binary
 # for this OS and npm links it; `claude --version` fails the build if the link is broken.
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
- && npm install -g @anthropic-ai/claude-code@{i["claude"]} @openai/codex@{i["codex"]} \\
+ && npm install -g {JUDGE_NPM} \\
  && claude --version && codex --version
 COPY vendor/{i["rewardkit_wheel"]} /opt/grader/
 RUN pip install --no-cache-dir uv=={i["uv"]} \\
@@ -245,18 +262,19 @@ def _py_literal(text: str, indent: int, key: str) -> str:
     return "(\n" + "".join(f"{pad}    {json.dumps(p)}\n" for p in parts) + f"{pad})"
 
 
-def install_agy_py(agy: dict) -> str:
-    """The grader's agy installer: the bundle's build for this machine, digest-checked."""
+def install_agy_py(agy: PinnedCli = JUDGE_CLIS["agy"]) -> str:
+    """The grader's agy installer: the pinned build for this machine, digest-checked."""
     builds = "".join(
-        f'    "{arch}": {{\n'
+        f'    "{target.removeprefix("linux-")}": {{\n'
         + "".join(
-            f'        "{key}": {_py_literal(build[key], 8, key)},\n'
+            f'        "{key}": {_py_literal(getattr(build, key), 8, key)},\n'
             for key in ("url", "digest", "member")
         )
         + "    },\n"
-        for arch, build in sorted(agy["builds"].items())
+        for target, build in sorted(agy.artifacts.items())
+        if target.startswith("linux-")
     )
-    return f'''"""Install agy {agy["version"]}, the build pinned for this machine, checked against its digest."""
+    return f'''"""Install agy {agy.version}, the build pinned for this machine, checked against its digest."""
 
 import hashlib
 import io
@@ -777,7 +795,7 @@ def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, 
         f"{v}/tests/rubric/recall/judge.toml": judge_toml(bundle, rows),
         f"{v}/tests/rubric/recall/prompt.md": (RUBRIC / "prompt.md").read_text(),
         f"{v}/tests/judge_prelude.sh": (RUBRIC / "judge_prelude.sh").read_text(),
-        f"{v}/tests/vendor/install_agy.py": install_agy_py(bundle["images"]["agy"]),
+        f"{v}/tests/vendor/install_agy.py": install_agy_py(),
     }
     for rel, text in files.items():
         path = task / rel

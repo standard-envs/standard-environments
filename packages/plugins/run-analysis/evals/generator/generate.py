@@ -641,7 +641,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
- && npm install -g @anthropic-ai/claude-code@{i["claude"]} @openai/codex@{i["codex"]} \\
+ && npm install -g {_code_review_generator().JUDGE_NPM} \\
  && claude --version && codex --version
 COPY vendor/{b["rewardkit_wheel"]} /opt/grader/
 RUN pip install --no-cache-dir uv=={i["uv"]} \\
@@ -979,7 +979,7 @@ def grader_files(*, case: dict, criteria: dict[str, list[str]], multi_step: bool
         "test.sh": test_sh(bundle),
         "finish.py": (RUBRIC / "finish.py").read_text(),
         "judge_prelude.sh": (REPO_ROOT / "packages/plugins/code-review/generator/rubric/judge_prelude.sh").read_text(),
-        "vendor/install_agy.py": _code_review_generator().install_agy_py(shared["images"]["agy"]),
+        "vendor/install_agy.py": _code_review_generator().install_agy_py(),
         f"vendor/{bundle['rewardkit_wheel']}": (RUBRIC / "vendor" / bundle["rewardkit_wheel"]).read_bytes(),
         **rubric_files(bundle, rows, **flags),
     }  # fmt: skip

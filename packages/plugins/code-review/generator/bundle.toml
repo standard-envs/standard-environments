@@ -14,33 +14,18 @@ unsealed = []
 # Both Dockerfiles are written into each task and built by Harbor at trial time (decision 83).
 python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
 node = "node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
-# Vendor CLIs, pinned by version.
+# The agent image's Codex. The grader's judge CLIs (claude-code, codex, agy) come from ge_core's
+# pinned_clis.toml, the versions Harbor holds every CLI judge to.
 codex = "0.160.0"
-claude = "2.1.285"  # the "stable" tag
 # uv installs the grader's Python packages. 0.13.5 drops the compromised eMudhra keys; as a
 # vendor CLI it may be newer than exclude_newer (principal, 2026-09-30).
 uv = "0.13.5"
 # Reward Kit 0.1.8 is the portfolio build with the agy judge backend (PyPI's 0.2.1 lacks it),
-# shipped as a wheel from generator/rubric/vendor/; agy's installer is written from [images.agy].
+# shipped as a wheel from generator/rubric/vendor/.
 rewardkit_wheel = "harbor_rewardkit-0.1.8-py3-none-any.whl"
 # Python packages for the grader resolve as of this date, so every dependency is at least two
 # weeks older than the build.
 exclude_newer = "2026-09-24"
-
-# agy for the grader's judge, one GitHub release build per image architecture; each digest is
-# the release metadata's, checked against the download on 2026-10-14.
-[images.agy]
-version = "1.2.14"
-
-[images.agy.builds.x86_64]
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.2.14/agy_cli_linux_x64.tar.gz"
-digest = "sha256:68cf4d221cb62e0289245439d3d37f599bdc8e0c4e1e3dae03f326463a0c26dc"
-member = "antigravity"
-
-[images.agy.builds.arm64]
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.2.14/agy_cli_linux_arm64.tar.gz"
-digest = "sha256:3b40c3baab245b43a41007c1db64df51f5f162b6059fcc4a4504731f2689d301"
-member = "antigravity"
 
 [agent]
 user = "reviewer"
