@@ -462,6 +462,63 @@ run "the_dashboard_sends_what_monitoring_keeps" {
   }
 }
 
+run "the_usage_charts_read_log_analytics" {
+  command = plan
+
+  assert {
+    condition = (
+      google_logging_project_bucket_config.default.bucket_id == "_Default"
+      && google_logging_project_bucket_config.default.enable_analytics
+      && google_logging_project_bucket_config.default.retention_days == 30
+    )
+    error_message = "The usage charts' SQL runs only on a Log Analytics bucket; retention stays 30 days."
+  }
+
+  assert {
+    condition = length([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles :
+      tile if can(tile.widget.xyChart.dataSets[0].timeSeriesQuery.opsAnalyticsQuery.sql)
+    ]) == 6
+    error_message = "Six usage charts read Log Analytics: online, areas, people, busiest, slowest, 5xx."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles : [
+        for measure in try(tile.widget.xyChart.dataSets[0].measures, []) : lookup(measure, "column", "x") != ""
+      ]
+    ]))
+    error_message = "Monitoring drops an empty measure column (2026-11-05 probe), so a count sends none."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles : [
+        for dimension in try(tile.widget.xyChart.dataSets[0].dimensions, []) :
+        lookup(dimension, "columnType", "") != "STRING" || lookup(dimension, "sortColumn", "") != dimension.column
+      ]
+    ]))
+    error_message = "A top-N chart ranks its bins by a measure; sorting on its own label keeps the last N by name."
+  }
+
+  assert {
+    condition = alltrue([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles :
+      strcontains(tile.widget.xyChart.dataSets[0].timeSeriesQuery.opsAnalyticsQuery.sql, "NOT LIKE '/health%'")
+      if strcontains(try(tile.widget.xyChart.dataSets[0].timeSeriesQuery.opsAnalyticsQuery.sql, ""), "AS route")
+    ])
+    error_message = "Every route chart leaves out the /health probes that uptime checks hit every minute."
+  }
+
+  assert {
+    condition = (
+      strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "api_request (")
+      && strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "page_view (")
+    )
+    error_message = "The usage charts parse the API's api_request lines and the web's page_view lines."
+  }
+}
+
 run "the_dashboard_reads_the_lines_the_code_writes" {
   command = plan
 
