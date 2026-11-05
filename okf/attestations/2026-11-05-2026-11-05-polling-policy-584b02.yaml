@@ -47,3 +47,10 @@
   status: pass
   method: "Read the conversion list and source metadata against reconcile_workos_identities.run, IdentityLifecycle.reconcile and the DatabasePrincipalRepository import that the executable invokes; the remaining architecture body was not re-read."
   details: "Track the WorkOS reconciliation executable and implementation owners alongside the launching Compose loop."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T19:45:27Z"
+  kind: reread
+  status: pass
+  method: "Read the working-plan paragraph against the tracked conversion list, removal gates and CLAUDE.md Plans rule; the rest of the note was not re-read."
+  details: "Clarify that repository contributors use the tracked contract and that the external maintainer plan is optional; keep the existing notes checkout layout."

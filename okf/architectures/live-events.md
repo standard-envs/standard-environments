@@ -206,8 +206,9 @@ These reads still require conversion; no conversion is claimed here:
 - The `identity-sync` container invokes WorkOS reconciliation every 300 s; verified
   provider webhooks must replace normal reads, with ordered catch-up in shared recovery.
 
-The full approved sequence is kept outside this repository in the maintainer's local
-documentation checkout, exposed by `.notes/plans/2026-11-05-event-driven-polling-removal.md`.
+The tracked conversion list and removal gates are the repository contract. The
+maintainer's working plan is an optional local reference outside this repository at
+`.notes/plans/2026-11-05-event-driven-polling-removal.md`.
 
 Zero's five-second authorization validation and query retransformation remain a security
 exception until a server-side invalidation hook proves that revocation and token expiry
