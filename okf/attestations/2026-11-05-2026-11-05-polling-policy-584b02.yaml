@@ -54,3 +54,24 @@
   status: pass
   method: "Read the working-plan paragraph against the tracked conversion list, removal gates and CLAUDE.md Plans rule; the rest of the note was not re-read."
   details: "Clarify that repository contributors use the tracked contract and that the external maintainer plan is optional; keep the existing notes checkout layout."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:43:18Z"
+  kind: reread
+  status: pass
+  method: "Read the complete live-events note; checked only the new conversion entries and covers against Task QA wakes and stream reads, CLI follow-up timer/service/script and candidate reads, runner-build status and uncertain-submit loops, Batch Harbor status reads, bake VM loop, BigQuery jobComplete loops, and PR watcher/hook source. Existing browser, Studio, Zero and release behavior was not reverified; no runtime conversion or deployment is attested."
+  details: "Add six verified polling owners and GitHub watcher migration debt; preserve the tracked contract and optional local plan distinction."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:43:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for CLAUDE.md and watcher references and read the pre-push watcher command/arming sections; CLAUDE.md now overrides legacy repeated-watcher arming with event delivery or action-triggered --once snapshots. The complete runbooks and their other source contracts were not reread."
+  details: "CLAUDE.md monitoring policy changes; legacy watcher runbook instructions are explicitly superseded pending authenticated event delivery."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:43:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for CLAUDE.md and watcher references and read the pre-push watcher command/arming sections; CLAUDE.md now overrides legacy repeated-watcher arming with event delivery or action-triggered --once snapshots. The complete runbooks and their other source contracts were not reread."
+  details: "CLAUDE.md monitoring policy changes; legacy watcher runbook instructions are explicitly superseded pending authenticated event delivery."

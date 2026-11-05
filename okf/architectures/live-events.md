@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Browser Live Events"
-description: "Browser queries follow committed row changes through Postgres NOTIFY and SSE; backend followers and Zero authorization timers listed below remain pending conversion."
+description: "Browser queries follow committed row changes through Postgres NOTIFY and SSE; legacy polling across services, infrastructure and development tooling remains pending conversion."
 resource: "web/src/lib/live-events.tsx"
 tags:
   - architecture
@@ -41,6 +41,21 @@ covers:
   - "scripts/release_healer.py"
   - "infra/beast/ge-release-healer.timer"
   - "infra/beast/ge-release-healer.service"
+  - "services/api/src/ge_api/services/task_qa_wakes.py"
+  - "services/api/src/ge_api/routers/task_qa_sessions.py"
+  - "infra/systemd/user/ge-cli-run-followup.timer"
+  - "infra/systemd/user/ge-cli-run-followup.service"
+  - "scripts/cli-run-followup.sh"
+  - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/services/dataset_pipelines.py"
+  - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - "scripts/bake_batch_boot_image.py"
+  - "packages/ge-core/src/ge_core/adapters/billing_export.py"
+  - "scripts/watch_pr.py"
+  - "scripts/watch_pr_hook.py"
+  - ".codex/hooks.json"
 related:
   - "okf/architectures/zero-display-sync.md"
   - "okf/runbooks/agent-and-review.md"
@@ -187,7 +202,8 @@ re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
-These reads still require conversion; no conversion is claimed here:
+These legacy reads violate the policy and require conversion; this list grants no
+exemption, claims no completed conversion and is not an exhaustive polling audit:
 
 - Studio `_follow_loads` reads external progress every 2 s; replace it with a producer
   hook or start/completion events and manual refresh when no hook is available.
@@ -205,6 +221,28 @@ These reads still require conversion; no conversion is claimed here:
   stalled-release recovery before this separate timer can be removed.
 - The `identity-sync` container invokes WorkOS reconciliation every 300 s; verified
   provider webhooks must replace normal reads, with ordered catch-up in shared recovery.
+- Task QA's `task_qa_wakes.py` wakes every open conversation every 15 s; the stream
+  router then reads events and periodically authorization even without a change.
+  Separate transport heartbeats from reads, preserve server-side access revocation,
+  and move lost-notice recovery into the shared bounded reconcile.
+- The CLI-run follow-up timer invokes its service and script every five minutes to
+  reread publication candidates and retained runs; publication and evidence-arrival
+  events must start imports, with missed work covered by shared recovery.
+- `runner_build_executor.py` reads managed Cloud Build status every 5 s and repeats
+  tag searches after uncertain submission; build events and durable submission
+  reconciliation must preserve cancellation and duplicate-build prevention.
+- Each Batch VM's `gcp_batch/runner.py` reads local Harbor status every 5 s by default;
+  process completion and native file events must replace the per-phase status loop
+  while preserving cancellation and durable exit evidence.
+- `scripts/bake_batch_boot_image.py` reads its bake VM's status every 20 s until it
+  terminates; a completion event must replace the loop while retaining the one-hour
+  deadline and guest success check.
+- `adapters/billing_export.py` repeats BigQuery result requests while `jobComplete`
+  is false, even when each request waits up to 60 s; query-completion events must
+  trigger result reads, while pagination of completed results remains ordinary reads.
+- `scripts/watch_pr.py` rereads GitHub every 150 s by default, and `watch_pr_hook.py`
+  plus the Codex Stop hook rearm it; authenticated GitHub events must replace this
+  poller before automatic monitoring resumes under the Codex workflow in `CLAUDE.md`.
 
 The tracked conversion list and removal gates are the repository contract. The
 maintainer's working plan is an optional local reference outside this repository at
