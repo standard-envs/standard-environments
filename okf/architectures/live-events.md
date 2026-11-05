@@ -203,7 +203,14 @@ re-reads an unchanged load.
 ## Additional polling identified for conversion
 
 These legacy reads violate the policy and require conversion; this list grants no
-exemption, claims no completed conversion and is not an exhaustive polling audit:
+exemption, claims no completed conversion and is not an exhaustive polling audit.
+
+One application deployment shares one bounded recovery reconcile; this does not
+require a coordinator across independent deployments or developer machines.
+Consolidation must invoke each authorized owner through its supported event or
+command interface, rather than collecting its credentials into a new global
+service. Independent scripts and local tools use completion events or explicit
+manual checks; each owner does not gain its own recurring recovery timer.
 
 - Studio `_follow_loads` reads external progress every 2 s; replace it with a producer
   hook or start/completion events and manual refresh when no hook is available.
