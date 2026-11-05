@@ -109,6 +109,9 @@ async def run_listing_consumer(
 ) -> None:
     """Drain requests on startup and reconnect, retaining expired-lease recovery."""
     backoff = 1.0
+    # Display prepares one projection per pass; listings claim a batch per sweep.
+    # Both use WorkerWakes for reconnects and own their queue-specific deadlines.
+    # A shared loop would wrap those operations in callbacks.
     with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
         while not stop.is_set():
             changed.clear()

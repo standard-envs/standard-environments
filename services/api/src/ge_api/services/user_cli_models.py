@@ -303,7 +303,7 @@ async def next_listing_delay(session: AsyncSession) -> float | None:
         .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
         .order_by(deadline, UserCliModels.user_id, UserCliModels.harness)
         .limit(1)
-        # The consumer closes this deadline session before waiting (PR 1496).
+        # The consumer closes this deadline session before waiting.
         # A plain read spins on locked ready work; SKIP LOCKED loses its wake
         # after an unchanged unlock. NOWAIT schedules bounded failure recovery.
         # test_locked_ready_request_uses_failure_backoff_then_recovers covers it.

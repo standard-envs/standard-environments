@@ -257,6 +257,49 @@ async def test_request_commit_and_rollback_notifications(queue):
     )
 
 
+async def test_existing_idle_row_request_update_wakes_and_claims(queue, monkeypatch):
+    """A request on an existing idle row wakes the listener and is claimed."""
+    await enqueue(queue)
+    queue.start()
+    await asyncio.wait_for(queue.completed.get(), 2)
+
+    # PostgreSQL delivers this committed marker after the earlier row notices.
+    async with queue.deps.sessions() as session, session.begin():
+        await session.execute(
+            sa.text("SELECT pg_notify('ge_worker_queues', 'barrier')")
+        )
+    while await asyncio.wait_for(queue.notices.get(), 2) != "barrier":
+        pass
+    await idle(queue)
+    assert queue.notices.empty()
+    async with queue.deps.sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+        assert row is not None and row.requested == []
+
+    claimed = asyncio.Queue()
+    release = asyncio.Event()
+    original = listing._list_one
+
+    async def hold_claim(deps, claim):
+        """Keep the writer from producing its own notice until the claim is seen."""
+        claimed.put_nowait(claim)
+        await release.wait()
+        return await original(deps, claim)
+
+    monkeypatch.setattr(listing, "_list_one", hold_claim)
+    try:
+        await enqueue(queue)
+        assert (
+            await asyncio.wait_for(queue.notices.get(), 2)
+            == listing.LISTING_QUEUE_SUBJECT
+        )
+        claim = await asyncio.wait_for(claimed.get(), 2)
+        assert claim.credential_id == queue.credential
+    finally:
+        release.set()
+    await asyncio.wait_for(queue.completed.get(), 2)
+
+
 async def test_disconnect_waits_without_reads_and_reconnect_drains(queue, monkeypatch):
     """Reconnect recovers a request committed while all notifications were lost."""
     queue.start()

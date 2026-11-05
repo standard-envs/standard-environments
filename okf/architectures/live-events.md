@@ -341,7 +341,8 @@ authorization and durable evidence rules.
 6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
    image and image-publication state remains pending; job status and cancellation reads
    are also repeated by other worker activities. Image-build cancellation now waits on
-   subject events. CLI model listing has its own 30 s schedule.
+   subject events. CLI model listing drains on committed queue notices and reconnect,
+   with actual lease deadlines and failure backoff in place of its former schedule.
    Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
    through the durable awaiter; the remaining waiters still need conversion.
 7. `packages/ge-core/src/ge_core/live/vm.py` rescans Harbor output before publishing

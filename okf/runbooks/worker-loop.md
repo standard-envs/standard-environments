@@ -419,7 +419,9 @@ refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model
 TTL scan is added, and the dispatcher's full-pass timer remains pending conversion.
 CLI queue integration checks observe the committed notice and real claim before
-releasing the writer. One ten-second test deadline stays below the retired
+releasing the writer. An existing-row request test drains earlier notices through
+a committed marker before checking the request update's notice and claim. One
+ten-second test deadline stays below the retired
 30-second cadence without imposing a subsecond CLI completion requirement.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
