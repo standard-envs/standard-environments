@@ -667,3 +667,31 @@ describe("harness archive redirects", /** Exercise redirect policy across all id
     expect(fetcher).toHaveBeenCalledOnce();
   });
 });
+
+it("bounds docs image uploads on every bridge while permitting the full request envelope", /** Check each identity lane and request-size boundary. */ async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Consume the forwarded upload. */ async (_url, init) => {
+    await new Response(init?.body).arrayBuffer();
+    return new Response("{}", { status: 200 });
+  });
+  const path = ["docs", "images"];
+  /** Build an upload with or without a declared length. */
+  const make = (bytes: number, length: boolean) => new Request("https://ge.test/api/ge/docs/images", {
+    method: "POST", headers: { origin: configuration.origin, ...(length ? { "content-length": String(bytes) } : {}) },
+    body: new Uint8Array(bytes),
+  });
+  const send = [
+    /** Forward with a presented API key. */
+    (bytes: number, length: boolean) => forwardApiKeyRequest(make(bytes, length), path, configuration, "ge-sk-0123456789ab.secret", fetcher),
+    /** Forward with the browser session token. */
+    (bytes: number, length: boolean) => forwardAuthenticatedRequest(make(bytes, length), path, configuration, "token", fetcher),
+    /** Forward with a local development identity. */
+    (bytes: number, length: boolean) => forwardDevHeaderRequest(make(bytes, length), path, configuration, "dev-user", fetcher),
+  ];
+  const limit = 8 * 1024 * 1024 + 64 * 1024;
+  for (const lane of send) {
+    expect((await lane(2 * 1024 * 1024, true)).status).toBe(200);
+    expect((await lane(limit, false)).status).toBe(200);
+    expect((await lane(limit + 1, false)).status).toBe(413);
+    expect((await lane(limit + 1, true)).status).toBe(413);
+  }
+});

@@ -20,6 +20,8 @@ covers:
   - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
+  - "web/src/proxy.test.ts"
+  - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
 
 # In-app documentation persistence
@@ -98,5 +100,14 @@ and image references are validated before writes. Image uploads use the shared C
 byte, frame and decoded-pixel limits. The image upload route bounds the request body to
 8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
 Readers can fetch an image only when a published snapshot references it; responses use
-private no-store caching and advertise PNG, JPEG, WebP and GIF binary content. The API
+private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
+content. All bridge sign-in lanes admit image uploads under the same request-body limit.
+The API
 pins Pillow at the version already resolved in the shared lock for image validation.
+
+A local in-process ASGI and PostgreSQL experiment read the same 75-byte image from
+1, 10 and 100 published pages with 245,271-byte blocks. Six-read warm medians were
+4.625, 6.736 and 27.918 ms; streaming one candidate at a time measured 5.123, 6.321
+and 23.490 ms with identical bytes. The 15.9% improvement at 100 pages missed the
+predeclared 30% target, so the buffered query remains. These are synthetic warm reads,
+not production or operating-system cold-cache measurements.
