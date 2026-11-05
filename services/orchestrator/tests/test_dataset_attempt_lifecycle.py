@@ -619,3 +619,103 @@ def test_a_failing_sweep_still_drops_the_attempts_marker(
         _curate_atomically(context, report)
 
     assert not list(final_root.parent.glob(".run-id.*"))
+
+
+def _run_bounded(scenario, release: threading.Event) -> object:
+    """Run an async scenario where a blocked loop can be abandoned, not hang CI."""
+    outcome: list[object] = []
+    runner = threading.Thread(
+        target=lambda: outcome.append(asyncio.run(scenario())), daemon=True
+    )
+    runner.start()
+    runner.join(timeout=5)
+    if runner.is_alive():
+        release.set()  # unwedge the abandoned loop
+        runner.join(timeout=5)
+        pytest.fail("a stalled marker refresh blocked the event loop")
+    return outcome[0]
+
+
+def test_a_stalled_marker_refresh_does_not_freeze_the_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """utime hanging on the envelope filesystem must not stop other beats."""
+    release = threading.Event()
+    beats: list[int] = []
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: beats.append(1))
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+
+    armed = threading.Event()
+
+    def hang(path, times=None):
+        """Block like a stalled network filesystem, once the marker exists."""
+        if armed.is_set():
+            release.wait(timeout=30)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", hang)
+
+    @_heartbeating
+    async def work() -> None:
+        """Register a marker, then outlast several beats."""
+        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
+        armed.set()
+        await asyncio.sleep(0.3)
+
+    async def scenario() -> int:
+        """Run the work with the refresh hanging, then let the refresh go."""
+        try:
+            await work()
+        finally:
+            release.set()
+        return len(beats)
+
+    assert _run_bounded(scenario, release) >= 4  # type: ignore[operator]
+
+
+def test_a_stalled_marker_refresh_counts_toward_the_stale_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refresh that never returns is a failed refresh: the attempt stops, named."""
+    release = threading.Event()
+    clock = [1_000_000.0]
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts._now", lambda: clock[0])
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+
+    armed = threading.Event()
+
+    def hang(path, times=None):
+        """Block like a stalled network filesystem, once the marker exists."""
+        if armed.is_set():
+            release.wait(timeout=30)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", hang)
+
+    @_heartbeating
+    async def work() -> None:
+        """Register a marker, then run while the fake clock passes the half window."""
+        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
+        armed.set()
+        for _ in range(100):
+            clock[0] += 120
+            await asyncio.sleep(0.03)
+
+    async def scenario() -> str | None:
+        """Report the error type the stalled attempt stopped with."""
+        try:
+            await work()
+        except ApplicationError as exc:
+            return exc.type
+        finally:
+            release.set()
+        return None
+
+    assert _run_bounded(scenario, release) == "curating_marker_stale"

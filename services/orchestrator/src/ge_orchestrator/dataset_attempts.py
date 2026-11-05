@@ -54,25 +54,35 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
 
     async def beat(markers: list[Path], work_task: asyncio.Task, stale: list[Path]):
         """Heartbeat and refresh the markers; stop the work once one cannot be."""
+        interval = _HEARTBEAT_INTERVAL.total_seconds()
         refreshed: dict[Path, float] = {}
+        pending: dict[Path, asyncio.Future] = {}
         while True:
             activity.heartbeat()
             now = _now()
             for marker in markers:
                 last = refreshed.setdefault(marker, now)
-                try:
-                    os.utime(marker)
+                # Off the loop and bounded: a stalled filesystem must not freeze
+                # every activity's heartbeat; a late refresh counts as a failed one.
+                if marker not in pending:
+                    pending[marker] = asyncio.ensure_future(
+                        asyncio.to_thread(os.utime, marker)
+                    )
+                done, _ = await asyncio.wait({pending[marker]}, timeout=interval)
+                error: BaseException | None = TimeoutError("marker refresh stalled")
+                if done:
+                    error = pending.pop(marker).exception()
+                if error is None:
                     refreshed[marker] = now
-                except FileNotFoundError:
+                elif isinstance(error, FileNotFoundError):
                     refreshed.pop(marker, None)  # its attempt already finished
-                except OSError:
-                    if now - last > _STALE_MARKER_AGE.total_seconds() / 2:
-                        stale.append(marker)
+                elif now - last > _STALE_MARKER_AGE.total_seconds() / 2:
+                    stale.append(marker)
             if stale:
                 # Past half the window a sweep may remove a dir that is still in use.
                 work_task.cancel()
                 return
-            await asyncio.sleep(_HEARTBEAT_INTERVAL.total_seconds())
+            await asyncio.sleep(interval)
 
     @functools.wraps(work)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
