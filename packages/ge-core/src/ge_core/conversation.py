@@ -38,6 +38,7 @@ class CodexConversation:
         self.sequence = 0
         self.thread_id: str | None = None
         self.turn_id: str | None = None
+        self.turn_ready = asyncio.Event()
         self._starting_turn = False
         self._interrupt_requested = False
         self._completed_turns: set[str] = set()
@@ -216,6 +217,7 @@ class CodexConversation:
             if self._interrupt_requested:
                 self._interrupt_requested = False
                 await self.interrupt()
+            self.turn_ready.set()
             usage: dict[str, Any] = {}
             previous = dict(self.usage)
             message_id: str | None = None
@@ -270,6 +272,7 @@ class CodexConversation:
                     }
                     return
         finally:
+            self.turn_ready.clear()
             self.turn_id = None
             self._starting_turn = False
             self._interrupt_requested = False

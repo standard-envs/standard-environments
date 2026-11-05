@@ -156,6 +156,7 @@ class Broker:
                                     continue
                                 state = json.loads(line[6:])
                                 away_since = None
+                                server_errors = 0
                                 if state["command"] == "idle":
                                     continue
                                 if turn_id is None or (
@@ -462,6 +463,7 @@ async def _watch_interrupt(
     """Deliver Stop only to the active turn named by an authorized command."""
     state = await broker.wait_command(time.monotonic() + 6600, turn_id=turn_id)
     if state is not None:
+        await harness.turn_ready.wait()
         await asyncio.wait_for(harness.interrupt(), timeout=10)
 
 
@@ -754,8 +756,7 @@ async def run_session(
             deadline = min(idle_since + order.idle_seconds, started + 6600)
             if await broker.wait_command(deadline) is None:
                 break
-            async with asyncio.timeout_at(deadline):
-                next_turn = await broker.post("next")
+            next_turn = await broker.post("next")
             if next_turn["command"] == "idle":
                 continue
             current = str(next_turn["turn_id"])
@@ -768,15 +769,15 @@ async def run_session(
                 continue
 
             previous = await _read_native_digests(home, order.cli, refresh_material())
+            remaining = 6600 - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError("Conversation lifetime expired before claimed turn")
             await _run_turn(
                 harness,
                 broker,
                 next_turn,
                 effort=order.effort,
-                timeout=min(
-                    found.manifest.agent_timeout_sec,
-                    6600 - (time.monotonic() - started),
-                ),
+                timeout=min(found.manifest.agent_timeout_sec, remaining),
                 material=lambda: material,
                 refresh_material=refresh_material,
                 publish_rotation=publish_rotation,
