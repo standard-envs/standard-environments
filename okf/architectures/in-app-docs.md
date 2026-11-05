@@ -32,12 +32,22 @@ site serves no documentation, and image reads require the same authenticated API
 The header's Docs control opens a left pane beside the mounted app. The existing
 pane resizer saves its width; only narrow screens use a modal reader. Legacy
 `/docs` links open this split view; search, hierarchy and outlines stay in the pane.
+The reader has its own light gray paper palette in either app theme, including
+navigation and feedback controls; its tokens do not reach the adjoining app.
+Guide navigation starts visible at every pane width and has an arrow to collapse
+or expand it; reducing the pane width does not hide it automatically.
+Reader typography and spacing use a compact document scale shared with previews.
 
 Scroll to selection is opt-in. Declared app target keys connect app interactions
-to guides without cancelling the app's interaction. Show in app reveals a mounted
+to guides without cancelling the app's interaction. Choosing a bound guide or
+section also reveals its app target while this toggle is on. Show in app reveals a mounted
 target or opens its safe list route; it never activates a submit control. A target
 that needs an item first returns the reader to the list where they can choose one.
 On narrow screens, Show in app dismisses the modal so its destination is usable.
+An unspecified docs entry chooses an available published guide; an explicit
+missing guide remains an error. Back restores the previous guide selection.
+Automatic context changes replace the current history entry; manual selections
+add an entry. Follow-off navigation preserves the selected guide.
 
 ## Editing and publishing
 

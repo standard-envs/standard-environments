@@ -5,7 +5,7 @@ import DocsPage from "./page";
 import GuidePage from "./[slug]/page";
 
 it("opens documentation beside the actual app instead of replacing it", async () => {
-  await expect(DocsPage()).rejects.toThrow("redirect:/benchmarks?docs=getting-started");
+  await expect(DocsPage()).rejects.toThrow(/^redirect:\/benchmarks\?docs=$/);
 });
 
 it("keeps a shared guide selection while restoring the app background", async () => {

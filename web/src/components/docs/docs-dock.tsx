@@ -7,6 +7,7 @@ import { DOCS_MODAL_QUERY, useDocs } from "@/lib/docs-context";
 import { docsRouteTarget } from "@/lib/docs-targets";
 import { trapTab } from "@/lib/modal-focus";
 import { usePathname } from "next/navigation";
+import surface from "./docs-surface.module.css";
 
 const Reader = dynamic(() => import("./docs-reader").then((module) => module.DocsReader), { ssr: false, loading: () => <p className="p-4">Loading documentation…</p> });
 const FLOORS = { left: 360, right: 480 };
@@ -44,16 +45,16 @@ export function DocsDock({ children }: { children: ReactNode }) {
   return (
     <div ref={row} className={`h-full min-h-0 min-w-0 ${visible && !modal ? "lg:grid" : ""}`} style={{ ...style, gridTemplateColumns: visible && !modal ? "minmax(var(--pane-floor-left),var(--pane-left,40%)) 1px minmax(var(--pane-floor-right),1fr)" : undefined }}>
       <aside ref={panel} hidden={!visible} role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label="Documentation" tabIndex={-1}
-        className={!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col overflow-hidden border-r border-border bg-bg"}
+        className={`${!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col overflow-hidden border-r border-border bg-bg"} ${surface.docsSurface}`}
         onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } else if (modal) trapTab(event, panel.current); }}>
         {visible && <>
-          <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border p-3 text-sm">
+          <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
             <strong className="mr-auto">Documentation</strong>
             <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={(event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
             <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
           </div>
           {docs.appNotice && <p role="status" className="border-b border-border p-3 text-sm text-muted">{docs.appNotice}</p>}
-          <div className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.slug} compact /></div>
+          <div className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.selectedSlug} compact /></div>
         </>}
       </aside>
       {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}

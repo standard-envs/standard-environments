@@ -233,6 +233,12 @@ Gently rounded and consistent. Controls use 10px corners, cards and panels 12px,
 
 Task QA message bubbles and the message input use white paper with neutral near-black text in both themes. The empty suggestions, conversation status, evidence and proposal details, export links, and Stop/Send controls stay in the surrounding slate chrome. Links, focus and error states retain their contrasting colors on paper, and fenced code stays dark.
 
+### Documentation reader
+
+The documentation pane uses pale gray paper and charcoal text in both themes. Its guide rail and toolbar are one gray step deeper; warm stone links, focus and current-page selection provide wayfinding. This palette is scoped to documentation, including discussion and proposal forms, while the adjacent app keeps its workbench colors.
+
+Docs use a compact reading scale: 14px body with 1.6 line height, 24px page titles, 20/18/16px section headings, 13px guide links and 12px metadata. Prose is capped at 72ch, with tighter article and block padding; the guide rail stays visible until explicitly collapsed.
+
 ### Inputs / Fields
 - **Style:** Slate Raised fill, a mid-slate outline, 10px corners.
 - **Focus:** the 2px Signal Sky outline.

@@ -4,10 +4,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DOCS_TARGETS, docsRouteTarget } from "./docs-targets";
 
+type DocsHistoryMode = "push" | "replace";
 type DocsState = {
   contextTarget: string | undefined;
   open: boolean; setOpen: (value: boolean) => void;
-  slug: string; blockId: string | undefined; select: (slug: string, blockId?: string) => void;
+  slug: string; selectedSlug: string | undefined; blockId: string | undefined; select: (slug: string, blockId?: string, historyMode?: DocsHistoryMode) => void;
   follow: boolean; setFollow: (value: boolean) => void;
   showInApp: (key: string) => void; appNotice: string | undefined;
 };
@@ -28,7 +29,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const initialized = useRef(false);
   const searchParams = useSearchParams();
   const query = searchParams.toString();
-  const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined });
+  const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
   const [pendingTarget, setPendingTarget] = useState<string>();
   const [appNotice, setAppNotice] = useState<string>();
   const slug = selection.slug || docsRouteTarget(pathname)?.slug || "getting-started";
@@ -46,26 +47,30 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     updateFollow(value);
     try { localStorage.setItem("ge.docs.follow", String(value)); } catch { /* Layout still works without storage. */ }
   }, []);
-  const select = useCallback((pageSlug: string, blockId?: string) => {
-    setSelection({ slug: pageSlug, blockId });
+  const select = useCallback((pageSlug: string, blockId?: string, historyMode: DocsHistoryMode = "push") => {
+    setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
     setOpen(true);
     const url = new URL(window.location.href);
     url.searchParams.set("docs", pageSlug);
     if (blockId) url.searchParams.set("docsBlock", blockId);
     else url.searchParams.delete("docsBlock");
-    window.history.pushState(null, "", url);
+    if (historyMode === "replace") window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
   }, [setOpen]);
   useEffect(() => {
     /** Restore a direct passage link or the user's previous layout. */
-    function restore() {
+    function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href);
-      const selected = url.searchParams.get("docs");
-      if (selected) {
+      const selected = url.searchParams.get("docs") ?? "";
+      if (url.searchParams.has("docs")) {
         let hash = "";
         try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
-        const blockId = url.searchParams.get("docsBlock") || hash || undefined;
-        setSelection((previous) => previous.slug === selected && previous.blockId === blockId ? previous : { slug: selected, blockId });
+        const blockId = selected ? url.searchParams.get("docsBlock") || hash || undefined : undefined;
+        setSelection((previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname });
         updateOpen(true);
+      } else if (event?.type === "popstate") {
+        setSelection({ slug: "", blockId: undefined, pathname: url.pathname });
+        updateOpen(preference("ge.docs.open"));
       } else if (!initialized.current) updateOpen(preference("ge.docs.open"));
       if (!initialized.current) updateFollow(preference("ge.docs.follow"));
       initialized.current = true;
@@ -82,7 +87,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       const key = element?.dataset.docsTarget;
       const target = DOCS_TARGETS.find((item) => item.key === key);
       if (!target) return;
-      setSelection({ slug: target.slug, blockId: undefined });
+      setSelection({ slug: target.slug, blockId: undefined, pathname: window.location.pathname });
       window.dispatchEvent(new CustomEvent("ge:docs-target", { detail: key }));
     }
     document.addEventListener("click", followTarget);
@@ -122,8 +127,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       router.push(target.href);
     }
   }, [router, setOpen]);
-  const contextTarget = selection.slug ? undefined : docsRouteTarget(pathname)?.key;
-  const value = useMemo(() => ({ contextTarget, open, setOpen, slug, blockId: selection.blockId, select, follow, setFollow, showInApp, appNotice }), [contextTarget, open, setOpen, slug, selection.blockId, select, follow, setFollow, showInApp, appNotice]);
+  const selectedSlug = selection.slug || undefined;
+  const contextTarget = selection.slug && (!follow || selection.pathname === pathname) ? undefined : docsRouteTarget(pathname)?.key;
+  const value = useMemo(() => ({ contextTarget, open, setOpen, slug, selectedSlug, blockId: selection.blockId, select, follow, setFollow, showInApp, appNotice }), [contextTarget, open, setOpen, slug, selectedSlug, selection.blockId, select, follow, setFollow, showInApp, appNotice]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
 }
 

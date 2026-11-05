@@ -50,7 +50,7 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
   let body: ReactNode;
   if (block.type === "heading") {
     const level = Number(block.props?.level ?? 1);
-    body = level === 1 ? <h2 className="text-2xl font-semibold">{content}</h2> : level === 2 ? <h3 className="text-xl font-semibold">{content}</h3> : <h4 className="text-lg font-semibold">{content}</h4>;
+    body = level === 1 ? <h2 className="text-xl font-semibold leading-snug mt-2">{content}</h2> : level === 2 ? <h3 className="text-lg font-semibold leading-snug mt-2">{content}</h3> : <h4 className="text-base font-semibold leading-snug mt-2">{content}</h4>;
   } else if (block.type === "image") {
     const src = docsImageUrl(block.props?.url);
     const width = Number(block.props?.previewWidth);
@@ -67,11 +67,11 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
   } else if (block.type === "bulletListItem" || block.type === "numberedListItem" || block.type === "checkListItem") {
     body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "checkListItem" ? (block.props?.checked ? "☑" : "☐") : block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else {
-    body = <p className="min-h-6 whitespace-pre-wrap">{content}</p>;
+    body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
   }
   const alignment = block.props?.textAlignment;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-2 pr-8 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
-    {onBlockClick && <button type="button" className="absolute right-0 top-2 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={() => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+    {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={() => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
     {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
   </div>;
@@ -85,5 +85,5 @@ export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "
     listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
     rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} />);
   }
-  return <div className="docs-blocks space-y-1 text-[15px] leading-7">{rendered}</div>;
+  return <div className="docs-blocks space-y-1 break-words text-sm leading-[1.6]">{rendered}</div>;
 }

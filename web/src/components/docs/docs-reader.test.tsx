@@ -14,11 +14,12 @@ const state = vi.hoisted(() => ({
   selectedSlug: "guide", blockId: undefined as string | undefined,
   contextTarget: undefined as string | undefined,
   contextValue: undefined as Record<string, unknown> | undefined,
+  follow: false,
 }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.push }) }));
-vi.mock("@/lib/docs-context", () => ({ useDocs: () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp }) }));
+vi.mock("@/lib/docs-context", () => ({ useDocs: () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp, follow: state.follow }) }));
 vi.mock("@/data/docs-client", async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), docsRequest: state.request, fetchDocsPage: state.page, fetchDocsPageById: state.page, fetchDocsPages: state.pages }));
 
 /** Keep fixtures identical to the persisted API envelopes. */
@@ -55,7 +56,7 @@ const clients: QueryClient[] = [];
 afterEach(() => { clients.splice(0).forEach((client) => client.clear()); });
 
 beforeEach(() => {
-  vi.resetAllMocks(); state.admin = true; state.selectedSlug = "guide"; state.blockId = undefined; state.contextTarget = undefined; state.contextValue = undefined;
+  vi.resetAllMocks(); state.admin = true; state.selectedSlug = "guide"; state.blockId = undefined; state.contextTarget = undefined; state.contextValue = undefined; state.follow = false;
   state.page.mockResolvedValue(page());
   state.pages.mockResolvedValue({ items: [summary()], total: 1, limit: 100, offset: 0 });
   state.request.mockImplementation(async (path: string) => path.endsWith("/accept") ? page() : ({ items: path.startsWith("/proposals") ? [proposal()] : [], total: path.startsWith("/proposals") ? 1 : 0, limit: 30, offset: 0 }));
@@ -107,28 +108,66 @@ describe("documentation reader", () => {
 
   it("keeps section navigation inside the dock without replacing the app route", async () => {
     mount(<DocsReader slug="guide" />);
-    fireEvent.click(screen.getByRole("button", { name: "Browse guides" }));
     fireEvent.click(await screen.findByRole("link", { name: "First section" }));
     expect(state.select).toHaveBeenCalledWith("guide", "section");
     expect(state.push).not.toHaveBeenCalled();
+    expect(state.showInApp).not.toHaveBeenCalled();
     expect(screen.queryByRole("link", { name: "Full page" })).not.toBeInTheDocument();
   });
 
+  it("shows guide navigation without opening a disclosure", async () => {
+    mount(<DocsReader slug="guide" />);
+    await screen.findByRole("heading", { name: "Guide" });
+    const guideNavigation = await screen.findByRole("navigation", { name: "Documentation pages" });
+    expect(guideNavigation).toBeVisible();
+    expect(guideNavigation.closest("aside")).toHaveAttribute("data-collapsed", "false");
+    expect(screen.queryByRole("button", { name: "Browse guides" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Collapse guide navigation" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("preserves the selected guide and app state across manual collapse and expansion", async () => {
+    mount(<DocsReader slug="guide" />);
+    const guide = await screen.findByRole("heading", { name: "Guide" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse guide navigation" }));
+    expect(screen.queryByRole("navigation", { name: "Documentation pages" })).not.toBeInTheDocument();
+    expect(guide).toBeVisible();
+    expect(state.select).not.toHaveBeenCalled();
+    expect(state.showInApp).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand guide navigation" }));
+    expect(await screen.findByRole("navigation", { name: "Documentation pages" })).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Guide" }));
+    expect(state.select).toHaveBeenCalledWith("guide", undefined);
+    expect(screen.getByRole("navigation", { name: "Documentation pages" })).toBeVisible();
+    expect(state.showInApp).not.toHaveBeenCalled();
+  });
+
   it("resolves a followed control through editor-assigned metadata after it loads", async () => {
+    state.follow = true;
     let finish!: (value: unknown) => void;
     state.pages.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     mount(<DocsReader slug="guide" compact />);
     await waitFor(() => expect(state.pages).toHaveBeenCalled());
     act(() => { window.dispatchEvent(new CustomEvent("ge:docs-target", { detail: "benchmarks" })); });
     await act(async () => { finish({ items: [{ ...summary(), slug: "custom-guide", targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1, limit: 100, offset: 0 }); });
-    await waitFor(() => expect(state.select).toHaveBeenCalledWith("custom-guide", "section"));
+    await waitFor(() => expect(state.select).toHaveBeenCalledWith("custom-guide", "section", "replace"));
+    expect(state.showInApp).not.toHaveBeenCalled();
+  });
+
+  it("prefers the clicked section's registered app binding when following is enabled", async () => {
+    state.follow = true;
+    state.pages.mockResolvedValue({ items: [{ ...summary(), targets: [{ key: "benchmarks", block_id: null }, { key: "settings", block_id: "section" }] }], total: 1, limit: 100, offset: 0 });
+    mount(<DocsReader slug="guide" compact />);
+    fireEvent.click(await screen.findByRole("link", { name: "First section" }));
+    expect(state.showInApp).toHaveBeenCalledWith("settings");
   });
 
   it("honors initial route context while retaining explicit guide navigation", async () => {
     state.contextTarget = "benchmarks";
     state.pages.mockResolvedValue({ items: [{ ...summary(), slug: "custom-guide", targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1, limit: 100, offset: 0 });
     mount(<DocsReader slug="guide" compact />);
-    await waitFor(() => expect(state.select).toHaveBeenCalledWith("custom-guide", "section"));
+    await waitFor(() => expect(state.select).toHaveBeenCalledWith("custom-guide", "section", "replace"));
   });
 
   it("searches metadata-only results and opens the matching guide", async () => {

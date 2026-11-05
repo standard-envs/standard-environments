@@ -75,8 +75,8 @@ export function DocsDiagram({ code }: { code: string }) {
     return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
   }, [code, id]);
   const current = result?.code === code ? result : null;
-  return <figure className="my-4 overflow-hidden rounded-xl border border-border bg-panel">
-    <div className="overflow-x-auto p-5">{current?.image ? <Image unoptimized src={current.image.url} width={current.image.width} height={current.image.height} alt={current.image.description} className="mx-auto h-auto max-w-full" /> : <p className="text-sm text-muted" role="status">{current?.error ?? "Rendering diagram…"}</p>}</div>
-    <figcaption className="border-t border-border px-4 py-3"><span className="text-sm font-medium">{current?.image?.title ?? "Diagram"}</span><details className="mt-2 text-xs text-muted"><summary className="cursor-pointer">View diagram source</summary><pre className="mt-3 overflow-x-auto whitespace-pre-wrap font-mono">{code}</pre></details></figcaption>
+  return <figure className="my-3 overflow-hidden rounded-xl border border-border bg-panel">
+    <div className="overflow-x-auto p-3">{current?.image ? <Image unoptimized src={current.image.url} width={current.image.width} height={current.image.height} alt={current.image.description} className="mx-auto h-auto max-w-full" /> : <p className="text-sm text-muted" role="status">{current?.error ?? "Rendering diagram…"}</p>}</div>
+    <figcaption className="border-t border-border px-3 py-2"><span className="text-sm font-medium">{current?.image?.title ?? "Diagram"}</span><details className="mt-2 text-xs text-muted"><summary className="cursor-pointer">View diagram source</summary><pre className="mt-3 overflow-x-auto whitespace-pre-wrap font-mono">{code}</pre></details></figcaption>
   </figure>;
 }

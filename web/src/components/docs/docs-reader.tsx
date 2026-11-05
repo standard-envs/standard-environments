@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { docsKeys, docsPageSummarySchema, docsRequest, fetchDocsPage, fetchDocsPages, type DocsBlock, type DocsInline, type DocsPageSummary, type DocsView } from "@/data/docs-client";
@@ -66,7 +66,7 @@ function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; sel
       {pages.filter((page) => parent ? page.parent_id === parent : !page.parent_id || !ids.has(page.parent_id))
         .sort((a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter((page) => !ancestors.has(page.id)).map((page) => <li key={page.id}>
           <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={selected === page.slug ? "page" : undefined}
-            className={`block break-words rounded px-2 py-1.5 text-sm hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
+            className={`block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
             onClick={(event) => { event.preventDefault(); onSelect(page.slug); }}>{page.title}</Link>
           {pages.some((item) => item.parent_id === page.id) && subtree(page.id, new Set([...ancestors, page.id]))}
         </li>)}
@@ -82,7 +82,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [feedback, setFeedback] = useState(false);
-  const [navigationOpen, setNavigationOpen] = useState(false);
+  const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   const [discussionPage, setDiscussionPage] = useState<string>();
   const [anchorSelection, setAnchorSelection] = useState<{ slug: string; revisionId?: string; anchor: DocsAnchor }>();
   const pendingTarget = useRef<string | undefined>(undefined);
@@ -90,10 +90,10 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: ({ signal }) => fetchDocsTree("published", signal) });
   useLiveSubjects(["docs"], treeKey);
-  const selectedSlug = slug ?? (tree.data ? tree.data.find((item) => item.slug === docs.slug)?.slug ?? tree.data[0]?.slug : docs.slug);
+  const selectedSlug = slug ?? (tree.data ? tree.data.find((item) => item.slug === docs.slug)?.slug ?? tree.data[0]?.slug : undefined);
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
-  const anchor = anchorSelection?.slug === selectedSlug && (!anchorSelection.revisionId || anchorSelection.revisionId === page.data?.revision_id) ? anchorSelection.anchor : undefined;
+  const anchor = anchorSelection && anchorSelection.slug === selectedSlug && (!anchorSelection.revisionId || anchorSelection.revisionId === page.data?.revision_id) ? anchorSelection.anchor : undefined;
   useLiveSubjects(["docs"], pageKey);
   const draftKey = [...docsKeys.pages("draft"), identity.userId];
   const drafts = useQuery({ queryKey: draftKey, queryFn: ({ signal }) => fetchDocsTree("draft", signal), enabled: capabilities.isAdmin && feedback });
@@ -107,9 +107,14 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
-    setNavigationOpen(false);
     setAnchorSelection(blockId ? { slug: nextSlug, anchor: { block_id: blockId } } : undefined);
     docs.select(nextSlug, blockId);
+    if (docs.follow) {
+      const selectedPage = tree.data?.find((item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
+      const bindings = selectedPage?.targets.filter((binding) => DOCS_TARGETS.some((target) => target.key === binding.key)) ?? [];
+      const target = (blockId ? bindings.find((binding) => binding.block_id === blockId) : undefined) ?? bindings[0];
+      if (target) docs.showInApp(target.key);
+    }
   }
   /** Resolve an application's target through the published page binding. */
   useEffect(() => {
@@ -121,7 +126,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
       const target = targetPage?.targets.find((item) => item.key === key);
       if (!targetPage || !target) return;
       pendingTarget.current = undefined;
-      docs.select(targetPage.slug, target.block_id ?? undefined);
+      docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
     }
     const listener = (event: Event) => {
       pendingTarget.current = (event as CustomEvent<string>).detail;
@@ -137,8 +142,12 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
     if (id) Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find((node) => node.dataset.docBlockId === id)?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [docs.blockId, docs.slug, page.data, selectedSlug]);
   const headings = docsOutline(page.data?.blocks ?? []).filter((block) => block.type === "heading");
-  return <div className={styles.reader}><div className={styles.layout}>
-    <aside className={styles.sidebar}>
+  return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
+    <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
+      <button type="button" className={`${styles.collapseButton} rounded p-1.5 hover:bg-elev`} aria-label={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} title={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} aria-expanded={!navigationCollapsed} aria-controls="docs-guide-navigation" onClick={() => setNavigationCollapsed(!navigationCollapsed)}>
+        {navigationCollapsed ? <ChevronRight aria-hidden="true" size={16} /> : <ChevronLeft aria-hidden="true" size={16} />}
+      </button>
+      <div id="docs-guide-navigation" className={styles.sidebarContent} hidden={navigationCollapsed}>
       <form className="flex items-center gap-2 rounded-lg border border-border-soft bg-panel px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent" role="search" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); }}>
         <Search aria-hidden="true" size={15} className="shrink-0 text-muted" />
         <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search documentation…" value={query} onChange={(event) => { setQuery(event.target.value); if (!event.target.value) setSearch(""); }} />
@@ -151,27 +160,27 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
         {results.data?.total === 0 && <p className="text-xs text-muted">No matching documentation.</p>}
         {results.data && results.data.total > results.data.items.length && <p className="text-xs text-muted">Showing the first {results.data.items.length} matches. Refine your search.</p>}
         <Button size="sm" variant="ghost" onClick={() => { setSearch(""); setQuery(""); }}>Clear search</Button>
-      </div> : <div className={styles.navigation} data-open={navigationOpen}>
-        <button type="button" className={`${styles.navigationToggle} flex w-full items-center justify-between py-1 text-sm font-medium`} aria-expanded={navigationOpen} onClick={() => setNavigationOpen(!navigationOpen)}>Browse guides<ChevronDown aria-hidden="true" size={15} className={navigationOpen ? "rotate-180" : ""} /></button>
+      </div> : <div className={styles.navigation}>
         <div className={styles.tree}>
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
         {tree.data && <DocsTree pages={tree.data} selected={selectedSlug} onSelect={select} />}
-        {headings.length > 0 && !feedback && <nav aria-label="On this page" className="mt-5 border-t border-border-soft pt-4"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map((block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={(event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
-        <div className="mt-5 space-y-2 border-t border-border-soft pt-3">
-          <button type="button" className="block px-2 text-xs text-muted hover:text-accent" onClick={() => { setFeedback(!feedback); setNavigationOpen(false); }}>{feedback ? "Back to guide" : capabilities.isAdmin ? "Feedback queue" : "All suggestions"}</button>
+        {headings.length > 0 && !feedback && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map((block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={(event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
+        <div className="mt-4 space-y-2 border-t border-border-soft pt-3">
+          <button type="button" className="block px-2 text-xs text-muted hover:text-accent" onClick={() => setFeedback(!feedback)}>{feedback ? "Back to guide" : capabilities.isAdmin ? "Feedback queue" : "All suggestions"}</button>
           {capabilities.isAdmin && <Link className="block px-2 text-xs text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>}
         </div>
         </div>
       </div>}
+      </div>
     </aside>
-    <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-3xl space-y-7">
+    <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-[72ch] space-y-5">
       {feedback ? capabilities.isAdmin ? <DocsFeedbackQueue pages={drafts.data ?? tree.data ?? []} publishedPages={tree.data} /> : <><DocsProposals pages={tree.data} /><DocsProposalForm /></> : <>
         {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
         {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
         {!selectedSlug && !tree.isPending && <p className="text-sm text-muted">No documentation has been published yet.</p>}
-        {page.data && <div key={page.data.id} className="space-y-6">
-          <header className="space-y-3"><p className="text-xs font-medium text-accent">Guides</p><h1 className="break-words text-3xl font-semibold tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
+        {page.data && <div key={page.data.id} className="space-y-4">
+          <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
             {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(page.data.id)}/edit`}>Edit draft</Link>}
           </div></header>
           <div ref={article} onMouseUp={() => { if (article.current) { const selected = selectedDocsAnchor(article.current, window.getSelection()); if (selected) setAnchorSelection({ slug: page.data!.slug, revisionId: page.data!.revision_id, anchor: selected }); } }}>
