@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/polling-upload"
+  at: "2026-11-05T16:43:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependent notes for bundle_stream, stream_into, backpressure and upload; checked matched references for reliance on the changed queue wait. No dependent describes queue-capacity timing; other sections were not reread."
+  details: "Dependency-only: run-submission changes only upload queue capacity waiting from a 5ms sleep to dequeue/completion events; storage paths, artifact contracts and job lifecycle remain unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/polling-upload"
+  at: "2026-11-05T16:43:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependent notes for bundle_stream, stream_into, backpressure and upload; checked matched references for reliance on the changed queue wait. No dependent describes queue-capacity timing; other sections were not reread."
+  details: "Dependency-only: run-submission changes only upload queue capacity waiting from a 5ms sleep to dequeue/completion events; storage paths, artifact contracts and job lifecycle remain unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-upload"
+  at: "2026-11-05T16:43:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependent notes for bundle_stream, stream_into, backpressure and upload; checked matched references for reliance on the changed queue wait. No dependent describes queue-capacity timing; other sections were not reread."
+  details: "Dependency-only: run-submission changes only upload queue capacity waiting from a 5ms sleep to dequeue/completion events; storage paths, artifact contracts and job lifecycle remain unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-upload"
+  at: "2026-11-05T16:43:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependent notes for bundle_stream, stream_into, backpressure and upload; checked matched references for reliance on the changed queue wait. No dependent describes queue-capacity timing; other sections were not reread."
+  details: "Dependency-only: run-submission changes only upload queue capacity waiting from a 5ms sleep to dequeue/completion events; storage paths, artifact contracts and job lifecycle remain unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-upload"
+  at: "2026-11-05T16:43:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependent notes for bundle_stream, stream_into, backpressure and upload; checked matched references for reliance on the changed queue wait. No dependent describes queue-capacity timing; other sections were not reread."
+  details: "Dependency-only: run-submission changes only upload queue capacity waiting from a 5ms sleep to dequeue/completion events; storage paths, artifact contracts and job lifecycle remain unchanged."
