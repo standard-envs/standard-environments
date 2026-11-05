@@ -854,7 +854,8 @@ public board's lineup is its own `lineup` field, since SE Analyze there picks ru
 rounds in `compare`, so the two tabs keep separate selections. An old public Metrics link
 that names runs in `compare` opens the board with no lineup.
 The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistency and
-reruns, Head to head and significance, Behaviour, Grader agreement, then Tasks. Cost and
+reruns, Head to head and significance, Behaviour, Grader agreement, Tasks, then Sector
+(the taxonomy section, last since 2026-11-04). Cost and
 tokens opens with cards read from `usage`. Per round ranks each run group's one-round
 total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
 its count beside it ("$50.50 · 2 of 255 tasks"). A round's total sums each task's mean over
@@ -987,7 +988,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   rubric's criterion ids are local to its task: RandomBench's `r003` names eight criteria on
   eight tasks. `analyze_queries.SPANS` drops a `judge:` key whose criterion text differs
   between tasks, so no chart averages different criteria; one worded alike everywhere stays.
-- **The By sector section shows only on a board with 30 tasks labelled by domain and three
+- **The Sector section shows only on a board with 30 tasks labelled by domain and three
   domains of five or more tasks (2026-11-04).** Otherwise the board says so with its counts.
   A sector under five tasks is shown, marked thin, and never marked strong or weak, ranked or
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
