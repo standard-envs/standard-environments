@@ -423,12 +423,13 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
-    # Three guards read worker sources, this file names the path as data, and with no
+    # Four guards read worker sources, this file names the path as data, and with no
     # map the owning suite runs whole beside the tests whose imports reach it.
     roots, web, unknown = gate.touched_surfaces(
         ["services/worker/src/ge_worker/main.py"]
     )
-    assert roots[:4] == [
+    assert roots[:5] == [
+        "cli/tests/test_polling_policy.py",
         "packages/ge-core/tests/test_control_plane_stores_nothing.py",
         "services/api/tests/test_r4b_trust_ingest_boundary.py",
         "services/api/tests/test_row_lock_strength.py",
@@ -805,9 +806,9 @@ def test_generic_guard_does_not_replace_unmapped_code_fallback(path: str) -> Non
 def test_landing_code_is_owned_by_its_node_package() -> None:
     """landing/ scripts and tests belong to the landing package, not unmapped code."""
     paths = ["landing/worker/contact.ts", "landing/tests/contact.test.mjs"]
-    # This file names the paths as test data, so it is their one Python reader.
+    # The polling guard scans scripts; this file also names the paths as test data.
     assert gate.touched_surfaces(paths) == (
-        ["cli/tests/test_prepush_scope.py"],
+        ["cli/tests/test_polling_policy.py", "cli/tests/test_prepush_scope.py"],
         False,
         [],
     )
