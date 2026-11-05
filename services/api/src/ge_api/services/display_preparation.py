@@ -286,6 +286,10 @@ async def _next_display_delay(
                 )
             )
             .order_by(DisplayProjectionJob.available_at, DisplayProjectionJob.job_id)
+            # A locked due row needs failure backoff: a plain read spins at zero,
+            # while SKIP LOCKED can sleep forever after an unchanged unlock.
+            # test_locked_due_row_recovers_after_unlock_without_a_notification
+            # exercises that lock and recovery against PostgreSQL (PR 1487).
             .with_for_update(nowait=True)
             .limit(1)
         )
