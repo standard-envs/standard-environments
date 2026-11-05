@@ -54,7 +54,7 @@ Search every lockfile, not just the one the finding names:
 | --- | --- |
 | Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
 | pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml` |
-| npm | `services/zero/package-lock.json` |
+| npm | `services/zero/package-lock.json`, `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json` (the skill2env creator image; its manifest is `generator-package.json`) |
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
 Count nested copies too, such as a copy inside another package's own `node_modules`.
@@ -78,6 +78,8 @@ Then search the whole repository for the package name outside the lockfiles: ima
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
 - When the finding is in Node.js, first raise `NODE_FLOOR` in the floor test to the fixed release, so the old runtime fails `test_nvmrc_is_at_the_node_floor`.
   Then move `.nvmrc` and every image and task pin with it (Dependencies rule 4); `test_every_node_pin_follows_nvmrc` fails when a pin differs from `.nvmrc`.
+  Set `use-node-version` in `web/.npmrc`, and add the release's row to `images/web/node-releases.json` with the SHA256 of its `x64`, `arm64` and `x64-musl` tarballs from the release's `SHASUMS256.txt` on nodejs.org.
+  `fetch_node.py` refuses a release with no row, so the web and Zero image builds fail without it; `test_every_node_pin_names_the_nvmrc_release_with_every_checksum` in `packages/ge-core/tests/test_build_hosted_image_script.py` checks the three agree.
 
 ## 4. Pin it
 
@@ -99,7 +101,9 @@ Before touching the lockfiles, add or raise the package's rows in `cli/tests/tes
 - Python copies: a `(lockfile, package, floor)` row in `test_aikido_security_floor`.
 - Node copies: a `(lockfile, package, floor, pinned)` row in `test_node_security_floor`; `pinned` says whether the manifest must carry a pin or override.
   `_node_manifest_pins` reads `dependencies`, `devDependencies` and both override sections; no tracked `package.json` declares `optionalDependencies`.
+  It matches only the bare package key and reads the `package.json` beside the lock, so a package with major-scoped overrides (`pkg@^7`) gets no row here, and a row for the skill2env lock first needs the helper to read `generator-package.json`.
 - A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum (`UNDICI_FLOORS` and `test_undici_security_floor` are the pattern, with `test_undici_floor_checks_nested_copies` for nested copies).
+  Those helpers name undici alone; the next package that needs per-major floors turns them into one table keyed by package (Code rule 3) instead of copying them.
 
 Run the test now, against the old lockfiles, and keep the failure (Tests rule 2).
 Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: after step 4 changes a pin, a plain `uv run` re-locks first, and the red run would read the new lock.
@@ -108,12 +112,15 @@ Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: a
 
 Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npm install --ignore-scripts` in `services/zero`.
 A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
+The skill2env lock has no `package.json` beside it, and no fix has touched it yet; `generator.Dockerfile` copies the pair in as `package.json` and `package-lock.json`, so do the same in a scratch folder under `~/.cache/<slug>/`, run `npm install --package-lock-only --ignore-scripts` there, and copy the lock back to `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/`.
 Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
 For the same reason, pass `--no-build-package <package>` to every `uv lock` and `uv sync` that touches the fixed package, so it must arrive as a wheel and its build backend never runs; no third-party package in either `uv.lock` builds from source, and only the `harbor` git dependencies need a build.
 Run the floor test again; it passes against the new lockfiles.
 Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
-The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers only `landing`, so `ramp-up` and `services/zero` need their checks run by hand.
+The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers only `landing`, so `ramp-up` and `services/zero` need their checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.
+These checks run in the session's own checkout, as #1439's did, with no sandbox: the 14-day cooldown and the disabled install and build hooks above guard against a compromised release.
+A review on 2026-11-05 asked for a credential-free sandbox; it was declined under the principal's direction to default to the less strict design.
 
 ## 7. Write the research note
 

@@ -47,3 +47,10 @@
   status: pass
   method: "Read images/verifier/Dockerfile (pypdf, pillow pins) and test_verifier_image_uses_the_document_parser_pin; NODE_FLOOR and test_nvmrc_is_at_the_node_floor in the floor test; NODE_PACKAGES in scripts/run_touched_tests.py (landing only); okf/research/aikido-undici-2026-11-03.md (consumer checks); counted undici's OSV ranges (113 across 55 advisories, none re-opened on a line after its fix). The rest of the runbook was not re-read."
   details: "Review round 5 (Codex, CodeRabbit): repo-wide search for shipped pins outside lockfiles; NODE_FLOOR raised before the runtime pins; every npm lock addition dated; app checks after any dependency or parent change; the red run uses uv run --frozen; a note on why a floor is enough."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T20:09:52Z"
+  kind: reread
+  status: pass
+  method: "Read creator_image.py (copies generator-package-lock.json into the image context) and generator.Dockerfile lines 11-12 and npm ci; fetch_node.py main() indexing releases[version][arch]; node-releases.json keys for 24.22.1 (arm64, x64, x64-musl); test_every_node_pin_names_the_nvmrc_release_with_every_checksum; _node_manifest_pins and test_node_security_floor in the floor test; main-vm.md's Node bump paragraph; open question r1. The rest of the runbook was not re-read."
+  details: "Review round 5b (Codex security, code-review bot): the skill2env creator image's npm lock joins the lockfile table with its regeneration steps; a Node bump adds web/.npmrc and the node-releases.json checksum row; packages with major-scoped overrides stay out of test_node_security_floor and the undici helpers become a per-package table on next use; the host-sandbox request is declined with a note."
