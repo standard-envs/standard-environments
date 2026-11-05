@@ -1,0 +1,43 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { DocsProvider, useDocs } from "./docs-context";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({ usePathname: () => "/benchmarks", useRouter: () => ({ push }) }));
+
+/** Expose the context and an ordinary stateful app action. */
+function Workspace() {
+  const docs = useDocs();
+  return <><output>{docs.open ? docs.slug : "closed"}</output><button onClick={() => docs.setOpen(!docs.open)}>Docs</button><button onClick={() => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={() => push("normal-action")}>Settings action</button><button onClick={() => docs.select("results", "score")}>Read score</button><button onClick={() => docs.showInApp("run-agent")}>Show setup</button></>;
+}
+
+beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); });
+
+it("follows declared targets only when opted in without cancelling their action", () => {
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.click(screen.getByText("Settings action"));
+  expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
+  fireEvent.click(screen.getByText("Follow"));
+  fireEvent.click(screen.getByText("Settings action"));
+  expect(screen.getByRole("status")).toHaveTextContent("credentials");
+  expect(push).toHaveBeenCalledWith("normal-action");
+});
+
+it("addresses a passage without replacing app filters and restores it on browser history", () => {
+  window.history.replaceState(null, "", "/benchmarks?domain=finance");
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Read score"));
+  const url = new URL(window.location.href);
+  expect(url.searchParams.get("domain")).toBe("finance");
+  expect(url.searchParams.get("docsBlock")).toBe("score");
+  window.history.replaceState(null, "", "/benchmarks?docs=credentials");
+  fireEvent.popState(window);
+  expect(screen.getByRole("status")).toHaveTextContent("credentials");
+});
+
+it("uses a safe list destination when a context-dependent control is not mounted", () => {
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(push).toHaveBeenCalledWith("/benchmarks");
+});

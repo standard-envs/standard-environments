@@ -1325,3 +1325,9 @@ returns to task-only context; the picker height is capped to leave the transcrip
 ## Compute usage metering (2026-10-18)
 
 Each conversation generation is one compute usage attempt (`task_qa:<session>:<generation>`) under its plugin's feature (`task_qa` for Task QA, `conversation_feature` for the rest), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).
+
+## Contextual documentation
+
+The shared conversation frame declares the `task-qa` documentation target. With
+Scroll to selection enabled in the docs pane, interacting with that frame reveals
+its published guide without changing the conversation or submitting a message.

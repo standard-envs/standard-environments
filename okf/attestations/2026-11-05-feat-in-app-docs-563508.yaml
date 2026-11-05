@@ -1,0 +1,91 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read added docs descriptions against docs services, routers, schema, React shell, reader/editor, context targets and live subject authorization. Read shared run setup target declarations, conversation target and schema_revision constant. Existing unrelated paragraphs were not reverified."
+  details: "Adds private drafts and explicit publication, immutable content revisions, contextual reading, authenticated assets and revision-bound feedback; no production/browser acceptance claimed."
+- note: "okf/architectures/live-events.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read added docs descriptions against docs services, routers, schema, React shell, reader/editor, context targets and live subject authorization. Read shared run setup target declarations, conversation target and schema_revision constant. Existing unrelated paragraphs were not reverified."
+  details: "Adds private drafts and explicit publication, immutable content revisions, contextual reading, authenticated assets and revision-bound feedback; no production/browser acceptance claimed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read added docs descriptions against docs services, routers, schema, React shell, reader/editor, context targets and live subject authorization. Read shared run setup target declarations, conversation target and schema_revision constant. Existing unrelated paragraphs were not reverified."
+  details: "Adds private drafts and explicit publication, immutable content revisions, contextual reading, authenticated assets and revision-bound feedback; no production/browser acceptance claimed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read added docs descriptions against docs services, routers, schema, React shell, reader/editor, context targets and live subject authorization. Read shared run setup target declarations, conversation target and schema_revision constant. Existing unrelated paragraphs were not reverified."
+  details: "Adds private drafts and explicit publication, immutable content revisions, contextual reading, authenticated assets and revision-bound feedback; no production/browser acceptance claimed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read added docs descriptions against docs services, routers, schema, React shell, reader/editor, context targets and live subject authorization. Read shared run setup target declarations, conversation target and schema_revision constant. Existing unrelated paragraphs were not reverified."
+  details: "Adds private drafts and explicit publication, immutable content revisions, contextual reading, authenticated assets and revision-bound feedback; no production/browser acceptance claimed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T16:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for task-qa, lockfiles, dependencies and authentication; these notes were named through changed parent notes or dependency locks. Bodies were not reread and prior security/provider evidence was not repeated."
+  details: "Docs adds BlockNote dependencies and a direct already-locked Pillow dependency; Task QA adds a documentation target only. No claims about these historical security or onboarding workflows are reverified."

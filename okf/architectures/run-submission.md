@@ -432,11 +432,11 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5` (previously stored-outcome `a7c3e9b14d20`, before that comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
+Worker schema readiness now expects collaborative-docs migration `8a63de71c502`; the runtime constant and single Alembic head are checked together before release.
 
 ## Inline launch presentation
 
-The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
+The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged. The shared Agent, Grading and Execution groups declare documentation targets so each launch surface can reveal the same guides without submitting a run.
 
 The shared judge picker re-reads a pending account model list when the main VM stores a
 listing (a `listings:` live event, `okf/architectures/live-events.md`) for up to 120

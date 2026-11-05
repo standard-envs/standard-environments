@@ -19,6 +19,7 @@ dependencies = [
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",
     "python-multipart==0.0.32",
+    "pillow==13.0.0",
     # gitignore matching, so our bundle digest applies the same file filter
     # Harbor does. Same library Harbor uses in publisher/packager.py.
     "pathspec==1.1.1",

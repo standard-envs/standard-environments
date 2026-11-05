@@ -1,0 +1,82 @@
+"use client";
+
+import { Fragment, type ReactNode } from "react";
+import Image from "next/image";
+import type { DocsBlock, DocsInline } from "@/data/docs-client";
+import { API_BASE_URL } from "@/lib/api-base";
+
+const colors: Record<string, string> = { gray: "#787774", brown: "#9f6b53", red: "#c73631", orange: "#bc6b21", yellow: "#a98116", green: "#337b54", blue: "#2874ad", purple: "#8053a8", pink: "#b54b82" };
+
+/** Admit ordinary web and local links while excluding executable protocols. */
+export function docsSafeHref(value: string): string | undefined {
+  return /^(https?:\/\/|mailto:|\/(?!\/)|#)/i.test(value) ? value : undefined;
+}
+
+/** Render structured inline text without injecting persisted HTML. */
+function inlineContent(items: DocsInline[] = []): ReactNode {
+  return items.map((item, index) => {
+    if (item.type === "link") {
+      return <a key={index} href={docsSafeHref(item.href ?? "")} className="text-accent underline">{inlineContent(item.content)}</a>;
+    }
+    let text: ReactNode = item.text ?? "";
+    if (item.styles?.code) text = <code className="rounded bg-panel px-1 font-mono text-sm">{text}</code>;
+    if (item.styles?.bold) text = <strong>{text}</strong>;
+    if (item.styles?.italic) text = <em>{text}</em>;
+    if (item.styles?.underline) text = <u>{text}</u>;
+    if (item.styles?.strike) text = <s>{text}</s>;
+    const color = colors[String(item.styles?.textColor)];
+    const backgroundColor = colors[String(item.styles?.backgroundColor)];
+    return <Fragment key={index}>{color || backgroundColor ? <span style={{ color, backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined }}>{text}</span> : text}</Fragment>;
+  });
+}
+
+/** Accept documentation images only from the authenticated image route. */
+export function docsImageUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = /^(?:\/api\/ge)?\/docs\/images\/([a-f0-9]{64})$/.exec(value);
+  return match ? `${API_BASE_URL}/docs/images/${match[1]}` : undefined;
+}
+
+/** Render a single read-only block using its persisted ID as its deep-link anchor. */
+function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: { block: DocsBlock; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; listNumber?: number }) {
+  const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
+  let body: ReactNode;
+  if (block.type === "heading") {
+    const level = Number(block.props?.level ?? 1);
+    body = level === 1 ? <h2 className="text-2xl font-semibold">{content}</h2> : level === 2 ? <h3 className="text-xl font-semibold">{content}</h3> : <h4 className="text-lg font-semibold">{content}</h4>;
+  } else if (block.type === "image") {
+    const src = docsImageUrl(block.props?.url);
+    const width = Number(block.props?.previewWidth);
+    const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
+    body = <figure>{src ? <Image unoptimized src={src} width={width > 0 && width <= 4096 ? width : 1200} height={800} alt={String(block.props?.name ?? "Documentation image")} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${imageAlignment}`} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+  } else if (block.type === "codeBlock") {
+    body = <pre className="overflow-auto rounded-lg bg-panel p-4 text-sm"><code>{content}</code></pre>;
+  } else if (block.type === "quote") {
+    body = <blockquote className="border-l-2 border-border pl-4 italic">{content}</blockquote>;
+  } else if (block.type === "divider") {
+    body = <hr className="border-border" />;
+  } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
+    body = <div className="overflow-auto"><table className="w-full border-collapse text-left"><tbody>{block.content.rows.map((row, index) => <tr key={index}>{row.cells.map((cell, column) => <td key={column} colSpan={Array.isArray(cell) ? undefined : Number(cell.props?.colspan ?? 1)} rowSpan={Array.isArray(cell) ? undefined : Number(cell.props?.rowspan ?? 1)} className="border border-border p-2">{inlineContent(Array.isArray(cell) ? cell : cell.content)}</td>)}</tr>)}</tbody></table></div>;
+  } else if (block.type === "bulletListItem" || block.type === "numberedListItem" || block.type === "checkListItem") {
+    body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "checkListItem" ? (block.props?.checked ? "☑" : "☐") : block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+  } else {
+    body = <p className="min-h-6 whitespace-pre-wrap">{content}</p>;
+  }
+  const alignment = block.props?.textAlignment;
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`scroll-mt-24 rounded px-2 py-2 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+    {onBlockClick && <button type="button" className="float-right ml-2 text-xs text-muted hover:text-accent" aria-label={`Discuss this ${block.type} block`} onClick={() => onBlockClick(block.id)}>Discuss</button>}
+    <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) ? undefined : block.id}>{body}</div>
+    {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
+  </div>;
+}
+
+/** Read-only rendering shared by published pages, previews, and revision history. */
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "" }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string }) {
+  const rendered: ReactNode[] = [];
+  let listNumber = 0;
+  for (const block of blocks) {
+    listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
+    rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} />);
+  }
+  return <div className="docs-blocks space-y-1 leading-7">{rendered}</div>;
+}

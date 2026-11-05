@@ -175,3 +175,9 @@ Server-side timers stay as they are and are listed in the PR: Zero's publication
 retransform, the Zero VM release read, Deploy's report reads, the bucket trial stream's
 fixed re-ask in `routers/trials.py`, and `_wait_for_endpoint` in `studio_control.py`, which
 re-reads trial use every 2 s before applying Studio settings.
+
+## Documentation changes
+
+Documentation tables notify the shared `docs` reader subject after a publication
+or public contribution commits. Private draft writes notify `docs_drafts`, admitted
+only for Admin and Dev operators. Both reuse the tab's existing SSE stream.

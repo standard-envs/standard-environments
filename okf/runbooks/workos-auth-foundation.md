@@ -518,3 +518,12 @@ Who may do what with draft reviews and public comments, and the code that enforc
 - **Cross-site writes.** The public-site Worker refuses a POST or DELETE to either handoff (`/blog/drafts/_access`, `/blog/drafts/_review`), a reviewer or author API call, or a POST to `/api/blog-comments` unless `Sec-Fetch-Site` is `same-origin`, or, where the header is absent, `Origin` is the site's own (`fromThisSite` in `landing/worker/reviews.ts`; `same-site` is refused, since the app host shares the site). Comment POSTs fail with 403 before the body is read or the app is called, including `no-cors` requests carrying JSON as `text/plain`, so another site cannot consume a visitor's IP quota through their browser. Nonbrowser comment clients must supply a matching `Origin` if they omit fetch metadata; headerless POSTs are refused. Direct clients can set these headers themselves, so this policy does not authenticate them or replace quotas. Reads pass. Both handoff pages send `Referrer-Policy: same-origin` so their form POST keeps its `Origin` (`landing/tests/comments.test.mjs`).
 - **Exports.** In the CSV export a cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return or a line feed gains a leading `'`, so a spreadsheet shows reviewer text instead of running it; the JSON export is unchanged (`test_the_csv_export_defuses_spreadsheet_formulas`).
 - **The web bridge.** `/api/blog/*` (`web/src/app/api/blog/[...path]/route.ts`) is left out of the AuthKit matcher in `web/src/proxy.ts`, because the public site has no app session to carry. It forwards only the `review`, `reviews` and `comments` paths (404 for anything else) and refuses a bearer that is not shaped like a JWT with 401. It sends the caller's bearer through `forwardBearerRequest` without ambient cookies.
+
+## In-app documentation
+
+The authenticated app shell includes a lazy documentation dock. The existing
+identity and profile gates still wrap the shell; the live-event provider now wraps
+it too so docs and app queries share one SSE connection. Docs APIs require a
+verified principal, while draft reads and editorial writes require Admin or Dev.
+Published image reads check references to published revisions before streaming CAS
+content. The public blog bridge and landing site expose none of these routes.

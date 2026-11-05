@@ -1,0 +1,126 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { DOCS_TARGETS, docsRouteTarget } from "./docs-targets";
+
+type DocsState = {
+  contextTarget: string | undefined;
+  open: boolean; setOpen: (value: boolean) => void;
+  slug: string; blockId: string | undefined; select: (slug: string, blockId?: string) => void;
+  follow: boolean; setFollow: (value: boolean) => void;
+  expanded: boolean; setExpanded: (value: boolean) => void;
+  showInApp: (key: string) => void; appNotice: string | undefined;
+};
+const DocsContext = createContext<DocsState | null>(null);
+
+/** Restore only layout preferences; document text never enters browser storage. */
+function preference(key: string): boolean {
+  try { return localStorage.getItem(key) === "true"; } catch { return false; }
+}
+
+/** Supply persistent layout and URL-addressable selections to the shell and reader. */
+export function DocsProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [open, updateOpen] = useState(false);
+  const [follow, updateFollow] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined });
+  const [pendingTarget, setPendingTarget] = useState<string>();
+  const [appNotice, setAppNotice] = useState<string>();
+  const slug = selection.slug || docsRouteTarget(pathname)?.slug || "getting-started";
+  const setOpen = useCallback((value: boolean) => {
+    updateOpen(value);
+    if (!value && typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("docs");
+      url.searchParams.delete("docsBlock");
+      window.history.replaceState(null, "", url);
+    }
+    try { localStorage.setItem("ge.docs.open", String(value)); } catch { /* Layout still works without storage. */ }
+  }, []);
+  const setFollow = useCallback((value: boolean) => {
+    updateFollow(value);
+    try { localStorage.setItem("ge.docs.follow", String(value)); } catch { /* Layout still works without storage. */ }
+  }, []);
+  const select = useCallback((pageSlug: string, blockId?: string) => {
+    setSelection({ slug: pageSlug, blockId });
+    setOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.set("docs", pageSlug);
+    if (blockId) url.searchParams.set("docsBlock", blockId);
+    else url.searchParams.delete("docsBlock");
+    window.history.pushState(null, "", url);
+  }, [setOpen]);
+  useEffect(() => {
+    /** Restore a direct passage link or the user's previous layout. */
+    function restore() {
+      const url = new URL(window.location.href);
+      setSelection({ slug: url.searchParams.get("docs") || "", blockId: url.searchParams.get("docsBlock") || undefined });
+      updateOpen(url.searchParams.has("docs") || preference("ge.docs.open"));
+      updateFollow(preference("ge.docs.follow"));
+    }
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  useEffect(() => {
+    if (!open || !follow) return;
+    /** Follow declared targets without canceling the app's ordinary interactions. */
+    function followTarget(event: MouseEvent | FocusEvent) {
+      const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
+      const key = element?.dataset.docsTarget;
+      const target = DOCS_TARGETS.find((item) => item.key === key);
+      if (!target) return;
+      setSelection({ slug: target.slug, blockId: undefined });
+      window.dispatchEvent(new CustomEvent("ge:docs-target", { detail: key }));
+    }
+    document.addEventListener("click", followTarget);
+    document.addEventListener("focusin", followTarget);
+    return () => {
+      document.removeEventListener("click", followTarget);
+      document.removeEventListener("focusin", followTarget);
+    };
+  }, [open, follow]);
+  useEffect(() => {
+    if (!pendingTarget) return;
+    /** Reveal registered elements when React mounts them, without polling the page. */
+    function reveal() {
+      const node = document.querySelector<HTMLElement>(`[data-docs-target="${pendingTarget}"]`);
+      if (!node) return;
+      node.scrollIntoView({ block: "center", behavior: "smooth" });
+      node.focus({ preventScroll: true });
+      node.animate?.([{ outline: "3px solid var(--accent)" }, { outline: "3px solid transparent" }], { duration: 1800 });
+      setPendingTarget(undefined);
+    }
+    reveal();
+    const observer = new MutationObserver(reveal);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [pendingTarget, pathname]);
+  const showInApp = useCallback((key: string) => {
+    const target = DOCS_TARGETS.find((item) => item.key === key);
+    if (!target) return;
+    setExpanded(false);
+    const mounted = document.querySelector<HTMLElement>(`[data-docs-target="${key}"]`);
+    if (mounted) { setAppNotice(undefined); setPendingTarget(key); }
+    else {
+      // Context-dependent run controls need an accessible benchmark selected by the reader.
+      setAppNotice(key.startsWith("run-") ? "Choose a benchmark and open its run setup to see this control." : undefined);
+      const page = docsRouteTarget(target.href);
+      setPendingTarget(page?.key || key);
+      router.push(target.href);
+    }
+  }, [router]);
+  const contextTarget = selection.slug ? undefined : docsRouteTarget(pathname)?.key;
+  const value = useMemo(() => ({ contextTarget, open, setOpen, slug, blockId: selection.blockId, select, follow, setFollow, expanded, setExpanded, showInApp, appNotice }), [contextTarget, open, setOpen, slug, selection.blockId, select, follow, setFollow, expanded, showInApp, appNotice]);
+  return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
+}
+
+/** Access the documentation state shared by the app shell and its reader. */
+export function useDocs(): DocsState {
+  const value = useContext(DocsContext);
+  if (!value) throw new Error("Docs must render inside DocsProvider");
+  return value;
+}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Boxes, Command, Sparkles } from "lucide-react";
+import { BookOpen, Boxes, Command, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { CommandPalette, openCommandPalette } from "@/components/command-palette";
@@ -15,9 +15,18 @@ import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
+import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { DocsDock } from "@/components/docs/docs-dock";
 import { SITE_NAME } from "@/lib/site";
 
+/** Share documentation state across the header, reader and app routes. */
 export function AppShell({ children }: { children: ReactNode }) {
+  return <DocsProvider><ShellContent>{children}</ShellContent></DocsProvider>;
+}
+
+/** Render the persistent app navigation and its documentation dock. */
+function ShellContent({ children }: { children: ReactNode }) {
+  const docs = useDocs();
   const pathname = usePathname();
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
   const nav = visibleNav(identity, capabilities);
@@ -92,6 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* No name here: a person's name shows on the runs and tasks they own. */}
         {isDevelopment === false && <form action={async () => { await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
+        <Button variant="ghost" size="icon" data-docs-trigger aria-label="Open documentation" aria-expanded={docs.open} onClick={() => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
         <Button
           variant="ghost"
           size="icon"
@@ -106,7 +116,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="min-h-0 min-w-0 max-w-full overflow-hidden">{children}</main>
+      <main className="min-h-0 min-w-0 max-w-full overflow-hidden"><DocsDock>{children}</DocsDock></main>
       <CommandPalette />
     </div>
   );
