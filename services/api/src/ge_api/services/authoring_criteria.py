@@ -1013,12 +1013,16 @@ async def remove_draft_criterion(
         )
         return await read_draft_criteria(session, storage, principal, draft_id)
     folder = PurePosixPath(criterion.path).parent
-    if not any(
-        item is not criterion and PurePosixPath(item.path).is_relative_to(folder)
-        for item in projection.criteria
-    ):
+    others = [PurePosixPath(i.path) for i in projection.criteria if i is not criterion]
+    if not any(other.is_relative_to(folder) for other in others):
         expected_revision = await _drop_dimension_weight(
-            session, storage, principal, draft_id, folder, expected_revision
+            session,
+            storage,
+            principal,
+            draft_id,
+            folder,
+            expected_revision,
+            last_input=not any(other.is_relative_to(folder.parent) for other in others),
         )
     await delete_draft_file(
         session,
@@ -1038,9 +1042,11 @@ async def _drop_dimension_weight(
     draft_id: UUID,
     folder: PurePosixPath,
     expected_revision: UUID,
+    *,
+    last_input: bool,
 ) -> UUID:
-    """Drop *folder*'s weight from the parent reward.toml before its last file goes, as
-    Reward Kit refuses a weight with no input; returns the revision to delete from."""
+    """Drop *folder*'s weight from the parent reward.toml, or that file once nothing is
+    left to score, as Reward Kit refuses both; returns the revision to delete from."""
     if tests_root(folder.as_posix()) is None or folder.name == "tests":
         return expected_revision
     path = (folder.parent / "reward.toml").as_posix()
@@ -1048,6 +1054,16 @@ async def _drop_dimension_weight(
         source = await read_draft_file(session, storage, principal, draft_id, path)
     except AuthoringNotFound:
         return expected_revision
+    if last_input:
+        draft = await delete_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            path,
+            expected_revision=expected_revision,
+        )
+        return draft.current_revision_id
     document = tomlkit.parse(source.content)
     weighted = [
         item

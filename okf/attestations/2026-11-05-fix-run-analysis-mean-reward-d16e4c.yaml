@@ -19,3 +19,10 @@
   status: pass
   method: "Read only the new removal sentence against authoring_criteria.remove_draft_criterion and _drop_dimension_weight, and Reward Kit's _validate_weight_names (runner.py); test_removing_a_dimensions_last_criterion_drops_its_reward_weight fails before and passes after. The rest of the note was not re-read."
   details: "Removing a folder's last criterion drops that folder's weight from the parent reward.toml."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-run-analysis-mean-reward"
+  at: "2026-11-05T20:47:46Z"
+  kind: reread
+  status: pass
+  method: "Read only the removal sentence against remove_draft_criterion and _drop_dimension_weight (last_input deletes the parent reward.toml) and Reward Kit's _discover_group refusal; test_removing_a_reward_tomls_last_input_removes_the_reward_toml fails before and passes after. The rest of the note was not re-read."
+  details: "The parent reward.toml is deleted once nothing under its folder is left to score."

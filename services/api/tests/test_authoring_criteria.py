@@ -585,6 +585,46 @@ async def test_removing_a_dimensions_last_criterion_drops_its_reward_weight(
         )
 
 
+async def test_removing_a_reward_tomls_last_input_removes_the_reward_toml(
+    session, users, bundle_storage
+) -> None:
+    """With nothing left to aggregate, the parent reward.toml goes too, since Reward
+    Kit refuses a [[reward]] over a folder with no scoring inputs."""
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="remove-last-input"
+    )
+    revision = draft.current_revision_id
+    files = {
+        "tests/rubric/reward.toml": '[[reward]]\nname = "reward"\n'
+        'aggregation = "weighted-mean"\nweights = { hazards = 1.0 }\n',
+        "tests/rubric/hazards/judge.toml": '[judge]\n\n[[criterion]]\nname = "leak"\n'
+        'description = "leak"\ntype = "binary"\nnegate = true\nweight = 1.0\n',
+    }
+    for path, content in files.items():
+        revision = (
+            await write_draft_file(
+                session, bundle_storage, OWNER, draft.draft_id, path, content,
+                expected_revision=revision,
+            )
+        ).current_revision_id  # fmt: skip
+
+    projection = await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "leak",
+        expected_revision=revision,
+    )
+
+    assert not [item for item in projection.criteria if item.kind == "judge"]
+    for path in files:
+        with pytest.raises(AuthoringNotFound):
+            await read_draft_file(session, bundle_storage, OWNER, draft.draft_id, path)
+
+
 async def test_removing_one_shared_rubric_criterion_preserves_the_neighbor_block(
     session, users, bundle_storage
 ) -> None:
