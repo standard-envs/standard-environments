@@ -1607,30 +1607,18 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     return marked
 
 
-async def _listed_families(
-    session: AsyncSession, benchmark: CustomBenchmark
-) -> set[Family]:
-    """The families of the benchmark's task list, which its legacy group compares."""
-    rows = await session.execute(
-        sa.select(Task.org, Task.name)
-        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-    )
-    return {(org, name) for org, name in rows}
-
-
 async def _saved_families(
     session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
 ) -> set[Family]:
-    """Every family these saved groups compare; a legacy one compares the task list."""
+    """Every current member's family these saved groups compare, as their boards do; a
+    legacy one compares the whole task list."""
     families: set[Family] = set()
     stored = await benchmark_owner(benchmark).definitions(session)
+    members = await benchmark_member_families(session, benchmark)
     for group in saved_groups(stored):
         if group.group_id in group_ids:
             compared = await _group_families(session, stored, group)
-            if compared is None:
-                compared = await _listed_families(session, benchmark)
-            families |= compared
+            families |= members if compared is None else compared & members
     return families
 
 

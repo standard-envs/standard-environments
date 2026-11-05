@@ -31,3 +31,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for member, saved group, model setup and task famil; the one hit (campaign_readable, line 88) is about campaign visibility, which this PR does not touch. Did not read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T15:04:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the member-change bullet in 'What marks a board' and the custom status read paragraph (the two flags) against _saved_families, _checked_group and _status in services/analyze_stats.py; ran test_analyze_board.py. The rest of the note was not re-read."
+  details: "Status flags now cover only current members' families, as the stored board does; re-adding a family restores it only to a group or setup not saved while it was out."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-leaderboard-members-only"
+  at: "2026-11-05T15:04:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the members-only paragraph in Overall leaderboard against read_groups and without_removed_members in services/leaderboard_groups.py and _families in services/leaderboard_model_groups.py; ran test_leaderboard_groups.py and test_leaderboard_model_groups.py. The rest of the note was not re-read."
+  details: "Added: a save made while a member is out stores what the editor shows, so re-adding that member later does not select it in that group or setup."

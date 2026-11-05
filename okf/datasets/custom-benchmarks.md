@@ -936,7 +936,9 @@ ran in one of the benchmark's run groups, in the benchmark's member order, never
 removed from the benchmark. A saved
 group or setup that still names a removed member's family drops it when read, on every
 lane, so its runs stop counting and its rows show nothing for it; a member change marks
-those pages, and the worker rebuilds them. A group whose every task left reads as
+those pages, and the worker rebuilds them. A save made while a member is out stores what the
+editor shows, so re-adding that member later does not select it in that group or setup. A
+group whose every task left reads as
 unavailable, as one naming a member the viewer cannot see does. Before this, a removed
 member that had run stayed selectable through its runs: RandomBench's setup kept four after
 they left, and one, `algotune-lyapunov-stability-fork`, whose grader wrote speedups up to

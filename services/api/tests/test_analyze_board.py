@@ -2339,6 +2339,42 @@ async def test_a_groups_stored_board_stops_covering_a_removed_member_that_ran(
     assert all(set(kept) <= set(b.task_ids) for b in stored)
 
 
+async def test_a_removed_members_failed_refresh_leaves_its_former_groups_status(
+    client, session, users
+):
+    """A saved group's status flags cover the families it still compares: a removed
+    member's failed score refresh no longer marks that group's board stale."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, tasks[-1])
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    kept = [task.task_id for task in tasks[:-1]]
+    await set_member_order(
+        session, owner, benchmark.benchmark_id, kept, [t.task_id for t in tasks]
+    )
+    await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
+    # As in the rounds flag test: hold the row the in-transaction projector would drain.
+    session.info["score_projector"] = False
+    session.add(
+        ScoreRefreshQueue(
+            task_org=tasks[-1].org,
+            task_name=tasks[-1].name,
+            failed_at=sa.func.clock_timestamp(),
+            last_error="boom",
+        )
+    )
+    await session.flush()
+    status = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",
+        params={"group_id": group_id},
+        headers=as_user(OWNER),
+    )
+    assert status.status_code == 200, status.text
+    assert status.json()["scores_stale"] is False
+
+
 async def test_a_version_reached_only_through_a_run_is_not_offered_to_groups(
     client, session, users
 ):

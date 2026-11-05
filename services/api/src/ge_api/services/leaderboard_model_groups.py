@@ -238,6 +238,9 @@ def _families(
             str(task_id)
         )
         members = context.members
+        # Review finding (PR 1472, a save made while a member is out drops its id) is
+        # the owner's rule: a removed task behaves as if it was never there, so a save
+        # stores the task list the editor shows, and a re-added task is not selected.
         if value is not None and members is not None and tuple(value) not in members:
             continue
         if value is None or tuple(value) not in visible:

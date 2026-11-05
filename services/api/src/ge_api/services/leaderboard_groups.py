@@ -365,6 +365,9 @@ async def read_groups(
         for task_id, family in selected_families(stored, group, saved_rows).items()
     }
     members = await benchmark_member_families(session, benchmark)
+    # Review finding (PR 1472, a save made while a member is out drops its id, so
+    # re-adding it does not re-select it) is the owner's rule: a removed task behaves as
+    # if it was never there, so a save stores what the editor shows.
     groups = [without_removed_members(g, chosen_families, members) for g in groups]
     aliases = _visible_aliases(chosen_families, visible_tasks, saved_rows)
     visible_groups = [
