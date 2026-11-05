@@ -11,12 +11,14 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID
 
+import tomlkit
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # The draft service below already uses these API contracts; keep one aggregation type.
 # Moving this alias alone would not remove that dependency.
 from ge_api.authoring_schemas import Aggregation
 from ge_api.services.authoring import (
+    AuthoringNotFound,
     AuthoringValidationError,
     delete_draft_file,
     get_draft,
@@ -1010,6 +1012,22 @@ async def remove_draft_criterion(
             expected_revision=expected_revision,
         )
         return await read_draft_criteria(session, storage, principal, draft_id)
+    folder = PurePosixPath(criterion.path).parent
+    others = [PurePosixPath(i.path) for i in projection.criteria if i is not criterion]
+    # Each folder left with nothing to score goes from the aggregation above it, upward.
+    while (root := tests_root(folder.as_posix())) and root[1] != PurePosixPath("tests"):
+        if any(other.is_relative_to(folder) for other in others):
+            break
+        expected_revision = await _drop_dimension_weight(
+            session,
+            storage,
+            principal,
+            draft_id,
+            folder,
+            expected_revision,
+            last_input=not any(other.is_relative_to(folder.parent) for other in others),
+        )
+        folder = folder.parent
     await delete_draft_file(
         session,
         storage,
@@ -1019,3 +1037,54 @@ async def remove_draft_criterion(
         expected_revision=expected_revision,
     )
     return await read_draft_criteria(session, storage, principal, draft_id)
+
+
+async def _drop_dimension_weight(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    folder: PurePosixPath,
+    expected_revision: UUID,
+    *,
+    last_input: bool,
+) -> UUID:
+    """Drop *folder*'s weight from the parent reward.toml, or that file once nothing is
+    left to score, as Reward Kit refuses both; returns the revision to delete from."""
+    path = (folder.parent / "reward.toml").as_posix()
+    try:
+        source = await read_draft_file(session, storage, principal, draft_id, path)
+    except AuthoringNotFound:
+        return expected_revision
+    if last_input:
+        draft = await delete_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            path,
+            expected_revision=expected_revision,
+        )
+        return draft.current_revision_id
+    document = tomlkit.parse(source.content)
+    weighted = [
+        item
+        for item in document.get("reward", [])
+        if isinstance(item.get("weights"), Mapping) and folder.name in item["weights"]
+    ]
+    if not weighted:
+        return expected_revision
+    for item in weighted:
+        weights = tomlkit.inline_table()
+        weights.update({k: v for k, v in item["weights"].items() if k != folder.name})
+        item["weights"] = weights
+    draft = await write_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        path,
+        tomlkit.dumps(document),
+        expected_revision=expected_revision,
+    )
+    return draft.current_revision_id

@@ -1,0 +1,12 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-stream-expiry"
+  at: "2026-11-05T23:14:00Z"
+  kind: reread
+  status: pass
+  method: "Read the AuthKit bridge, live stream cancellation, reconnection and token expiry tests against this note. The idle-expiry regression failed before the fix and the focused 78-test run passed after; changed-file ESLint passed. Provider and browser reconnection have not been verified."
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-foundation-stream-expiry"
+  at: "2026-11-05T23:18:34Z"
+  kind: reread
+  status: pass
+  method: "Read the foundation stream, Activity live-event consumers and AuthKit bridge on a1a087dae after main b77f63e42. With Node 24.22.1 and frozen dependencies, 78 focused transport and live-events tests, project TypeScript and changed-file ESLint passed. Real AuthKit refresh and browser SSE reconnection remain unverified."

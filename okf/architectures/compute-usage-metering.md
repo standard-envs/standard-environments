@@ -200,7 +200,8 @@ routes: months, lines with always-on by service, per-user totals at the markup
 gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
-a missing number names its state instead of $0.00.
+a missing number names its state instead of $0.00. A person reads as their saved name and role
+(`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails.
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.

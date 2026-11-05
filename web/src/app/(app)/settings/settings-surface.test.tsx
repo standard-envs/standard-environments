@@ -121,7 +121,7 @@ describe("SettingsSurface", () => {
     render(<SettingsSurface section="failed-runs" />);
 
     expect(
-      screen.getByText("Failed runs are not available for this identity."),
+      screen.getByText("Failed runs: not available for this identity."),
     ).toBeInTheDocument();
     expect(mocks.failedRuns).not.toHaveBeenCalled();
   });
@@ -156,7 +156,7 @@ describe("SettingsSurface", () => {
 
     render(<SettingsSurface section="people" />);
 
-    expect(screen.getByText("People are not available for this identity.")).toBeInTheDocument();
+    expect(screen.getByText("People: not available for this identity.")).toBeInTheDocument();
     expect(mocks.people).not.toHaveBeenCalled();
   });
 });
