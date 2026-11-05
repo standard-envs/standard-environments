@@ -73,3 +73,11 @@ it("shows creation and stable-ID draft links to operators only", async () => {
   expect(screen.queryByRole("link", { name: "Edit draft" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Create page" })).not.toBeInTheDocument();
 });
+
+it.each(["a", "x".repeat(201)])("rejects out-of-range search input without making an API request", async (query) => {
+  mount();
+  fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: query } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter 2 to 200 characters");
+  expect(state.request).not.toHaveBeenCalled();
+});
