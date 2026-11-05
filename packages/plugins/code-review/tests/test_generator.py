@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from ge_core.harbor.reward_details import parse_reward_details
+from ge_core.pinned_clis import Artifact, PinnedCli
 
 PACKAGE = Path(__file__).resolve().parents[1]
 GENERATOR = PACKAGE / "generator"
@@ -368,18 +369,19 @@ def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
             info.size = len(body)
             tar.addfile(info, io.BytesIO(body))
         tars[f"https://example.test/{name}.tar.gz"] = payload.getvalue()
-    row = {
-        "version": "1.2.14",
-        "builds": {
-            key: {
-                "url": f"https://example.test/{name}.tar.gz",
-                "digest": "sha256:"
+    row = PinnedCli(
+        name="agy",
+        version="1.2.14",
+        artifacts={
+            target: Artifact(
+                url=f"https://example.test/{name}.tar.gz",
+                digest="sha256:"
                 + hashlib.sha256(tars[f"https://example.test/{name}.tar.gz"]).hexdigest(),
-                "member": "antigravity",
-            }
-            for key, name in (("x86_64", "x64"), ("arm64", "arm64"))
+                member="antigravity",
+            )
+            for target, name in (("linux-x86_64", "x64"), ("linux-arm64", "arm64"))
         },
-    }
+    )
     script = gen.install_agy_py(row)
     dest = tmp_path / "agy"
     monkeypatch.setattr(platform, "machine", lambda: machine)
@@ -397,16 +399,17 @@ def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_p
     import urllib.request
 
     gen = _load("generate_agy_bad", GENERATOR / "generate.py")
-    row = {
-        "version": "1.2.14",
-        "builds": {
-            "x86_64": {
-                "url": "https://example.test/x64.tar.gz",
-                "digest": "sha256:" + "0" * 64,
-                "member": "antigravity",
-            }
+    row = PinnedCli(
+        name="agy",
+        version="1.2.14",
+        artifacts={
+            "linux-x86_64": Artifact(
+                url="https://example.test/x64.tar.gz",
+                digest="sha256:" + "0" * 64,
+                member="antigravity",
+            )
         },
-    }
+    )
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"x"))
 
