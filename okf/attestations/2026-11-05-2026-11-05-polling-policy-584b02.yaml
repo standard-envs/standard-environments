@@ -33,3 +33,10 @@
   status: pass
   method: "Read the additional conversion list and Zero removal gate in live-events.md, and implementation item 17 in agent-and-review.md, against the approved polling plan and CLAUDE.md Code rules 10-11; the rest of these notes was not re-read."
   details: "Carry durable lazy rebuild retries into the canonical Zero removal gate, preserve permitted non-poll waits in the implementation protocol, and remove dated audit narration."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T19:08:39Z"
+  kind: reread
+  status: pass
+  method: "Read the remaining-conversion list and source coverage against infra/beast/ge-release-healer.timer and release_healer.fetch/live_release; the rest of the architecture note was not re-read."
+  details: "Name the release healer as a separate five-minute recovery poll and include its source owners for future impact checks."

@@ -35,6 +35,9 @@ covers:
   - "infra/zero/ge-zero-release.sh"
   - "infra/zero/set-zero-release.sh"
   - ".github/workflows/deploy.yml"
+  - "scripts/release_healer.py"
+  - "infra/beast/ge-release-healer.timer"
+  - "infra/beast/ge-release-healer.service"
 related:
   - "okf/architectures/zero-display-sync.md"
   - "okf/runbooks/agent-and-review.md"
@@ -194,6 +197,9 @@ These reads still require conversion; no conversion is claimed here:
 - The worker defines 14 unconditional and four optional schedules, including campaign
   and orphan repair; its dispatcher also runs periodic passes, so these need event
   producers and one consolidated recovery facility before their timers can be removed.
+- Beast's release-healer timer rereads GitHub release-chain state every five minutes;
+  release/workflow events must own normal checks, with bounded shared repair preserving
+  stalled-release recovery before this separate timer can be removed.
 - The `identity-sync` container invokes WorkOS reconciliation every 300 s; verified
   provider webhooks must replace normal reads, with ordered catch-up in shared recovery.
 
