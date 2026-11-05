@@ -1,0 +1,7 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/polling-display-events"
+  at: "2026-11-05T17:15:44Z"
+  kind: reread
+  status: warning
+  method: "Read the preparation lifecycle section against display_preparation.py, worker_wakes.py, the display queue migration, DisplayProjectionJob, enqueue_display and source enqueue SQL triggers. Other display read and Zero code was not re-verified."
+  details: "Queue commit notifications replace the five-second idle read; startup and reconnect drain durable requests, known retry and lease deadlines remain, listener loss parks reads, and failure-only database backoff remains."

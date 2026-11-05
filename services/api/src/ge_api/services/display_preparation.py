@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -35,12 +34,14 @@ from ge_api.services.trial_display import (
     enqueue_display,
     save_trial_display,
 )
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
 MAX_ATTEMPTS = 5
+DISPLAY_QUEUE_SUBJECT = "queue:display-preparation"
 
 
 async def backfill_display_jobs(
@@ -150,8 +151,9 @@ async def prepare_one_display(
     original_storage: ObjectStorage | None = None,
 ) -> bool:
     """Lease one request and acknowledge only the generation actually prepared."""
-    now = datetime.now(UTC)
     async with factory() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        assert now is not None
         request = await session.scalar(
             sa.select(DisplayProjectionJob)
             .where(
@@ -247,12 +249,14 @@ async def prepare_one_display(
         )
         if request is None or request.lease_id != lease:
             return True
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        assert now is not None
         if request.generation != generation or scrub_changed:
-            request.available_at = datetime.now(UTC)
+            request.available_at = now
             request.attempts = 0
             request.lease_id = None
         elif failed:
-            request.available_at = datetime.now(UTC) + timedelta(
+            request.available_at = now + timedelta(
                 seconds=min(300, 2**request.attempts)
             )
             request.error = "preparation_failed"
@@ -261,6 +265,44 @@ async def prepare_one_display(
             await session.delete(request)
         await session.commit()
     return True
+
+
+async def _next_display_delay(
+    factory: async_sessionmaker[AsyncSession],
+) -> float | None:
+    """Read one earliest retry or lease deadline using the database's clock."""
+    async with factory() as session:
+        delay = await session.scalar(
+            sa.select(
+                sa.extract(
+                    "epoch",
+                    DisplayProjectionJob.available_at - sa.func.clock_timestamp(),
+                )
+            )
+            .where(
+                sa.or_(
+                    DisplayProjectionJob.attempts < MAX_ATTEMPTS,
+                    DisplayProjectionJob.lease_id.is_not(None),
+                )
+            )
+            .order_by(DisplayProjectionJob.available_at, DisplayProjectionJob.job_id)
+            .with_for_update(nowait=True)
+            .limit(1)
+        )
+    return max(0, float(delay)) if delay is not None else None
+
+
+async def _wait_for_display_change(
+    changed: asyncio.Event, stop: asyncio.Event, delay: float | None
+) -> None:
+    """Wait for one queue change, shutdown, or a known retry or lease deadline."""
+    waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
+    try:
+        await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waits:
+            wait.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
 
 
 async def run_display_preparation(
@@ -272,14 +314,21 @@ async def run_display_preparation(
     original_storage: ObjectStorage | None = None,
 ) -> None:
     """Consume one request at a time; expired leases recover after process failure."""
-    while not stop.is_set():
-        try:
-            worked = await prepare_one_display(
-                factory, storage, secrets, lane_outputs, original_storage
-            )
-        except Exception:  # noqa: BLE001 -- a temporary database outage retries next poll
-            logger.exception("display preparation queue unavailable")
-            worked = False
-        if not worked:
-            with suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=5)
+    backoff = 1.0
+    with worker_wakes.subscription([DISPLAY_QUEUE_SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            delay = None
+            if worker_wakes.available:
+                try:
+                    if await prepare_one_display(
+                        factory, storage, secrets, lane_outputs, original_storage
+                    ):
+                        backoff = 1.0
+                        continue
+                    delay = await _next_display_delay(factory)
+                    backoff = 1.0
+                except Exception:  # noqa: BLE001 -- retry a failed database operation
+                    logger.exception("display preparation queue unavailable")
+                    delay, backoff = backoff, min(30.0, backoff * 2)
+            await _wait_for_display_change(changed, stop, delay)

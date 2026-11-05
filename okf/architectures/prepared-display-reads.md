@@ -12,6 +12,8 @@ sources:
   - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
   - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/services/worker_wakes.py"
+  - "services/api/migrations/versions/20261105_display_queue_wakes.py"
   - "services/api/src/ge_api/services/display_scrub.py"
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
@@ -67,6 +69,29 @@ during a lease; expired leases can be retried. Five failed attempts leave a visi
 failure state until re-enqueued. Historical backfill scans bounded UUID-ordered pages.
 A failed scrub-material lookup withholds content. Purge deletes derived playback as
 well as pending preparation work.
+
+The consumer subscribes to `queue:display-preparation` on the worker's existing
+`ge_live_changes` listener before its first queue read. Queue inserts, deletions and
+changes to availability, generation, lease or attempts notify at commit, including
+writes from source-change SQL triggers. Notifications carry no display content and
+do not change read authorization. The durable queue remains the source of work.
+Startup and listener reconnect drain that queue; listener loss parks the consumer
+until reconnect without fallback reads. Each database session closes before an idle
+wait. One timer tracks the earliest eligible request's stored `available_at`, covering
+failed retries and another worker's lease expiry, and queue changes replace that timer.
+Claims and deadline calculations use the database clock. Failed database operations
+back off from one to thirty seconds while the listener is available; exhausted
+unleased requests do not schedule a deadline. Shutdown interrupts idle waits and
+lets active preparation finish.
+
+On 2026-11-05, three warm 10.2-second idle runs against the empty local
+`ge_test_polling_display` queue each made three queue SELECTs before this change:
+one initial claim and two five-second polls. Each equivalent run afterward made
+two startup SELECTs (claim and earliest deadline), then no timer-triggered queue
+reads. Queue rows were unchanged before and after both measurements. The local
+PostgreSQL notification tests cover source-trigger writes, rollback, retry and lease
+deadlines, generation fencing, row-lock recovery and listener reconnect. Cold-cache
+and deployed measurements were not run.
 
 Credential mutations increment one indexed user scrub generation, without deleting
 or enqueuing that user's historical trials. Every prepared REST metadata or chunk
