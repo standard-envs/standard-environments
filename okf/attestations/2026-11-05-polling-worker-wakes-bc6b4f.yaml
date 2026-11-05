@@ -61,3 +61,17 @@
   status: pass
   method: "Read the worker cancellation, connection lifecycle and Waking and timers passages against WorkerWakes, TaskShareAuthorizationListener, image_compose._run, process_image_build, JobService launch and worker serve. Listener unavailability uses the existing preparation deferral and restores its attempt; shutdown closes LISTEN before worker draining. Existing browser paths, other worker waits, Temporal schedules and Zero authorization timers were not re-verified."
   details: "Timerless image-build cancellation watches committed job cancellation and owner suspension, releases read sessions before waiting, and keeps job/spec pending through listener failure."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-review"
+  at: "2026-11-05T19:57:24Z"
+  kind: reread
+  status: pass
+  method: "Read only the worker cancellation passages against WorkerWakes.require_available, JobService.claim_and_launch, process_image_build and image_compose._run. Read the migrated test fixture path through Alembic upgrade(head), the suspension trigger migration and the image/listener regression tests. Other worker waits, browser paths, schedules and remaining note bodies were not re-verified."
+  details: "Unavailable listeners defer before composition without charging; listener loss after a real child spawn is reaped and charged through retry exhaustion with job/spec terminal parity and retained started_at. Four regressions fail before the fix and pass afterward; the real-PG suspension trigger test passes. Three existing SSE terminal-event assertions remain baseline failures reproduced on pre-fix source."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-review"
+  at: "2026-11-05T19:57:24Z"
+  kind: reread
+  status: pass
+  method: "Read only the worker cancellation passages against WorkerWakes.require_available, JobService.claim_and_launch, process_image_build and image_compose._run. Read the migrated test fixture path through Alembic upgrade(head), the suspension trigger migration and the image/listener regression tests. Other worker waits, browser paths, schedules and remaining note bodies were not re-verified."
+  details: "Unavailable listeners defer before composition without charging; listener loss after a real child spawn is reaped and charged through retry exhaustion with job/spec terminal parity and retained started_at. Four regressions fail before the fix and pass afterward; the real-PG suspension trigger test passes. Three existing SSE terminal-event assertions remain baseline failures reproduced on pre-fix source."

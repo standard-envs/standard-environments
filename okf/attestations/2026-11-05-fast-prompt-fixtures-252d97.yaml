@@ -1,0 +1,19 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/fast-prompt-fixtures"
+  at: "2026-11-05T17:20:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed discovery-test paragraphs against listing, import, bundle and score-projection operations, the shared helper and every _many_tasks call site; checked the fixture drain from main and full Task-read predicate on a fresh database. Validated the review concern against both exact parity cases on another fresh database: a read-only observer saw dev-header BENCHMARK-to-PRIVATE queue marks drained by the real import commit before the strict projection oracle. Read remaining note text for consistency without re-verifying unrelated browser, publication or Task QA claims."
+  details: "Two real imports bootstrap distinct CAS-backed seeded members, with guarded empty score refresh completion and real-reimport row/projection parity. The 1,001-member assertions, lexical references and full Task-read budget remain. The review claim of pending reimport score marks was invalid; a three-line comment records the real commit lifecycle without adding a drain."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/fast-prompt-fixtures"
+  at: "2026-11-05T17:25:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for their prompt-workspaces source links and references to the changed fixture/test files; these notes are named through the changed architecture note. Their prose and unrelated Task QA production paths were not reread or runtime-verified."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/fast-prompt-fixtures"
+  at: "2026-11-05T17:25:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for their prompt-workspaces source links and references to the changed fixture/test files; these notes are named through the changed architecture note. Their prose and unrelated Task QA production paths were not reread or runtime-verified."

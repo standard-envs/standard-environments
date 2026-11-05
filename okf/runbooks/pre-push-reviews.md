@@ -4,7 +4,7 @@ title: "Pre-push reviews"
 description: "Independent Codex and Claude reviews and the receipts checked before a branch's first push."
 resource: "scripts/review_receipt.py"
 tags: [runbook, review, tooling]
-timestamp: "2026-10-15T21:29:42.776989+00:00"
+timestamp: "2026-11-05T16:59:17+00:00"
 status: stable
 sources:
   - "scripts/review_receipt.py"
@@ -16,7 +16,8 @@ sources:
   - "scripts/watch_pr_hook.py"
   - "cli/tests/test_watch_pr_hook.py"
   - ".codex/hooks.json"
-related: []
+related:
+  - "okf/runbooks/pants-pilot.md"
 depends_on: []
 implements: []
 supersedes: []
@@ -120,6 +121,10 @@ The `make test-*` suites run the same way. A test not marked
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
 surface. Repository-wide test runs remain disabled.
+
+The [Pants pilot](pants-pilot.md) stopped at native consumption of the unchanged
+workspace `uv.lock`; it supplies no replacement selector or test result cache.
+The hook and coverage map described here remain the authoritative gate.
 
 ## Recording the coverage map
 

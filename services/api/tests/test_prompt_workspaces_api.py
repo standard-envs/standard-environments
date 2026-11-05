@@ -743,7 +743,7 @@ async def test_one_appended_sentence_edits_all_sixteen_instructions(
 ) -> None:
     """Sixteen drafts each gain a second revision whose only change is `instruction.md`,
     and the editor reads the same text from the same draft."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     assert len(ids) == 16
 
@@ -796,7 +796,7 @@ async def test_a_second_bulk_edit_resumes_the_drafts(
     client, session, bundle_storage, users, repo, tmp_path
 ) -> None:
     """The same tasks get another revision on the same drafts, never a second draft."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     first = await _bulk(
         client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}
@@ -818,11 +818,11 @@ async def test_a_second_bulk_edit_resumes_the_drafts(
 
 
 async def test_a_replace_edits_the_matching_instructions_and_names_the_rest(
-    client, session, users, repo, tmp_path
+    client, session, users, repo, tmp_path, bundle_storage
 ) -> None:
     """Ten of sixteen instructions hold the text: those become drafts, and the six
     others come back unchanged with a reason and no draft."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     new = f"{MARKER} Use review-orchestrator."
 
@@ -943,7 +943,9 @@ async def test_a_replace_that_would_pass_the_file_cap_leaves_the_task_alone(
 ) -> None:
     """The edited length is known before replacing, so an edit that would grow an
     instruction past the draft file cap is reported and never built in memory."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=2)
+    benchmark_id, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=2
+    )
     ids = await _task_ids(client, benchmark_id)
     path = (await _listing(client, benchmark_id)).json()["tasks"][0]["path"]
     assert (await _put(client, benchmark_id, path, b"e" * 100_000)).status_code == 200
@@ -962,13 +964,15 @@ async def test_a_replace_that_would_pass_the_file_cap_leaves_the_task_alone(
 
 
 async def test_a_bulk_edit_holds_an_upload_slot(
-    client, users, repo, tmp_path, monkeypatch
+    client, users, repo, tmp_path, monkeypatch, session, bundle_storage
 ) -> None:
     """Each task's bundle is read and rewritten, so a bulk edit takes one of the
     caller's upload slots like the file and overlay routes."""
     from ge_api import deps
 
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=2)
+    benchmark_id, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=2
+    )
     ids = await _task_ids(client, benchmark_id)
     monkeypatch.setitem(deps._uploads_in_flight, OWNER, deps.MAX_UPLOADS_PER_USER)
 
@@ -984,7 +988,9 @@ async def test_the_listing_names_each_drafts_revision_and_other_changes(
 ) -> None:
     """A launch needs each draft's current revision, and the Edited prompts arm names
     a draft that changes more than its instruction, such as its grader."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=2)
+    benchmark_id, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=2
+    )
     ids = await _task_ids(client, benchmark_id)
     done = await _bulk(
         client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}
@@ -1555,7 +1561,7 @@ async def test_a_view_grantee_reads_the_committed_prompts_and_changes_nothing(
 ) -> None:
     """A View share reads the repository's prompts, not the drafts on them, since
     authoring keeps drafts from it; a write answers as missing."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     await _put(client, benchmark_id, TEMPLATE, b"Review it badly.\n")
     drafted = await _bulk(
@@ -1593,7 +1599,7 @@ async def test_an_edit_grantee_works_the_owners_drafts(
 ) -> None:
     """A benchmark has one workspace, so an Edit share's file save and instruction
     edit land in the owner's drafts, and the owner reads them back."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     owners = await _bulk(
         client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}
@@ -1626,7 +1632,7 @@ async def test_a_read_only_role_reads_the_committed_prompts_of_any_share(
 ) -> None:
     """A role that cannot write gets the tab and reads like a View share, even when the
     grant says Edit: authoring refuses it the drafts an editor would read."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     drafted = await _bulk(
         client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}
@@ -1651,7 +1657,7 @@ async def test_an_archived_benchmark_reads_as_committed_to_an_edit_share(
 ) -> None:
     """Archiving ends an Edit grant's reach into drafts, as authoring does; the owner
     keeps reading theirs."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    benchmark_id, _ = await _many_tasks(client, session, bundle_storage, repo, tmp_path)
     ids = await _task_ids(client, benchmark_id)
     drafted = await _bulk(
         client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}

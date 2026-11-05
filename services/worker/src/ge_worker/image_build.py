@@ -455,11 +455,15 @@ async def process_image_build(
         # Docker and certification can take minutes; the launch activity
         # heartbeats Temporal while no database transaction is held here.
         await session.commit()
-        result = await image_compose.compose_build_spec(
-            spec,
-            progress=publish_progress,
-            wait_cancelled=wait_cancelled,
-        )
+        try:
+            result = await image_compose.compose_build_spec(
+                spec,
+                progress=publish_progress,
+                wait_cancelled=wait_cancelled,
+            )
+        except WorkerWakesUnavailable as exc:
+            # The cancellation wait runs after _run has spawned its child.
+            raise ImageBuildJobError(f"WorkerWakesUnavailable: {exc}") from exc
         if result.spec.digest != row.spec_digest:
             raise ImageBuildJobError(
                 "composer returned a result for a different content address"
