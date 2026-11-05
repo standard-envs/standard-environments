@@ -106,6 +106,7 @@ Regenerate each lockfile with its own package manager, never by hand: `uv lock`,
 A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
 Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
+For the same reason, pass `--no-build-package <package>` to every `uv lock` and `uv sync` that touches the fixed package, so it must arrive as a wheel and its build backend never runs; no third-party package in either `uv.lock` builds from source, and only the `harbor` git dependencies need a build.
 Run the floor test again; it passes against the new lockfiles.
 
 ## 7. Write the research note
