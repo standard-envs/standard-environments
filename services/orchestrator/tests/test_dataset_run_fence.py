@@ -17,6 +17,10 @@ from temporalio.exceptions import ApplicationError
 import ge_api.testing as db_fixtures
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_orchestrator.dataset_activities import _RUN_STAGES, DatasetActivities
+from ge_orchestrator.dataset_workflow import (
+    DatasetCancellationInput,
+    DatasetFailureInput,
+)
 
 #: The API suite's migrated test database and user rows, shared rather than rebuilt.
 database_url = db_fixtures.database_url
@@ -227,6 +231,33 @@ async def test_the_current_attempt_and_a_repeated_finalizer_still_write(
     await activities._update(str(run_id), **write)
 
     assert await _status_and_stage(session, run_id) == after
+
+
+@pytest.mark.parametrize(
+    ("status", "finalizer"),
+    [("cancelled", "mark_failed"), ("failed", "mark_cancelled")],
+)
+async def test_a_finalizer_keeps_the_status_a_run_already_finished_with(
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    finalizer: str,
+) -> None:
+    """A run finished another way stays so, and the finalizer does not raise."""
+    run_id = await _run_at(session, users, status, "complete")
+    activities = _activities(session, monkeypatch)
+
+    if finalizer == "mark_failed":
+        await activities.mark_failed(
+            DatasetFailureInput(
+                run_id=str(run_id), definition_id=str(uuid4()), error_code="late"
+            )
+        )
+    else:
+        await activities.mark_cancelled(DatasetCancellationInput(run_id=str(run_id)))
+
+    assert await _status_and_stage(session, run_id) == (status, "complete")
 
 
 async def test_a_write_to_a_missing_run_is_still_named_missing(

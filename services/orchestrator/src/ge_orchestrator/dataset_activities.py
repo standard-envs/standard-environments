@@ -604,6 +604,15 @@ class DatasetActivities:
         )
         raise ApplicationError(code, type=code, non_retryable=True)
 
+    async def _finalize(self, run_id: str, **values: object) -> None:
+        """Write a finished status; a run already finished another way keeps that one,
+        so the workflow still ends with its own error rather than the fence's."""
+        try:
+            await self._update(run_id, preserve_cancel_requested=False, **values)
+        except ApplicationError as exc:
+            if exc.type != "dataset_attempt_superseded":
+                raise
+
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
         admission_definition = _admission_contract(context.definition)
         report = await asyncio.to_thread(
@@ -1234,7 +1243,7 @@ class DatasetActivities:
     @_heartbeating
     async def mark_failed(self, request: DatasetFailureInput) -> None:
         """Mark the run failed with the stage's error code and detail."""
-        await self._update(
+        await self._finalize(
             request.run_id,
             status="failed",
             error_code=request.error_code,
@@ -1246,7 +1255,7 @@ class DatasetActivities:
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
         # Ticket 124 owns envelope reclamation. Cancellation retains evidence
         # and only finalizes the durable run projection.
-        await self._update(
+        await self._finalize(
             request.run_id,
             stage="complete",
             status="cancelled",
