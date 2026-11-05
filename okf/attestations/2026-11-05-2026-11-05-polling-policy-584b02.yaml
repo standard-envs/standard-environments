@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for CLAUDE.md and watcher references and read the pre-push watcher command/arming sections; CLAUDE.md now overrides legacy repeated-watcher arming with event delivery or action-triggered --once snapshots. The complete runbooks and their other source contracts were not reread."
   details: "CLAUDE.md monitoring policy changes; legacy watcher runbook instructions are explicitly superseded pending authenticated event delivery."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T20:56:02Z"
+  kind: reread
+  status: pass
+  method: "Read the conversion-scope paragraph and CLAUDE Code10 against the approved plan: one bounded shared reconcile per application deployment, not one cross-deployment coordinator. Existing owner interfaces retain credentials; independent tooling uses completion or explicit checks. No runtime or infrastructure verification."
+  details: "Clarify the approved deployment boundary without adding per-service or per-tool polling exceptions."
