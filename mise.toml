@@ -38,7 +38,8 @@ set -o pipefail
 mkdir -p ../logs
 # Restarted on a HEAD move, not left to the file watcher: it went deaf on 2026-10-05
 # and served day-old code after fast-forwards; polling this tree cost half a core.
-NEXT_PUBLIC_GE_API_URL=http://localhost:8001 uv run python ../scripts/web_dev.py --before "pnpm install --frozen-lockfile" pnpm dev 2>&1 | tee -a "../logs/web-$(date +%F).log"
+# Each start reinstalls web's packages (-B) and links the ones Zero's shared sources need.
+NEXT_PUBLIC_GE_API_URL=http://localhost:8001 uv run python ../scripts/web_dev.py --before "make -C .. -B web/node_modules services/zero/node_modules" pnpm dev 2>&1 | tee -a "../logs/web-$(date +%F).log"
 """
 
 [tasks.worker]
