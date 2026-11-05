@@ -393,7 +393,10 @@ async def _completion_read(
         """Find the group's round, then plan the work that fills it."""
         owner = await _owner(session, principal, owner_id, dataset=dataset, kind=kind)
         if owner.benchmark is not None:
-            require_launchable(owner.benchmark, can_edit=owner.can_edit)
+            require_launchable(
+                owner.benchmark,
+                can_launch=owner.can_edit or owner.benchmark.visibility == "public",
+            )
         found = await model_group_round_gap(
             session,
             owner,

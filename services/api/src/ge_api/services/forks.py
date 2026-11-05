@@ -67,8 +67,10 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
     require_members,
+    require_unpublished,
 )
 from ge_api.services.orgs import fork_org
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.visibility import runnable_to
 from ge_core.bundle import (
@@ -420,7 +422,10 @@ async def fork_for_user(
                 CustomBenchmarkTask.task_id.in_(list(parents))
             )
         ),
-        benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
+        sa.or_(
+            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
+            public_benchmark(),
+        ),
     )
     if benchmark_id is not None:
         await load_owned(session, principal, benchmark_id)
@@ -454,6 +459,7 @@ async def fork_for_user(
                 session, principal, benchmark_id, for_update=True
             )
             require_live(benchmark)
+            require_unpublished(benchmark, principal)
             # Review (PR 1331): the builder is the only caller and always names a
             # benchmark, so this set never arrives without one and stays a parameter.
             if expected_task_ids is not None:

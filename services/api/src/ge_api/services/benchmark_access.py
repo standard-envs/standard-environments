@@ -27,10 +27,11 @@ from ge_api.services.task_access import (
     benchmark_grant as benchmark_grant,
 )
 from ge_api.services.task_access import (
-    shared_task as shared_task,
+    public_benchmark,
+    visible_to,
 )
 from ge_api.services.task_access import (
-    visible_to,
+    shared_task as shared_task,
 )
 from ge_core.ports.identity import Principal, Role
 
@@ -48,13 +49,21 @@ def edit_grant_applies(principal: Principal, benchmark: CustomBenchmark) -> bool
 def benchmark_access(
     principal: Principal, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
-    """Owners and operators retain access; other accounts need an explicit grant."""
+    """Owners and operators retain access; other accounts need an explicit grant, or
+    for reads a published benchmark."""
     if principal.is_admin:
         return sa.true()
     return sa.or_(
         CustomBenchmark.owner_id == principal.user_id,
         benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
+        sa.false() if edit else public_benchmark(),
     )
+
+
+def launch_access(principal: Principal) -> sa.ColumnElement[bool]:
+    """Who may launch runs over the benchmark: Edit access, or any signed-in account
+    on a published benchmark."""
+    return sa.or_(benchmark_access(principal, edit=True), public_benchmark())
 
 
 async def lock_task_benchmark_grants(
@@ -110,7 +119,10 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
             sa.or_(
                 CustomBenchmark.owner_id == principal.user_id,
                 sa.and_(
-                    benchmark_grant(principal, CustomBenchmark.benchmark_id),
+                    sa.or_(
+                        benchmark_grant(principal, CustomBenchmark.benchmark_id),
+                        public_benchmark(),
+                    ),
                     ~unapproved,
                 ),
             ),

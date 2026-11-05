@@ -90,8 +90,13 @@ export async function fetchTaxonomyRegistry(
 export const benchmarkWireSchema = z.object({
   benchmark_id: z.string().uuid(),
   owner_id: z.string(),
+  owner_name: z.string().nullable().optional(),
   can_edit: z.boolean().optional(),
   can_share: z.boolean().optional(),
+  can_launch: z.boolean().optional(),
+  can_publish: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  published_at: z.string().datetime({ offset: true }).nullable().optional(),
   has_prompts: z.boolean().optional(),
   name: z.string(),
   description: z.string(),
@@ -119,8 +124,18 @@ export interface CustomBenchmarkFields {
 export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly benchmarkId: string;
   readonly ownerId: string;
+  /** The owner's display name, shown on Community cards. */
+  readonly ownerName?: string | null;
   readonly canEdit?: boolean;
   readonly canShare?: boolean;
+  /** Edit access, or a published benchmark any signed-in account may run. */
+  readonly canLaunch?: boolean;
+  /** An admin, who may publish or unpublish it. */
+  readonly canPublish?: boolean;
+  /** Published and the caller no admin: its fields and members stay as published. */
+  readonly locked?: boolean;
+  /** When an admin published it to Community; null while private. */
+  readonly publishedAt?: string | null;
   /** A repository keeps this benchmark and the caller may open its Prompts. */
   readonly hasPrompts?: boolean;
   readonly visibility: "private" | "public";
@@ -136,8 +151,13 @@ export function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): Cu
   return {
     benchmarkId: wire.benchmark_id,
     ownerId: wire.owner_id,
+    ownerName: wire.owner_name,
     canEdit: wire.can_edit,
     canShare: wire.can_share,
+    canLaunch: wire.can_launch,
+    canPublish: wire.can_publish,
+    locked: wire.locked,
+    publishedAt: wire.published_at,
     hasPrompts: wire.has_prompts,
     name: wire.name,
     description: wire.description,
@@ -241,6 +261,21 @@ export async function updateCustomBenchmark(
         method: "PATCH",
         body: JSON.stringify(fieldsBody(fields)),
       }),
+    ),
+  );
+}
+
+/** Publishes the benchmark to Community, or makes it private again; admins only. */
+export async function setBenchmarkPublished(
+  benchmarkId: string,
+  published: boolean,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await fetchCustomBenchmarkJson(
+        `/custom-benchmarks/${benchmarkId}/${published ? "publish" : "unpublish"}`,
+        { method: "POST" },
+      ),
     ),
   );
 }
@@ -599,6 +634,32 @@ export async function removeBenchmarkShare(id: string, userId: string) {
   await fetchCustomBenchmarkJson(`/custom-benchmarks/${id}/shares/${encodeURIComponent(userId)}`, { method: "DELETE" });
 }
 
+
+/** What the Community list narrows to: name or description text and one key per axis. */
+export interface CommunityFilters {
+  readonly q?: string;
+  readonly domain?: string;
+  readonly capability?: string;
+}
+
+/** Published live benchmarks, newest published first, read page by page. */
+export async function fetchCommunityBenchmarks(
+  filters: CommunityFilters = {},
+  signal?: AbortSignal,
+): Promise<readonly CustomBenchmark[]> {
+  const benchmarks: CustomBenchmark[] = [];
+  for (;;) {
+    const params = new URLSearchParams({ public: "true", limit: "200", offset: String(benchmarks.length) });
+    if (filters.q?.trim()) params.set("q", filters.q.trim());
+    if (filters.domain) params.set("domain", filters.domain);
+    if (filters.capability) params.set("capability", filters.capability);
+    const page = benchmarkPageWireSchema.parse(
+      await fetchCustomBenchmarkJson(`/custom-benchmarks?${params}`, { signal }),
+    );
+    benchmarks.push(...page.items.map(benchmarkFromWire));
+    if (page.items.length === 0 || benchmarks.length >= page.total) return benchmarks;
+  }
+}
 
 /** Every live benchmark explicitly shared with the current account. */
 export async function fetchSharedCustomBenchmarks(signal?: AbortSignal) {

@@ -252,6 +252,7 @@ async def test_a_public_benchmark_is_deleted_only_by_an_admin(
     """D8: its owner cannot delete it while it is public; an admin can at once."""
     benchmark, _, _ = await _seeded(session)
     benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
     await session.flush()
 
     assert (await _preview(client, benchmark, OWNER)).status_code == 404
@@ -318,7 +319,7 @@ async def test_a_benchmark_made_public_mid_delete_is_not_deleted(
         await session.execute(
             sa.update(CustomBenchmark)
             .where(CustomBenchmark.benchmark_id == benchmark_id)
-            .values(visibility="public")
+            .values(visibility="public", published_at=datetime.now(UTC))
             .execution_options(synchronize_session=False)
         )
         return outcome

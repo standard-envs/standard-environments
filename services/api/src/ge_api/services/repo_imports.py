@@ -46,6 +46,7 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     replace_owned_tasks,
     require_live,
+    require_unpublished,
 )
 from ge_api.services.human_review_bindings import review_binding
 from ge_api.services.owner_trust import TrustRefused, trust_task
@@ -1210,6 +1211,7 @@ async def link_benchmark(
     # and holding the benchmark is what keeps an archive from racing the link.
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     require_live(benchmark)
+    require_unpublished(benchmark, principal)
     if benchmark.owner_id != source.owner_id:
         raise RepoImportRefused("the benchmark and the repository have other owners")
     # The set's link and the benchmark's may be two rows; an archived one is dropped.

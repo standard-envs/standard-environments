@@ -10,10 +10,16 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
     """Serialize caller edit/share authority and benchmark lifecycle."""
     benchmark = row.benchmark
     can_share = principal.is_admin or benchmark.owner_id == principal.user_id
+    live = benchmark.archived_at is None and benchmark.deletion_started_at is None
     return CustomBenchmarkRead(
         can_edit=edit_grant_applies(principal, benchmark)
         and (can_share or row.edit_granted),
         can_share=can_share,
+        can_launch=live and row.launch_granted,
+        can_publish=principal.is_admin and (live or benchmark.visibility == "public"),
+        locked=benchmark.visibility == "public" and not principal.is_admin,
+        owner_name=row.owner_name,
+        published_at=benchmark.published_at,
         # This read took `benchmark_access`, the check every Prompts read makes. An
         # unapproved generated member stays fenced by `shared_task`: Prompts serves
         # repository files, not that task, and no kept benchmark held one on 2026-11-02.

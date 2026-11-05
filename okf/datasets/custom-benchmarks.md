@@ -1,7 +1,7 @@
 ---
 type: dataset
 title: "Custom Benchmarks and One-Step Forks"
-description: "Private, user-owned benchmarks of exact owned task versions: the fork path, image inheritance, private saves, membership, and runs over them."
+description: "User-owned benchmarks of exact owned task versions, private until an admin publishes one to Community: the fork path, image inheritance, private saves, membership, publishing, and runs over them."
 resource: "services/api/src/ge_api/services/custom_benchmarks.py"
 tags:
   - dataset
@@ -17,6 +17,10 @@ sources:
   - "services/api/src/ge_api/services/task_access.py"
   - "services/api/src/ge_api/services/task_capabilities.py"
   - "services/api/src/ge_api/services/benchmark_sharing.py"
+  - "services/api/src/ge_api/services/benchmark_publishing.py"
+  - "services/api/migrations/versions/20261105_custom_benchmark_publication.py"
+  - "web/src/app/(app)/benchmarks/custom/community-index.tsx"
+  - "web/src/components/benchmark-sections.tsx"
   - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
@@ -252,7 +256,8 @@ A custom benchmark is a user's own ordered list of owned tasks, with a name,
 a description, taxonomy and up to 20 tags of at most 128 characters each. Each taxonomy
 key list holds at most 32 keys of at most 128 characters, bounds above every
 registry cap, so oversized input is refused before the registry reads it. Owners, operators
-and named recipients can read it; it never enters `/datasets`, the catalog filters or their facets.
+and named recipients can read it, and every signed-in account once an admin publishes it
+(Publishing); it never enters `/datasets`, the catalog filters or their facets.
 The benchmark has no converter, licence or upstream source; individual member
 tasks retain their own provenance and licensing.
 
@@ -269,6 +274,46 @@ Shared editors refresh both owned and shared benchmark lists after field or arch
 Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior. Task detail and workspace responses share the `task_capabilities.py` projection for `can_run` and `can_save_private`; workspace edit checks remain separate. The task page disables launch when `can_run` is false. Each member row of `GET /custom-benchmarks/{id}/tasks` carries the same `can_run` for the caller (false when it is not stated), and the benchmark page offers Fork on a member only when it is true and the caller can write; every member keeps Open, which goes to `/tasks/{id}`, so a View grantee opens any member but forks none. Custom-group submission checks that predicate for every selected member after benchmark access, including comparisons and reruns. The full source membership snapshot includes hidden members even when a visible subset is selected. An all-members launch refuses if any member lacks execution authority.
 
 Grants live in `custom_benchmark_shares`; `task_access.py` owns the task and benchmark-grant predicates; `benchmark_access.py` composes evaluation access from those predicates. `visibility.py` keeps the existing task-predicate imports available to callers without a reverse dependency. Read paths check grants in the database. `campaign_job` is the one job grant outside benchmark sharing: a job a campaign board links to opens to every signed-in user on the job read and the live stream, never its logs, and only while the board is readable ("Campaign contributions" in `okf/architectures/run-submission.md`). Run-group detail, slot, batch and cohort-anchor reads share one authorization helper; a batch checks foreign groups in one grant query while preserving requested order and duplicate IDs. Authoring writes hold task-family, task/draft and granting-benchmark locks through their final authorization check and commit, serializing downgrade, revocation, archive and member removal. Job polling, retained logs and trial streams apply the same shared-evidence boundary while preserving owner/operator access. Open ordinary trial streams recheck their grant and immutable job/trial privacy; their authorization cache distinguishes each job and trial. Draft streams retain their existing task/draft cache scope. Grant changes call the user-scope entry point in `task_share_invalidation`, which owns local transaction invalidation and PostgreSQL notification delivery; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
+
+## Publishing
+
+An admin (`Admin`: role admin or dev) publishes a live benchmark with `POST /custom-benchmarks/{id}/publish`
+and makes it private again with `POST .../unpublish`. Both are idempotent and run `set_published` in
+`services/benchmark_publishing.py`, which an owner's approved request will call later. Publishing sets
+`visibility = 'public'`, `published_at` and `published_by` together (the check
+`ck_custom_benchmarks_published_when_public` pairs them), and clears every replica's cached trial-stream
+grants (`invalidate_all_share_authorization`). It is refused for an archived or deleting benchmark (409), and,
+with the share dialog's message, while a member is a generated task awaiting security approval (422).
+
+A published benchmark acts as a View grant to every signed-in account, plus launch rights, on every lane:
+
+- **Read**: `benchmark_access(edit=False)` admits it, so its detail, members, leaderboard, Run scores,
+  Analyze and Zero leaderboard pages open; `shared_group` opens its ordinary groups, jobs, trials and
+  reports; `public_member` in `task_access.py` makes each member readable, which also lists it in `/tasks`.
+  Owner-only (private skill overlay) and draft-revision groups stay their submitter's.
+- **Run and fork**: `public_member` is part of `runnable_to`, so a member runs and forks for anyone signed
+  in, lab accounts included, as a Library task does. `launch_access` admits the benchmark-wide launch, Run
+  again and round completion. A fork lands private under the forker's org.
+- **Not granted**: Edit. Leaderboard settings, comparison and model groups, group watches, Prompts drafts,
+  sharing and Task QA keep their owner, editor and operator rules.
+
+While published, the owner and editors cannot change its fields or members: rename, reorder, remove,
+append, fork into it, archive and linking a repository all refuse with 409 ("this benchmark is published;
+only an admin changes it now"), and a private save of a member leaves the published pin where it was.
+Admins can. Deleting stays admin-only (`can_delete`). A signed-out visitor still reaches none of it.
+
+`GET /custom-benchmarks?public=true` lists published live benchmarks, newest published first, with `q`
+(name or description), `domain` and `capability` (one key each); `shared=true` keeps matching explicit
+grants only, and the two together are a 422. Reads carry `owner_name`, `published_at`, `can_launch`,
+`can_publish` and `locked` (published, and the caller no admin).
+
+The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
+one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
+Library and above the Community list. The detail page shows a `community` chip, the owner, and a band
+saying anyone signed in can read, run and fork it; an admin's menu holds Publish to Community or Unpublish
+from Community. A locked owner keeps Share and loses Edit, Archive and the member table's reorder and
+remove; a reader without Edit gets the selection and launcher from `can_launch`. Community benchmarks
+count nowhere in the Library or the landing site's benchmark number.
 
 ## Forking
 
@@ -354,8 +399,8 @@ pass Postgres's 32,767 limit), never re-inserting a row, so it takes no lock on 
 ordinal)` key is `DEFERRABLE INITIALLY IMMEDIATE` so one statement can permute
 it. Taxonomy keys are validated against
 `TAXONOMY_REGISTRY` (domain and capability need a primary, the registry's caps
-apply) and stored with its version. `visibility: public` is refused with 422
-until publishing exists. Names are unique per owner among live benchmarks;
+apply) and stored with its version. `visibility: public` is refused with 422 on create
+and update; an admin publishes with `POST /custom-benchmarks/{id}/publish` (Publishing). Names are unique per owner among live benchmarks;
 archiving frees the name and refuses further edits, forks and launches (409).
 `GET /custom-benchmarks` is a `Page` (`limit`, `offset`) of the caller's live
 benchmarks, most recently changed first. Every response under

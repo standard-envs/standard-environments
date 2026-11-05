@@ -1,0 +1,387 @@
+"""An admin's publish opens a custom benchmark to every signed-in account: read, run
+and fork, never edit; the owner's own changes wait for an admin."""
+
+from datetime import UTC, datetime
+
+import pytest
+import sqlalchemy as sa
+from test_custom_benchmarks_api import (
+    BODY,
+    OWNER,
+    STRANGER,
+    _benchmark_with_forks,
+    _forks,
+    _versions,
+)
+
+from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup, Trial
+from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
+from ge_api.testing import as_user
+
+ADMIN = "dev-admin"
+LAB = "dev-lab"
+
+
+async def _publish(client, benchmark_id, *, user=ADMIN, published=True):
+    """Publish or unpublish over the API and return the response."""
+    action = "publish" if published else "unpublish"
+    return await client.post(
+        f"/custom-benchmarks/{benchmark_id}/{action}", headers=as_user(user)
+    )
+
+
+async def test_only_an_admin_publishes_and_unpublishes(client, session, users) -> None:
+    """The owner cannot publish their own benchmark yet; an admin can, and the
+    response records when and that it may be undone."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+
+    assert (await _publish(client, benchmark_id, user=OWNER)).status_code == 403
+    published = await _publish(client, benchmark_id)
+    assert published.status_code == 200, published.text
+    assert published.json()["visibility"] == "public"
+    assert published.json()["published_at"] is not None
+    assert published.json()["can_publish"] is True
+    row = await session.get(CustomBenchmark, benchmark_id, populate_existing=True)
+    assert row.published_by == ADMIN
+
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    again = await session.get(CustomBenchmark, benchmark_id, populate_existing=True)
+    assert again.published_at == row.published_at
+
+    assert (
+        await _publish(client, benchmark_id, user=OWNER, published=False)
+    ).status_code == 403
+    private = await _publish(client, benchmark_id, published=False)
+    assert private.status_code == 200, private.text
+    assert private.json()["visibility"] == "private"
+    assert private.json()["published_at"] is None
+
+
+async def test_a_published_benchmark_opens_to_every_signed_in_account(
+    client, session, users
+) -> None:
+    """A stranger reads the benchmark, its members and their task pages, finds it
+    under Community but not Shared with me, and loses all of it on unpublish."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 2)
+    path = f"/custom-benchmarks/{benchmark_id}"
+    task_path = f"/tasks/{forks[0].task_id}"
+    assert (await client.get(path, headers=as_user(STRANGER))).status_code == 404
+    assert (await client.get(task_path, headers=as_user(STRANGER))).status_code == 404
+
+    assert (await _publish(client, benchmark_id)).status_code == 200
+
+    detail = await client.get(path, headers=as_user(STRANGER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["owner_name"] == "Dev Contributor"
+    assert detail.json()["can_launch"] is True
+    assert detail.json()["can_edit"] is False
+    assert detail.json()["can_publish"] is False
+    members = await client.get(f"{path}/tasks", headers=as_user(STRANGER))
+    assert [row["task"]["task_id"] for row in members.json()["items"]] == [
+        str(task.task_id) for task in forks
+    ]
+    assert all(row["can_run"] for row in members.json()["items"])
+    assert (await client.get(task_path, headers=as_user(STRANGER))).status_code == 200
+    community = await client.get(
+        "/custom-benchmarks?public=true", headers=as_user(STRANGER)
+    )
+    assert [row["benchmark_id"] for row in community.json()["items"]] == [benchmark_id]
+    assert community.json()["items"][0]["task_count"] == 2
+    shared = await client.get(
+        "/custom-benchmarks?shared=true", headers=as_user(STRANGER)
+    )
+    assert shared.json()["items"] == []
+
+    assert (await _publish(client, benchmark_id, published=False)).status_code == 200
+    assert (await client.get(path, headers=as_user(STRANGER))).status_code == 404
+    assert (await client.get(task_path, headers=as_user(STRANGER))).status_code == 404
+    assert (
+        await client.get("/custom-benchmarks?public=true", headers=as_user(STRANGER))
+    ).json()["items"] == []
+
+
+async def test_community_list_filters_and_refuses_mixed_scopes(
+    client, session, users
+) -> None:
+    """The Community list matches text and taxonomy keys, skips archived ones, and
+    shared plus public in one request is a 422."""
+    first, _ = await _benchmark_with_forks(session, client, 1)
+    second = (
+        await client.post(
+            "/custom-benchmarks",
+            json={**BODY, "name": "Maths drills", "domain_keys": ["mathematics"]},
+            headers=as_user(OWNER),
+        )
+    ).json()["benchmark_id"]
+    for benchmark_id in (first, second):
+        assert (await _publish(client, benchmark_id)).status_code == 200
+
+    async def listed(query: str) -> list[str]:
+        """Benchmark ids the Community list returns for *query*."""
+        response = await client.get(
+            f"/custom-benchmarks?public=true&{query}", headers=as_user(STRANGER)
+        )
+        assert response.status_code == 200, response.text
+        return [row["benchmark_id"] for row in response.json()["items"]]
+
+    assert await listed("") == [second, first]
+    assert await listed("q=drills") == [second]
+    assert await listed("domain=business_operations") == [first]
+    assert await listed("capability=coding_software_maintenance") == [second, first]
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == second)
+        .values(archived_at=datetime.now(UTC))
+    )
+    assert await listed("") == [first]
+    mixed = await client.get(
+        "/custom-benchmarks?public=true&shared=true", headers=as_user(STRANGER)
+    )
+    assert mixed.status_code == 422
+
+
+async def test_published_runs_open_but_owner_only_groups_stay_private(
+    client, session, users
+) -> None:
+    """A stranger reads a published benchmark's ordinary groups, trials, jobs, scores
+    and leaderboard; an owner-only group stays its submitter's."""
+    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _trial(session, group, tasks[0])
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}"
+    routes = [
+        f"/run-groups/{group.group_id}",
+        f"/trials/{trial.trial_id}",
+        f"/jobs/{job.job_id}",
+        f"{path}/rounds",
+        f"{path}/leaderboard",
+    ]
+    assert (await client.get(routes[0], headers=as_user(STRANGER))).status_code == 404
+
+    assert (await _publish(client, benchmark.benchmark_id)).status_code == 200
+    for route in routes:
+        response = await client.get(route, headers=as_user(STRANGER))
+        assert response.status_code == 200, (route, response.text)
+    assert (
+        await client.post(
+            f"/run-groups/{group.group_id}/cancel", headers=as_user(STRANGER)
+        )
+    ).status_code == 404
+
+    await session.execute(
+        sa.update(RunGroup)
+        .where(RunGroup.group_id == group.group_id)
+        .values(owner_only=True)
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(harbor_job_config={"owner_only": True})
+    )
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == trial.trial_id).values(owner_only=True)
+    )
+    for route in routes[:3]:
+        assert (
+            await client.get(route, headers=as_user(STRANGER))
+        ).status_code == 404, route
+
+
+async def test_the_owner_cannot_change_a_published_benchmark_but_an_admin_can(
+    client, session, users
+) -> None:
+    """Fields, members and archive refuse the owner with a 409 while published; an
+    admin's edit goes through, and unpublishing gives the owner the benchmark back."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 2)
+    more = await _forks(session, OWNER, 1)
+    path = f"/custom-benchmarks/{benchmark_id}"
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    owner_view = await client.get(path, headers=as_user(OWNER))
+    assert owner_view.json()["locked"] is True
+
+    ids = [str(task.task_id) for task in forks]
+    refused = [
+        await client.patch(
+            path, json={**BODY, "name": "renamed"}, headers=as_user(OWNER)
+        ),
+        await client.put(
+            f"{path}/tasks",
+            json={"task_ids": ids[:1], "expected_task_ids": ids},
+            headers=as_user(OWNER),
+        ),
+        await client.post(
+            f"{path}/tasks/append",
+            json={"tasks": _versions(more)},
+            headers=as_user(OWNER),
+        ),
+        await client.post(f"{path}/archive", headers=as_user(OWNER)),
+    ]
+    for response in refused:
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == PUBLISHED_LOCKED
+    assert (
+        await client.post(f"{path}/delete/preview", headers=as_user(OWNER))
+    ).status_code == 404
+
+    renamed = await client.patch(
+        path, json={**BODY, "name": "renamed"}, headers=as_user(ADMIN)
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["locked"] is False
+
+    assert (await _publish(client, benchmark_id, published=False)).status_code == 200
+    edited = await client.patch(
+        path, json={**BODY, "name": "mine again"}, headers=as_user(OWNER)
+    )
+    assert edited.status_code == 200, edited.text
+
+
+async def test_publish_refuses_an_archived_benchmark(client, session, users) -> None:
+    """An archived benchmark cannot be published (409) and stays private."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+    assert (
+        await client.post(
+            f"/custom-benchmarks/{benchmark_id}/archive", headers=as_user(OWNER)
+        )
+    ).status_code == 200
+    refused = await _publish(client, benchmark_id)
+    assert refused.status_code == 409, refused.text
+    row = await session.get(CustomBenchmark, benchmark_id, populate_existing=True)
+    assert row.visibility == "private"
+
+
+async def test_publish_refuses_an_unapproved_generated_member(
+    client, session, users
+) -> None:
+    """A generated member awaiting security review refuses the publish with the
+    message a share gets, and nothing becomes readable."""
+    from test_benchmark_sharing_generated import (
+        Skill2EnvGeneration,
+        Skill2EnvSource,
+        Skill2EnvTaskOrigin,
+    )
+    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, _ = await _trial(session, group, tasks[0])
+    source = Skill2EnvSource(
+        owner_id=OWNER, manifest_digest=tasks[0].digest, snapshot={}
+    )
+    session.add(source)
+    await session.flush()
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        source_id=source.source_id,
+        owner_id=OWNER,
+        idempotency_key=str(group.group_id),
+        options={},
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=tasks[0].task_id,
+            digest=tasks[0].digest,
+            generation_id=generation.generation_id,
+        )
+    )
+    await session.flush()
+
+    refused = await _publish(client, benchmark.benchmark_id)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == (
+        "Generated tasks require security approval before sharing this benchmark."
+    )
+    assert (
+        await client.get(
+            f"/custom-benchmarks/{benchmark.benchmark_id}", headers=as_user(STRANGER)
+        )
+    ).status_code == 404
+
+
+@pytest.mark.parametrize("actor", [STRANGER, LAB])
+async def test_any_signed_in_account_runs_a_published_benchmark(
+    client, session, users, actor
+) -> None:
+    """A published benchmark launches for any signed-in account, as a Library
+    benchmark does; unpublished, the same launch is not found."""
+    from run_groups_api_support import _benchmark, _request
+
+    from ge_api.db.tables import CustomBenchmarkTask
+    from ge_core.models.task import TaskVisibility
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    benchmark = CustomBenchmark(
+        owner_id=OWNER,
+        name="Community run",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    tasks[0].contributor_id = OWNER
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=tasks[0].task_id,
+            task_digest=tasks[0].digest,
+        )
+    )
+    await session.flush()
+    body = _request(dataset_id, tasks, key=f"community-{actor}")
+    body.pop("dataset_id")
+    body["custom_benchmark_id"] = str(benchmark.benchmark_id)
+
+    hidden = await client.post("/run-groups", json=body, headers=as_user(actor))
+    assert hidden.status_code == 404, hidden.text
+    assert (await _publish(client, benchmark.benchmark_id)).status_code == 200
+    launched = await client.post("/run-groups", json=body, headers=as_user(actor))
+    assert launched.status_code == 202, launched.text
+
+
+async def test_any_signed_in_account_forks_a_published_member(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A private member of a published benchmark forks for a stranger, landing
+    private under the stranger's own org."""
+    from test_benchmark_sharing_forks import _shared_parent
+    from test_forks_api import _fork
+
+    from ge_api.db.tables import CustomBenchmarkTask
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    parent = await _shared_parent(session, bundle_storage, tmp_path)
+    await session.execute(
+        sa.delete(CustomBenchmarkShare).where(CustomBenchmarkShare.user_id == STRANGER)
+    )
+    benchmark_id = await session.scalar(
+        sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == parent.task_id
+        )
+    )
+    assert (await _fork(client, [parent.task_id], user=STRANGER)).status_code == 404
+
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    forked = await _fork(client, [parent.task_id], user=STRANGER)
+    assert forked.status_code == 201, forked.text
+    assert forked.json()["forks"][0]["visibility"] == "private"
+
+
+async def test_a_signed_out_caller_still_sees_nothing(client, session, users) -> None:
+    """Publishing serves signed-in accounts only: a visitor's reads stay refused."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 1)
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    for route in (
+        "/custom-benchmarks?public=true",
+        f"/custom-benchmarks/{benchmark_id}",
+        f"/tasks/{forks[0].task_id}",
+    ):
+        # A header naming nobody is a visitor; no header is the dev default user.
+        visitor = await client.get(route, headers=as_user("nobody-at-all"))
+        assert visitor.status_code == 401, route
