@@ -16,7 +16,7 @@ from ge_api.db.tables import CustomBenchmarkTask, Task, TaskDraft
 from ge_api.services import prompt_task_listing
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.task_tree import TaskTreeNotFound, read_visible_task_manifests
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.bundle import bundle_entries
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskVisibility
@@ -71,6 +71,8 @@ async def test_bulk_preflight_shares_config_bytes_and_root_decisions(
     benchmark, _ = await _linked(client, repo, manifest=None)
     tasks = await members(session, benchmark)
     assert len(tasks) == 16
+    # The next request first rebuilds the boards the link marked; count only the route.
+    await drain_score_queue(session)
     config_digest = digest_bytes(config)
     original, declared, edit_one = (
         bundle_storage.get_prefix,

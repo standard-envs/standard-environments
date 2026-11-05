@@ -416,7 +416,8 @@ async def test_recording_failure_retains_handle_until_terminal_cleanup(
             raise RuntimeError("cancellation unavailable")
 
     jobs.cancel = pending_cancel
-    sa.event.listen(Session, "before_commit", fail_recording)
+    # Ahead of the score projector's before_commit, whose reads flush the dirty row.
+    sa.event.listen(Session, "before_commit", fail_recording, insert=True)
     try:
         with pytest.raises(ApplicationError, match="recording") as failure:
             await activities.launch(str(key), "cas:x/y")
