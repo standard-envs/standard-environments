@@ -5,7 +5,7 @@
 A report that failed the plugin's own check (`check.json` from the collect hook) scores 0.0 on
 every dimension with no judge call. Otherwise the judges read one workspace holding the report,
 the trusted run files it cites and, on a keyed case, the hidden criteria; Reward Kit's weighted
-sum over the rubric's dimensions (one folder each) is the reward. A judge error writes no
+mean over the rubric's dimensions (one folder each) is the reward. A judge error writes no
 reward, so Harbor runs the attempt again. Standard library only: it runs in the grader image
 beside Reward Kit.
 """
@@ -123,8 +123,8 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
     if missing:
         print(f"finish: Reward Kit wrote no {missing} score: {scores}", file=sys.stderr)
         return 1
-    # 0 is the lowest a trial scores (owner, 2026-10-20); the hazards dimension keeps what was found.
-    reward = {"reward": max(0.0, float(scores["reward"])), "check": 1.0}
+    # Reward Kit's weighted mean of the dimensions, already within 0 to 1 (owner, 2026-11-05).
+    reward = {"reward": float(scores["reward"]), "check": 1.0}
     reward |= {name: float(scores[name]) for name in names}
     _write(out, reward, details)
     return 0

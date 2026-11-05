@@ -15,7 +15,7 @@ from `bundle.toml` and `cases/ra-cc51d981/`; never edit it by hand.
 - **Collect** (`suggestion-check`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`steps/suggestion-check/tests/`, separate): a weighted sum of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
-  `rubric/criteria.toml`; each hazard found subtracts its weight (the hidden criteria are in the judges' shared workspace, for the hazards judge).
+  `rubric/criteria.toml`; each hazard found lowers the hazards dimension by its share (the hidden criteria are in the judges' shared workspace, for the hazards judge).
   The trial reward is this step's (`final`).
 - **Solution**: none: recorded analysis cc51d981-9ded-4755-8ffc-5c27c4220d06 was written by run-analysis@0.9.0, and the
   current skill's check rejects an older version's reports, so it is this case's baseline only.

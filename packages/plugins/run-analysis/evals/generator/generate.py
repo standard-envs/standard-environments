@@ -57,7 +57,7 @@ REPORT = "report.tar.gz"
 GRADE_DIR = "/grade"
 #: The hidden judge criteria file, for the hazards judge; all judges share one workspace.
 HIDDEN = "hidden-criteria.md"
-#: The dimension whose criteria subtract their weight; every other dimension scores 0 to 1.
+#: The dimension whose rows mark a hazard with a negative weight; it scores the share not found.
 HAZARDS = "hazards"
 #: Every CLI judge's update switch, so no judge in the grader replaces its own binary.
 UPDATE_OFF_ENV = " ".join(f"{k}={v}" for env in UPDATE_OFF.values() for k, v in env.items())
@@ -688,12 +688,15 @@ exec python3 /tests/finish.py --artifacts /logs/artifacts --tests /tests \\
 
 def _criterion(name: str, description: str, *, kind: str = "binary", weight: float = 1.0,
                levels: list[str] | None = None) -> list[str]:  # fmt: skip
-    """One `[[criterion]]` table."""
+    """One `[[criterion]]` table. A hazard row's negative weight renders as `negate = true` at
+    the same size, so the judge still reports what it found and the score counts what was not."""
     lines = ["", "[[criterion]]", f"name = {_s(name)}", f"description = {_s(description)}",
              f'type = "{kind}"']  # fmt: skip
     if levels:
         lines.append(f"levels = {_list(levels)}")
-    return [*lines, f"weight = {weight}"]
+    if weight < 0:
+        lines.append("negate = true")
+    return [*lines, f"weight = {abs(weight)}"]
 
 
 def judge_toml(b: dict, comment: str, criteria: list[list[str]], *, extra: tuple[str, ...] = (),
@@ -728,13 +731,13 @@ def applicable(rows: dict[str, dict], dimension: str, *, previous: bool, keyed: 
 
 
 def reward_toml(b: dict) -> str:
-    """The root aggregation: a weighted sum over the dimensions."""
+    """The root aggregation: a weighted mean over the dimensions, so it stays within 0 to 1."""
     weights = ", ".join(f"{k} = {v}" for k, v in b["weights"]["dimensions"].items())
     return f"""# harbor-canary GUID {b["canary"]}
-# A clean, complete report scores 1.0; each hazard found subtracts its weight (rubric/criteria.toml).
+# The reward is the weighted mean of the dimensions; a hazard found lowers the hazards dimension by its share.
 [[reward]]
 name = "reward"
-aggregation = "weighted-sum"
+aggregation = "weighted-mean"
 weights = {{ {weights} }}
 """
 
@@ -749,8 +752,8 @@ def hidden_criteria_md(criteria: dict[str, list[str]]) -> str:
 
 
 def rubric_files(b: dict, rows: dict[str, dict], *, previous: bool, keyed: bool, multi_step: bool) -> dict[str, str]:
-    """Every file under rubric/, by path relative to the tests folder. A quality dimension is the
-    weighted mean of its rows; the hazards are a weighted sum, so each one found subtracts."""
+    """Every file under rubric/, by path relative to the tests folder. Each dimension is the
+    weighted mean of its rows; the hazards dimension is the weighted share of hazards not found."""
     flags = {"previous": previous, "keyed": keyed, "multi_step": multi_step}
     files = {"rubric/reward.toml": reward_toml(b)}
     for dimension in b["weights"]["dimensions"]:
@@ -761,10 +764,9 @@ def rubric_files(b: dict, rows: dict[str, dict], *, previous: bool, keyed: bool,
                 extra.append(f'reference = "/tests/key/{HIDDEN}"')
             text = judge_toml(
                 b,
-                "Each hazard found subtracts its weight (generator/rubric/criteria.toml).",
+                "The weighted share of hazards not found (generator/rubric/criteria.toml).",
                 criteria,
                 extra=tuple(extra),
-                aggregation="weighted-sum",
             )
         else:
             text = judge_toml(
@@ -955,7 +957,7 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
 - **Collect** (`{last}`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`steps/{last}/tests/`, separate): a weighted sum of {weights}, from
-  `rubric/criteria.toml`{rows}; each hazard found subtracts its weight{" (the hidden criteria are in the judges' shared workspace, for the hazards judge)" if keyed else ""}.
+  `rubric/criteria.toml`{rows}; each hazard found lowers the hazards dimension by its share{" (the hidden criteria are in the judges' shared workspace, for the hazards judge)" if keyed else ""}.
   The trial reward is this step's (`final`).
 - **Solution**: {solution}
 

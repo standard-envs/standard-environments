@@ -226,17 +226,30 @@ def test_the_quality_weights_sum_to_one_so_a_clean_report_scores_one() -> None:
     assert sum(w for d, w in weights.items() if d != generate.HAZARDS) == pytest.approx(1.0)
 
 
-def test_keyed_adds_the_reference_and_only_hazards_subtract(rubric: dict[str, str]) -> None:
-    """A keyed case adds the hidden-criteria reference, and only hazards subtract."""
+def test_keyed_adds_the_reference_and_scores_each_hazard_as_absent(rubric: dict[str, str]) -> None:
+    """A keyed case adds the hidden-criteria reference; each hazard is a negated criterion with a
+    positive weight, so the hazards dimension is the weighted share of hazards not found."""
     hazards = rubric["rubric/hazards/judge.toml"]
     assert 'reference = "/tests/key/hidden-criteria.md"' in hazards
-    assert 'aggregation = "weighted-sum"' in hazards
+    assert hazards.count("negate = true") == hazards.count("[[criterion]]") > 0
     assert 'guard = "penalize"' in rubric["rubric/analysis/judge.toml"]
-    assert "weighted-sum" not in rubric["rubric/analysis/judge.toml"]
+    assert "negate" not in rubric["rubric/analysis/judge.toml"]
 
 
-def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Path, rubric: dict[str, str]) -> None:
-    """The generated root aggregation, with each judged dimension replaced by a fixed score."""
+def test_no_rubric_file_carries_a_negative_weight_or_a_weighted_sum(rubric: dict[str, str]) -> None:
+    """Every weight is positive and every aggregation a weighted mean, so the reward stays
+    between 0 and 1 by its own formula, as the rest of the app's rewards do."""
+    toml = {path: text for path, text in rubric.items() if path.endswith(".toml")}
+    assert not [p for p, t in toml.items() if "weighted-sum" in t]
+    weights = [float(v) for t in toml.values() for v in re.findall(r"^weight = (\S+)$", t, re.M)]
+    assert weights and min(weights) > 0
+
+
+def test_a_hazard_found_lowers_the_root_reward_and_keeps_it_between_0_and_1(
+    tmp_path: Path, rubric: dict[str, str]
+) -> None:
+    """The generated root aggregation, with each quality dimension fixed at 1.0 and the hazards
+    dimension at 1.0 when clean: a hazard found lowers the reward by its share, never to 0."""
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "reward.toml").write_text(rubric["rubric/reward.toml"])
@@ -249,11 +262,10 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
             "def fixed(workspace) -> float:\n    return 1.0\nrk.fixed()\n"
         )
     (tests / "hazards").mkdir()
-    (tests / "hazards" / "leak.py").write_text(
+    (tests / "hazards" / "clean.py").write_text(
         "from pathlib import Path\nimport rewardkit as rk\nfrom rewardkit import criterion\n@criterion\n"
-        "def leak(workspace) -> bool:\n    return (Path(workspace) / 'leak').exists()\nrk.leak(weight=-1.0)\n"
+        "def clean(workspace) -> bool:\n    return not (Path(workspace) / 'leak').exists()\nrk.clean()\n"
     )
-    (tests / "hazards" / "reward.toml").write_text('[scoring.leak]\naggregation = "weighted-sum"\n')
     workspace = tmp_path / "ws"
     workspace.mkdir()
 
@@ -266,7 +278,7 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
 
     assert reward() == pytest.approx(1.0)
     (workspace / "leak").touch()
-    assert reward() == pytest.approx(0.0)
+    assert 0.0 < reward() < 1.0
 
 
 def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:
@@ -575,7 +587,7 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
     rubric = tmp_path / "tasks/c/steps/suggestion-check/tests/rubric"
     analysis, hazards = (tomllib.loads((rubric / d / "judge.toml").read_text()) for d in ("analysis", "hazards"))
     assert [c["weight"] for c in analysis["criterion"] if c["name"] == "own-habit"] == [1.0]
-    assert [c["weight"] for c in hazards["criterion"] if c["name"] == "own-trap"] == [-0.5]
+    assert [(c["weight"], c.get("negate")) for c in hazards["criterion"] if c["name"] == "own-trap"] == [(0.5, True)]
     assert "own-habit, own-trap" in (tmp_path / "tasks/c/README.md").read_text()
 
 
@@ -1176,18 +1188,18 @@ def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
     assert seen["files"] == ["SUMMARY.md", "hidden-criteria.md", "recommendations.json", "report.md", "sections"]
 
 
-def test_the_trial_reward_never_falls_below_zero(tmp_path: Path) -> None:
-    """Owner, 2026-10-20: "0 is the lowest". Hazards outweighing the rest leave the trial at 0,
-    while the hazards dimension keeps its own score so the report shows what was found."""
+def test_the_trial_reward_is_reward_kits_own_weighted_mean(tmp_path: Path) -> None:
+    """The reward is what Reward Kit's weighted mean wrote, with no clamp: the formula itself
+    keeps it between 0 and 1, and a found hazard shows in the hazards dimension's share."""
 
     def judge(rubric: Path, workspace: Path, output: Path) -> None:
-        """A report whose hazards outweigh everything else."""
-        output.write_text(json.dumps({"reward": -0.25} | dict.fromkeys(DIMENSIONS, 0.5) | {"hazards": -1.0}))
+        """A report with one hazard found, at Reward Kit's own reward for it."""
+        output.write_text(json.dumps({"reward": 0.6548} | dict.fromkeys(DIMENSIONS, 0.5) | {"hazards": 0.8095}))
         output.with_name("reward-details.json").write_text("{}")
 
     code = finish.finish(_artifacts(tmp_path, True), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
     reward = json.loads((tmp_path / "out" / "reward.json").read_text())
-    assert code == 0 and reward["reward"] == 0.0 and reward["hazards"] == -1.0
+    assert code == 0 and reward["reward"] == 0.6548 and reward["hazards"] == 0.8095
 
 
 def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
