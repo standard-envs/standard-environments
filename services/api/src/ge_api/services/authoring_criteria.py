@@ -1015,7 +1015,7 @@ async def remove_draft_criterion(
     folder = PurePosixPath(criterion.path).parent
     others = [PurePosixPath(i.path) for i in projection.criteria if i is not criterion]
     # Each folder left with nothing to score goes from the aggregation above it, upward.
-    while tests_root(folder.as_posix()) is not None and folder.name != "tests":
+    while (root := tests_root(folder.as_posix())) and root[1] != PurePosixPath("tests"):
         if any(other.is_relative_to(folder) for other in others):
             break
         expected_revision = await _drop_dimension_weight(

@@ -673,6 +673,49 @@ async def test_removing_a_nested_folders_last_input_cleans_every_ancestor(
             await read_draft_file(session, bundle_storage, OWNER, draft.draft_id, path)
 
 
+async def test_a_dimension_named_tests_still_loses_its_weight(
+    session, users, bundle_storage
+) -> None:
+    """The cleanup stops at the owning tests/ folder, not at any folder of that name."""
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="remove-named-tests"
+    )
+    revision = draft.current_revision_id
+    root = '[[reward]]\nname = "reward"\naggregation = "weighted-mean"\n'
+    judge = (
+        '[judge]\n\n[[criterion]]\nname = "{name}"\ndescription = "{name}"\n'
+        'type = "binary"\nweight = 1.0\n'
+    )
+    files = {
+        "tests/reward.toml": root + "weights = { tests = 1.0, other = 1.0 }\n",
+        "tests/other/judge.toml": judge.format(name="kept"),
+        "tests/tests/judge.toml": judge.format(name="leak"),
+    }
+    for path, content in files.items():
+        revision = (
+            await write_draft_file(
+                session, bundle_storage, OWNER, draft.draft_id, path, content,
+                expected_revision=revision,
+            )
+        ).current_revision_id  # fmt: skip
+
+    await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "leak",
+        expected_revision=revision,
+    )
+
+    top = await read_draft_file(
+        session, bundle_storage, OWNER, draft.draft_id, "tests/reward.toml"
+    )
+    assert top.content == root + "weights = {other = 1.0}\n"
+
+
 async def test_removing_one_shared_rubric_criterion_preserves_the_neighbor_block(
     session, users, bundle_storage
 ) -> None:
