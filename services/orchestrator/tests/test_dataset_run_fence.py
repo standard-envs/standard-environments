@@ -101,17 +101,55 @@ async def _status_and_stage(session: AsyncSession, run_id: UUID) -> tuple[str, s
     return row.status, row.stage
 
 
-def test_the_fence_orders_every_stage_the_table_allows() -> None:
-    """The fence's stage order names exactly the stages `stage_closed` permits."""
+#: The order `DatasetPublishWorkflow.run` reaches the stages in; the fence ranks by it.
+_WORKFLOW_ORDER = (
+    "queued",
+    "prepare",
+    "convert",
+    "curate",
+    "classify",
+    "publish",
+    "verify",
+    "replay",
+    "cleanup",
+    "complete",
+)
+
+
+def test_the_fence_ranks_stages_in_workflow_order() -> None:
+    """The fence's order is the workflow's, over exactly the stages the table allows."""
     constraint = next(
         item
         for item in DatasetPipelineRun.__table__.constraints
         if isinstance(item, sa.CheckConstraint) and "stage_closed" in str(item.name)
     )
-    allowed = set(re.findall(r"'([a-z]+)'", str(constraint.sqltext)))
+    allowed = re.findall(r"'([a-z]+)'", str(constraint.sqltext))
 
-    assert set(_RUN_STAGES) == allowed
-    assert len(_RUN_STAGES) == len(allowed)
+    assert _RUN_STAGES == _WORKFLOW_ORDER
+    assert sorted(allowed) == sorted(_WORKFLOW_ORDER)
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later"),
+    list(zip(_WORKFLOW_ORDER[1:-1], _WORKFLOW_ORDER[2:], strict=True)),
+    ids=lambda stage: stage,
+)
+async def test_a_late_write_never_moves_the_run_back_a_stage(
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    earlier: str,
+    later: str,
+) -> None:
+    """At every boundary, a late write of the earlier stage leaves the run in place."""
+    run_id = await _run_at(session, users, "running", later)
+    activities = _activities(session, monkeypatch)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._update(str(run_id), stage=earlier)
+
+    assert caught.value.type == "dataset_attempt_superseded"
+    assert await _status_and_stage(session, run_id) == ("running", later)
 
 
 @pytest.mark.parametrize(

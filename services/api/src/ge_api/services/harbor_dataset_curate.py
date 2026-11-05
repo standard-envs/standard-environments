@@ -502,8 +502,10 @@ class _ObjectStore:
         *,
         pool_root: Path | None = None,
         cache: _DigestCache | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
         self.root = root
+        self._should_stop = should_stop
         self.blobs: dict[str, int] = {}
         self.records: dict[str, ObjectRecord] = {}
         self.largest = 0
@@ -598,6 +600,13 @@ class _ObjectStore:
             self.cache_hit_bytes += size
         self._materialise(digest, mode, target, display)
         return LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+
+    def _stop_if_asked(self, display: str) -> None:
+        """Refuse with `cancelled` once the caller has asked curation to stop."""
+        if self._should_stop is not None and self._should_stop():
+            raise CurationRefused(
+                "cancelled", f"curation attempt was cancelled: {display}"
+            )
 
     def discard(self, tree: Path) -> None:
         """Drop an emitted task tree and every link source inside it.
@@ -712,6 +721,9 @@ class _ObjectStore:
             while True:
                 if time.monotonic() - started > limits.file_timeout_seconds:
                     raise CurationRefused("resource_limit", display)
+                # A cancelled attempt's thread cannot be interrupted, so it stops here
+                # instead of finishing a large file beside its replacement's copy.
+                self._stop_if_asked(display)
                 chunk = os.read(source, _CHUNK)
                 if not chunk:
                     break
@@ -835,6 +847,7 @@ class _ObjectStore:
             # 0644 by construction, and chmod would follow the link into the
             # object and rewrite every other file sharing it, so this one gets
             # its own inode and becomes the link source for the rest.
+            self._stop_if_asked(display)
             shutil.copyfile(_object_path(self.root, digest), target)
             target.chmod(mode)
             self._links[(digest, mode)] = target
@@ -1391,7 +1404,7 @@ def curate_dataset(
     should_stop: Callable[[], bool] | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a deterministic V1 envelope.
-    `should_stop` is polled between members; true refuses with `cancelled`."""
+    `should_stop` is polled per member and file chunk; true refuses as `cancelled`."""
     limits = limits or ImportLimits()
     if source_tasks_path.is_absolute() or any(
         part in {"", ".", ".."} for part in source_tasks_path.parts
@@ -1412,7 +1425,9 @@ def curate_dataset(
     digest_cache = _DigestCache(root.parent / _DIGEST_CACHE_FILENAME)
 
     reader = LocalManifestReader()
-    store = _ObjectStore(root, pool_root=pool_root, cache=digest_cache)
+    store = _ObjectStore(
+        root, pool_root=pool_root, cache=digest_cache, should_stop=should_stop
+    )
     job = _Counters()
     with _refusals(str(source)):
         root_fd = reader.open_root(source)

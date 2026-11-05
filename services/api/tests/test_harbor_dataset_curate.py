@@ -1536,6 +1536,42 @@ def test_a_stop_request_ends_curation_between_members(tmp_path: Path) -> None:
     assert caught.value.code == "cancelled"
 
 
+def test_a_stop_request_ends_a_large_file_copy_between_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel landing mid-member stops the copy before that member's file ends."""
+    size = 6 * 1024 * 1024
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        extra_files={"environment/large.bin": (b"x" * size, 0o644)},
+    )
+    written = [0]
+    import ge_api.services.harbor_dataset_curate as hdc
+
+    real_write_all = hdc._write_all
+
+    def counting_write_all(fd: int, data: bytes) -> None:
+        """Count the bytes the curator copies."""
+        written[0] += len(data)
+        real_write_all(fd, data)
+
+    monkeypatch.setattr(hdc, "_write_all", counting_write_all)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            should_stop=lambda: written[0] >= 2 * 1024 * 1024,
+        )
+
+    assert caught.value.code == "cancelled"
+    assert written[0] < size
+    assert not list((tmp_path / "envelope").glob(".curate-staging/incoming-*"))
+
+
 # --- Round 2: origin, the gates' end-to-end tests, and app records -----------
 
 
