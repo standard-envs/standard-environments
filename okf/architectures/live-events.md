@@ -29,6 +29,7 @@ sources:
   - resource: "scripts/web_dev.py"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
@@ -124,6 +125,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 
 ## Rules this sets for users
 
+- Settings > Activity, owner only, re-reads its counts when work starts, ends or launches. A
+  non-owner who asks for the `activity` subject hears nothing.
+
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
   second. These browser queries do not poll; backend reads listed below remain. The one change no write announces, a zone
@@ -190,6 +194,18 @@ migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a r
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
+bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
+in `job_submissions`, `analyses`, `task_qa_sessions` and `skill2env_generations`, and on an
+update of `status` in the first three, the column Activity reads for work in flight. A
+skill2env generation's in-flight work is its job's row, so its `stage` wakes nothing.
+`test_activity_hears_every_table_it_counts` compares the installed triggers with
+`PLUGIN_USE_SOURCES`, so a later source needs its triggers in its own migration. The 20261103
+subject functions are left as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
+one notice. `activity` names no row, so the owner check its REST read makes
+(`/admin/activity`) is also made at subscribe and revalidated on changed batches or resync.
 
 ## API: one stream per tab
 
@@ -198,8 +214,8 @@ listener calls `live_wakes.resync` after a reconnect (notices may have been lost
 down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
-subjects it kept, then one `data:` frame per batch of changed subjects. Operator membership
-comes from that registry, and `refresh_operator_subjects` reauthenticates the copied request
+subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
+come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
 headers through `services.identity.authenticate` before ready and each changed batch or resync.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;

@@ -675,7 +675,8 @@ export function requestErrorDetail(
     | "Repository"
     | "Grading retry"
     | "Human review"
-    | "Campaign",
+    | "Campaign"
+    | "Activity",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;

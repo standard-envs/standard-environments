@@ -17,7 +17,7 @@ from ge_api.services.live_changes import (
     BATCH_SECONDS,
     live_wakes,
     readable_subjects,
-    refresh_operator_subjects,
+    refresh_privileged_subjects,
 )
 from ge_core.ports.identity import Principal
 
@@ -35,7 +35,7 @@ async def stream_changes(
     # hidden, and no socket or task exhaustion was measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     headers = dict(request.headers)
-    # Resource access is admitted at subscribe; operator subjects also revalidate
+    # Resource access is admitted at subscribe; operator and owner subjects also revalidate
     # before ready or changed frames, and every content re-read goes through REST.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
@@ -50,7 +50,7 @@ async def stream_changes(
         after a frame, hold `BATCH_SECONDS`, so a burst costs one re-read a second."""
         with live_wakes.subscribe(subjects) as live:
             async with factory() as db:
-                current = await refresh_operator_subjects(
+                current = await refresh_privileged_subjects(
                     db, principal, live.subjects, current_principal
                 )
             revoked = current is None or (bool(subjects) and not current)
@@ -63,7 +63,7 @@ async def stream_changes(
                 if changed or resync:
                     if not revoked:
                         async with factory() as db:
-                            current = await refresh_operator_subjects(
+                            current = await refresh_privileged_subjects(
                                 db, principal, live.subjects, current_principal
                             )
                         revoked = current is None or (bool(subjects) and not current)

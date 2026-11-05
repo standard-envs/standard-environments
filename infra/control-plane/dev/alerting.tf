@@ -3,9 +3,11 @@
 
 locals {
   alert_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
-  # gcplogs writes each container line to jsonPayload.message, with no severity set.
+  # gcplogs writes each container line to jsonPayload.message, with no severity set;
+  # the alerts and the usage charts in dashboard.tf read this one log.
+  docker_log_name = "projects/${var.project_id}/logs/gcplogs-docker-driver"
   control_plane_logs = join(" AND ", [
-    "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
+    "logName=\"${local.docker_log_name}\"",
     "jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\")",
   ])
   # ge_core.process_logging puts the level third; uvicorn's own lines start with it.
