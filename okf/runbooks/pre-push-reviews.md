@@ -149,23 +149,32 @@ one still gets the mapped selection. `infra/beast/ge-coverage-map.service`, star
 03:00 by `ge-coverage-map.timer` (`Persistent=true`), runs in `~/ge-coverage-map`, a
 detached worktree of beast's clone: it fetches main, checks out `origin/main`, runs
 `make coverage-map`, then `scripts/coverage_map.py publish`. The map lands in that
-clone's git directory, where beast's own gates read it. Publishing writes the map and
-its failures file as the one commit of the orphan branch `ge-coverage-map`, whose
-message names the main commit it maps, and force-pushes it, so main's history never
-grows. The pre-push hook passes that branch through with no receipt, base or tests,
-since it holds only data.
+clone's git directory, where beast's own gates read it. Publishing waits for any
+recording still running (it takes the recording's lock), then writes the map and its
+failures file, which must name the same commit, as the one commit of the orphan
+branch `ge-coverage-map`. The commit's message names the main commit it maps. It
+force-pushes that commit within 300 seconds, so main's history never grows. The
+pre-push hook passes that branch through with no receipt, base or tests, since it
+holds only data.
 
 Each push's collect step (`run_touched_tests.py --collect`) asks the push's remote for
 the published map: always when the clone has none, otherwise at most once an hour
 (`ge-coverage-map.checked` in the git directory). It fetches only that branch, into
 `refs/ge/coverage-map`, gives up after 15 seconds and never prompts. It installs the
-map and its failures file into the git directory only when both are version 1, the
-map names a full commit id and only paths inside the tree, this clone holds that
-commit (a fetch of main brings it), and it was recorded after the clone's own map.
-Otherwise it says why on one line, and the clone's own map, or none, chooses the tests
-as before. A remote that publishes no map says nothing. The published map is trusted
-as main is: only the repository's writers can push it, and it can narrow which of the
-tree's tests a gate selects but never run anything outside the tree.
+map and its failures file into the git directory, together or not at all, only when:
+both are version 1 and of the same commit, a full commit id; the map lists, for each
+source file, a list of paths inside the tree, and is not empty; its recording time
+has a zone and is not in the future; this clone holds that commit; and it was
+recorded after the clone's own map. A map whose commit this clone lacks is asked for
+again at the next push, so a fetch of main is all it takes. Otherwise it says why on
+one line, and the clone's own map, or none, chooses the tests as before. A remote that
+publishes no map says nothing, and no error with the shared map stops a push.
+
+The published map is trusted as main is: only the repository's writers can push it,
+and it can narrow which of the tree's tests a gate selects but never run anything
+outside the tree. Nothing signs it, so a writer could publish a map that names fewer
+readers; a GitHub ruleset that lets only the owner update `ge-coverage-map`, the
+account beast publishes as, closes that.
 
 Install on beast once, after the change merges:
 

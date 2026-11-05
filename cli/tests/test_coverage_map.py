@@ -1,9 +1,12 @@
 """The coverage map names, per source file, the test files that called its code."""
 
+import fcntl
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -384,12 +387,15 @@ def _publish(shared: SimpleNamespace, recorded: str) -> None:
         assert coverage_map.publish("origin", shared.published) == 0
 
 
-def _publish_raw(shared: SimpleNamespace, map_text: str) -> None:
-    """Publish *map_text* as it is, past the checks `publish` makes."""
+def _publish_raw(
+    shared: SimpleNamespace, map_text: str, failures_text: str = ""
+) -> None:
+    """Publish *map_text* and *failures_text* (main's by default) as they are, past
+    the checks `publish` makes."""
     rows = ""
     for name, text in (
         (coverage_map.MAP_NAME, map_text),
-        (coverage_map.FAILURES_NAME, _failures_text(shared.commit)),
+        (coverage_map.FAILURES_NAME, failures_text or _failures_text(shared.commit)),
     ):
         blob = _git(shared.source, "hash-object", "-w", "--stdin", stdin=text)
         rows += f"100644 blob {blob}\t{name}\n"
@@ -475,7 +481,7 @@ def test_a_map_that_cannot_be_installed_never_stops_the_push(
     name = f"{coverage_map.FAILURES_NAME}.{os.getpid()}"
     shared.installed.with_name(name).mkdir()
     said = coverage_map.refresh("origin", shared.installed)
-    assert said and "could not install the published map" in said
+    assert said and "could not use the published map" in said
     assert not shared.installed.exists()
 
 
@@ -508,26 +514,162 @@ def test_a_remote_that_publishes_no_map_says_nothing(shared: SimpleNamespace) ->
     assert not shared.installed.exists()
 
 
-@pytest.mark.parametrize(
-    ("version", "commit", "test"),
-    [
-        (2, "", ""),
-        (1, "--output=/x", ""),
-        (1, "", "../outside/test_x.py"),
-        (1, "", "/abs/test_x.py"),
-    ],
-    ids=["version", "option", "parent", "absolute"],
-)
-def test_a_published_map_that_is_not_a_clean_version_1_map_is_ignored(
-    shared: SimpleNamespace, version: int, commit: str, test: str
+#: Published pairs the gate must refuse, each as a change to a good map or failures.
+UNUSABLE = {
+    "version": ({"version": 2}, {}),
+    "option": ({"commit": "--output=/x"}, {}),
+    "parent": ({"files": {"src/calc.py": ["../outside/test_x.py"]}}, {}),
+    "absolute": ({"files": {"src/calc.py": ["/abs/test_x.py"]}}, {}),
+    "object": ({"files": {"src/calc.py": {"tests/test_calc.py": 1}}}, {}),
+    "empty": ({"files": {}}, {}),
+    "naive": ({"recorded": "2026-11-04T03:00:00"}, {}),
+    "future": ({"recorded": "2999-01-01T00:00:00+00:00"}, {}),
+    "unpaired": ({}, {"commit": "c" * 40}),
+    "failures": ({}, {"failed": "t.py::x"}),
+    "no-fields": ({}, {"commit": None}),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNUSABLE))
+def test_a_published_map_that_is_not_usable_is_ignored(
+    shared: SimpleNamespace, case: str
 ) -> None:
-    """Another format, a commit git would read as an option, or a test outside the
-    tree: the published map is refused and the clone keeps its own."""
-    when = "2026-11-04T03:00:00+00:00"
-    _publish_raw(shared, _map_text(commit or shared.commit, when, version, test))
+    """Each pair in `UNUSABLE` (a bad format, commit, path, list, time or failures
+    file) is refused, and the clone keeps its own map."""
+    in_map, in_failures = UNUSABLE[case]
+    good = json.loads(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    failures = json.loads(_failures_text(shared.commit))
+    _publish_raw(
+        shared,
+        json.dumps(good | in_map, indent=1) + "\n",
+        json.dumps(failures | in_failures, indent=1) + "\n",
+    )
     said = coverage_map.refresh("origin", shared.installed)
-    assert said and "is not version 1; ignored" in said
+    assert said and "is not a usable one; ignored" in said
     assert not shared.installed.exists()
+
+
+def test_files_that_are_not_utf8_are_no_map_and_never_stop_the_push(
+    shared: SimpleNamespace,
+) -> None:
+    """A damaged local pair reads as none, so the published one replaces it, and a
+    damaged published pair is a note rather than an error."""
+    shared.installed.write_bytes(b"\xff\xfe{")
+    shared.installed.with_name(coverage_map.FAILURES_NAME).write_bytes(b"\xff")
+    assert coverage_map.load(shared.installed) is None
+    assert coverage_map.load_failures(shared.installed) is None
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
+    bad = shared.source / "bad.json"
+    bad.write_bytes(b"\xff\xfe{")
+    rows = f"100644 blob {_git(shared.source, 'hash-object', '-w', str(bad))}\t"
+    rows += f"{coverage_map.MAP_NAME}\n"
+    tree = _git(shared.source, "mktree", stdin=rows)
+    commit = _git(shared.source, "commit-tree", tree, "-m", "raw")
+    _git(shared.source, "push", "-qf", "origin", f"{commit}:refs/heads/ge-coverage-map")
+    shared.installed.with_name(coverage_map.CHECKED_NAME).unlink()
+    shared.installed.unlink()
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "could not use the published map" in said
+
+
+def test_a_map_that_cannot_go_in_puts_the_old_failures_back(
+    shared: SimpleNamespace,
+) -> None:
+    """When the map cannot replace the clone's, the failures file it came with is
+    taken back out, so the clone never holds two recordings' halves."""
+    old = _failures_text("d" * 40)
+    failures = shared.installed.with_name(coverage_map.FAILURES_NAME)
+    failures.write_text(old)
+    shared.installed.mkdir()
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "could not use the published map" in said
+    assert failures.read_text() == old
+    assert sorted(path.name for path in failures.parent.glob("ge-coverage-map*")) == [
+        "ge-coverage-map-failures.json",
+        "ge-coverage-map.checked",
+        "ge-coverage-map.json",
+    ]
+
+
+def test_a_publish_waits_for_a_recording_still_running_and_sends_its_map(
+    shared: SimpleNamespace,
+) -> None:
+    """A publish that finds the recording lock held waits, then publishes the map that
+    recording wrote, not the one before it."""
+    shared.published.write_text(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    failures = shared.published.with_name(coverage_map.FAILURES_NAME)
+    failures.write_text(_failures_text(shared.commit))
+    lock = os.open(shared.published.with_suffix(".lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    codes: list[int] = []
+    with pytest.MonkeyPatch.context() as here:
+        here.chdir(shared.source)
+        publishing = threading.Thread(
+            target=lambda: codes.append(
+                coverage_map.publish("origin", shared.published)
+            )
+        )
+        publishing.start()
+        time.sleep(0.5)
+        assert not codes
+        shared.published.write_text(
+            _map_text(shared.commit, "2026-11-05T03:00:00+00:00")
+        )
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        os.close(lock)
+        publishing.join(timeout=30)
+    assert codes == [0]
+    shown = _git(shared.remote, "show", "ge-coverage-map:ge-coverage-map.json")
+    assert "2026-11-05" in shown
+
+
+def test_a_publish_whose_push_hangs_fails_at_its_timeout(
+    shared: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A remote that stalls ends the publish within its bound, not the unit's 8 h."""
+    shared.published.write_text(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    shared.published.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    real = subprocess.run
+
+    def stalls(command: list[str], **kwargs: Any) -> Any:
+        if command[:2] == ["git", "push"]:
+            assert kwargs["timeout"] == coverage_map.PUSH_SECONDS
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(coverage_map.subprocess, "run", stalls)
+    monkeypatch.chdir(shared.source)
+    assert coverage_map.publish("origin", shared.published) == 1
+    assert "took over 300 s" in capsys.readouterr().err
+
+
+def test_a_clone_that_fetches_main_takes_the_map_at_its_next_push(
+    shared: SimpleNamespace,
+) -> None:
+    """A map of a commit the clone lacks is asked for again at the next push, not an
+    hour later, so fetching main is all it takes to use it."""
+    shared.installed.write_text(_map_text(shared.commit, "2026-11-03T03:00:00+00:00"))
+    shared.installed.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    (shared.source / "NEXT.md").write_text("next\n")
+    _git(shared.source, "add", ".")
+    _git(shared.source, "commit", "-qm", "next")
+    _git(shared.source, "push", "-q", "origin", "HEAD:main")
+    shared.commit = _git(shared.source, "rev-parse", "HEAD")
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "which this clone lacks" in said
+    _git(shared.clone, "fetch", "-q", "origin", "main")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
 
 
 def test_a_published_map_at_a_commit_the_clone_lacks_is_not_installed(
@@ -535,7 +677,8 @@ def test_a_published_map_at_a_commit_the_clone_lacks_is_not_installed(
 ) -> None:
     """A map of a commit this clone has not fetched cannot choose its tests, so it
     waits until a fetch of main brings that commit."""
-    _publish_raw(shared, _map_text("b" * 40, "2026-11-04T03:00:00+00:00"))
+    when = "2026-11-04T03:00:00+00:00"
+    _publish_raw(shared, _map_text("b" * 40, when), _failures_text("b" * 40))
     said = coverage_map.refresh("origin", shared.installed)
     assert said and "which this clone lacks" in said
     assert not shared.installed.exists()

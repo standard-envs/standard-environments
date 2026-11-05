@@ -12,3 +12,10 @@
   status: pass
   method: "Read only the new nightly coverage-map paragraph after the release healer's, and the two new sources, against infra/beast/ge-coverage-map.service and .timer; the rest of the runbook was not re-read."
   details: "Beast's nightly ge-coverage-map timer and service are listed as sources and described in one paragraph pointing to pre-push-reviews.md."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T03:53:49Z"
+  kind: reread
+  status: pass
+  method: "Read the Sharing the coverage map section against coverage_map.publish, _pair, parse, parse_failures, refresh, _refresh and _install, and against the round-1 tests in cli/tests/test_coverage_map.py; the rest of the note was not re-read."
+  details: "Publish waits for a running recording and bounds its push at 300 s; a fetched pair must be of one commit and fully valid, installs together or not at all, and a map whose commit is missing is asked for again at the next push; the trust paragraph names the unsigned branch and the ruleset that closes it."

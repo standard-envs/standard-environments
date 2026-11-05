@@ -45,6 +45,11 @@ CHECK_EVERY = timedelta(hours=1)
 FETCH_SECONDS = 15
 #: A full commit id, SHA-1 or SHA-256, so a map never hands git an option.
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+#: How far ahead of this clock a published map's recording time may be and still be
+#: taken, so a future-dated map cannot stay newer than every real one.
+CLOCK_SKEW = timedelta(minutes=10)
+#: How long the publish push may take before the night's publish fails.
+PUSH_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -104,18 +109,38 @@ def load_failures(destination: Path) -> dict[str, Any] | None:
         return parse_failures(
             destination.with_name(FAILURES_NAME).read_text(encoding="utf-8")
         )
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
+def _commit_id(value: object) -> bool:
+    """Whether *value* is a full commit id."""
+    return isinstance(value, str) and COMMIT_ID.fullmatch(value) is not None
+
+
+def _names(value: object) -> bool:
+    """Whether *value* is a list of strings."""
+    return isinstance(value, list) and all(isinstance(name, str) for name in value)
+
+
 def parse_failures(text: str) -> dict[str, Any] | None:
-    """A failures file's payload from *text*, or `None` unless it is version 1."""
+    """A version 1 failures file from *text*: its commit, the commit before or none,
+    and lists of failed and newly failed tests; `None` for anything else."""
     try:
         payload = json.loads(text)
     except ValueError:
         return None
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        return None
+    previous = payload.get("previous")
+    if not _commit_id(payload.get("commit")) or not (
+        previous is None or _commit_id(previous)
+    ):
+        return None
     return (
-        payload if isinstance(payload, dict) and payload.get("version") == 1 else None
+        payload
+        if _names(payload.get("failed")) and _names(payload.get("new"))
+        else None
     )
 
 
@@ -123,7 +148,7 @@ def load(path: Path) -> CoverageMap | None:
     """The map at *path*, or `None` when there is none or it is unreadable."""
     try:
         return parse(path.read_text(encoding="utf-8"))
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -136,24 +161,35 @@ def _in_tree(path: object) -> bool:
 
 
 def parse(text: str) -> CoverageMap | None:
-    """A version 1 map from *text*: a full commit id, a recording time, and paths that
-    stay in the tree; `None` for anything else."""
+    """A version 1 map from *text*: a full commit id, a recording time with its zone,
+    and lists of paths that stay in the tree; `None` for anything else."""
     try:
         payload = json.loads(text)
     except ValueError:
         return None
     if not isinstance(payload, dict) or payload.get("version") != 1:
         return None
+    commit, recorded, files = (
+        payload.get(key) for key in ("commit", "recorded", "files")
+    )
+    if not isinstance(commit, str) or not isinstance(recorded, str):
+        return None
     try:
-        commit, recorded = str(payload["commit"]), str(payload["recorded"])
-        files = {src: tuple(tests) for src, tests in payload["files"].items()}
-        datetime.fromisoformat(recorded)
-    except (AttributeError, KeyError, TypeError, ValueError):
+        zoned = datetime.fromisoformat(recorded).tzinfo is not None
+    except ValueError:
         return None
-    paths = [*files, *(test for tests in files.values() for test in tests)]
-    if not COMMIT_ID.fullmatch(commit) or not all(map(_in_tree, paths)):
+    if not _commit_id(commit) or not zoned or not isinstance(files, dict):
         return None
-    return CoverageMap(commit=commit, recorded=recorded, files=files)
+    if not all(
+        _names(tests) and all(map(_in_tree, [src, *tests]))
+        for src, tests in files.items()
+    ):
+        return None
+    return CoverageMap(
+        commit=commit,
+        recorded=recorded,
+        files={src: tuple(t) for src, t in files.items()},
+    )
 
 
 def _is_test_file(path: str) -> bool:
@@ -287,25 +323,35 @@ def _record_commit(commit: str, destination: Path) -> int:
 
 
 def _when(current: CoverageMap) -> datetime:
-    """When *current* was recorded, read as UTC when it names no zone."""
-    when = datetime.fromisoformat(current.recorded)
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
+    """When *current* was recorded."""
+    return datetime.fromisoformat(current.recorded)
+
+
+def _pair(texts: list[str]) -> CoverageMap | None:
+    """The map in *texts* when its failures file beside it is valid and of the same
+    recording, else `None`."""
+    current, failures = parse(texts[0]), parse_failures(texts[1])
+    if current is None or failures is None or failures["commit"] != current.commit:
+        return None
+    return current
 
 
 def publish(remote: str, destination: Path) -> int:
     """Push the map at *destination* and its failures file as the one commit of the
     orphan branch `ge-coverage-map` on *remote*, replacing the last."""
+    lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        texts = [
-            path.read_text(encoding="utf-8")
-            for path in (destination, destination.with_name(FAILURES_NAME))
-        ]
-    except OSError:
+        # A recording still running writes a newer pair: wait for it, then publish it.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        paths = (destination, destination.with_name(FAILURES_NAME))
+        texts = [path.read_text(encoding="utf-8") for path in paths]
+    except (OSError, ValueError):
         texts = ["", ""]
-    current, failures = parse(texts[0]), parse_failures(texts[1])
-    if current is None or failures is None:
+    finally:
+        os.close(lock)
+    if (current := _pair(texts)) is None:
         print(
-            "coverage-map: no recorded map and failures file to publish",
+            "coverage-map: no recorded map and failures file of one commit to publish",
             file=sys.stderr,
         )
         return 1
@@ -325,7 +371,24 @@ def publish(remote: str, destination: Path) -> int:
     # No parent, so each publish replaces the branch and its history never grows.
     message = f"Coverage map at {current.commit}, recorded {current.recorded}"
     commit = _git("commit-tree", tree, "-m", message)
-    _git("push", "--force", "--quiet", remote, f"{commit}:refs/heads/{BRANCH}")
+    push = [
+        "git",
+        "push",
+        "--force",
+        "--quiet",
+        remote,
+        f"{commit}:refs/heads/{BRANCH}",
+    ]
+    try:
+        subprocess.run(
+            push, check=True, capture_output=True, text=True, timeout=PUSH_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            f"coverage-map: the push to {remote} took over {PUSH_SECONDS} s",
+            file=sys.stderr,
+        )
+        return 1
     print(f"coverage-map: published the map at {current.commit[:9]} as {BRANCH}")
     return 0
 
@@ -359,23 +422,57 @@ def _fetch(remote: str) -> str | None:
     return done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "failed"
 
 
+def _install(destination: Path, texts: list[str]) -> None:
+    """Put the published map and its failures file in place together: if the map
+    cannot go in, the failures file it would have replaced goes back."""
+    paths = [destination, destination.with_name(FAILURES_NAME)]
+    staged = [path.with_name(f"{path.name}.{os.getpid()}") for path in paths]
+    try:
+        kept = paths[1].read_bytes() if paths[1].exists() else None
+        for temporary, text in zip(staged, texts, strict=True):
+            temporary.write_text(text + "\n", encoding="utf-8")
+        # The failures first, so a reader of the new map never sees the old failures.
+        staged[1].replace(paths[1])
+        try:
+            staged[0].replace(paths[0])
+        except OSError:
+            if kept is None:
+                paths[1].unlink(missing_ok=True)
+            else:
+                paths[1].write_bytes(kept)
+            raise
+    finally:
+        for temporary in staged:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+
+
 def refresh(remote: str, destination: Path | None = None) -> str | None:
     """Install the map *remote* publishes when this clone has none or an older one and
     holds its commit; a line saying what happened, or `None` for nothing to say."""
     try:
-        destination = destination or map_path()
-        local = load(destination)
-        checked = destination.with_name(CHECKED_NAME)
-        now = datetime.now(UTC)
-        if local is not None and checked.exists():
-            last = datetime.fromtimestamp(checked.stat().st_mtime, UTC)
-            if now - last < CHECK_EVERY:
-                return None
-        checked.touch()
-        failed = _fetch(remote)
-    except (OSError, subprocess.CalledProcessError):
+        return _refresh(remote, destination or map_path())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # A push never waits on the shared map, whatever went wrong with it.
+        return (
+            f"coverage-map: could not use the published map ({error}); this "
+            "clone's map, or none, chooses the tests"
+        )
+
+
+def _refresh(remote: str, destination: Path) -> str | None:
+    """`refresh`, raising what it cannot handle."""
+    local = load(destination)
+    checked = destination.with_name(CHECKED_NAME)
+    now = datetime.now(UTC)
+    asked = checked.stat().st_mtime if checked.exists() else None
+    recent = (
+        asked is not None and now - datetime.fromtimestamp(asked, UTC) < CHECK_EVERY
+    )
+    if local is not None and recent:
         return None
-    if failed is not None:
+    checked.touch()
+    if (failed := _fetch(remote)) is not None:
         return (
             f"coverage-map: could not fetch the published map ({failed}); "
             "this clone's map, or none, chooses the tests"
@@ -388,35 +485,26 @@ def refresh(remote: str, destination: Path | None = None) -> str | None:
         ]
     except subprocess.CalledProcessError:
         texts = ["", ""]
-    published, failures = parse(texts[0]), parse_failures(texts[1])
-    if published is None or failures is None:
-        return f"coverage-map: the map published as {BRANCH} is not version 1; ignored"
+    published = _pair(texts)
+    if published is None or not published.files or _when(published) > now + CLOCK_SKEW:
+        return (
+            f"coverage-map: the map published as {BRANCH} is not a usable one; ignored"
+        )
     held = subprocess.run(
         ["git", "cat-file", "-e", f"{published.commit}^{{commit}}"],
         capture_output=True,
         check=False,
     )
     if held.returncode:
+        # Asked again at the next push, which may follow the fetch this asks for.
+        checked.unlink(missing_ok=True)
         return (
             f"coverage-map: the published map is at {published.commit[:9]}, which this "
             "clone lacks; fetch main to use it"
         )
     if local is not None and _when(local) >= _when(published):
         return None
-    # The failures first, so a reader of the new map never sees the old failures.
-    for name, text in ((FAILURES_NAME, texts[1]), (MAP_NAME, texts[0])):
-        path = destination.with_name(name)
-        temporary = path.with_name(f"{name}.{os.getpid()}")
-        try:
-            temporary.write_text(text + "\n", encoding="utf-8")
-            temporary.replace(path)
-        except OSError as error:
-            with contextlib.suppress(OSError):
-                temporary.unlink()
-            return (
-                f"coverage-map: could not install the published map ({error}); "
-                "this clone's map, or none, chooses the tests"
-            )
+    _install(destination, texts)
     return (
         f"coverage-map: installed the published map at {published.commit[:9]}, "
         f"recorded {published.recorded}"
