@@ -375,8 +375,8 @@ def _safe_retained_env(
     own_env: Mapping[str, str] | None = None,
     task_fills: bool = False,
 ) -> bool:
-    """Whether a retained env holds only what the route, the runner's update switches,
-    `own_env` and, for a verifier (`task_fills`), the runner's task fills put there."""
+    """Whether a retained env holds only what the route, update switches and `own_env`
+    put there, plus a verifier's (`task_fills`) task fills and `VERIFIER_RUNNER_ENV`."""
     if not isinstance(value, Mapping):
         return False
     own_env = own_env or {}

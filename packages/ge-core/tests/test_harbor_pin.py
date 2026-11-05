@@ -596,34 +596,40 @@ def test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum(
         agents.enforce_judge_minimum("codex")
 
 
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64", "arm64"])
 def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine: str
 ) -> None:
-    """A stale CLI is replaced from the runner's artifact for this machine, served from
-    a local archive with a known digest, so the install path runs with no network."""
+    """A stale CLI is replaced from the artifact pinned for the grader's machine, each
+    architecture served from its own local archive with a known digest, no network."""
     import hashlib
     import io
-    import platform
     import tarfile
 
     from rewardkit import agents, judge_minimum
 
-    body = b"#!/bin/sh\necho 'codex-cli 0.159.2'\n"
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        info = tarfile.TarInfo("codex-bin")
-        info.size = len(body)
-        tar.addfile(info, io.BytesIO(body))
-    payload = archive.getvalue()
-    url = "https://artifacts.test/codex.tar.gz"
+    pinned: dict[str, dict[str, str]] = {}
+    archives: dict[str, tuple[bytes, bytes]] = {}
+    for arch in ("x86_64", "aarch64"):
+        body = f"#!/bin/sh\necho 'codex-cli 0.159.2 ({arch})'\n".encode()
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo(f"codex-{arch}")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        url = f"https://artifacts.test/codex-{arch}.tar.gz"
+        archives[url] = (archive.getvalue(), body)
+        digest = "sha256:" + hashlib.sha256(archive.getvalue()).hexdigest()
+        pinned[arch] = {"url": url, "digest": digest, "member": f"codex-{arch}"}
     served: list[str] = []
 
     def serve(requested: str, *_args: object, **_kwargs: object) -> io.BytesIO:
-        """Answer the one pinned URL from memory, recording that it was asked."""
+        """Answer each pinned URL from memory, recording that it was asked."""
         served.append(requested)
-        return io.BytesIO(payload)
+        return io.BytesIO(archives[requested][0])
 
     monkeypatch.setattr(judge_minimum.urllib.request, "urlopen", serve)
+    monkeypatch.setattr(judge_minimum.platform, "machine", lambda: machine)
     monkeypatch.setattr(judge_minimum, "_FAILED", {})
     stale = _codex_cli(tmp_path / "bin", "0.150.1")
     monkeypatch.setenv("PATH", f"{stale}:/usr/bin:/bin")
@@ -631,14 +637,11 @@ def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
     monkeypatch.setenv("JUDGE_BIN_DIR", str(tmp_path / "installed"))
     monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
     monkeypatch.setenv("REWARDKIT_JUDGE_MIN_VERSION", "0.159.2")
-    digest = "sha256:" + hashlib.sha256(payload).hexdigest()
-    pinned = {"url": url, "digest": digest, "member": "codex-bin"}
-    monkeypatch.setenv(
-        "REWARDKIT_JUDGE_MIN_ARTIFACTS", json.dumps({platform.machine(): pinned})
-    )
+    monkeypatch.setenv("REWARDKIT_JUDGE_MIN_ARTIFACTS", json.dumps(pinned))
 
     agents.enforce_judge_minimum("codex")
 
+    url = pinned["aarch64" if machine == "arm64" else machine]["url"]
     assert served == [url]
     assert agents.cli_version("codex") == "0.159.2"
-    assert (tmp_path / "installed" / "codex").read_bytes() == body
+    assert (tmp_path / "installed" / "codex").read_bytes() == archives[url][1]
