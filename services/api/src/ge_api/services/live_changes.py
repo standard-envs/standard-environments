@@ -30,9 +30,9 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 
-#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its REST read in
-#: `REST_READS`, `self` the viewer's own id, `open` no row, `operator` Admin or Dev.
-LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator"]] = {
+#: `sync` and `rest` follow their read rules; `self`, `open`, `operator`, and
+#: `owner` admit the viewer, all viewers, Admin or Dev, and the owner respectively.
+LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator", "owner"]] = {
     "job": "sync",
     "trial": "sync",
     "run_group": "sync",
@@ -47,6 +47,7 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator"]] = {
     "docs_drafts": "operator",
     "pipelines": "open",
     "community": "open",
+    "activity": "owner",
 }
 
 
@@ -83,13 +84,10 @@ async def readable_subjects(
         kind, _, key = subject.partition(":")
         rule = LIVE_KINDS.get(kind)
         if (
-            rule == "open"
-            and not key
-            or rule == "self"
-            and key == principal.user_id
-            or rule == "operator"
-            and not key
-            and principal.is_admin
+            (rule == "open" and not key)
+            or (rule == "self" and key == principal.user_id)
+            or (rule == "operator" and not key and principal.is_admin)
+            or (rule == "owner" and not key and principal.is_owner)
         ):
             allowed.add(subject)
         elif rule in ("sync", "rest"):
@@ -113,24 +111,26 @@ async def readable_subjects(
     return frozenset(allowed)
 
 
-async def refresh_operator_subjects(
+async def refresh_privileged_subjects(
     session: AsyncSession,
     principal: Principal,
     subjects: frozenset[str],
     resolve: Callable[[str], Awaitable[Principal | None]],
 ) -> frozenset[str] | None:
-    """Revalidate operator subjects on events; None revokes all subscriptions."""
-    operators = frozenset(
+    """Revalidate privileged subjects on events; None revokes all subscriptions."""
+    privileged = frozenset(
         subject
         for subject in subjects
-        if LIVE_KINDS.get(subject.partition(":")[0]) == "operator"
+        if LIVE_KINDS.get(subject.partition(":")[0]) in {"operator", "owner"}
     )
-    if not operators:
+    if not privileged:
         return subjects
     current = await resolve(principal.user_id)
     if current is None:
         return None
-    return (subjects - operators) | await readable_subjects(session, current, operators)
+    return (subjects - privileged) | await readable_subjects(
+        session, current, privileged
+    )
 
 
 @dataclass(eq=False)
