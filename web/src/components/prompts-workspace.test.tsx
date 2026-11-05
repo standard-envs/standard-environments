@@ -951,7 +951,7 @@ it("never calls its own save a change underneath while the listing reloads", asy
 
   expect(screen.queryByText(/changed since you started editing/)).toBeNull();
   release();
-  await waitFor(() => expect(screen.getByRole("button", { name: `Save ${SKILL}` })).toBeDisabled());
+  await waitFor(() => expect(screen.queryAllByText("unsaved")).toHaveLength(0));
   expect(screen.queryByText(/changed since you started editing/)).toBeNull();
 });
 
