@@ -1,19 +1,21 @@
-# Beast's nightly coverage map (okf/runbooks/pre-push-reviews.md): records main's map in
-# a detached worktree reset to origin/main, then publishes it as ge-coverage-map.
+# Beast's nightly coverage map (okf/runbooks/pre-push-reviews.md): records main's map,
+# when main moved, in a detached worktree reset to origin/main, then publishes it.
 [Unit]
 Description=GE nightly coverage map
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/ge-coverage-map
+WorkingDirectory=%h/Projects/general-environments/.worktrees/coverage-map-nightly
 # uv, and gh, which signs the publish push in as the owner.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # A user unit cannot wait for the system's network, and a run caught up at boot may
 # start before it: the fetch tries again for 3.5 minutes before the night is skipped.
 ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; git fetch --quiet origin main && exit 0; done; exit 1'
 ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main
-ExecStart=/usr/bin/make coverage-map
-# Only after a recording that wrote a map, or found one already running.
+# The bounded recording `make coverage-map` runs, skipped when the map covers main.
+ExecStart=%h/.local/bin/uv run python scripts/coverage_map.py record --if-changed
+# Only after a recording that wrote a map, skipped one, or found one running; it pushes
+# nothing when the remote already holds this map.
 ExecStartPost=%h/.local/bin/uv run python scripts/coverage_map.py publish
-# A full recording took 2 h 4 m on 2026-11-04, and it hands the lock to queued gates.
+# A full recording takes about 2 hours, and it hands the lock to each queued gate.
 TimeoutStartSec=8h

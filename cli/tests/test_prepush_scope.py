@@ -888,6 +888,7 @@ def test_every_push_prints_the_tests_main_newly_fails(
     monkeypatch.setattr(gate, "map_path", lambda: destination)
     coverage_map.write_failures(destination, "a" * 40, ["t.py::old"])
     coverage_map.write_failures(destination, "b" * 40, ["t.py::old", "t.py::new"])
+    coverage_map._write(destination, "b" * 40, {})
     assert gate.red_tests_note() == (
         "main at bbbbbbbbb fails 2 tests; 1 newly red since aaaaaaaaa: t.py::new"
     )
@@ -1013,9 +1014,22 @@ def test_a_first_recording_says_it_has_nothing_to_compare_with(
     destination = tmp_path / coverage_map.MAP_NAME
     monkeypatch.setattr(gate, "map_path", lambda: destination)
     coverage_map.write_failures(destination, "a" * 40, ["t.py::old"])
+    coverage_map._write(destination, "a" * 40, {})
     assert gate.red_tests_note() == (
         "main at aaaaaaaaa fails 1 tests; no earlier list to compare"
     )
+
+
+def test_failures_of_another_recording_than_the_map_s_are_not_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failures file beside a map of another commit, as an install cut short could
+    leave, names no failing tests rather than the wrong recording's."""
+    destination = tmp_path / coverage_map.MAP_NAME
+    monkeypatch.setattr(gate, "map_path", lambda: destination)
+    coverage_map.write_failures(destination, "a" * 40, ["t.py::old"])
+    coverage_map._write(destination, "b" * 40, {})
+    assert gate.red_tests_note() is None
 
 
 def test_a_file_no_test_ran_selects_the_tests_importing_it_by_module(

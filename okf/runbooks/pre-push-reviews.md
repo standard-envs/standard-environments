@@ -144,37 +144,44 @@ that file as a reader.
 
 ## Sharing the coverage map
 
-Beast records main's map every night and publishes it, so a clone that never recorded
-one still gets the mapped selection. `infra/beast/ge-coverage-map.service`, started at
-03:00 by `ge-coverage-map.timer` (`Persistent=true`), runs in `~/ge-coverage-map`, a
-detached worktree of beast's clone: it fetches main, checks out `origin/main`, runs
-`make coverage-map`, then `scripts/coverage_map.py publish`. The map lands in that
-clone's git directory, where beast's own gates read it. Publishing waits for any
-recording still running (it takes the recording's lock), then writes the map and its
-failures file, which must name the same commit, as the one commit of the orphan branch
-`ge-coverage-map`; an empty map is never published over the last one. The commit's
-message names the main commit it maps. It force-pushes that commit within 300 seconds,
-so main's history never grows. The pre-push hook lets a parentless commit of just the
-map's two files, pushed as that branch, through with no receipt, base or tests; anything
-else on that branch is checked like any other push.
+Beast records main's map and publishes it, so a clone that never recorded one still gets
+the mapped selection. `infra/beast/ge-coverage-map.service`, started at 03:00 by
+`ge-coverage-map.timer` (`Persistent=true`), runs in `.worktrees/coverage-map-nightly`,
+a detached worktree of beast's clone: it fetches main (trying again for 3.5 minutes),
+checks out `origin/main`, runs `scripts/coverage_map.py record --if-changed` (the
+bounded recording behind `make coverage-map`), then `scripts/coverage_map.py publish`. A
+night whose main the map already covers records nothing, and a publish of a map the
+remote already holds pushes nothing, so an unchanged main costs a fetch, not a two-hour
+recording. The map lands in that clone's git directory, where beast's own gates read it.
+Publishing waits for any recording still running (it takes the recording's lock), then
+writes the map and its failures file, which must name the same commit, as the one commit
+of the orphan branch `ge-coverage-map`; an empty map is never published over the last
+one. The commit's message names the main commit it maps. It force-pushes that commit
+within 300 seconds, so main's history never grows. The pre-push hook lets a parentless
+commit of just the map's two files, pushed as that branch, through with no receipt, base
+or tests; anything else on that branch is checked like any other push.
 
 Each push's collect step (`run_touched_tests.py --collect`) asks the push's remote for
 the published map: always when the clone has none, otherwise at most once an hour
-(`ge-coverage-map.checked` in the git directory). It fetches only that branch, into
-`refs/ge/coverage-map`, gives up after 15 seconds and never prompts. It installs the map
-and its failures file into the git directory, together or not at all, only when: both
-are version 1 and of the same commit, a full commit id; the map lists, for each source
-file, a list of paths inside the tree, and is not empty; its recording time has a zone
-and is not in the future; this clone holds that commit; and it was recorded after the
-clone's own map. A map whose commit this clone lacks, or one that arrives while this
-clone records its own, is asked for again at the next push. Otherwise it says why on one
-line, and the clone's own map, or none, chooses the tests as before. A remote that
-publishes no map says nothing, and no error with the shared map stops a push.
+(`ge-coverage-map.checked` in the git directory; a mark dated ahead of the clock does
+not count). It fetches only that branch, into `refs/ge/coverage-map`, gives up after 15
+seconds and never prompts. It installs the map and its failures file into the git
+directory, together or not at all, only when: neither is over 64 MB, both are version 1
+and of the same commit, a full commit id; the map is not empty and lists, for each
+source file in the tree, at least one test file, each a `test_*.py` under a `tests/`
+folder of `cli/`, `packages/` or `services/`; its recording time has a zone and is at
+most 10 minutes ahead of this clock; this clone holds that commit; and it was recorded
+after the clone's own map, read again under the recording lock. A map whose commit this
+clone lacks, or one that arrives while this clone's map is being written, is asked for
+again at the next push. Otherwise it says why on one line, and the clone's own map, or
+none, chooses the tests as before. A remote that publishes no map says nothing, and no
+error with the shared map stops a push. The failures note on each push names failing
+tests only from the failures file of the map's own recording.
 
 The published map is trusted as main is: only the repository's writers can push it, and
-it can narrow which of the tree's tests a gate selects but never run anything outside
-the tree. Nothing signs it, so a writer could publish a map that names fewer readers; a
-GitHub ruleset that lets only the owner update `ge-coverage-map`, the account beast
+it can narrow which of the tree's test files a gate selects but never send it to any
+other file. Nothing signs it, so a writer could publish a map that names fewer readers;
+a GitHub ruleset that lets only the owner update `ge-coverage-map`, the account beast
 publishes as, closes that.
 
 Install on beast once, after the change merges:
@@ -182,9 +189,10 @@ Install on beast once, after the change merges:
 ```sh
 cd ~/Projects/general-environments
 git fetch origin main
-git worktree add --detach ~/ge-coverage-map origin/main
-systemctl --user link ~/ge-coverage-map/infra/beast/ge-coverage-map.service \
-  ~/ge-coverage-map/infra/beast/ge-coverage-map.timer
+git worktree add --detach .worktrees/coverage-map-nightly origin/main
+units=.worktrees/coverage-map-nightly/infra/beast
+systemctl --user link "$PWD/$units/ge-coverage-map.service" \
+  "$PWD/$units/ge-coverage-map.timer"
 systemctl --user enable --now ge-coverage-map.timer
 ```
 

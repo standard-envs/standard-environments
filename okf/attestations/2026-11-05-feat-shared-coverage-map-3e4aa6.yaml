@@ -40,3 +40,17 @@
   status: pass
   method: "Read only the two changed sentences (the hook's map exception, and where a clone's map comes from) against .githooks/pre-push, coverage_map.refresh and the collect step; the rest of the note was not re-read."
   details: "The receipt step names the one hook exception, a parentless commit of the map's two files pushed as ge-coverage-map; the map paragraph says a clone installs the nightly published map at its next push."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T04:53:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Sharing the coverage map section and the main-vm nightly paragraph against coverage_map (READER, MAX_BYTES, CLOCK_SKEW, _readers, parse, failures_of, record --if-changed, publish's skip, _published, _refresh) and infra/beast/ge-coverage-map.service, and against the round-2 tests in test_coverage_map.py and test_prepush_scope.py; the rest of both notes was not re-read."
+  details: "The nightly worktree lives at .worktrees/coverage-map-nightly; an unchanged main records and pushes nothing; published maps name only test files under tests/ folders, never an empty list, at most 64 MB and 10 minutes ahead; the failures note reads only the map's own recording."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T04:53:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Sharing the coverage map section and the main-vm nightly paragraph against coverage_map (READER, MAX_BYTES, CLOCK_SKEW, _readers, parse, failures_of, record --if-changed, publish's skip, _published, _refresh) and infra/beast/ge-coverage-map.service, and against the round-2 tests in test_coverage_map.py and test_prepush_scope.py; the rest of both notes was not re-read."
+  details: "The nightly worktree lives at .worktrees/coverage-map-nightly; an unchanged main records and pushes nothing; published maps name only test files under tests/ folders, never an empty list, at most 64 MB and 10 minutes ahead; the failures note reads only the map's own recording."

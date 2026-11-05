@@ -339,7 +339,7 @@ def _git(cwd: Path, *args: str, stdin: str | None = None) -> str:
 
 def _map_text(commit: str, recorded: str, version: int = 1, test: str = "") -> str:
     """A map at *commit* in which one test ran `src/calc.py`."""
-    files = {"src/calc.py": [test or "tests/test_calc.py"]}
+    files = {"src/calc.py": [test or "cli/tests/test_calc.py"]}
     payload = {"version": version, "commit": commit, "recorded": recorded}
     return json.dumps(payload | {"files": files}, indent=1) + "\n"
 
@@ -521,7 +521,10 @@ UNUSABLE = {
     "option": ({"commit": "--output=/x"}, {}),
     "parent": ({"files": {"src/calc.py": ["../outside/test_x.py"]}}, {}),
     "absolute": ({"files": {"src/calc.py": ["/abs/test_x.py"]}}, {}),
-    "object": ({"files": {"src/calc.py": {"tests/test_calc.py": 1}}}, {}),
+    "object": ({"files": {"src/calc.py": {"cli/tests/test_calc.py": 1}}}, {}),
+    "not-a-test": ({"files": {"src/calc.py": ["scripts/run.py"]}}, {}),
+    "outside-tests": ({"files": {"src/calc.py": ["cli/test_calc.py"]}}, {}),
+    "no-readers": ({"files": {"src/calc.py": []}}, {}),
     "empty": ({"files": {}}, {}),
     "naive": ({"recorded": "2026-11-04T03:00:00"}, {}),
     "future": ({"recorded": "2999-01-01T00:00:00+00:00"}, {}),
@@ -572,7 +575,7 @@ def test_files_that_are_not_utf8_are_no_map_and_never_stop_the_push(
     shared.installed.with_name(coverage_map.CHECKED_NAME).unlink()
     shared.installed.unlink()
     said = coverage_map.refresh("origin", shared.installed)
-    assert said and "could not use the published map" in said
+    assert said and "is not a usable one; ignored" in said
 
 
 def test_a_map_that_cannot_go_in_puts_the_old_failures_back(
@@ -602,16 +605,26 @@ def test_a_publish_waits_for_a_recording_still_running_and_sends_its_map(
     lock = os.open(shared.published.with_suffix(".lock"), os.O_CREAT | os.O_RDWR)
     fcntl.flock(lock, fcntl.LOCK_EX)
     codes: list[int] = []
+    reached = threading.Event()
+
+    def flock(descriptor: int, operation: int) -> None:
+        """Say the publish has reached the lock, then wait for it as `flock` does."""
+        reached.set()
+        fcntl.flock(descriptor, operation)
+
     with pytest.MonkeyPatch.context() as here:
         here.chdir(shared.source)
+        locks = SimpleNamespace(flock=flock, LOCK_EX=fcntl.LOCK_EX)
+        here.setattr(coverage_map, "fcntl", locks)
         publishing = threading.Thread(
             target=lambda: codes.append(
                 coverage_map.publish("origin", shared.published)
             )
         )
         publishing.start()
-        time.sleep(0.5)
-        assert not codes
+        assert reached.wait(10), "the publish never asked for the lock"
+        publishing.join(timeout=0.5)
+        assert publishing.is_alive() and not codes, "it published past the lock"
         shared.published.write_text(
             _map_text(shared.commit, "2026-11-05T03:00:00+00:00")
         )
@@ -621,6 +634,60 @@ def test_a_publish_waits_for_a_recording_still_running_and_sends_its_map(
     assert codes == [0]
     shown = _git(shared.remote, "show", "ge-coverage-map:ge-coverage-map.json")
     assert "2026-11-05" in shown
+
+
+def test_a_published_map_too_deep_or_too_heavy_is_ignored(
+    shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """JSON nested past Python's recursion limit, or a blob over `MAX_BYTES`, is an
+    unusable map and a note, never an error that stops the push."""
+    deep = "[" * 100_000 + "]" * 100_000
+    _publish_raw(shared, deep, deep)
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "is not a usable one; ignored" in said
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    monkeypatch.setattr(coverage_map, "MAX_BYTES", 100)
+    shared.installed.with_name(coverage_map.CHECKED_NAME).unlink()
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "is not a usable one; ignored" in said
+    assert not shared.installed.exists()
+
+
+def test_a_check_dated_ahead_of_the_clock_does_not_hold_the_next_one_back(
+    shared: SimpleNamespace,
+) -> None:
+    """A mark left in the future, as after the clock is set back, is not taken as a
+    recent ask, so the newer published map still comes in."""
+    shared.installed.write_text(_map_text(shared.commit, "2026-11-03T03:00:00+00:00"))
+    shared.installed.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    checked = shared.installed.with_name(coverage_map.CHECKED_NAME)
+    checked.touch()
+    tomorrow = time.time() + 86_400
+    os.utime(checked, (tomorrow, tomorrow))
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
+
+
+def test_a_night_with_main_unchanged_records_and_publishes_nothing(
+    shared: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When this clone's map already covers main, `record --if-changed` records
+    nothing, and a publish of a map the remote holds pushes nothing."""
+    monkeypatch.chdir(shared.source)
+    monkeypatch.setattr(coverage_map, "map_path", lambda: shared.published)
+    monkeypatch.setattr(coverage_map, "_record_commit", lambda *a: pytest.fail("ran"))
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    assert coverage_map.record("HEAD", if_changed=True) == 0
+    assert "nothing to record" in capsys.readouterr().out
+    before = _git(shared.remote, "rev-parse", "ge-coverage-map")
+    assert coverage_map.publish("origin", shared.published) == 0
+    assert "nothing to publish" in capsys.readouterr().out
+    assert _git(shared.remote, "rev-parse", "ge-coverage-map") == before
 
 
 def test_an_empty_map_never_replaces_the_published_one(
@@ -824,7 +891,8 @@ def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
         "ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; "
         "git fetch --quiet origin main && exit 0; done; exit 1'",
         "ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main",
-        "ExecStart=/usr/bin/make coverage-map",
+        "ExecStart=%h/.local/bin/uv run python scripts/coverage_map.py record "
+        "--if-changed",
         "ExecStartPost=%h/.local/bin/uv run python scripts/coverage_map.py publish",
     ]
     timer = (REPO / "infra/beast/ge-coverage-map.timer").read_text().splitlines()

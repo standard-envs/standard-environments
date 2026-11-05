@@ -50,6 +50,13 @@ COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 CLOCK_SKEW = timedelta(minutes=10)
 #: How long the publish push may take before the night's publish fails.
 PUSH_SECONDS = 300
+#: The most a published map or failures file may weigh; a full map is about 4 MB.
+MAX_BYTES = 64 << 20
+#: A reader the map may name: a test file under a test tree's `tests/` folder, so a
+#: map can only ever send the gate to test files.
+READER = re.compile(
+    r"(?:cli|packages|services)/(?:[^/]+/)*tests/(?:[^/]+/)*test_[^/]+\.py"
+)
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,15 @@ def load_failures(destination: Path) -> dict[str, Any] | None:
         return None
 
 
+def failures_of(destination: Path) -> dict[str, Any] | None:
+    """The failures file beside the map at *destination* when both are of one
+    recording, so a reader never pairs one recording's failures with another's map."""
+    current, failures = load(destination), load_failures(destination)
+    if current is None or failures is None or failures["commit"] != current.commit:
+        return None
+    return failures
+
+
 def _commit_id(value: object) -> bool:
     """Whether *value* is a full commit id."""
     return isinstance(value, str) and COMMIT_ID.fullmatch(value) is not None
@@ -128,7 +144,7 @@ def parse_failures(text: str) -> dict[str, Any] | None:
     and lists of failed and newly failed tests; `None` for anything else."""
     try:
         payload = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or payload.get("version") != 1:
         return None
@@ -160,12 +176,22 @@ def _in_tree(path: object) -> bool:
     return not PurePosixPath(path).is_absolute() and ".." not in parts
 
 
+def _readers(tests: object) -> bool:
+    """Whether *tests* is a non-empty list of test files a map may name."""
+    if not isinstance(tests, list) or not tests:
+        return False
+    return all(
+        isinstance(test, str) and _in_tree(test) and READER.fullmatch(test) is not None
+        for test in tests
+    )
+
+
 def parse(text: str) -> CoverageMap | None:
     """A version 1 map from *text*: a full commit id, a recording time with its zone,
-    and lists of paths that stay in the tree; `None` for anything else."""
+    and, per source file in the tree, the test files that ran it; else `None`."""
     try:
         payload = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or payload.get("version") != 1:
         return None
@@ -180,10 +206,7 @@ def parse(text: str) -> CoverageMap | None:
         return None
     if not _commit_id(commit) or not zoned or not isinstance(files, dict):
         return None
-    if not all(
-        _names(tests) and all(map(_in_tree, [src, *tests]))
-        for src, tests in files.items()
-    ):
+    if not all(_in_tree(src) and _readers(tests) for src, tests in files.items()):
         return None
     return CoverageMap(
         commit=commit,
@@ -245,18 +268,26 @@ def test_roots(tree: Path) -> list[Path]:
     ]
 
 
-def record(ref: str) -> int:
-    """Map *ref* inside the recording budget, or write nothing when it cannot."""
+def record(ref: str, if_changed: bool = False) -> int:
+    """Map *ref* inside the recording budget, or write nothing when it cannot, or,
+    *if_changed*, when this clone's map already covers that commit."""
     destination = map_path()
     lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("coverage-map: a recording is already running", file=sys.stderr)
-        return 0
-    return _record_commit(
-        _git("rev-parse", "--verify", f"{ref}^{{commit}}"), destination
-    )
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("coverage-map: a recording is already running", file=sys.stderr)
+            return 0
+        commit = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
+        if if_changed and (current := load(destination)) and current.commit == commit:
+            print(
+                f"coverage-map: the map already covers {commit[:9]}; nothing to record"
+            )
+            return 0
+        return _record_commit(commit, destination)
+    finally:
+        os.close(lock)  # a publish after this, in this process or another, may take it
 
 
 def _record_commit(commit: str, destination: Path) -> int:
@@ -357,6 +388,10 @@ def publish(remote: str, destination: Path) -> int:
             file=sys.stderr,
         )
         return 1
+    # A night whose map is already on the remote pushes nothing.
+    if _fetch(remote) is None and _published() == [text.strip() for text in texts]:
+        print(f"coverage-map: {BRANCH} already holds this map; nothing to publish")
+        return 0
     rows = ""
     for name, text in zip((MAP_NAME, FAILURES_NAME), texts, strict=True):
         blob = subprocess.run(
@@ -420,6 +455,19 @@ def _fetch(remote: str) -> str | None:
     return done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "failed"
 
 
+def _published() -> list[str]:
+    """The map and failures file last fetched into `FETCHED`, each empty when it is
+    missing or heavier than `MAX_BYTES`."""
+    texts = []
+    for name in (MAP_NAME, FAILURES_NAME):
+        try:
+            size = int(_git("cat-file", "-s", f"{FETCHED}:{name}"))
+            texts.append(_git("show", f"{FETCHED}:{name}") if size <= MAX_BYTES else "")
+        except (subprocess.CalledProcessError, ValueError):
+            texts.append("")
+    return texts
+
+
 def _install(destination: Path, texts: list[str]) -> None:
     """Put the published map and its failures file in place together: if the map
     cannot go in, the failures file it would have replaced goes back."""
@@ -450,7 +498,7 @@ def refresh(remote: str, destination: Path | None = None) -> str | None:
     holds its commit; a line saying what happened, or `None` for nothing to say."""
     try:
         return _refresh(remote, destination or map_path())
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as error:
         # A push never waits on the shared map, whatever went wrong with it.
         return (
             f"coverage-map: could not use the published map ({error}); this "
@@ -464,9 +512,9 @@ def _refresh(remote: str, destination: Path) -> str | None:
     checked = destination.with_name(CHECKED_NAME)
     now = datetime.now(UTC)
     asked = checked.stat().st_mtime if checked.exists() else None
-    recent = (
-        asked is not None and now - datetime.fromtimestamp(asked, UTC) < CHECK_EVERY
-    )
+    age = now - datetime.fromtimestamp(asked, UTC) if asked is not None else None
+    # A mark dated ahead of this clock, as after the clock is set back, is not recent.
+    recent = age is not None and timedelta(0) <= age < CHECK_EVERY
     if local is not None and recent:
         return None
     checked.touch()
@@ -477,12 +525,7 @@ def _refresh(remote: str, destination: Path) -> str | None:
             if failed
             else None
         )
-    try:
-        texts = [
-            _git("show", f"{FETCHED}:{name}") for name in (MAP_NAME, FAILURES_NAME)
-        ]
-    except subprocess.CalledProcessError:
-        texts = ["", ""]
+    texts = _published()
     published = _pair(texts)
     if published is None or not published.files or _when(published) > now + CLOCK_SKEW:
         return (
@@ -524,12 +567,13 @@ def _refresh(remote: str, destination: Path) -> str | None:
 
 
 def main() -> int:
-    """`record [--ref REF]` writes the map, `publish [--remote REMOTE]` pushes it, and
-    `show PATH` prints a file's tests."""
+    """`record [--ref REF] [--if-changed]` writes the map, `publish [--remote REMOTE]`
+    pushes it, and `show PATH` prints a file's tests."""
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     record_parser = commands.add_parser("record")
     record_parser.add_argument("--ref", default="origin/main")
+    record_parser.add_argument("--if-changed", action="store_true")
     publish_parser = commands.add_parser("publish")
     publish_parser.add_argument("--remote", default="origin")
     show_parser = commands.add_parser("show")
@@ -537,7 +581,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "record":
         bounded_suite.enter(bounded_suite.BUDGETS["recording"])
-        return record(args.ref)
+        return record(args.ref, args.if_changed)
     if args.command == "publish":
         try:
             return publish(args.remote, map_path())

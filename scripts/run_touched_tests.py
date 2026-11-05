@@ -25,8 +25,8 @@ from typing import Any
 try:
     from coverage_map import (
         CoverageMap,
+        failures_of,
         load,
-        load_failures,
         map_path,
         refresh,
         test_roots,
@@ -35,8 +35,8 @@ try:
 except ModuleNotFoundError:
     from scripts.coverage_map import (
         CoverageMap,
+        failures_of,
         load,
-        load_failures,
         map_path,
         refresh,
         test_roots,
@@ -1023,7 +1023,7 @@ def red_tests_note() -> str | None:
     """The tests the last recording saw fail, naming the newly red ones, since a test
     the narrow selection skips is caught there."""
     try:
-        failures = load_failures(map_path())
+        failures = failures_of(map_path())
     except (OSError, subprocess.CalledProcessError):
         return None
     if not failures or not failures["failed"]:
