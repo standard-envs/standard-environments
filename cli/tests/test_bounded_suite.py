@@ -777,9 +777,8 @@ def _empties(scope: Path, seconds: float = 10) -> bool:
     return False
 
 
-#: Writes its cgroup to `sys.argv[1]`, then runs chains of processes each forking its
-#: successor into a session of its own and exiting, so any list of their ids, or
-#: signal to their group, is already behind; only their cgroup knows them all.
+#: Writes its cgroup to `sys.argv[1]`, then chains processes that each fork a successor
+#: into a new session and exit, so only their cgroup ever lists them all.
 HOPPING = """import os, sys
 with open(sys.argv[1], "w") as where:
     where.write(open("/proc/self/cgroup").read().split("::")[-1].strip())

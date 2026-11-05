@@ -124,8 +124,9 @@ started outlives the run. A runner killed outright cannot, so each lane's main
 process has the kernel send it `SIGUSR1` when its runner dies, and then ends its own
 scope, itself last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays
 ignored. Where no cgroup scope holds (the probe checks the scope's own `memory.max`,
-`memory.swap.max` and `cpu.max`), the lane count is the CPU bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
-cores, and an xdist worker count in `PYTEST_ADDOPTS` is dropped from every lane.
+`memory.swap.max` and `cpu.max`), the lane count is the CPU bound: the gate runs at
+`nice 10`, thread pools are held to a lane's share of the cores, and an xdist worker
+count in `PYTEST_ADDOPTS` is dropped from every lane.
 There `scripts/lanes/rss_budget.py` checks each lane's peak after every test and the
 runner reads the process table once a second for all lanes, the one place it
 samples, since macOS has no per-process memory limit or memory event to wait on; a

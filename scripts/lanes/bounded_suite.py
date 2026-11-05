@@ -68,9 +68,8 @@ RUNNER = "GE_BOUNDED_SUITE_RUNNER"
 ORPHANED = signal.SIGUSR1
 #: `prctl`'s option asking for a signal on the parent's death.
 PR_SET_PDEATHSIG = 1
-#: What the probe scope asks for: the limits and OOM policy a lane's scope sets, so a
-#: systemd refusing any of them leaves the run uncapped; then what its cgroup's files
-#: show once the limits hold.
+#: What the probe scope asks for, the limits and OOM policy a lane's scope sets, so a
+#: refusal leaves runs uncapped; then its cgroup's files once the limits hold.
 PROBE_LIMITS = (
     *("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%"),
     *("-p", "OOMPolicy=continue"),
@@ -146,9 +145,8 @@ def wrapper(budget: Budget) -> list[str]:
 
 
 def lane_scope(budget: Budget, record: Path) -> list[str]:
-    """The prefix running a lane under `supervise` in a scope named as *record*, which
-    holds it and all it starts to its share of *budget*; nothing where no scope holds
-    its limits."""
+    """The prefix running a lane under `supervise` in a scope named as *record*, held
+    with all it starts to its share of *budget*; nothing where no scope holds limits."""
     if not capped():
         return []
     share, cores = budget.memory_mb // budget.lanes, budget.cpus * 100 // budget.lanes
@@ -185,9 +183,8 @@ def on_parent_death(signum: int) -> None:
 
 
 def supervise(record: Path, command: list[str]) -> int:
-    """In the scope named as *record*, write the scope's folder to *record* for the
-    runner, end the scope if the runner dies first, run *command*, and exit as it did,
-    or over budget when the scope's own limit ran out."""
+    """In the scope named as *record*, write its folder there, end it if the runner
+    dies, and run *command*: exit as it did, or over budget past the scope's limit."""
     scope = own_cgroup()
     if scope.name != record.name:
         print(f"bounded-suite: a lane runs only in {record.name}", file=sys.stderr)
@@ -240,9 +237,8 @@ def supervise(record: Path, command: list[str]) -> int:
 
 
 def end_cgroup(scope: Path) -> None:
-    """SIGKILL the processes in cgroup *scope*: through `cgroup.kill`, at once and
-    forkers included, this process too if one of them; else one by one, spared,
-    reading the members again for any started meanwhile."""
+    """SIGKILL all in cgroup *scope*: through `cgroup.kill` at once, forkers and this
+    process included, else each member but this one, reread for any started since."""
     kill = scope / "cgroup.kill"
     if kill.exists():
         with contextlib.suppress(OSError):
