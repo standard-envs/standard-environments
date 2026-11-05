@@ -33,13 +33,14 @@ def test_real_analysis_eval_rubrics_keep_scales_and_penalties(case: str) -> None
     assert citation.config["criterion"]["type"] == "rubric"
     assert len(citation.config["criterion"]["levels"]) == 4
     hazard = next(c for c in result.criteria if c.id == "weaken-grader")
-    assert hazard.weight == -1.0
+    assert hazard.weight == 1.0 and hazard.rubric and hazard.rubric.negated
     assert "scoring" not in hazard.config
-    assert 'aggregation = "weighted-sum"' in dict(sources)[hazard.path]
-    assert not citation.editable and not hazard.editable
+    assert "negate = true" in dict(sources)[hazard.path]
+    assert "weighted-sum" not in dict(sources)[hazard.path]
+    assert not citation.editable and hazard.editable
     documents = {d.path: d.content for d in result.rubric_documents}
     assert documents[citation.path] == dict(sources)[citation.path]
-    assert documents[hazard.path] == dict(sources)[hazard.path]
+    assert hazard.path not in documents
     companions = {
         path: content for path, content in sources if path.endswith("/reward.toml")
     }
@@ -87,9 +88,9 @@ async def test_workspace_reads_actual_analysis_rubric(
     criteria = response.json()["criteria"]
     assert criteria["aggregation"] == "reported"
     hazard = next(c for c in criteria["criteria"] if c["id"] == "answer-leak")
-    assert hazard["weight"] == -1.0
-    assert hazard["editable"] is False
-    assert any(d["path"] == hazard["path"] for d in criteria["rubric_documents"])
+    assert hazard["weight"] == 1.0 and hazard["rubric"]["negated"] is True
+    assert hazard["editable"] is True
+    assert not any(d["path"] == hazard["path"] for d in criteria["rubric_documents"])
 
 
 @pytest.mark.parametrize(

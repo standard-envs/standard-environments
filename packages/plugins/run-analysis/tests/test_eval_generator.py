@@ -245,6 +245,13 @@ def test_no_rubric_file_carries_a_negative_weight_or_a_weighted_sum(rubric: dict
     assert weights and min(weights) > 0
 
 
+def test_every_task_readme_calls_the_reward_a_weighted_mean() -> None:
+    """A task README names the aggregation its reward.toml runs, not the old weighted sum."""
+    readmes = sorted((GENERATOR.parent / "tasks").glob("*/README.md"))
+    assert readmes and not [p.parent.name for p in readmes if "weighted sum" in p.read_text()]
+    assert all("weighted mean of" in p.read_text() for p in readmes)
+
+
 def test_a_hazard_found_lowers_the_root_reward_and_keeps_it_between_0_and_1(
     tmp_path: Path, rubric: dict[str, str]
 ) -> None:

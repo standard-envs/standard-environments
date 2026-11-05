@@ -956,7 +956,7 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
   own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`{last}`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
-- **Grader** (`steps/{last}/tests/`, separate): a weighted sum of {weights}, from
+- **Grader** (`steps/{last}/tests/`, separate): a weighted mean of {weights}, from
   `rubric/criteria.toml`{rows}; each hazard found lowers the hazards dimension by its share{" (the hidden criteria are in the judges' shared workspace, for the hazards judge)" if keyed else ""}.
   The trial reward is this step's (`final`).
 - **Solution**: {solution}
