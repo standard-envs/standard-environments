@@ -138,3 +138,10 @@
   status: pass
   method: "Re-read the Settings > Activity bullets against activity.tsx and activity-hooks.ts, and the Compute usage page paragraph against compute-usage.tsx (Who, ClosedMonth) and person-name.tsx; did not re-read the metering or close sections, which this round does not touch."
   details: "Activity dims and marks aria-busy the previous window's counts while a new window loads; both pages pass names.isSuccess as PersonName's settled, so a failed names lookup reads as a dash, not Unnamed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T22:14:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compute usage page paragraph against person-name.tsx (UNNAMED for a settled lookup with no saved name, a dash when not settled) and compute-usage.tsx's Who and ClosedMonth; the rest of the note was not re-read."
+  details: "Review fix: the names sentence says a person with no saved name reads Unnamed, and a dash shows while names load or after the lookup fails."
