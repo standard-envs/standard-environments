@@ -1391,9 +1391,7 @@ def curate_dataset(
     should_stop: Callable[[], bool] | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a deterministic V1 envelope.
-
-    `should_stop` is polled between members; true refuses with `cancelled`.
-    """
+    `should_stop` is polled between members; true refuses with `cancelled`."""
     limits = limits or ImportLimits()
     if source_tasks_path.is_absolute() or any(
         part in {"", ".", ".."} for part in source_tasks_path.parts
