@@ -7,9 +7,9 @@ const navigation = vi.hoisted(() => ({ pathname: "/benchmarks" }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => navigation.pathname, useRouter: () => ({ push }) }));
 
 /** Expose the context and an ordinary stateful app action. */
-function Workspace({ qaOpen = false }: { qaOpen?: boolean }) {
+function Workspace({ qaOpen = false, runOpen = false }: { qaOpen?: boolean; runOpen?: boolean }) {
   const docs = useDocs();
-  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={() => docs.setOpen(!docs.open)}>Docs</button><button onClick={() => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={() => push("normal-action")}>Settings action</button><button onClick={() => docs.select("results", "score")}>Read score</button><button onClick={() => docs.showInApp("run-agent")}>Show setup</button><button onClick={() => docs.showInApp("settings")}>Reveal settings</button><button onClick={() => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}</>;
+  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={() => docs.setOpen(!docs.open)}>Docs</button><button onClick={() => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={() => push("normal-action")}>Settings action</button><button onClick={() => docs.select("results", "score")}>Read score</button><button onClick={() => docs.showInApp("run-agent")}>Show setup</button><button onClick={() => docs.showInApp("settings")}>Reveal settings</button><button onClick={() => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}{runOpen && <><fieldset data-docs-target="run-agent"><legend>Agent</legend></fieldset><fieldset data-docs-target="run-grading"><legend>Grading</legend><button>Judge setting</button></fieldset></>}</>;
 }
 
 beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
@@ -155,4 +155,46 @@ it("keeps a pending reveal through the requested route and its task detail", asy
   view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   await waitFor(() => expect(screen.getByText("QA conversation")).toHaveFocus());
   expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
+});
+
+it("prefers a mounted QA conversation over its generic task route on a fresh open", () => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("task-qa");
+  rects.mockRestore();
+});
+
+it("uses the last focused run control when opening Docs from run setup", () => {
+  navigation.pathname = "/benchmarks/example"; window.history.replaceState(null, "", "/benchmarks/example");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  render(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  fireEvent.focusIn(screen.getByText("Judge setting"));
+  fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("run-grading");
+  rects.mockRestore();
+});
+
+it("restores an open dock with the mounted QA context", () => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example");
+  localStorage.setItem("ge.docs.open", "true");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  expect(screen.getByTestId("context-target")).toHaveTextContent("task-qa");
+  rects.mockRestore();
+});
+
+it("ignores a hidden contextual control and preserves an explicit guide", () => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example?docs=results");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  const view = render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+  view.unmount(); window.history.replaceState(null, "", "/tasks/example");
+  render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  screen.getByText("QA conversation").setAttribute("hidden", "");
+  fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("tasks");
+  rects.mockRestore();
 });
