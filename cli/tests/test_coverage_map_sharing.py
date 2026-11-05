@@ -4,6 +4,8 @@ the kept maps a branch selects through, and the hook's exception for the branch.
 import fcntl
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 import threading
@@ -463,6 +465,22 @@ def test_a_publish_that_lost_a_race_leaves_the_newer_map_there(
     assert json.loads(there)["recorded"] == "2026-11-05T04:00:00+00:00"
 
 
+def test_a_clone_whose_map_names_no_test_asks_at_every_push(
+    shared: SimpleNamespace,
+) -> None:
+    """An empty map selects nothing, so it counts as none: a fresh hourly mark does not
+    hold the published map back."""
+    empty = json.loads(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    shared.installed.write_text(json.dumps(empty | {"files": {}}))
+    shared.installed.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    shared.installed.with_name(coverage_map.CHECKED_NAME).touch()
+    _publish(shared, "2026-11-04T04:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
+
+
 def test_a_local_map_dated_past_the_clock_gives_way_to_the_published(
     shared: SimpleNamespace,
 ) -> None:
@@ -895,19 +913,74 @@ def test_the_hook_lets_the_published_map_through_unchecked(
     assert ("review_receipt.py" in called) is bool(status)
 
 
+#: Beast's nightly units, and the worktree the runbook installs for them.
+UNITS = REPO / "infra/beast"
+NIGHTLY = "%h/Projects/general-environments/.worktrees/coverage-map-nightly"
+
+
+def _unit(name: str) -> list[str]:
+    """The lines of beast's unit file *name*."""
+    return (UNITS / name).read_text().splitlines()
+
+
 def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
-    """The nightly service resets its worktree to `origin/main`, records, and only
-    then publishes; its timer starts it each night and catches up a missed one."""
-    service = (REPO / "infra/beast/ge-coverage-map.service").read_text()
-    steps = [line for line in service.splitlines() if line.startswith("Exec")]
-    assert steps == [
-        "ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; "
+    """The record unit resets the nightly worktree to `origin/main` and records; the
+    publish unit runs once it succeeds and only publishes; the timer starts them."""
+    record, publish = (
+        _unit("ge-coverage-map-record.service"),
+        _unit("ge-coverage-map-publish.service"),
+    )
+    assert [line for line in record if line.startswith("Exec")] == [
+        "ExecStartPre=+/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; "
         "timeout 60 git fetch --quiet origin main && exit 0; done; exit 1'",
         "ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main",
-        "ExecStart=%h/.local/bin/uv run python scripts/coverage_map.py record "
+        "ExecStartPre=+%h/.local/bin/uv sync --frozen --quiet --no-install-workspace",
+        "ExecStart=%h/.local/bin/uv run --frozen python scripts/coverage_map.py record "
         "--if-changed",
-        "ExecStartPost=%h/.local/bin/uv run python scripts/coverage_map.py publish",
     ]
-    timer = (REPO / "infra/beast/ge-coverage-map.timer").read_text().splitlines()
-    assert {"Unit=ge-coverage-map.service", "Persistent=true"} <= set(timer)
+    assert [line for line in publish if line.startswith("Exec")] == [
+        "ExecStart=%h/.local/bin/uv run --frozen --no-sync python "
+        "scripts/coverage_map.py publish",
+    ]
+    ordered = {"Requires=ge-coverage-map-record.service"}
+    assert ordered | {"After=ge-coverage-map-record.service"} <= set(publish)
+    # Both run in the worktree the runbook's install block creates.
+    for unit in (record, publish):
+        assert f"WorkingDirectory={NIGHTLY}" in unit
+    runbook = (REPO / "okf/runbooks/pre-push-reviews.md").read_text()
+    assert "git worktree add --detach .worktrees/coverage-map-nightly" in runbook
+    timer = _unit("ge-coverage-map.timer")
+    assert {"Unit=ge-coverage-map-publish.service", "Persistent=true"} <= set(timer)
     assert any(line.startswith("OnCalendar=") for line in timer)
+
+
+def test_the_nightly_recording_cannot_read_github_credentials(tmp_path: Path) -> None:
+    """main's tests run with gh's config, SSH keys, git's stored credentials and gh
+    itself hidden: a user unit given the record unit's own line cannot read them."""
+    [hidden] = [
+        line.removeprefix("InaccessiblePaths=")
+        for line in _unit("ge-coverage-map-record.service")
+        if line.startswith("InaccessiblePaths=")
+    ]
+    wanted = {"-%h/.config/gh", "-%h/.ssh", "-%h/.git-credentials", "-/usr/bin/gh"}
+    assert set(hidden.split()) == wanted
+    if platform.system() != "Linux" or shutil.which("systemd-run") is None:
+        pytest.skip("needs a Linux user manager")
+    home = tmp_path / "home"
+    secrets = [home / ".config/gh/hosts.yml", home / ".ssh/id_ed25519"]
+    for secret in secrets:
+        secret.parent.mkdir(parents=True)
+        secret.write_text("secret\n")
+    probe = ["systemd-run", "--user", "--wait", "--pipe", "--quiet"]
+    probe += ["-p", f"InaccessiblePaths={hidden.replace('%h', str(home))}", "--"]
+    done = subprocess.run(
+        [*probe, "cat", *map(str, secrets)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if "Permission denied" not in done.stderr and "secret" not in done.stdout:
+        pytest.skip(f"no user manager ran the probe: {done.stderr.strip()}")
+    assert "secret" not in done.stdout
+    assert done.stderr.count("Permission denied") == len(secrets)

@@ -84,8 +84,8 @@ def _git(*args: str, cwd: Path | None = None) -> str:
 
 
 def map_remote() -> str:
-    """The remote this clone takes the published map from: `ge.coverageMapRemote`, or
-    `origin`, whichever remote a push goes to."""
+    """The remote this clone takes the published map from: `ge.coverageMapRemote` when
+    set, else `origin`, never the remote a push happens to go to."""
     try:
         return _git("config", "--get", REMOTE_SETTING) or "origin"
     except subprocess.CalledProcessError:
@@ -639,7 +639,8 @@ def _refresh(remote: str, destination: Path) -> str | None:
     age = now - datetime.fromtimestamp(asked, UTC) if asked is not None else None
     # A mark dated ahead of this clock, as after the clock is set back, is not recent.
     recent = age is not None and timedelta(0) <= age < CHECK_EVERY
-    if local is not None and recent:
+    # A map naming no test selects nothing: until there is one, every push asks.
+    if local is not None and local.files and recent:
         return None
     checked.touch()
     if (failed := _fetch(remote)) is not None:

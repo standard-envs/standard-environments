@@ -136,3 +136,17 @@
   status: pass
   method: "Read the publish-remote and busy-lock clauses against coverage_map.main (--remote defaults to map_remote()) and record (only --if-changed waits), and against test_a_publish_goes_where_clones_read_unless_named and test_a_plain_recording_that_finds_the_map_busy_records_nothing; the rest of the note was not re-read."
   details: "publish goes to the map remote by default; only the night's recording waits on a busy lock."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T13:19:36Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Sharing the coverage map' section against infra/beast/ge-coverage-map-record.service, ge-coverage-map-publish.service and ge-coverage-map.timer, coverage_map._refresh (an empty local map counts as none) and map_remote, and against test_beast_records_main_s_map_each_night_then_publishes_it, test_the_nightly_recording_cannot_read_github_credentials (a user unit with the record unit's InaccessiblePaths line could not read a gh config or SSH key on beast) and test_a_clone_whose_map_names_no_test_asks_at_every_push, which fails on c23768476; the rest of the note was not re-read."
+  details: "The nightly unit splits in two: record (main's tests with gh's config, SSH keys, git credentials and gh hidden; fetch and dependency steps outside the sandbox) and publish (no test, no build), after record succeeds; an empty local map counts as none; the map branch, not main, never grows a history."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T13:19:37Z"
+  kind: reread
+  status: pass
+  method: "Read the coverage-map paragraph and the two unit sources against infra/beast/ge-coverage-map-record.service, ge-coverage-map-publish.service and ge-coverage-map.timer; the rest of the runbook was not re-read."
+  details: "The nightly service is two units: the timer starts publish, which requires record first."

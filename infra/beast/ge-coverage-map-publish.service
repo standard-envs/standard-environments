@@ -1,0 +1,15 @@
+# Beast's nightly coverage map, part two (okf/runbooks/pre-push-reviews.md): once the
+# recording unit succeeds, publishes the map; it runs no test and builds nothing.
+[Unit]
+Description=GE nightly coverage map: publish
+Requires=ge-coverage-map-record.service
+After=ge-coverage-map-record.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/general-environments/.worktrees/coverage-map-nightly
+# uv, and gh, which signs the publish push in as the owner.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Pushes nothing when the pair fails its checks or the remote already holds this map.
+ExecStart=%h/.local/bin/uv run --frozen --no-sync python scripts/coverage_map.py publish
+TimeoutStartSec=15min

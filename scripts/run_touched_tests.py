@@ -240,6 +240,8 @@ def _is_metadata(path: str) -> bool:
 
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
+    """Write each pushed revision's changed paths to *paths_file*, after asking the map
+    remote for the published map, which may install a newer one in the git directory."""
     paths_file.write_text('{"version": 1, "groups": []}\n', encoding="utf-8")
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
