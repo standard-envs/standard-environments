@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -614,9 +614,12 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
 def launchers_reading(path: str) -> list[str]:
     """Test files whose child Python processes import *path*."""
     found = [
-        test if python_test_role(test) == "runnable" else python_test_root(test)
+        reader
         for test, files in _launcher_reads(str(Path.cwd()))
         if path in files
+        for reader in (
+            [test] if python_test_role(test) == "runnable" else helper_readers(test)
+        )
     ]
     return list(dict.fromkeys(found))
 
@@ -827,6 +830,14 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
         if imports_module({name})
         for source in files
     }
+    pending = list(sources)
+    production = _package_map(tree)
+    reverse = _importers(tree)
+    while pending:
+        for source in reverse.get(pending.pop(), ()):
+            if source in production and source not in sources:
+                sources.add(source)
+                pending.append(source)
     found.extend(
         test
         for source in sorted(sources)
@@ -841,10 +852,18 @@ def _mapped_source_readers(path: str) -> list[str]:
     current = coverage_map()
     if current is None:
         return []
-    return recorded_readers(path) or _readers_by_import(path, current)
+    # Review (#1503): recorded readers intentionally stay narrower than all imports;
+    # unchanged helper imports elsewhere do not override the chosen map policy.
+    return (
+        recorded_readers(path)
+        or _readers_by_import(path, current)
+        or import_readers(path)
+    )
 
 
-def mapped_readers(path: str) -> list[str] | None:
+def mapped_readers(
+    path: str, *, reader_lookup: Callable[[str], list[str]] | None = None
+) -> list[str] | None:
     """The test files the map says ran *path* (none when no test did) and any test in
     their suites changed since; `None`, its owning suite, when there is no map."""
     current = coverage_map()
@@ -859,7 +878,7 @@ def mapped_readers(path: str) -> list[str] | None:
     # ran on most pushes and made a small PR run thousands of tests.
     # A module of models or constants has no function for the map to credit, so its
     # readers come through imports; 131 of 787 source files had no other (2026-10-30).
-    readers = _mapped_source_readers(path)
+    readers = (reader_lookup or _mapped_source_readers)(path)
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
     # The map is only as new as its last recording, so a newer test elsewhere that
@@ -947,6 +966,12 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
 
 def _touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
+
+    @functools.cache
+    def confirmed_readers(path: str) -> list[str]:
+        """Discover a source's readers once for this selection only."""
+        return _mapped_source_readers(path)
+
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
@@ -1007,12 +1032,12 @@ def _touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             launchers = launchers_reading(path)
             python_roots.extend(named)
             python_roots.extend(launchers)
-            mapped = mapped_readers(path)
+            mapped = mapped_readers(path, reader_lookup=confirmed_readers)
             if mapped is None:
                 # With no map, the owning suite and every test whose imports reach the
                 # file run; a computed loader no import scan sees stays in the suite.
                 mapped = [*import_readers(path), *recorded_readers(path), root]
-            elif not (named or launchers or _mapped_source_readers(path)):
+            elif not (named or launchers or confirmed_readers(path)):
                 unknown.append(path)
             python_roots.extend(mapped)
         else:

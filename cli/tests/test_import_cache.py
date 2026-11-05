@@ -61,6 +61,64 @@ def test_fresh_process_reuses_exact_import_results(tmp_path: Path) -> None:
     assert _probe(path) == {"names": ["pkg", "pkg.alpha"], "parses": 0}
 
 
+def test_cache_hit_only_scope_preserves_unused_entries_without_rewriting(
+    tmp_path: Path,
+) -> None:
+    """A narrow warm scan preserves the broader scan's entries for its next use."""
+    path = tmp_path / "imports.json"
+    calls: list[str] = []
+
+    def parse(source: str, package: str) -> frozenset[str]:
+        """Count parser calls independently of the process memoization."""
+        calls.append(source)
+        return gate._imported(source, package)
+
+    def select(names: tuple[str, ...]) -> None:
+        """Simulate successive fresh selections over a shared persistent cache."""
+        gate._imported.cache_clear()
+        with ImportCache(path, b"rules-v1"):
+            for name in names:
+                assert cached_imports(f"from . import {name}\n", "pkg", parse) == {
+                    "pkg",
+                    f"pkg.{name}",
+                }
+
+    select(("alpha", "beta"))
+    original = path.read_bytes()
+    modified = path.stat().st_mtime_ns
+    assert len(calls) == 2
+    select(("alpha",))
+    assert path.read_bytes() == original
+    assert path.stat().st_mtime_ns == modified
+    select(("alpha", "beta"))
+    assert len(calls) == 2
+    assert path.read_bytes() == original
+    assert path.stat().st_mtime_ns == modified
+
+
+@pytest.mark.parametrize("corrupt_used_entry", [False, True])
+def test_new_or_malformed_entry_replaces_unused_history(
+    tmp_path: Path, corrupt_used_entry: bool
+) -> None:
+    """Actual cache updates retain only the current scope, never historical keys."""
+    path = tmp_path / "imports.json"
+    with ImportCache(path, b"rules-v1"):
+        for name in ("alpha", "beta"):
+            cached_imports(f"from . import {name}\n", "pkg", gate._imported)
+    payload = json.loads(path.read_text())
+    if corrupt_used_entry:
+        payload["entries"] = dict.fromkeys(payload["entries"], 7)
+        path.write_text(json.dumps(payload))
+    name = "alpha" if corrupt_used_entry else "gamma"
+    assert _probe(path, source=f"from . import {name}\n") == {
+        "names": ["pkg", f"pkg.{name}"],
+        "parses": 1,
+    }
+    entries = json.loads(path.read_text())["entries"]
+    assert len(entries) == 1
+    assert next(iter(entries.values())) == ["pkg", f"pkg.{name}"]
+
+
 @pytest.mark.parametrize(
     ("changed", "names"),
     [

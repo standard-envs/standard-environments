@@ -75,6 +75,59 @@ def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
     assert roots == ["services/api/tests/test_rounds.py"]
 
 
+def test_confirmed_readers_are_discovered_once_per_source_in_each_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Planning and admission share discovery within each selection."""
+    _mapped_repo(tmp_path, monkeypatch)
+    calls: list[str] = []
+    lookup = gate._mapped_source_readers
+
+    def counted(path: str) -> list[str]:
+        """Count confirmed-reader discovery without replacing its behavior."""
+        calls.append(path)
+        return lookup(path)
+
+    monkeypatch.setattr(gate, "_mapped_source_readers", counted)
+    for _ in range(2):
+        assert gate.touched_surfaces([VISIBLE])[0] == [
+            "services/api/tests/test_rounds.py"
+        ]
+    assert calls == [VISIBLE, VISIBLE]
+
+
+def test_recorded_readers_do_not_union_unchanged_helper_imports_in_other_suites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Known sources keep recorded readers instead of unioning all imports."""
+    _mapped_repo(tmp_path, monkeypatch)
+    reader = "services/worker/tests/test_via_helper.py"
+    commit = _commit(
+        tmp_path,
+        {
+            "services/worker/tests/visibility_helpers.py": (
+                "from ge_api.visibility import count\n"
+            ),
+            reader: (
+                "from visibility_helpers import count\n\ndef test_count():\n"
+                "    count()\n"
+            ),
+        },
+    )
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: gate.CoverageMap(
+            commit, "2026-11-05", {VISIBLE: ("services/api/tests/test_rounds.py",)}
+        ),
+    )
+    assert reader in gate.import_readers(VISIBLE)
+    roots, web, unknown = gate.touched_surfaces([VISIBLE])
+    assert roots == ["services/api/tests/test_rounds.py"]
+    assert web is False
+    assert unknown == []
+
+
 def test_import_scans_parse_each_content_and_package_only_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -384,6 +437,139 @@ def test_actual_source_link_repairs_selection_without_dropping_newer_tests(
         "services/api/tests/test_source_link.py",
         "services/api/tests/test_newer_unrelated.py",
     }
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_new_source_linked_by_a_new_conftest_in_another_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    """Conftest readers retain newer suite tests; unlinked candidates do not."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/added.py"
+    folder = "services/worker/tests/flows"
+    _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            f"{folder}/conftest.py": (
+                "from ge_api.added import VALUE\n" if linked else "import json\n"
+            ),
+            f"{folder}/test_flow.py": "def test_flow(): pass\n",
+            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+        },
+    )
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert web is False
+    assert unknown == ([] if linked else [source])
+    if linked:
+        assert folder in roots
+        assert "services/worker/tests/test_unrelated.py" in roots
+        assert any(
+            Path(f"{folder}/test_flow.py").is_relative_to(root) for root in roots
+        )
+    else:
+        assert not any(root.startswith("services/worker/") for root in roots)
+
+
+@pytest.mark.parametrize("recorded_reader", [True, False])
+def test_old_conftest_reader_is_selected_only_without_a_narrow_recorded_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded_reader: bool
+) -> None:
+    """An old conftest links its folder only when recorded readers cannot narrow."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/conftest_only.py"
+    folder = "services/worker/tests/flows"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            f"{folder}/conftest.py": "from ge_api.conftest_only import VALUE\n",
+            f"{folder}/test_flow.py": "def test_flow(): pass\n",
+            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+        },
+    )
+    files = {source: ("services/api/tests/test_rounds.py",)} if recorded_reader else {}
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: gate.CoverageMap(commit, "2026-11-05", files)
+    )
+    Path(source).write_text("VALUE = 2\n")
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == (
+        ["services/api/tests/test_rounds.py"] if recorded_reader else [folder]
+    )
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_support_launcher_requires_a_runnable_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    """Only a runnable test reaching a support launcher confirms its child imports."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/launched.py"
+    reader = "services/worker/tests/test_launch.py"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "def value():\n    return 1\n",
+            "services/worker/tests/run_helpers.py": (
+                "import subprocess, sys\n\ndef run():\n"
+                "    subprocess.run([sys.executable, '-c', "
+                "'from ge_api.launched import value'])\n"
+            ),
+            reader: (
+                "from run_helpers import run\n\ndef test_launch():\n    run()\n"
+                if linked
+                else "def test_other(): pass\n"
+            ),
+        },
+    )
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: gate.CoverageMap(commit, "2026-11-05", {})
+    )
+    assert gate.launchers_reading(source) == ([reader] if linked else [])
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == ([reader] if linked else [])
+    assert web is False
+    assert unknown == ([] if linked else [source])
+
+
+@pytest.mark.parametrize("dynamic", [True, False])
+def test_unchanged_test_of_transitive_importer_links_an_unrecorded_constant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dynamic: bool
+) -> None:
+    """A recorded reader links constants imported through multiple sources."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/base.py"
+    top = "services/api/src/ge_api/top.py"
+    reader = "services/worker/tests/test_top.py"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            "services/api/src/ge_api/mid.py": "from ge_api.base import VALUE\n",
+            top: "from ge_api.mid import VALUE\n\ndef value():\n    return VALUE\n",
+            reader: (
+                "import importlib\nTARGET = 'ge_api.top'\n\ndef test_top():\n"
+                "    assert importlib.import_module(TARGET).value() == 1\n"
+                if dynamic
+                else "from ge_api.top import value\n\ndef test_top():\n"
+                "    assert value() == 1\n"
+            ),
+            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+        },
+    )
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: gate.CoverageMap(commit, "2026-11-05", {top: (reader,)}),
+    )
+    Path(source).write_text("VALUE = 2\n")
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == [reader]
     assert web is False
     assert unknown == []
 

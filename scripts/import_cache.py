@@ -106,6 +106,10 @@ class ImportCache:
         """Publish complete private files; lost concurrent entries only reparse."""
         if not self._used or self._path is None:
             return
+        if self._loaded is not None and all(
+            self._loaded.get(key) == names for key, names in self._used.items()
+        ):
+            return
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(

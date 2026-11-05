@@ -26,3 +26,17 @@
   status: pass
   method: "Read the changed gate-selection and cache paragraphs against the final source-reader guard, package/deletion import matching, lazy ImportCache lifecycle and regression evidence. Every initializer now requires a confirmed link. Unchanged judging, release and watcher sections were not re-read."
   details: "Fail before checks when a usable map has no confirmed source reader; guards/newer candidates do not count. Include package/submodule importers and committed deletions. Reuse exact parsed imports through a private atomic local cache, falling back on cache errors. Preserve newer-test expansion and missing-map fallback; remove the unsafe empty-initializer exemption and correct the obsolete GE_PRE_PUSH_FULL description."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T22:00:59Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate/cache paragraphs against final _mapped_source_readers, _readers_by_import transitive closure, support-launcher helper_readers, per-selection confirmed_readers cache and ImportCache publication guard. Read the red/green selector/cache regression evidence. Unchanged judging, release and watcher sections were not re-read."
+  details: "Recognize old/new conftest readers, traverse recorded production importers, reject orphan support launchers, and discover confirmed readers once per source per selection. Preserve the existing recorded-reader narrowing policy. Keep cache files intact on hit-only scans; new or malformed entries still replace only the active set."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T22:00:59Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate/cache paragraphs against final _mapped_source_readers, _readers_by_import transitive closure, support-launcher helper_readers, per-selection confirmed_readers cache and ImportCache publication guard. Read the red/green selector/cache regression evidence. Unchanged judging, release and watcher sections were not re-read."
+  details: "Recognize old/new conftest readers, traverse recorded production importers, reject orphan support launchers, and discover confirmed readers once per source per selection. Preserve the existing recorded-reader narrowing policy. Keep cache files intact on hit-only scans; new or malformed entries still replace only the active set."

@@ -89,10 +89,12 @@ changed tests, the tests that name each changed path, the tests the coverage map
 recorded calling each changed source file, and the tests whose child Python processes
 import it, and its printed selection, including the map's commit and age, is the
 record. A source file no recorded test called selects the tests naming or importing
-it and the recorded readers of the source files importing it. A package
+it and the recorded readers reached through production import chains. A package
 initializer includes tests importing that package or its submodules. With a usable
 map, a source change must have at least one confirmed reader: a recorded test,
-a test importing or naming it, or a test whose child Python imports it. Generic
+a test importing or naming it, a selected test reached through its conftest,
+or a test whose child Python imports it. Support-file launches count only when
+a runnable test reaches that helper. Generic
 guards and tests added only because they changed since the map do not supply that
 link. A missing link stops the push before checks start; add an affected test that
 imports or reads the source. Empty initializers also require links: adding or
@@ -140,9 +142,11 @@ Parsed imports are cached in `ge-import-cache.json` beside the coverage map. The
 key includes the exact source text, relative-import package, Python version and
 selector contents. Source or parser-rule changes require fresh parsing. Missing,
 malformed or unreadable cache data uses the parser; failed writes leave the
-selection unchanged. Each selection publishes only its used entries through a
-private file and atomic replacement, so concurrent writers can lose reuse but
-cannot expose a partial file. Selections that need no imports do no cache I/O.
+selection unchanged. New or changed cache entries publish only the current used
+set through a private file and atomic replacement. Unchanged hits leave the file
+intact, preserving broader-scan reuse without accumulating source history. Concurrent
+writers can lose reuse but cannot expose a partial file. Selections that need no
+imports do no cache I/O.
 This cache records no test results and does not refresh or replace the coverage map.
 
 ## Recording the coverage map
