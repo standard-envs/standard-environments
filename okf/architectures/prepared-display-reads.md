@@ -92,7 +92,10 @@ one initial claim and two five-second polls. Each equivalent run afterward made
 two startup SELECTs (claim and earliest deadline), then no timer-triggered queue
 reads. Queue rows were unchanged before and after both measurements. The local
 PostgreSQL notification tests cover source-trigger writes, rollback, retry and lease
-deadlines, generation fencing, row-lock recovery and listener reconnect. They also
+deadlines, generation fencing, row-lock recovery and listener reconnect. Retry and
+foreign-lease cases capture a positive database-derived delay, make the fixture row
+due without a notification, then release the wait through the production timeout
+path; this controlled expiry does not measure native-clock timing. They also
 delete the sole future request, observe a wait with no deadline, and verify that the
 old deadline produces no additional queue read. Cold-cache and deployed measurements
 were not run.
