@@ -19,3 +19,10 @@
   status: pass
   method: "Read the lane-scope and shutdown sentences against bounded_suite.supervise, on_parent_death, end_cgroup, end_scope, end_all and run, and against test_a_child_that_keeps_forking_ends_with_its_lane, test_a_runner_killed_outright_takes_its_lanes_with_it (fails on c862cf0dd's runner, passes now) and test_a_lane_whose_runner_died_before_it_started_ends_at_once; the rest of the note was not re-read."
   details: "The runner ends a lane's scope through cgroup.kill, every member at once, with a member-by-member fallback before kernel 5.14; a lane's main process ends its own scope on SIGUSR1 when its runner dies; the systemctl --user kill path is gone."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T03:44:13Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-scope and fallback sentences against bounded_suite.capped, lane_scopes, _probe, enter and end_cgroup, and against test_a_systemd_refusing_the_lane_policy_keeps_the_cap_and_samples_each_lane and test_a_scope_that_will_not_empty_is_reported_at_its_deadline, both failing on 75805039f's runner; the rest of the note was not re-read."
+  details: "OOMPolicy is probed apart from the caps, so a systemd before 253 keeps the run's own cap and samples each lane inside it; without cgroup.kill the runner kills members until the scope is empty or 5 seconds pass, then names what is left."

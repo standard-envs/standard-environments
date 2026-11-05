@@ -111,7 +111,10 @@ result and says so in the chunk's log. The runner, outside the scope, then ends 
 it still holds by writing `1` to its `cgroup.kill`: the kernel kills every member at
 once, a process still forking and a child that left the lane's session included. On
 a kernel without `cgroup.kill` (before 5.14) it kills each member in turn, reading
-them again for any started meanwhile. A chunk never
+them again until none is left, and after 5 seconds names in the log any still there.
+A systemd before 253 refuses `OOMPolicy` for a scope, so a second probe asks for it:
+where it is refused, the run keeps its own capped scope and samples each lane inside
+it, as below. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
@@ -127,10 +130,11 @@ ignored. Where no cgroup scope holds (the probe checks the scope's own `memory.m
 `memory.swap.max` and `cpu.max`), the lane count is the CPU bound: the gate runs at
 `nice 10`, thread pools are held to a lane's share of the cores, and an xdist worker
 count in `PYTEST_ADDOPTS` is dropped from every lane.
-There `scripts/lanes/rss_budget.py` checks each lane's peak after every test and the
-runner reads the process table once a second for all lanes, the one place it
-samples, since macOS has no per-process memory limit or memory event to wait on; a
-burst between two samples, and a child that left its lane's session, escape it.
+There, and inside the capped run where lanes get no scope of their own,
+`scripts/lanes/rss_budget.py` checks each lane's peak after every test and the runner
+reads the process table once a second for all lanes, the one place it samples, since
+macOS has no per-process memory limit or memory event to wait on; a burst between two
+samples, and a child that left its lane's session, escape it.
 The `make test-*` suites run the same way. A test not marked
 `docker` (or another live marker) runs with a `DOCKER_HOST` that reaches no daemon, so a
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat

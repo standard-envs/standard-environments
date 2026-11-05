@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,12 +69,13 @@ RUNNER = "GE_BOUNDED_SUITE_RUNNER"
 ORPHANED = signal.SIGUSR1
 #: `prctl`'s option asking for a signal on the parent's death.
 PR_SET_PDEATHSIG = 1
-#: What the probe scope asks for, the limits and OOM policy a lane's scope sets, so a
-#: refusal leaves runs uncapped; then its cgroup's files once the limits hold.
-PROBE_LIMITS = (
-    *("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%"),
-    *("-p", "OOMPolicy=continue"),
-)
+#: How long ending a scope member by member may take before the run says what is left.
+EMPTY_SECONDS = 5
+#: The limits the probe scope asks for, and its cgroup's files once they hold.
+PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
+#: What a lane's scope adds: an OOM kill that leaves the scope running, which systemd
+#: refuses for scopes before 253; there the run keeps its cap and samples each lane.
+LANE_POLICY = ("-p", "OOMPolicy=continue")
 PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
 #: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
 PROBE_READ = (
@@ -108,10 +110,22 @@ class Lock(Protocol):
 def capped() -> bool:
     """Whether a user scope here holds its memory, swap and CPU limits: one asked for
     them must show them in its own cgroup, or the run takes the per-lane share."""
+    return _probe(PROBE_LIMITS)
+
+
+@functools.cache
+def lane_scopes() -> bool:
+    """Whether each lane can run in a scope of its own too, one an OOM kill leaves
+    running; otherwise the run samples each lane inside its own cap."""
+    return capped() and _probe((*PROBE_LIMITS, *LANE_POLICY))
+
+
+def _probe(limits: tuple[str, ...]) -> bool:
+    """Whether a user scope asked for *limits* starts and shows the probe's limits."""
     if platform.system() != "Linux" or shutil.which("systemd-run") is None:
         return False
     probe = [
-        *("systemd-run", "--user", "--scope", "--quiet", *PROBE_LIMITS, "--"),
+        *("systemd-run", "--user", "--scope", "--quiet", *limits, "--"),
         *(sys.executable, "-c", PROBE_READ),
     ]
     try:
@@ -147,7 +161,7 @@ def wrapper(budget: Budget) -> list[str]:
 def lane_scope(budget: Budget, record: Path) -> list[str]:
     """The prefix running a lane under `supervise` in a scope named as *record*, held
     with all it starts to its share of *budget*; nothing where no scope holds limits."""
-    if not capped():
+    if not lane_scopes():
         return []
     share, cores = budget.memory_mb // budget.lanes, budget.cpus * 100 // budget.lanes
     return [
@@ -155,7 +169,7 @@ def lane_scope(budget: Budget, record: Path) -> list[str]:
         f"--unit={record.name}",
         *("-p", f"MemoryMax={share}M", "-p", "MemorySwapMax=0"),
         # The kernel kills only past the share; `supervise` reads that on exit.
-        *("-p", f"CPUQuota={cores}%", "-p", "OOMPolicy=continue", "--"),
+        *("-p", f"CPUQuota={cores}%", *LANE_POLICY, "--"),
         *(sys.executable, str(Path(__file__).resolve()), "lane", str(record), "--"),
     ]
 
@@ -238,24 +252,33 @@ def supervise(record: Path, command: list[str]) -> int:
 
 def end_cgroup(scope: Path) -> None:
     """SIGKILL all in cgroup *scope*: through `cgroup.kill` at once, forkers and this
-    process included, else each member but this one, reread for any started since."""
+    process included, else each member but this one until none is left or time is up."""
     kill = scope / "cgroup.kill"
     if kill.exists():
         with contextlib.suppress(OSError):
             kill.write_text("1")
             return
-    # No cgroup.kill before kernel 5.14, or it failed: kill each member, read anew.
-    me = os.getpid()
-    for _ in range(100):
+    # No cgroup.kill before kernel 5.14, or it failed: a forker can outpace one pass.
+    deadline = time.monotonic() + EMPTY_SECONDS
+    while True:
         try:
-            members = {int(pid) for pid in (scope / "cgroup.procs").read_text().split()}
+            listed = (scope / "cgroup.procs").read_text().split()
         except OSError:
+            return  # the scope emptied and systemd removed it
+        if not (members := {int(pid) for pid in listed} - {os.getpid()}):
             return
-        if not (members := members - {me}):
-            return
+        if time.monotonic() > deadline:
+            break
         for pid in members:
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
+        time.sleep(0.01)
+    print(
+        f"bounded-suite: {len(members)} processes still in {scope.name} after "
+        f"{EMPTY_SECONDS} s of SIGKILL: {' '.join(map(str, sorted(members)))}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def end_scope(record: Path) -> None:
@@ -275,7 +298,7 @@ def enter(budget: Budget) -> None:
     if os.environ.get(INSIDE) == budget.name:
         return
     os.environ[INSIDE] = budget.name
-    if not capped():
+    if not lane_scopes():
         os.environ[SHARE] = str(budget.memory_mb // budget.lanes)
         for pool in POOLS:
             os.environ[pool] = str(max(1, budget.cpus // budget.lanes))
@@ -343,8 +366,8 @@ def process_table() -> str:
     ).stdout
 
 
-# Review (#1454): this samples only where no scope holds a lane, as on macOS, which
-# has no per-process memory limit or event to wait on; one read covers every lane.
+# Review (#1454): this samples only where no scope holds a lane (macOS, systemd before
+# 253), where no per-lane limit or event exists to wait on; one read covers every lane.
 def guard(
     share_mb: int,
     lanes: Callable[[], Collection[int]],

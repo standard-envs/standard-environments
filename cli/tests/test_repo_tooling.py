@@ -34,6 +34,18 @@ HOOK_SCRIPTS = (
 )
 
 
+def test_a_change_to_the_import_graph_alone_runs_the_tests_that_exercise_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The selection tests use `scripts/import_graph.py` through the gate without
+    naming it, so the gate maps that file to them."""
+    from scripts import run_touched_tests as gate
+
+    monkeypatch.chdir(Path(__file__).parents[2])
+    roots, _, _ = gate.touched_surfaces(["scripts/import_graph.py"])
+    assert "cli/tests/test_prepush_scope.py" in roots
+
+
 def _load_suite_lock():
     path = Path(__file__).parents[2] / "scripts" / "suite_lock.py"
     spec = importlib.util.spec_from_file_location("ge_test_suite_lock", path)
