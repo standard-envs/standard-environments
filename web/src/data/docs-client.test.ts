@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import blocks from "@/components/docs/docs-editor-blocknote.fixture.json";
 import { docsBlockSchema, fetchDocsPages, seedDocsPages } from "./docs-client";
 
-describe("documentation API contract", () => {
+describe("documentation API contract", /** Group documentation API contract checks. */ () => {
   it("preserves the actual BlockNote 0.56 editor output, including table geometry", () => {
     expect(blocks.map((block) => docsBlockSchema.parse(block))).toEqual(blocks);
   });
@@ -13,7 +13,7 @@ describe("documentation API contract", () => {
     expect((await fetchDocsPages("draft")).items).toEqual([page]);
   });
 
-  it("retains existing guide IDs returned by an all-skipped import", async () => {
+  it("retains existing guide IDs returned by an all-skipped import", /** Retains existing guide IDs returned by an all-skipped import. */ async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ created: [], skipped: 7, existing: ["guide-id"] })));
     expect(await seedDocsPages()).toEqual({ created: [], skipped: 7, existing: ["guide-id"] });
   });
