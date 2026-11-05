@@ -408,7 +408,7 @@ async def test_verify_finds_the_publication_a_license_only_update_kept(
         task_total=len(relicensed.manifest.tasks),
     )
 
-    assert recorded == {"stage": "verify"}
+    assert recorded == {"at_stage": "verify", "stage": "verify"}
 
 
 async def test_verify_still_finds_a_normal_publication_by_its_manifest_digest(
@@ -430,7 +430,7 @@ async def test_verify_still_finds_a_normal_publication_by_its_manifest_digest(
         task_total=len(canonical_import.manifest.tasks),
     )
 
-    assert recorded == {"stage": "verify"}
+    assert recorded == {"at_stage": "verify", "stage": "verify"}
 
 
 @pytest.mark.parametrize("names_a_dataset", [False, True])
