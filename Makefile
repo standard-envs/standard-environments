@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live coverage-map test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test build-web
 
@@ -70,46 +70,42 @@ test: test-py test-web
 
 lint: lint-py type-py lint-web
 
-# `-n auto` runs the suite across one xdist worker per core. Each worker takes
-# its own database, derived from GE_API_TEST_DATABASE_URL and created on demand
-# (`ge_api.testing.worker_database_url`) -- rule 10's reason for per-agent
-# databases is the same one level down, since the suite resets schema.
+# Suites run through scripts/lanes/bounded_suite.py: four lanes of five-file pytest
+# processes within 4 GB and four cores, each on its own database, never `-n auto`.
 #
-# `--dist worksteal` lets an idle worker take single tests from a busy one, so the
-# slowest file no longer sets a suite's wall time: on 2026-10-30 the CLI suite ran
-# in 33 s instead of 124 s and the API suite in 775 s instead of 1277 s, with the
-# same failures.
-# The root conftest resets the process-wide Docker snapshot around every test.
-#
-# suite_lock stays. It serializes whole suites across worktrees so two agents
-# cannot run the destructive migration tests at once; it has nothing to say
-# about workers inside one suite, which are isolated by database instead.
+# suite_lock serializes whole suites across worktrees (destructive migration tests);
+# lanes inside one suite are isolated by database instead.
 test-py:
-	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist worksteal -m "not docker and not apex and not gcs and not live"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate packages services cli -- -m "not docker and not apex and not gcs and not live"
 
 test-api:
-	uv run python scripts/suite_lock.py -- uv run pytest services/api/tests -q -n auto --dist worksteal -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/api/tests -- -m "not docker and not apex and not gcs"
 
 test-worker:
-	uv run python scripts/suite_lock.py -- uv run pytest services/worker/tests -q -n auto --dist worksteal -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/worker/tests -- -m "not docker"
 
 test-orchestrator:
-	uv run python scripts/suite_lock.py -- uv run pytest services/orchestrator/tests -q -n auto --dist worksteal -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/orchestrator/tests -- -m "not docker"
 
 test-cli:
-	uv run pytest cli -q -n auto --dist worksteal -m "not docker"
+	uv run python scripts/lanes/bounded_suite.py gate cli -- -m "not docker"
 
 test-criteria:
-	uv run pytest packages/ge-criteria -q -n auto --dist worksteal -m "not docker"
+	uv run python scripts/lanes/bounded_suite.py gate packages/ge-criteria -- -m "not docker"
 
 test-adapter-apex:
-	uv run pytest packages/ge-adapter-apex -q -n auto --dist worksteal -m "not docker and not apex"
+	uv run python scripts/lanes/bounded_suite.py gate packages/ge-adapter-apex -- -m "not docker and not apex"
 
 test-okf:
-	uv run pytest packages/ge-okf -q -m "not live"
+	uv run python scripts/lanes/bounded_suite.py gate packages/ge-okf -- -m "not live"
 
 test-okf-live:
 	uv run pytest packages/ge-okf/tests/test_e2e_suite.py -q -m live
+
+# Records the pre-push gate's coverage map from origin/main on the recording budget
+# (2 GB, two cores); nothing else starts a recording.
+coverage-map:
+	uv run python scripts/coverage_map.py record
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript

@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Run pytest targets in small chunks on a few lanes inside one memory and CPU cap,
+each lane under an xdist worker identity, which gives it the per-worker database."""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import os
+import platform
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+from collections.abc import Callable, Collection, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class Budget:
+    """What one bounded run may use: lanes, memory and cores, and its priority."""
+
+    name: str
+    lanes: int
+    memory_mb: int
+    cpus: int
+    background: bool
+
+
+#: A five-file chunk peaked at 0.9 GB, so four lanes fit 4 GB and two fit 2 GB, the
+#: most a recording may take beside its owner's work.
+BUDGETS = {
+    "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
+    "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
+}
+#: A process's memory grows with every test it runs, so none runs more than this.
+CHUNK_FILES = 5
+#: Thread pools that size themselves by core count, held to a lane's cores where
+#: no cgroup holds the tree to its cores.
+POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+#: Set on a process already inside its budget, naming that budget.
+INSIDE = "GE_BOUNDED_SUITE"
+#: A lane's share of the budget in MB, which `rss_budget` holds where no cap does.
+SHARE = "GE_TEST_RSS_BUDGET_MB"
+#: The exit status of a pytest process that went over its share.
+OVER_BUDGET = 75
+#: Pytest's default `norecursedirs`, which a folder's expansion skips as pytest does.
+SKIPPED = frozenset(
+    {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
+)
+#: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
+LOGS = Path.home() / ".cache" / "ge-bounded-suite"
+#: How long the scope probe may wait on a user bus before the run goes uncapped.
+PROBE_SECONDS = 30
+#: The limits the probe scope asks for, and its cgroup's files once they hold.
+PROBE_LIMITS = ("-p", "MemoryMax=64M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=50%")
+PROBE_SHOWS = ["67108864", "50000", "100000", "0"]
+#: Run inside the probe scope: prints its memory.max, cpu.max and memory.swap.max.
+PROBE_READ = (
+    "import pathlib\n"
+    "line = next(l for l in open('/proc/self/cgroup') if l.startswith('0::'))\n"
+    "path = pathlib.Path('/sys/fs/cgroup' + line[3:].strip())\n"
+    "names = ('memory.max', 'cpu.max', 'memory.swap.max')\n"
+    "print(*((path / name).read_text().strip() for name in names))\n"
+)
+#: Pytest exit statuses a chunk may end with and the run go on: passed, failed, none.
+CONTINUE = frozenset({0, 1, 5})
+#: Signals that stop a run where the caller left their default; lanes lead their own
+#: sessions, so a stop sent to the runner's group never reaches them.
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+#: Those defaults: Python's own for SIGINT, the system's for the rest.
+DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
+
+
+class Lock(Protocol):
+    """A held lock a long run can hand over between chunks."""
+
+    def queued(self) -> bool:
+        """Whether another run waits for it."""
+        ...
+
+    def step_aside(self) -> None:
+        """Hand it to the waiting run and take it back afterwards."""
+        ...
+
+
+@functools.cache
+def capped() -> bool:
+    """Whether a user scope here holds its memory, swap and CPU limits: one asked for
+    them must show them in its own cgroup, or the run takes the per-lane share."""
+    if platform.system() != "Linux" or shutil.which("systemd-run") is None:
+        return False
+    probe = [
+        *("systemd-run", "--user", "--scope", "--quiet", *PROBE_LIMITS, "--"),
+        *(sys.executable, "-c", PROBE_READ),
+    ]
+    try:
+        done = subprocess.run(
+            probe, capture_output=True, text=True, timeout=PROBE_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0 and done.stdout.split() == PROBE_SHOWS
+
+
+def wrapper(budget: Budget) -> list[str]:
+    """The command prefix that runs a command inside *budget*: a capped scope on
+    Linux, and the lowest priority the OS offers for a background run."""
+    prefix: list[str] = []
+    if capped():
+        prefix = [
+            *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
+            *("-p", f"MemoryMax={budget.memory_mb}M", "-p", "MemorySwapMax=0"),
+            *("-p", f"CPUQuota={budget.cpus * 100}%", "--"),
+        ]
+    if budget.background:
+        prefix += ["nice", "-n", "19"]
+        if platform.system() == "Darwin":
+            prefix += ["taskpolicy", "-b"]
+        elif shutil.which("ionice"):
+            prefix += ["ionice", "-c3"]
+    elif not capped():
+        prefix += ["nice", "-n", "10"]
+    return prefix
+
+
+def enter(budget: Budget) -> None:
+    """Run this process again inside *budget* unless it already is; without a cap,
+    each lane gets an even share that `rss_budget` holds it to."""
+    if os.environ.get(INSIDE) == budget.name:
+        return
+    os.environ[INSIDE] = budget.name
+    if not capped():
+        os.environ[SHARE] = str(budget.memory_mb // budget.lanes)
+        for pool in POOLS:
+            os.environ[pool] = str(max(1, budget.cpus // budget.lanes))
+    if prefix := wrapper(budget):
+        sys.stdout.flush()
+        os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
+
+
+def serial_options(options: str) -> str:
+    """*options* without an xdist worker count, which would start a pool per lane."""
+    kept: list[str] = []
+    words = iter(shlex.split(options))
+    for word in words:
+        if word in {"-n", "--numprocesses"}:
+            next(words, None)
+        elif not re.fullmatch(r"-n=?\w+|--numprocesses=.*", word):
+            kept.append(word)
+    return shlex.join(kept)
+
+
+#: Seconds between looks at the process table while lanes run.
+INTERVAL = 1.0
+#: Bound at import, so a test that patches `subprocess.run` cannot stop the watch.
+_RUN = subprocess.run
+
+
+def tree_pids(table: str, root: int) -> dict[int, int]:
+    """The resident KB of *root* and its descendants in `pid ppid rss_kb` lines."""
+    rows = [
+        tuple(map(int, line.split())) for line in table.splitlines() if line.strip()
+    ]
+    family, grew = {root}, True
+    while grew:
+        found = {pid for pid, parent, _ in rows if parent in family} - family
+        family, grew = family | found, bool(found)
+    return {pid: kb for pid, _, kb in rows if pid in family}
+
+
+def proc_rows(root: str = "/proc") -> str:
+    """Linux's processes as `pid ppid rss_kb` lines, read from *root* (`/proc`)."""
+    page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+    rows = []
+    for entry in os.listdir(root):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path(root, entry, "stat").read_bytes().decode(errors="replace")
+            pages = Path(root, entry, "statm").read_bytes().split()[1]
+        except (OSError, IndexError):
+            continue
+        parent = stat[stat.rindex(")") + 2 :].split()[1]
+        rows.append(f"{entry} {parent} {int(pages) * page_kb}")
+    return "\n".join(rows)
+
+
+def process_table() -> str:
+    """Every process as `pid ppid rss_kb` lines: `/proc` on Linux, else one `ps`."""
+    if sys.platform.startswith("linux"):
+        return proc_rows()
+    return _RUN(
+        ["ps", "-A", "-o", "pid=,ppid=,rss="],
+        capture_output=True,
+        text=True,
+        timeout=INTERVAL * 5,
+    ).stdout
+
+
+def guard(
+    share_mb: int,
+    lanes: Callable[[], Collection[int]],
+    over: set[int],
+    stop: threading.Event,
+    read: Callable[[], str] = process_table,
+) -> None:
+    """Until *stop*, read the process table once an interval and kill the tree of any
+    lane past *share_mb*, adding it to *over*; a failed read is logged once."""
+    failed = False
+    while not stop.wait(INTERVAL):
+        try:
+            table = read()
+        except Exception as error:  # noqa: BLE001 - one bad read must not end the watch
+            if not failed:
+                print(
+                    f"bounded-suite: process table unreadable ({error!r})", flush=True
+                )
+                failed = True
+            continue
+        for lane in tuple(lanes()):
+            tree = tree_pids(table, lane)
+            if (used := sum(tree.values()) / 1024) > share_mb:
+                over.add(lane)
+                print(
+                    f"bounded-suite: lane {lane} at {used:.0f} MB mid-test, over "
+                    f"{share_mb} MB; ending it",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                for pid in tree:
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGKILL)
+
+
+def end_lanes(pids: Collection[int]) -> None:
+    """Send SIGTERM to each lane's whole session, so a child a test started goes too;
+    never `Popen.terminate`, whose poll would reap a lane `os.wait` must report."""
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+
+
+class _Stops:
+    """The stop signals a run takes from the main thread: each raises as its default
+    would, except while a lane starts, when it waits until the lane is recorded."""
+
+    def __init__(self) -> None:
+        """Nothing taken or held yet."""
+        self.taken: list[int] = []
+        self.held: list[int] = []
+        self.starting = False
+
+    def take(self) -> None:
+        """Handle each stop at its default, so the run's cleanup ends its lanes."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for signum in STOPS:
+            if signal.getsignal(signum) in DEFAULTS:
+                self.taken.append(signum)
+                signal.signal(signum, self.stopped)
+
+    def stopped(self, signum: int, _frame: object) -> None:
+        """Raise as the default does, or hold the signal while a lane starts."""
+        if self.starting:
+            self.held.append(signum)
+        elif signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        else:
+            raise SystemExit(128 + signum)
+
+    @contextlib.contextmanager
+    def starting_lane(self) -> Iterator[None]:
+        """Hold stops while a lane starts and is recorded, then raise the first."""
+        self.starting = True
+        try:
+            yield
+        finally:
+            self.starting = False
+        if self.held:
+            self.stopped(self.held[0], None)
+
+    def restore(self) -> None:
+        """Give every taken signal its default back."""
+        for signum in self.taken:
+            if signum == signal.SIGINT:
+                signal.signal(signum, signal.default_int_handler)
+            else:
+                signal.signal(signum, signal.SIG_DFL)
+
+
+def exit_code(pid: int, status: int, over: set[int]) -> int:
+    """A reaped lane's exit code, over-budget if the guard killed it; the mark ends
+    here, so a later process given the same id exits as it did."""
+    killed = pid in over
+    over.discard(pid)
+    return OVER_BUDGET if killed else os.waitstatus_to_exitcode(status)
+
+
+def test_files(target: str) -> list[str]:
+    """*target* as test files: itself, or the test modules under a folder."""
+    path = Path(target)
+    if not path.is_dir():
+        return [target]
+    found = {*path.rglob("test_*.py"), *path.rglob("*_test.py")}
+    return sorted(
+        str(file)
+        for file in found
+        if not any(
+            part.startswith(".") or part.endswith(".egg") or part in SKIPPED
+            for part in file.relative_to(path).parent.parts
+        )
+    )
+
+
+def _module_keys(target: str) -> dict[str, str]:
+    """The names pytest's default `prepend` mode imports *target*'s test files under:
+    a package-less file by its stem, a packaged one by its top package."""
+    path = Path(target)
+    found = [*path.rglob("test_*.py"), *path.rglob("*_test.py")]
+    keys: dict[str, str] = {}
+    for file in [path] if path.is_file() else found:
+        package = file.parent
+        if not (package / "__init__.py").exists():
+            keys[file.stem] = str(file)
+            continue
+        while (package.parent / "__init__.py").exists():
+            package = package.parent
+        keys[package.name] = str(package)
+    return keys
+
+
+def pytest_sessions(targets: list[str]) -> list[list[str]]:
+    """*targets* split so no session imports two files under one module name, which
+    pytest refuses as an import file mismatch."""
+    sessions: list[tuple[list[str], dict[str, str]]] = []
+    for target in targets:
+        keys = _module_keys(target)
+        for chosen, seen in sessions:
+            if all(seen.get(key, origin) == origin for key, origin in keys.items()):
+                chosen.append(target)
+                seen.update(keys)
+                break
+        else:
+            sessions.append(([target], dict(keys)))
+    return [chosen for chosen, _ in sessions]
+
+
+def chunks(targets: list[str], size: int = CHUNK_FILES) -> list[list[str]]:
+    """The test files under *targets*, at most *size* to a process, and never two
+    that pytest would import under one name in the same process."""
+    files = [file for target in targets for file in test_files(target)]
+    return [
+        session[start : start + size]
+        for session in pytest_sessions(list(dict.fromkeys(files)))
+        for start in range(0, len(session), size)
+    ]
+
+
+def _meaning(code: int) -> str:
+    """What a chunk's exit status says about how it ended."""
+    if code < 0:
+        return f"killed by signal {-code}, as the memory cap kills"
+    if code == OVER_BUDGET:
+        return "over its memory share"
+    return "pytest could not run it"
+
+
+def run(
+    planned: list[list[str]],
+    budget: Budget,
+    pytest_args: list[str],
+    *,
+    python: str = sys.executable,
+    cwd: Path | None = None,
+    environment: dict[str, str] | None = None,
+    lock: Lock | None = None,
+) -> int:
+    """Run *planned* chunks on *budget*'s lanes with *python* in *cwd*, printing each
+    as it ends; 1 when a test failed, and any other ending stops the run."""
+    environment = dict(os.environ if environment is None else environment)
+    if "PYTEST_ADDOPTS" in environment:
+        environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])
+    plugins = str(Path(__file__).resolve().parent)
+    path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
+    pending = list(planned)
+    running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
+    free = list(range(budget.lanes))
+    codes: set[int] = set()
+    fatal = started = 0
+    over: set[int] = set()
+    stop = threading.Event()
+    if share := environment.get(SHARE):
+        args = (int(share), lambda: list(running), over, stop)
+        threading.Thread(target=guard, args=args, daemon=True).start()
+    scratch = Path(environment.get("TMPDIR") or LOGS)
+    scratch.mkdir(parents=True, exist_ok=True)
+    stops = _Stops()
+    with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
+        try:
+            stops.take()
+            while pending or running:
+                stepping = lock is not None and not fatal and lock.queued()
+                while pending and free and not fatal and not stepping:
+                    lane = free.pop(0)
+                    chunk = pending.pop(0)
+                    started += 1
+                    log = Path(logs, f"chunk{started}.log")
+                    with stops.starting_lane():
+                        process = subprocess.Popen(
+                            [
+                                *(python, "-m", "pytest", "-c", "pyproject.toml"),
+                                *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                            ],
+                            cwd=cwd,
+                            stdout=log.open("wb"),
+                            stderr=subprocess.STDOUT,
+                            env=environment
+                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                            start_new_session=True,
+                        )
+                        running[process.pid] = (process, lane, chunk, log)
+                if not running:
+                    if not (stepping and lock is not None):
+                        break
+                    lock.step_aside()
+                    continue
+                pid, status = os.wait()
+                if pid not in running:
+                    continue
+                process, lane, chunk, log = running.pop(pid)
+                end_lanes([pid])  # anything its tests left running goes with it
+                process.returncode = code = exit_code(pid, status, over)
+                free.append(lane)
+                codes.add(code)
+                print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
+                sys.stdout.write(log.read_text(errors="replace"))
+                sys.stdout.flush()
+                if code == OVER_BUDGET and len(chunk) > 1:
+                    # A file at a time may fit the share the whole chunk outgrew.
+                    print("bounded-suite: running its files one at a time", flush=True)
+                    pending[:0] = [[file] for file in chunk]
+                    continue
+                if code not in CONTINUE and not fatal:
+                    fatal = code if code > 0 else 128 - code
+                    print(
+                        f"bounded-suite: a chunk exited {code} ({_meaning(code)}); "
+                        "stopping the run",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    end_lanes(list(running))
+        finally:
+            stop.set()
+            end_lanes(list(running))
+            stops.restore()
+    if fatal:
+        return fatal
+    # As one pytest session would: 5 only when no chunk collected a test.
+    return 5 if codes == {5} else int(1 in codes)
+
+
+def main() -> int:
+    """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget."""
+    argv = sys.argv[1:]
+    if not argv or argv[0] not in BUDGETS:
+        print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
+        return 2
+    budget, rest = BUDGETS[argv[0]], argv[1:]
+    split = rest.index("--") if "--" in rest else len(rest)
+    targets, pytest_args = rest[:split], rest[split + 1 :]
+    enter(budget)
+    planned = chunks(targets)
+    if not planned:
+        print("bounded-suite: no test files under the targets", file=sys.stderr)
+        return 5
+    print(
+        f"bounded-suite: {len(planned)} chunks on {budget.lanes} lanes within "
+        f"{budget.memory_mb} MB and {budget.cpus} cores",
+        flush=True,
+    )
+    return run(planned, budget, pytest_args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

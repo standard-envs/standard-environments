@@ -11,6 +11,7 @@ from ge_core.pytest_isolation import (  # noqa: F401
 
 # isort: on
 import ast
+import gc
 import os
 import re
 import signal
@@ -18,10 +19,8 @@ import signal
 import pytest
 from _pytest.mark.expression import IDENT_PREFIX, Scanner, expression
 
-from ge_api.testing import (
-    recreate_worker_database,
-    test_database_url,
-    worker_database_url,
+from ge_api.testing import (  # noqa: F401 -- the autouse fixture runs for every suite
+    forget_fastapi_callables,
 )
 from ge_core.harbor.provider_liveness import (
     _reset_docker_client_environment_for_testing,
@@ -71,7 +70,8 @@ def _configure_dotenv_isolation(config: pytest.Config) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
-    """Isolate collection settings and give each xdist worker a stable suffix."""
+    """Isolate collection settings and give each xdist worker a stable suffix; its
+    database is recreated only by a suite that asks for one."""
     # A host umask of 002 makes fixtures group-writable; artifact checks refuse those.
     os.umask(0o022)
     _configure_dotenv_isolation(config)
@@ -82,8 +82,13 @@ def pytest_configure(config: pytest.Config) -> None:
     if re.fullmatch(r"gw\d+", worker) is None:
         raise pytest.UsageError(f"unsafe xdist worker identity: {worker!r}")
     os.environ[_WORKER_SUFFIX_ENV] = f"_{worker}"
-    database_url = worker_database_url(test_database_url(), worker)
-    recreate_worker_database(database_url, worker)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Freeze what collection left alive, so each test's collection in
+    `forget_fastapi_callables` scans only what tests made since."""
+    gc.collect()
+    gc.freeze()
 
 
 @pytest.fixture(autouse=True)
