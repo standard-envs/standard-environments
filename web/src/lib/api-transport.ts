@@ -141,6 +141,7 @@ function liveTokenExpiry(token: string): number | null {
 function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   return new ReadableStream({
+    /** Relay the next chunk and clear the deadline at EOF or failure. */
     async pull(controller) {
       try {
         const result = await reader.read();
@@ -148,6 +149,7 @@ function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void): 
         else controller.enqueue(result.value);
       } catch (error) { clear(); controller.error(error); }
     },
+    /** Cancel the upstream reader and clear its deadline. */
     async cancel(reason) { clear(); await reader.cancel(reason); },
   });
 }
@@ -174,13 +176,13 @@ export async function forwardAuthenticatedRequest(
   /** Release the one-shot expiry deadline after the stream ends or disconnects. */
   function clear() { clearTimeout(timer); request.signal.removeEventListener("abort", clear); }
   if (deadline && remaining !== null) {
-    timer = setTimeout(() => { clear(); deadline.abort(new DOMException("Live credential expired", "AbortError")); }, remaining);
+    timer = setTimeout(/** Abort the upstream when its credential expires. */ () => { clear(); deadline.abort(new DOMException("Live credential expired", "AbortError")); }, remaining);
     request.signal.addEventListener("abort", clear, { once: true });
     if (request.signal.aborted) clear();
   }
   let streaming = false;
   try {
-    const response = await withUploadSlot(request, path, `session:${accessToken}`, () => forwardIdentifiedRequest(
+    const response = await withUploadSlot(request, path, `session:${accessToken}`, /** Forward with the live credential deadline. */ () => forwardIdentifiedRequest(
       request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path), lifetimeSignal: deadline?.signal },
     ));
     if (!deadline || !response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) return response;
