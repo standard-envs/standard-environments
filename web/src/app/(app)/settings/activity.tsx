@@ -12,16 +12,10 @@ import { usePersonNames } from "@/data/person-names-hooks";
 const WINDOWS = [7, 30] as const;
 type WindowDays = (typeof WINDOWS)[number];
 
-/** The start of a window `days` long that ends now, as the API reads `since`. */
-function sinceDaysAgo(days: number): string {
-  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-}
-
 /** The owner's activity view: work running now, and which plugins people launched. */
 export function Activity() {
   const [days, setDays] = useState<WindowDays>(30);
-  const [since, setSince] = useState(() => sinceDaysAgo(30));
-  const activity = useActivity(since);
+  const activity = useActivity(days);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -43,11 +37,7 @@ export function Activity() {
         <select
           className="input"
           value={days}
-          onChange={(event) => {
-            const picked = Number(event.target.value) as WindowDays;
-            setDays(picked);
-            setSince(sinceDaysAgo(picked));
-          }}
+          onChange={(event) => setDays(Number(event.target.value) as WindowDays)}
         >
           {WINDOWS.map((each) => (
             <option key={each} value={each}>

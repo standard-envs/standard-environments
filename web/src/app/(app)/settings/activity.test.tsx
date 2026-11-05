@@ -73,6 +73,31 @@ describe("Activity", () => {
     expect(reads()).toHaveLength(2);
   });
 
+  it("takes each read's cutoff when it starts, so a page left open keeps its window", async () => {
+    const start = new Date("2026-11-05T12:00:00Z").getTime();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start);
+    try {
+      const fetchMock = serve(activity(4), activity(5));
+      renderActivity();
+      await screen.findByRole("table", { name: "In flight" });
+      await waitFor(() => expect(streamSubjects()).toEqual([liveSubject.activity]));
+
+      vi.setSystemTime(start + 2 * 24 * 60 * 60 * 1000);
+      await act(async () => emitChange([liveSubject.activity]));
+
+      await waitFor(() => {
+        const since = fetchMock.mock.calls
+          .map(([url]) => String(url))
+          .filter((url) => url.startsWith(apiUrl("/admin/activity")))
+          .map((url) => new Date(new URL(url, "http://localhost").searchParams.get("since")!).getTime());
+        expect(since).toEqual([start - 30 * 24 * 60 * 60 * 1000, start - 28 * 24 * 60 * 60 * 1000]);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("counts launches over the window picked", async () => {
     const fetchMock = serve(activity(4));
     const user = userEvent.setup();
