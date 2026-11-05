@@ -3,7 +3,6 @@
 import asyncio
 import signal
 from collections.abc import Callable
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -42,6 +41,8 @@ async def lifecycle(monkeypatch, tmp_path):
         watch_supervisors=Mock(),
         close=AsyncMock(side_effect=lambda: events.append("service closed")),
         _lane_output_storage=object(),
+        # Startup binds the watched-group launcher to the service's model catalogs.
+        model_catalogs=object(),
     )
     lease = SimpleNamespace(
         release=AsyncMock(side_effect=lambda: events.append("lease released"))
@@ -87,15 +88,24 @@ async def lifecycle(monkeypatch, tmp_path):
         finally:
             events.append("consumer stopped")
 
-    @asynccontextmanager
-    async def worker(*_args):
+    class Worker:
         """Record when Temporal polling starts and when its context is closed."""
-        events.append("worker entered")
-        state.entered.set()
-        try:
-            yield
-        finally:
+
+        def __init__(self, *_args):
+            """Take the real factory's arguments."""
+
+        async def __aenter__(self):
+            """Start polling."""
+            events.append("worker entered")
+            state.entered.set()
+            return self
+
+        async def __aexit__(self, *_exc):
+            """Close the worker's context."""
             events.append("worker exited")
+
+        async def shutdown(self):
+            """Stop polling, as the drain does before the context closes."""
 
     state.consumer = AsyncMock(side_effect=prepare)
 
@@ -138,8 +148,8 @@ async def lifecycle(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "run_reads", lambda *_: None)
     monkeypatch.setattr(main, "build_plugin_run_deps", AsyncMock())
     monkeypatch.setattr(main, "ensure_schedules", AsyncMock())
-    monkeypatch.setattr(main, "_worker", worker)
-    monkeypatch.setattr(main, "_score_worker", worker)
+    monkeypatch.setattr(main, "_worker", Worker)
+    monkeypatch.setattr(main, "_score_worker", Worker)
     monkeypatch.setattr(main, "fail_fast", asyncio.Event())
     monkeypatch.setattr(main, "fail_fast_causes", [])
     monkeypatch.setattr(

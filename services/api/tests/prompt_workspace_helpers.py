@@ -2,18 +2,37 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import COMMIT, REPO, FakeRepo, _import, _source, task_folder
 from test_repo_imports_api import repo as repo
 from test_repo_sources_api import OWNER, VALID_MANIFEST, recorded
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
-from ge_api.db.tables import Analysis, ImprovementIssue
+from ge_api.db.tables import (
+    Analysis,
+    CustomBenchmarkTask,
+    ImprovementIssue,
+    JobSubmission,
+    RepoBenchmark,
+    RepoBlobObject,
+    RepoImport,
+    RepoImportTask,
+    ScoreRefreshQueue,
+    Task,
+    Trial,
+    ValidityGateResult,
+)
+from ge_api.services.bundle_stream import store_listed_bundle
+from ge_api.services.bundles import harbor_content_digest_from_entries
+from ge_api.services.human_review_bindings import review_binding
 from ge_api.testing import as_user
+from ge_core.bundle import bundle_entries
 
 SKILLS = "src/plugin/skills"
 
@@ -77,7 +96,8 @@ def committed(
     """Routes that add *files* to the repository's tree at `COMMIT` and serve *manifest*
     as its `se.toml`, for `repo.install(...)` once the folders are imported."""
     base = repo.routes()[f"GET {REPO}/git/trees/{COMMIT}"][1]["tree"]
-    entries, routes = list(base), {}
+    entries = list(base)
+    routes: dict = {}
     for path, data in (PLUGIN_FILES if files is None else files).items():
         parts = path.split("/")
         for depth in range(1, len(parts)):
@@ -156,21 +176,144 @@ async def _put(client, benchmark_id: str, path: str, body: bytes, user: str = OW
 MARKER = "Review the diff."
 
 
-async def _many_tasks(client, repo, tmp_path, *, count: int = 16):
-    """Import *count* task folders, the first ten holding `MARKER` in their
-    instruction, and keep a benchmark on them: (benchmark id, source id)."""
+def _row_values(row, *omitted: str) -> dict:
+    """Copy persisted fixture values except columns generated for each new member."""
+    return {
+        column.key: getattr(row, column.key)
+        for column in sa.inspect(type(row)).columns
+        if column.key not in omitted and column.computed is None
+    }
+
+
+async def _seed_imported_members(session, storage, repo, benchmark_id, folders):
+    """Seed distinct CAS-backed copies of a real imported task."""
+    if not folders:
+        return
+    link = await session.get_one(RepoBenchmark, UUID(benchmark_id))
+    imported = await session.get_one(RepoImport, link.import_id)
+    original = await session.scalar(
+        sa.select(RepoImportTask)
+        .where(RepoImportTask.import_id == imported.import_id)
+        .order_by(RepoImportTask.path.desc())
+    )
+    template = await session.get_one(Task, original.task_id)
+    gate = await session.get_one(ValidityGateResult, template.task_id)
+    entries = await bundle_entries(storage, template.archive_digest)
+    tasks, members, references, gates = [], [], [], []
+    blobs = {}
+    next_ordinal = await session.scalar(
+        sa.select(
+            sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal), -1) + 1
+        ).where(CustomBenchmarkTask.benchmark_id == link.benchmark_id)
+    )
+    for ordinal, (path, folder) in enumerate(
+        sorted(folders.items()), start=next_ordinal
+    ):
+        replacements = {}
+        for name in ("task.toml", "instruction.md"):
+            data = (folder / name).read_bytes()
+            stored = await storage.put_bytes(data)
+            replacements[name] = stored
+            sha = FakeRepo._blob_sha(data)
+            blobs[sha] = {
+                "source_id": link.source_id,
+                "blob_sha": sha,
+                "digest": stored.digest,
+                "size_bytes": len(data),
+            }
+        files = tuple(
+            replace(
+                entry,
+                digest=replacements[entry.path].digest,
+                size=replacements[entry.path].size_bytes,
+            )
+            if entry.path in replacements
+            else entry
+            for entry in entries
+        )
+        bundled = await store_listed_bundle(
+            storage, [entry for entry in files if not entry.directory]
+        )
+        digest = harbor_content_digest_from_entries(folder, bundled.entries)
+        task_id = uuid4()
+        tasks.append(
+            {
+                **_row_values(template, "task_id", "created_at"),
+                "task_id": task_id,
+                "name": folder.name,
+                "title": folder.name,
+                "digest": digest,
+                "archive_digest": bundled.manifest.digest,
+                "declared_instruction_bytes": replacements["instruction.md"].size_bytes,
+            }
+        )
+        binding = review_binding(template.review_metadata or {}, digest, imported)
+        members.append(
+            {
+                **_row_values(original),
+                "path": path,
+                "tree_sha": repo.tree_sha(path),
+                "task_id": task_id,
+                "review_snapshot": binding.snapshot,
+                "machine_result_role": binding.machine_result_role,
+            }
+        )
+        references.append(
+            {
+                "benchmark_id": link.benchmark_id,
+                "ordinal": ordinal,
+                "task_id": task_id,
+                "task_digest": digest,
+            }
+        )
+        gates.append({**_row_values(gate), "task_id": task_id, "digest": digest})
+    await session.execute(sa.insert(Task), tasks)
+    await session.execute(sa.insert(ValidityGateResult), gates)
+    await session.execute(sa.insert(RepoImportTask), members)
+    await session.execute(sa.insert(CustomBenchmarkTask), references)
+    await session.execute(
+        pg_insert(RepoBlobObject).values(list(blobs.values())).on_conflict_do_nothing()
+    )
+    names = [task["name"] for task in tasks]
+    task_ids = [task["task_id"] for task in tasks]
+    assert await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Task)
+        .where(Task.org == template.org, Task.name.in_(names))
+    ) == len(tasks)
+    for table in (JobSubmission, Trial):
+        assert not await session.scalar(
+            sa.select(sa.exists().where(table.task_id.in_(task_ids)))
+        )
+    # New families without jobs or trials have empty score projections.
+    # Clear only their setup marks; parity tests check the real projection output.
+    await session.execute(
+        sa.delete(ScoreRefreshQueue).where(
+            ScoreRefreshQueue.task_org == template.org,
+            ScoreRefreshQueue.task_name.in_(names),
+        )
+    )
+    await session.commit()
+
+
+async def _many_tasks(client, session, storage, repo, tmp_path, *, count: int = 16):
+    """Import two tasks and seed the rest; the first ten contain MARKER."""
+    initial = dict(repo.folders)
     folders = {}
-    for index in range(count - len(repo.folders)):
+    for index in range(count - len(initial)):
         name = f"task{index:02d}"
         folders[f"evals/tasks/{name}"] = task_folder(tmp_path / name, name, gate=None)
-    repo.folders.update(folders)
-    for index, folder in enumerate(repo.folders.values()):
+    for index, folder in enumerate([*initial.values(), *folders.values()]):
         text = (folder / "instruction.md").read_text()
         (folder / "instruction.md").write_text(
             text + (f"\n{MARKER}\n" if index < 10 else "\n")
         )
     repo.install()
-    return await _linked(client, repo)
+    benchmark_id, source_id = await _linked(client, repo)
+    repo.folders.update(folders)
+    repo.install(committed(repo, manifest=PROMPTS_MANIFEST))
+    await _seed_imported_members(session, storage, repo, benchmark_id, folders)
+    return benchmark_id, source_id
 
 
 async def _picks(client, benchmark_id: str, body: dict | None, user: str = OWNER):

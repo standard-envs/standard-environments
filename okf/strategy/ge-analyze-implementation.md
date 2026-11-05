@@ -138,9 +138,8 @@ deleting an analysis that only judged an issue deletes that verdict and leaves t
 The panel sits on the SE Analyze workspace of `BenchmarkAnalyze` for custom benchmarks and public
 datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
 and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
-list. A report reads `ready` before the worker keeps its findings, so each change to the reports
-re-reads the list once more after 5 seconds; slower findings appear on the next focus or report
-change. The next analysis reads every open and resolved issue on its tasks and owes none a verdict; no
+list. A report reads `ready` before the worker keeps its findings; keeping them notifies the report's
+`analysis:` live subject, which the panel subscribes to, so the list re-reads once they are written. The next analysis reads every open and resolved issue on its tasks and owes none a verdict; no
 cap is set, since none has been measured as a problem.
 
 ## Measured verdicts (2026-11-01)

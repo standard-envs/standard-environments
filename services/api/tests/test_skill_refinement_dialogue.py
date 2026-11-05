@@ -14,7 +14,7 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services import skill_refinement as service
-from ge_api.testing import as_user
+from ge_api.testing import SuiteSession, as_user
 from ge_core.ports.identity import Principal, Role
 from ge_core.skill_refinement import Packet
 
@@ -67,7 +67,8 @@ async def packet_for(session, api_app, storage, record):
         return None
 
     entries = await service.refinement_inputs(
-        session,
+        # The task tree route closes its session; the suite's keeps the test's rows.
+        SuiteSession(session),
         _reads(api_app, no_lane),
         Principal(user_id=ADMIN, role=Role.ADMIN),
         UUID(record["refinement_id"]),

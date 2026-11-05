@@ -3,6 +3,7 @@
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -103,7 +104,7 @@ def _terminal_worker(order, outcome_status):
     session.get.return_value = SimpleNamespace(
         **{**vars(row), "terminal_status": None, "cancel_requested_at": None}
     )
-    return SimpleNamespace(
+    worker = SimpleNamespace(
         _owned_session=owned,
         _relock_owned=AsyncMock(return_value=row),
         _finish_terminal=AsyncMock(return_value=outcome),
@@ -111,7 +112,12 @@ def _terminal_worker(order, outcome_status):
         poll=AsyncMock(return_value=outcome),
         _retire_live_if_terminal=lambda job, result: None,
         _save_trial_copies=AsyncMock(side_effect=lambda job_id: order.append("save")),
+        # Finish prepares human reviews after the save.
+        prepare_human_reviews=AsyncMock(return_value=0),
     )
+    # The poll step's real look, which the public step wraps.
+    worker._poll_once = partial(JobService._poll_once, worker)
+    return worker
 
 
 @pytest.mark.parametrize("step", ["terminalize", "cancel", "poll_once"])

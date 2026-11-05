@@ -23,6 +23,8 @@ from ge_core.adapters.factory import build_services
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.harbor.pin import running_harbor_commit
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.ingest import ingest_job_result, ingest_trial_result
@@ -719,11 +721,13 @@ async def test_r16a_worker_handoff_strips_reserved_artifacts_before_hmac_and_row
     assert AUTHORITY_REASON_KEY not in trial.harbor_payload
     assert trial.harbor_payload["user_extension"] == PRESERVED_VALUE
     assert trial.harbor_payload["config"]["user_extension"] == PRESERVED_VALUE
+    # Ingest's own stamp is the running Harbor's commit, never a forged input.
+    assert trial.harbor_payload[HARBOR_COMMIT_KEY] == running_harbor_commit()
     _assert_no_reserved(
         {
             key: value
             for key, value in trial.harbor_payload.items()
-            if key not in {AUTHORITY_KEY, AUTHORITY_REASON_KEY}
+            if key not in {AUTHORITY_KEY, AUTHORITY_REASON_KEY, HARBOR_COMMIT_KEY}
         }
     )
     criteria = list(
