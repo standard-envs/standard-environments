@@ -3,43 +3,43 @@
   at: "2026-11-05T01:22:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
-  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; it adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares, and names GET /live/stream streamChanges instead of the duplicate stream. Searched each note for judging, AnalyzeBoardStatus, live/stream, streamChanges and operation id; none describes that schema or that route's id (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes; dataset-taxonomy-publication's operation ids are batch ids). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging; /live/stream's operation id is streamChanges."
 - note: "okf/architectures/run-submission.md"
   by: "claude/main-passes-own-gate"
   at: "2026-11-05T01:22:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
-  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; it adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares, and names GET /live/stream streamChanges instead of the duplicate stream. Searched each note for judging, AnalyzeBoardStatus, live/stream, streamChanges and operation id; none describes that schema or that route's id (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes; dataset-taxonomy-publication's operation ids are batch ids). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging; /live/stream's operation id is streamChanges."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/main-passes-own-gate"
   at: "2026-11-05T01:22:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
-  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; it adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares, and names GET /live/stream streamChanges instead of the duplicate stream. Searched each note for judging, AnalyzeBoardStatus, live/stream, streamChanges and operation id; none describes that schema or that route's id (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes; dataset-taxonomy-publication's operation ids are batch ids). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging; /live/stream's operation id is streamChanges."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/main-passes-own-gate"
   at: "2026-11-05T01:22:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
-  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; it adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares, and names GET /live/stream streamChanges instead of the duplicate stream. Searched each note for judging, AnalyzeBoardStatus, live/stream, streamChanges and operation id; none describes that schema or that route's id (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes; dataset-taxonomy-publication's operation ids are batch ids). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging; /live/stream's operation id is streamChanges."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "claude/main-passes-own-gate"
   at: "2026-11-05T01:22:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
-  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; it adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares, and names GET /live/stream streamChanges instead of the duplicate stream. Searched each note for judging, AnalyzeBoardStatus, live/stream, streamChanges and operation id; none describes that schema or that route's id (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes; dataset-taxonomy-publication's operation ids are batch ids). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging; /live/stream's operation id is streamChanges."
 - note: "okf/schemas/agent-roster.md"
   by: "claude/main-passes-own-gate"
   at: "2026-11-05T01:22:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because services/api/openapi.json was re-exported; its only change adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares. Searched each note for judging and AnalyzeBoardStatus; none describes that schema (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes). Not otherwise re-read."
-  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging only."
+  method: "Dependency-only: Named because services/api/openapi.json was re-exported; it adds AnalyzeBoardStatus.judging (an object or null), a field schemas.py already declares, and names GET /live/stream streamChanges instead of the duplicate stream. Searched each note for judging, AnalyzeBoardStatus, live/stream, streamChanges and operation id; none describes that schema or that route's id (the one judging hit in run-outcome-classification and in run-submission is about verifiers and status refreshes; dataset-taxonomy-publication's operation ids are batch ids). Not otherwise re-read."
+  details: "OpenAPI export caught up with AnalyzeBoardStatus.judging; /live/stream's operation id is streamChanges."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/main-passes-own-gate"
   at: "2026-11-05T01:22:43Z"
@@ -82,3 +82,10 @@
   status: pass
   method: "Read the two changed sentences against scripts/run_touched_tests.py touched_surfaces (PYTHON_RUNTIME_INPUTS select _suites_naming readers since #1064), scripts/ci_test_plan.py plan, test_shared_runtime_input_selects_readers_instead_of_every_suite and ci.yml's web-tests job. The rest of the note was not re-read."
   details: "Shared Python runtime inputs select their readers, not every suite; dispatch Vitest links Zero's sources to web's packages."
+- note: "okf/architectures/live-events.md"
+  by: "claude/main-passes-own-gate"
+  at: "2026-11-05T02:02:20Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against routers/live.py (handler stream_changes), main.py _operation_id (derived from the handler name) and openapi.json (/live/stream operationId streamChanges, /task-qa/sessions/{session_id}/stream keeps stream); test_the_upload_routes_document_their_answers_under_their_own_names fails before (397 operations, 396 ids) and passes after. The rest of the note was not re-read."
+  details: "GET /live/stream's OpenAPI operation id is streamChanges, no longer a duplicate of Task QA's stream."
