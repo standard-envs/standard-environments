@@ -466,6 +466,19 @@ def test_a_map_older_than_the_published_one_is_replaced_after_an_hour(
     assert "2026-11-06" in shared.installed.read_text()
 
 
+def test_a_map_that_cannot_be_installed_never_stops_the_push(
+    shared: SimpleNamespace,
+) -> None:
+    """A git directory that refuses the files gets a note, not an error that would
+    fail the collect step and with it the push."""
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    name = f"{coverage_map.FAILURES_NAME}.{os.getpid()}"
+    shared.installed.with_name(name).mkdir()
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "could not install the published map" in said
+    assert not shared.installed.exists()
+
+
 def test_an_unreachable_remote_leaves_the_clone_on_its_own_map(
     shared: SimpleNamespace,
 ) -> None:

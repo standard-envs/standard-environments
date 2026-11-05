@@ -5,6 +5,7 @@ it; `record` (`make coverage-map`) runs every suite within the recording budget.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -406,8 +407,16 @@ def refresh(remote: str, destination: Path | None = None) -> str | None:
     for name, text in ((FAILURES_NAME, texts[1]), (MAP_NAME, texts[0])):
         path = destination.with_name(name)
         temporary = path.with_name(f"{name}.{os.getpid()}")
-        temporary.write_text(text + "\n", encoding="utf-8")
-        temporary.replace(path)
+        try:
+            temporary.write_text(text + "\n", encoding="utf-8")
+            temporary.replace(path)
+        except OSError as error:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+            return (
+                f"coverage-map: could not install the published map ({error}); "
+                "this clone's map, or none, chooses the tests"
+            )
     return (
         f"coverage-map: installed the published map at {published.commit[:9]}, "
         f"recorded {published.recorded}"
