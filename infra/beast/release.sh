@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Moves beast's dataset worker to a release commit: its own worktree, synced from
 # the lockfile, then restarted (okf/runbooks/main-vm.md). Usage: release.sh <commit>
-# A restart kills the in-flight activities of the dataset runs, so while one is open the
-# whole release (checkout and sync too, which would swap the live process's code) waits
-# for it in the transient unit ge-release-apply, which runs `release.sh --apply`.
-# GE_RELEASE_FORCE=1 releases now.
+# Open dataset runs defer the whole release to the unit ge-release-apply (`--apply`);
+# GE_RELEASE_FORCE=1 releases now (okf/runbooks/main-vm.md).
 set -euo pipefail
 # A failed listing inside $(...) must abort the caller, not read as "nothing open".
 shopt -s inherit_errexit
 
 # The Actions runner is a system service with no login shell; temporal and uv live here.
-export PATH="${HOME}/.local/bin:${PATH}"
+export PATH="${PATH}:${HOME}/.local/bin"
 state="${GE_RELEASE_STATE:-${HOME}/.local/state/ge}"
 pending="${state}/release-pending"
 apply_unit=ge-release-apply
@@ -34,7 +32,7 @@ temporal_cli() {
 in_flight() {
   local listing
   listing="$(temporal_cli workflow list -o json --query \
-    "TaskQueue=\"ge-dataset-publish\" AND ExecutionStatus=\"Running\" AND WorkflowType IN (${protected})")"
+    "TaskQueue=\"ge-dataset-publish\" AND ExecutionStatus=\"Running\" AND WorkflowType IN (${protected})")" || return 1
   jq -r '.[].execution.workflowId' <<<"${listing}"
 }
 
@@ -53,6 +51,8 @@ if [[ "${1:-}" == "--apply" ]]; then
     rc=0
     GE_RELEASE_APPLYING=1 "$0" "$(cat "${pending}")" || rc=$?
     # 75: a run opened first; 0: released or superseded, so look for a newer pending.
+    # 70: the release's listing failed, so the unit exits 1 and systemd restarts it.
+    [[ "${rc}" == 70 ]] && exit 1
     [[ "${rc}" == 75 || "${rc}" == 0 ]] || exit 2
   done
 fi
@@ -76,7 +76,7 @@ if [[ -z "${GE_RELEASE_APPLYING:-}" && -s "${pending}" ]] && ! systemctl --user 
   echo "::warning title=Deferred release stranded::$(cat "${pending}") waits with no ${apply_unit}; this release replaces it"
 fi
 if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
-  ids="$(in_flight)"
+  ids="$(in_flight)" || exit 70
   if [[ -n "${ids}" ]]; then
     [[ -z "${GE_RELEASE_APPLYING:-}" ]] || exit 75
     echo "${commit}" >"${pending}"

@@ -34,6 +34,7 @@ case "$1 $2" in
   "workflow list")
     [[ ! -e "$FAKE/list-fails" ]] || exit 1
     n=$(( $(cat "$FAKE/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FAKE/n"
+    [[ "$n" != "$(cat "$FAKE/list-fails-at" 2>/dev/null)" ]] || exit 1
     f="$FAKE/running.$n"; [[ -e "$f" ]] || f="$FAKE/running"
     jq -nR '[inputs | select(length > 0) | {execution: {workflowId: .}}]' <"$f" ;;
   "workflow result")
@@ -66,6 +67,7 @@ class Box:
     """A fake HOME holding the stubs, the orchestrator env and the state folder."""
 
     def __init__(self, root: Path) -> None:
+        """Lay out the fake home, the stub tools and the worker env."""
         self.home = root / "home"
         self.fake = root / "fake"
         bin_dir = self.home / ".local" / "bin"
@@ -96,10 +98,12 @@ class Box:
         self.running([])
 
     def running(self, ids: list[str], *, call: int | None = None) -> None:
+        """Set the open protected workflows one listing call (or every call) returns."""
         name = "running" if call is None else f"running.{call}"
         (self.fake / name).write_text("".join(f"{i}\n" for i in ids))
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        """Run release.sh with a clean environment and the box's paths."""
         return subprocess.run(
             ["bash", str(SCRIPT), *args],
             capture_output=True,
@@ -109,22 +113,26 @@ class Box:
         )
 
     def calls(self, prefix: str = "") -> list[str]:
+        """The stub tools' recorded calls that start with `prefix`."""
         path = self.fake / "calls"
         lines = path.read_text().splitlines() if path.exists() else []
         return [line for line in lines if line.startswith(prefix)]
 
     @property
     def pending(self) -> str | None:
+        """The pending commit, or None."""
         path = self.state / "release-pending"
         return path.read_text().strip() if path.exists() else None
 
 
 @pytest.fixture
 def box(tmp_path: Path) -> Box:
+    """A fresh box per test."""
     return Box(tmp_path)
 
 
 def test_an_idle_worker_is_released_at_once(box: Box) -> None:
+    """An idle worker is released at once."""
     result = box.run(NEW)
 
     assert result.returncode == 0, result.stderr
@@ -134,6 +142,7 @@ def test_an_idle_worker_is_released_at_once(box: Box) -> None:
 
 
 def test_a_release_waits_for_an_open_run_and_touches_nothing(box: Box) -> None:
+    """A release waits for an open run and touches nothing."""
     box.running(["dataset-publish-1"])
 
     result = box.run(NEW)
@@ -156,6 +165,7 @@ def test_a_release_waits_for_an_open_run_and_touches_nothing(box: Box) -> None:
 def test_the_query_names_the_protected_types_and_not_runner_publication(
     box: Box,
 ) -> None:
+    """The query names the protected types and not runner publication."""
     box.run(NEW)
 
     (listing,) = box.calls("temporal workflow list")
@@ -166,6 +176,7 @@ def test_the_query_names_the_protected_types_and_not_runner_publication(
 def test_a_second_merge_replaces_the_pending_commit_and_starts_no_second_unit(
     box: Box,
 ) -> None:
+    """A second merge replaces the pending commit and starts no second unit."""
     box.running(["dataset-publish-1"])
     box.run(OLD)
     (box.fake / "unit-active").write_text("")
@@ -177,6 +188,7 @@ def test_a_second_merge_replaces_the_pending_commit_and_starts_no_second_unit(
 
 
 def test_force_releases_over_an_open_run(box: Box) -> None:
+    """Force releases over an open run."""
     box.running(["dataset-publish-1"])
 
     result = box.run(NEW, GE_RELEASE_FORCE="1")
@@ -186,16 +198,18 @@ def test_force_releases_over_an_open_run(box: Box) -> None:
 
 
 def test_a_failed_listing_neither_releases_nor_defers(box: Box) -> None:
+    """A failed listing neither releases nor defers."""
     (box.fake / "list-fails").write_text("")
 
     result = box.run(NEW)
 
-    assert result.returncode != 0
+    assert result.returncode == 70
     assert not box.calls("systemctl --user restart")
     assert box.pending is None
 
 
 def test_a_stranded_pending_commit_is_warned_about_and_replaced(box: Box) -> None:
+    """A stranded pending commit is warned about and replaced."""
     box.state.mkdir(parents=True)
     (box.state / "release-pending").write_text(OLD)
 
@@ -209,6 +223,7 @@ def test_a_stranded_pending_commit_is_warned_about_and_replaced(box: Box) -> Non
 def test_the_unit_waits_on_each_open_run_then_releases_the_pending_commit(
     box: Box,
 ) -> None:
+    """The unit waits on each open run then releases the pending commit."""
     box.running(["dataset-publish-1", "dataset-images/x"])
     box.run(NEW)
 
@@ -224,8 +239,9 @@ def test_the_unit_waits_on_each_open_run_then_releases_the_pending_commit(
 
 
 def _env(box: Box) -> dict[str, str]:
+    """The environment both release.sh and its unit copy run under."""
     return {
-        "PATH": "/usr/bin:/bin",
+        "PATH": f"{box.home}/.local/bin:/usr/bin:/bin",
         "HOME": str(box.home),
         "FAKE": str(box.fake),
         "GE_CHECKOUT": str(box.root / "checkout"),
@@ -236,6 +252,7 @@ def _env(box: Box) -> dict[str, str]:
 
 
 def _apply(box: Box) -> subprocess.CompletedProcess[str]:
+    """Run the unit's copy of the script as `--apply`, as systemd would."""
     return subprocess.run(
         ["bash", str(box.state / "release-apply.sh"), "--apply"],
         capture_output=True,
@@ -248,6 +265,7 @@ def _apply(box: Box) -> subprocess.CompletedProcess[str]:
 def test_a_run_that_opens_before_the_release_sends_the_unit_back_to_waiting(
     box: Box,
 ) -> None:
+    """A run that opens before the release sends the unit back to waiting."""
     box.running(["dataset-publish-1"])
     box.run(NEW)  # list call 1 sees the run
     # Calls 2 (the unit's listing) and 3 (the release's check) differ: the run opens
@@ -271,6 +289,7 @@ def test_a_run_that_opens_before_the_release_sends_the_unit_back_to_waiting(
 def test_a_listing_failure_in_the_unit_exits_for_systemd_to_restart_it(
     box: Box,
 ) -> None:
+    """A listing failure in the unit exits for systemd to restart it."""
     box.running(["dataset-publish-1"])
     box.run(NEW)
     (box.fake / "list-fails").write_text("")
@@ -285,6 +304,7 @@ def test_a_listing_failure_in_the_unit_exits_for_systemd_to_restart_it(
 def test_a_failed_release_in_the_unit_keeps_the_pending_commit_and_is_not_retried(
     box: Box,
 ) -> None:
+    """A failed release in the unit keeps the pending commit and is not retried."""
     box.running(["dataset-publish-1"])
     box.run(NEW)
     box.running([])
@@ -297,6 +317,7 @@ def test_a_failed_release_in_the_unit_keeps_the_pending_commit_and_is_not_retrie
 
 
 def test_every_registered_workflow_is_classified_once() -> None:
+    """Every registered workflow is classified once."""
     tree = ast.parse(MAIN.read_text())
     registered: set[str] = set()
     for node in ast.walk(tree):
@@ -315,3 +336,20 @@ def test_every_registered_workflow_is_classified_once() -> None:
     listed = re.search(r"^protected='(.*)'$", SCRIPT.read_text(), re.MULTILINE)
     assert listed is not None
     assert set(re.findall(r'"(\w+)"', listed.group(1))) == PROTECTED
+
+
+def test_a_listing_failure_inside_the_unit_release_is_retried_not_given_up(
+    box: Box,
+) -> None:
+    """The release's own listing is call 2 of the unit's pass; failing it exits 1."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    box.running([])
+    (box.fake / "n").write_text("1")
+    (box.fake / "list-fails-at").write_text("3")
+
+    result = _apply(box)
+
+    assert result.returncode == 1
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
