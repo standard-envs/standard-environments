@@ -498,3 +498,15 @@ def test_the_runbook_installs_the_temporal_cli_version_the_repo_pins() -> None:
     runbook = (ROOT / "okf/runbooks/main-vm.md").read_text()
 
     assert f"temporal` {version} in `~/.local/bin`" in runbook
+
+
+def test_an_env_without_the_optional_tls_settings_still_lists(box: Box) -> None:
+    """The worker's Settings leave the TLS file and name settings optional."""
+    env = box.home / ".config" / "ge" / "orchestrator.env"
+    env.write_text("GE_TEMPORAL__ENDPOINT=x\nGE_TEMPORAL__NAMESPACE=x\n")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    (listing,) = box.calls("temporal workflow list")
+    assert "--tls" not in listing

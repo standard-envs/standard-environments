@@ -17,7 +17,7 @@ apply_unit=ge-release-apply
 # resumable (RunnerPublicationWorkflow stays open for days).
 protected='"DatasetPublishWorkflow","DatasetImagesWorkflow"'
 
-# The hosted Temporal namespace's connection settings are the worker's own.
+# The worker's own connection settings; the four TLS ones are optional, as in its Settings.
 temporal_cli() {
   (
     set -a
@@ -25,8 +25,10 @@ temporal_cli() {
     . "${GE_ORCHESTRATOR_ENV:-${HOME}/.config/ge/orchestrator.env}" || exit 1
     set +a
     temporal "$1" "$2" --address "${GE_TEMPORAL__ENDPOINT}" --namespace "${GE_TEMPORAL__NAMESPACE}" \
-      --tls-ca-path "${GE_TEMPORAL__TLS_CA_FILE}" --tls-cert-path "${GE_TEMPORAL__TLS_CERT_FILE}" \
-      --tls-key-path "${GE_TEMPORAL__TLS_KEY_FILE}" --tls-server-name "${GE_TEMPORAL__TLS_SERVER_NAME}" "${@:3}"
+      ${GE_TEMPORAL__TLS_CA_FILE:+--tls-ca-path "${GE_TEMPORAL__TLS_CA_FILE}"} \
+      ${GE_TEMPORAL__TLS_CERT_FILE:+--tls-cert-path "${GE_TEMPORAL__TLS_CERT_FILE}"} \
+      ${GE_TEMPORAL__TLS_KEY_FILE:+--tls-key-path "${GE_TEMPORAL__TLS_KEY_FILE}"} \
+      ${GE_TEMPORAL__TLS_SERVER_NAME:+--tls-server-name "${GE_TEMPORAL__TLS_SERVER_NAME}"} "${@:3}"
   )
 }
 # The queue the worker serves, from the same env file the worker reads.
