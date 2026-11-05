@@ -18,6 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Analysis
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
+
+# This re-export lets workers import the channel without loading API read services;
+# worker_wakes uses only stdlib and creates no task or connection at import time.
 from ge_api.services.worker_wakes import LIVE_CHANNEL as LIVE_CHANNEL
 from ge_core.ports.identity import Principal
 
@@ -44,6 +47,7 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open"]] = {
     "skill2env": "self",
     "scores": "open",
     "pipelines": "open",
+    "community": "open",
 }
 
 

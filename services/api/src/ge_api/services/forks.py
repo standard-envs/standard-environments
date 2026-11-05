@@ -47,7 +47,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
 )
-from ge_api.services.benchmark_access import benchmark_grant
+from ge_api.services.benchmark_access import benchmark_grant, lock_in_id_order
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
@@ -67,8 +67,10 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
     require_members,
+    require_unpublished,
 )
 from ge_api.services.orgs import fork_org
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.visibility import runnable_to
 from ge_core.bundle import (
@@ -414,26 +416,24 @@ async def fork_for_user(
             .execution_options(populate_existing=True)
         )
     }
+    edit_source = benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True)
     source_benchmarks = sa.and_(
         CustomBenchmark.benchmark_id.in_(
             sa.select(CustomBenchmarkTask.benchmark_id).where(
                 CustomBenchmarkTask.task_id.in_(list(parents))
             )
         ),
-        benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
+        sa.or_(edit_source, public_benchmark()),
     )
+    exclusive: sa.ColumnElement[bool] = edit_source
     if benchmark_id is not None:
         await load_owned(session, principal, benchmark_id)
-        source_benchmarks = sa.or_(
-            source_benchmarks, CustomBenchmark.benchmark_id == benchmark_id
-        )
-    # Lock the whole source/target union once; per-task ordering can invert in bulk.
-    await session.execute(
-        sa.select(CustomBenchmark.benchmark_id)
-        .where(source_benchmarks)
-        .order_by(CustomBenchmark.benchmark_id)
-        .with_for_update()
-    )
+        target = CustomBenchmark.benchmark_id == benchmark_id
+        source_benchmarks = sa.or_(source_benchmarks, target)
+        exclusive = sa.or_(exclusive, target)
+    # Lock the source/target union in one id order (per-task order can invert in bulk);
+    # a source reached only through publication is share-locked, so launches go on.
+    await lock_in_id_order(session, source_benchmarks, exclusive)
     # A fork creates an owned runnable copy; benchmark View alone cannot authorize it.
     visible = set(
         await session.scalars(
@@ -454,6 +454,7 @@ async def fork_for_user(
                 session, principal, benchmark_id, for_update=True
             )
             require_live(benchmark)
+            require_unpublished(benchmark, principal)
             # Review (PR 1331): the builder is the only caller and always names a
             # benchmark, so this set never arrives without one and stays a parameter.
             if expected_task_ids is not None:
