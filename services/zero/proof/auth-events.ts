@@ -56,6 +56,8 @@ function changed(signals: Signals, predicate: () => boolean, message: string, ms
   });
 }
 
+// Scenario order and cleanup share one fixture owner in this standalone probe.
+// Splitting resource contexts would separate the existing try/finally ownership.
 /** Run real clients against the pinned cache and count actual authorization calls. */
 async function main(): Promise<void> {
   const databaseURL = new URL(process.env.GE_ZERO_PROOF_DB ?? 'postgresql://ge:ge@127.0.0.1:5432/ge_test_zero_events');
@@ -76,6 +78,7 @@ async function main(): Promise<void> {
   const children: ReturnType<typeof spawn>[] = [];
   const rawSockets: WebSocket[] = [];
   const cacheLog = await open(join(directory, 'cache.log'), 'a');
+  /** Read a monotonic timestamp for the isolated probe. */
   const now = (): number => performance.now();
   const started = now();
   const tokens = new Map(['a', 'b'].map(user => [`fixed-${user}`, {user, expiresAt: Date.now() + 300_000}]));
@@ -294,6 +297,8 @@ async function main(): Promise<void> {
         return Buffer.concat(state.wireChunks).includes(Buffer.from(JSON.stringify(value))) ||
           state.messages.some(message => message.body[1]?.rowsPatch?.some(row => row.op === 'put' && row.value?.value === value));
       }
+      // Warm loopback setup must finish before this fixed token expires.
+      // The barrier assertion rejects late setup rather than weakening expiry.
       const shortExpiresAt = Date.now() + 6000;
       const short = rawClient('raw-short', shortExpiresAt);
       await changed(signals, () => received(short, 'raw-ready'), 'first same-group socket did not receive its row');

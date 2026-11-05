@@ -156,7 +156,8 @@ real ViewSyncer operation holds its lock, queues another WAL write and releases
 after token expiry. The expired socket must receive neither write while its
 valid peer receives both. Assertions retain raw wire bytes as well as decoded
 pokes because disconnect clears `PokeHandler` buffers. This loopback barrier
-belongs only to the proof.
+belongs only to the proof. The warm fixed-token fixture fails if setup misses
+its verified deadline; it does not promise acceptance under arbitrary host load.
 
 The production launcher still uses its five-second authorization checks and
 60-second publication fingerprint check. The fixture revision changes every
