@@ -9,6 +9,9 @@ import pytest
 from scripts import coverage_map
 from scripts import run_touched_tests as gate
 
+#: The gate's own map lookup, before each test here replaces it.
+GATE_COVERAGE_MAP = gate.coverage_map
+
 
 @pytest.fixture(autouse=True)
 def _no_recorded_map(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -262,6 +265,34 @@ def test_a_map_from_a_commit_this_clone_lacks_selects_the_owning_suite(
     stale = gate.CoverageMap("f" * 40, "2026-10-29T14:00:00+00:00", {path: ("x",)})
     monkeypatch.setattr(gate, "coverage_map", lambda: stale)
     assert gate.touched_surfaces([path])[0] == ["services/api/tests"]
+
+
+def test_a_branch_behind_the_newest_map_selects_through_one_in_its_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A newer map may have lost a reader that this branch's older tree still has, so
+    the gate takes the newest kept map whose commit the pushed tree holds."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    older = _commit(tmp_path, {VISIBLE: VISIBILITY})
+    newer = _commit(tmp_path, {"services/api/tests/test_rounds.py": "pass\n"})
+    destination = tmp_path / ".git" / coverage_map.MAP_NAME
+    coverage_map._write(destination, older, {VISIBLE: ["cli/tests/test_a.py"]})
+    coverage_map._write(destination, newer, {VISIBLE: ["cli/tests/test_b.py"]})
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "checkout", "-q", "-b", "behind", older], check=True)
+    monkeypatch.setattr(gate, "coverage_map", GATE_COVERAGE_MAP)
+    monkeypatch.setattr(gate, "map_path", lambda: destination)
+    monkeypatch.chdir(tmp_path)
+    gate._coverage_map.cache_clear()
+    try:
+        assert (current := gate.coverage_map()) is not None
+        assert current.commit == older
+        subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        gate._coverage_map.cache_clear()
+        assert (current := gate.coverage_map()) is not None
+        assert current.commit == newer
+    finally:
+        gate._coverage_map.cache_clear()
 
 
 #: A test that loads its module by name, as `test_task_scaffold.py` does.

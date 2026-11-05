@@ -75,3 +75,24 @@
   status: pass
   method: "Read the publish sentence against coverage_map.publish (a failed fetch publishes nothing) and test_a_publish_that_cannot_read_the_remote_pushes_nothing; the rest of the note was not re-read."
   details: "A publish that cannot read the remote's map pushes nothing rather than overwrite it blind."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T06:28:29Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Sharing the coverage map' section against coverage_map.record (_publishable, _read_pair), publish (_usable on both the local and the remote pair), _retire, applicable, _install and infra/beast/ge-coverage-map.service, and against test_a_night_without_a_publishable_pair_of_main_records_again, test_a_remote_map_no_clone_takes_never_holds_a_healthy_one_back and test_a_map_dated_ahead_of_this_clock_is_never_published, which fail on 1db56e556's coverage_map, and test_a_branch_selects_through_the_newest_map_in_its_own_history; the rest of the note was not re-read."
+  details: "A night records again unless it holds a publishable pair of main's commit; a remote map no clone would take never holds a publish back, and a future-dated local map is never sent; replaced maps are kept and the gate selects through the newest one in the pushed tree's history; each nightly fetch try is cut off at 60 s."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T06:28:30Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map sentence against run_touched_tests.coverage_map (now coverage_map.applicable for the pushed tree) and mapped_readers, and test_a_branch_behind_the_newest_map_selects_through_one_in_its_history; the rest of the note was not re-read."
+  details: "The gate takes the clone's map, or else the newest kept map, whose commit is the pushed tree's HEAD or an ancestor."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T06:28:30Z"
+  kind: reread
+  status: pass
+  method: "Read the coverage-map paragraph against infra/beast/ge-coverage-map.service, whose fetch tries are now each cut off at 60 s; the paragraph names neither the tries nor their bound, so nothing in it changed. The rest of the runbook was not re-read."
+  details: "Attestation only: the nightly service bounds each fetch try."

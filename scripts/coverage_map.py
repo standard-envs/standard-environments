@@ -45,13 +45,18 @@ CHECK_EVERY = timedelta(hours=1)
 FETCH_SECONDS = 15
 #: A full commit id, SHA-1 or SHA-256, so a map never hands git an option.
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-#: How far ahead of this clock a published map's recording time may be and still be
-#: taken, so a future-dated map cannot stay newer than every real one.
+#: How far ahead of this clock a map's recording time may be and still be taken or
+#: hold another back, so a future-dated map cannot stay newer than every real one.
 CLOCK_SKEW = timedelta(minutes=10)
 #: How long the publish push may take before the night's publish fails.
 PUSH_SECONDS = 300
 #: The most a published map or failures file may weigh; a full map is about 4 MB.
 MAX_BYTES = 64 << 20
+#: Beside the map: the maps it replaced, named by recording time and commit, so a
+#: branch behind the newest map still selects through one in its own history.
+KEPT_NAME = "ge-coverage-maps"
+#: How many replaced maps a clone keeps: with one a night, over a week of branches.
+KEEP = 8
 #: A reader the map may name: a test file under a test tree's `tests/` folder, so a
 #: map can only ever send the gate to test files.
 READER = re.compile(
@@ -248,6 +253,7 @@ def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
 
 def _write(path: Path, commit: str, files: dict[str, list[str]]) -> None:
     """Replace the map in one rename, so a reading hook never sees half a file."""
+    _retire(path)
     payload = {
         "version": 1,
         "commit": commit,
@@ -275,7 +281,7 @@ def test_roots(tree: Path) -> list[Path]:
 
 def record(ref: str, if_changed: bool = False) -> int:
     """Map *ref* inside the recording budget, or write nothing when it cannot, or,
-    *if_changed*, when this clone's map already covers that commit."""
+    *if_changed*, when this clone holds a pair of that commit `publish` would send."""
     destination = map_path()
     lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -285,7 +291,10 @@ def record(ref: str, if_changed: bool = False) -> int:
             print("coverage-map: a recording is already running", file=sys.stderr)
             return 0
         commit = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
-        if if_changed and (current := load(destination)) and current.commit == commit:
+        # A recording stopped between its map and its failures file left no such pair.
+        now = datetime.now(UTC)
+        held = _publishable(_read_pair(destination), now) if if_changed else None
+        if held is not None and held.commit == commit:
             print(
                 f"coverage-map: the map already covers {commit[:9]}; nothing to record"
             )
@@ -372,26 +381,92 @@ def _pair(texts: list[str]) -> CoverageMap | None:
     return current
 
 
+def _usable(current: CoverageMap, now: datetime) -> bool:
+    """Whether *current* names a test and is not dated past this clock's skew, so it may
+    be taken, sent, or hold back another."""
+    return bool(current.files) and _when(current) <= now + CLOCK_SKEW
+
+
+def _publishable(texts: list[str], now: datetime) -> CoverageMap | None:
+    """The map in *texts* when `publish` would send it with its failures file: of one
+    recording, usable, and within `MAX_BYTES`; else `None`."""
+    current = _pair(texts)
+    heavy = any(len(text.encode()) > MAX_BYTES for text in texts)
+    return (
+        current if current is not None and _usable(current, now) and not heavy else None
+    )
+
+
+def _read_pair(destination: Path) -> list[str]:
+    """The map at *destination* and its failures file, each empty when unreadable."""
+    texts = []
+    for path in (destination, destination.with_name(FAILURES_NAME)):
+        try:
+            texts.append(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            texts.append("")
+    return texts
+
+
+def _retire(destination: Path) -> None:
+    """Keep the map at *destination* under its recording time and commit before a newer
+    one replaces it, and only the newest `KEEP` of those."""
+    if (current := load(destination)) is None:
+        return
+    kept = destination.with_name(KEPT_NAME)
+    stamp = _when(current).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    # Kept as it can be: a map not kept is never a reason to keep the new one out.
+    with contextlib.suppress(OSError):
+        kept.mkdir(exist_ok=True)
+        # A second name for the file, which the rename replacing the map leaves alone.
+        os.link(destination, kept / f"{stamp}-{current.commit}.json")
+    with contextlib.suppress(OSError):
+        for old in sorted(kept.glob("*.json"))[:-KEEP]:
+            old.unlink(missing_ok=True)
+
+
+def applicable(destination: Path, tree: Path) -> CoverageMap | None:
+    """This clone's map, else the newest it kept, whose commit is in *tree*'s history,
+    so a branch never selects through a newer map's view; `None` when none is."""
+    current = load(destination)
+    if current is not None and _in_history(current.commit, tree):
+        return current
+    kept = destination.with_name(KEPT_NAME)
+    for path in sorted(kept.glob("*-*.json"), reverse=True):
+        commit = path.stem.rpartition("-")[2]
+        if not (_commit_id(commit) and _in_history(commit, tree)):
+            continue
+        if (found := load(path)) is not None and found.commit == commit:
+            return found
+    return None
+
+
+def _in_history(commit: str, tree: Path) -> bool:
+    """Whether *commit* is *tree*'s HEAD or an ancestor of it; a commit this clone
+    lacks is neither."""
+    ancestor = ["git", "-C", str(tree), "merge-base", "--is-ancestor", commit, "HEAD"]
+    return subprocess.run(ancestor, capture_output=True, check=False).returncode == 0
+
+
 def publish(remote: str, destination: Path) -> int:
     """Push the map at *destination* and its failures file as the one commit of the
     orphan branch `ge-coverage-map` on *remote*, replacing the last."""
-    paths = (destination, destination.with_name(FAILURES_NAME))
     try:
         lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
         try:
             # A recording still running writes a newer pair: wait, then publish it.
             fcntl.flock(lock, fcntl.LOCK_EX)
-            texts = [path.read_text(encoding="utf-8") for path in paths]
+            texts = _read_pair(destination)
         finally:
             os.close(lock)
-    except (OSError, ValueError):
+    except OSError:
         texts = ["", ""]
-    # An empty map never replaces the last one published: it would select nothing.
-    heavy = any(len(text.encode()) > MAX_BYTES for text in texts)
-    if (current := _pair(texts)) is None or not current.files or heavy:
+    # An empty or future-dated map never replaces the last one: clones would drop it.
+    now = datetime.now(UTC)
+    if (current := _publishable(texts, now)) is None:
         print(
             "coverage-map: no map and failures file of one commit, naming only test"
-            " files, to publish",
+            " files and dated by this clock, to publish",
             file=sys.stderr,
         )
         return 1
@@ -403,8 +478,9 @@ def publish(remote: str, destination: Path) -> int:
     if failed is None:
         held = _published()
         there = _pair(held)
+        # Only a pair a clone would take holds this back, so a skewed one is replaced.
         if held == [text.strip() for text in texts] or (
-            there is not None and _when(there) > _when(current)
+            there is not None and _usable(there, now) and _when(there) > _when(current)
         ):
             print(f"coverage-map: {BRANCH} already holds this map or a newer one")
             return 0
@@ -493,6 +569,7 @@ def _install(destination: Path, texts: list[str]) -> None:
         kept = paths[1].read_bytes() if paths[1].exists() else None
         for temporary, text in zip(staged, texts, strict=True):
             temporary.write_text(text + "\n", encoding="utf-8")
+        _retire(destination)
         # The failures first, so a reader of the new map never sees the old failures.
         staged[1].replace(paths[1])
         try:
@@ -543,7 +620,7 @@ def _refresh(remote: str, destination: Path) -> str | None:
         )
     texts = _published()
     published = _pair(texts)
-    if published is None or not published.files or _when(published) > now + CLOCK_SKEW:
+    if published is None or not _usable(published, now):
         return (
             f"coverage-map: the map published as {BRANCH} is not a usable one; ignored"
         )

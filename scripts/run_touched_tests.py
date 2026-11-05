@@ -25,8 +25,8 @@ from typing import Any
 try:
     from coverage_map import (
         CoverageMap,
+        applicable,
         failures_of,
-        load,
         map_path,
         refresh,
         test_roots,
@@ -35,8 +35,8 @@ try:
 except ModuleNotFoundError:
     from scripts.coverage_map import (
         CoverageMap,
+        applicable,
         failures_of,
-        load,
         map_path,
         refresh,
         test_roots,
@@ -625,11 +625,16 @@ def launchers_reading(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-@functools.cache
 def coverage_map() -> CoverageMap | None:
-    """This clone's recorded map, or `None` before one is recorded."""
+    """This clone's newest map of a commit in the pushed tree's history, or `None`."""
+    return _coverage_map(str(Path.cwd()))
+
+
+@functools.cache
+def _coverage_map(tree: str) -> CoverageMap | None:
+    """`coverage_map` for the tree checked out at *tree*."""
     try:
-        return load(map_path())
+        return applicable(map_path(), Path(tree))
     except (OSError, subprocess.CalledProcessError):
         return None
 
@@ -1003,8 +1008,9 @@ def coverage_map_note(paths: list[str]) -> str | None:
     current = coverage_map()
     if current is None:
         return (
-            "no coverage map recorded (`make coverage-map` records one); source "
-            "files select their owning suite and every test whose imports reach them"
+            "no coverage map in this tree's history (`make coverage-map` records one);"
+            " source files select their owning suite and every test whose imports"
+            " reach them"
         )
     note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
     with contextlib.suppress(ValueError):

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -740,6 +741,143 @@ def test_a_night_with_main_unchanged_records_and_publishes_nothing(
     assert _git(shared.remote, "rev-parse", "ge-coverage-map") == before
 
 
+@pytest.mark.parametrize(
+    "left", ["no failures file", "the last recording's failures", "main moved on"]
+)
+def test_a_night_without_a_publishable_pair_of_main_records_again(
+    shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """A recording stopped between its map and its failures file left no pair to
+    publish, and neither does a pair of an older main: the next night records main."""
+    monkeypatch.chdir(shared.source)
+    monkeypatch.setattr(coverage_map, "map_path", lambda: shared.published)
+    ran: list[str] = []
+
+    def record_commit(commit: str, destination: Path) -> int:
+        """Note which commit the night recorded."""
+        ran.append(commit)
+        return 0
+
+    monkeypatch.setattr(coverage_map, "_record_commit", record_commit)
+    shared.published.write_text(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    failures = shared.published.with_name(coverage_map.FAILURES_NAME)
+    if left == "the last recording's failures":
+        failures.write_text(_failures_text("a" * 40))
+    if left == "main moved on":
+        failures.write_text(_failures_text(shared.commit))
+        (shared.source / "NEXT.md").write_text("next\n")
+        _git(shared.source, "add", ".")
+        _git(shared.source, "commit", "-qm", "next")
+    assert coverage_map.record("HEAD", if_changed=True) == 0
+    assert ran == [_git(shared.source, "rev-parse", "HEAD")]
+
+
+def _later(**delta: float) -> str:
+    """This clock's time plus *delta*, as a map records it."""
+    return (datetime.now(UTC) + timedelta(**delta)).isoformat(timespec="seconds")
+
+
+@pytest.mark.parametrize("remote", ["dated a month ahead", "empty"])
+def test_a_remote_map_no_clone_takes_never_holds_a_healthy_one_back(
+    shared: SimpleNamespace, remote: str
+) -> None:
+    """A remote map dated past this clock's skew, or naming no test, is one every
+    clone refuses, so tonight's map replaces it rather than waiting behind it."""
+    text = _map_text(shared.commit, _later(days=30))
+    if remote == "empty":
+        text = json.dumps(
+            json.loads(_map_text(shared.commit, _later(minutes=1))) | {"files": {}}
+        )
+    _publish_raw(shared, text)
+    _publish(shared, "2026-11-05T03:00:00+00:00")
+    there = _git(shared.remote, "show", f"ge-coverage-map:{coverage_map.MAP_NAME}")
+    assert json.loads(there)["recorded"] == "2026-11-05T03:00:00+00:00"
+
+
+def test_a_map_dated_ahead_of_this_clock_is_never_published(
+    shared: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Every clone would refuse a map dated past this clock's skew, so the night that
+    wrote one with its clock ahead sends nothing rather than replace a usable map."""
+    shared.published.write_text(_map_text(shared.commit, _later(days=1)))
+    failures = shared.published.with_name(coverage_map.FAILURES_NAME)
+    failures.write_text(_failures_text(shared.commit))
+    monkeypatch.chdir(shared.source)
+    assert coverage_map.publish("origin", shared.published) == 1
+    assert "dated by this clock" in capsys.readouterr().err
+    branches = _git(shared.remote, "branch", "--list", "ge-coverage-map")
+    assert branches == ""
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write *text* over *path* in one rename, as the map's writers do."""
+    staged = path.with_name(f"{path.name}.new")
+    staged.write_text(text)
+    staged.replace(path)
+
+
+def test_a_clone_keeps_the_newest_maps_a_newer_one_replaced(tmp_path: Path) -> None:
+    """Each map replaced is kept under its recording time and commit, the newest
+    `KEEP` of them, so the oldest go first."""
+    destination = tmp_path / coverage_map.MAP_NAME
+    for night in range(coverage_map.KEEP + 2):
+        recorded = f"2026-10-{night + 1:02d}T03:00:00+00:00"
+        _replace(destination, _map_text(f"{night:040x}", recorded))
+        coverage_map._retire(destination)
+    kept = sorted(path.name for path in (tmp_path / coverage_map.KEPT_NAME).iterdir())
+    assert len(kept) == coverage_map.KEEP
+    assert kept[0] == f"20261003T030000Z-{2:040x}.json"
+    assert kept[-1] == f"20261010T030000Z-{9:040x}.json"
+
+
+def test_a_branch_selects_through_the_newest_map_in_its_own_history(
+    tmp_path: Path,
+) -> None:
+    """A branch that parted from main before the newest map's commit selects through
+    an older kept map it holds, never the newer one; with none in its history, none."""
+    repo = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    commits = []
+    for name in ("first", "second", "third"):
+        (repo / name).write_text(f"{name}\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", name)
+        commits.append(_git(repo, "rev-parse", "HEAD"))
+    destination = repo / ".git" / coverage_map.MAP_NAME
+    _replace(destination, _map_text(commits[1], "2026-11-03T03:00:00+00:00"))
+    coverage_map._retire(destination)
+    _replace(destination, _map_text(commits[2], "2026-11-04T03:00:00+00:00"))
+    assert (newest := coverage_map.applicable(destination, repo)) is not None
+    assert newest.commit == commits[2]
+    for branch, start in (("behind", commits[1]), ("older", commits[0])):
+        _git(repo, "checkout", "-q", "-b", branch, start)
+        (repo / branch).write_text(f"{branch}\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", branch)
+    _git(repo, "checkout", "-q", "behind")
+    assert (kept := coverage_map.applicable(destination, repo)) is not None
+    assert kept.commit == commits[1]
+    _git(repo, "checkout", "-q", "older")
+    assert coverage_map.applicable(destination, repo) is None
+
+
+def test_an_install_keeps_the_map_it_replaces(shared: SimpleNamespace) -> None:
+    """The clone's own map stays usable for its older branches after the published
+    one replaces it."""
+    _replace(shared.installed, _map_text(shared.commit, "2026-11-03T03:00:00+00:00"))
+    shared.installed.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    said = coverage_map.refresh("origin", shared.installed)
+    assert said and "installed the published map" in said
+    kept = list((shared.clone / ".git" / coverage_map.KEPT_NAME).iterdir())
+    assert [path.name for path in kept] == [f"20261103T030000Z-{shared.commit}.json"]
+    assert json.loads(kept[0].read_text())["recorded"] == "2026-11-03T03:00:00+00:00"
+
+
 def test_an_older_or_oversized_map_is_never_published(
     shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -977,7 +1115,7 @@ def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
     steps = [line for line in service.splitlines() if line.startswith("Exec")]
     assert steps == [
         "ExecStartPre=/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; "
-        "git fetch --quiet origin main && exit 0; done; exit 1'",
+        "timeout -k 10 60 git fetch --quiet origin main && exit 0; done; exit 1'",
         "ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main",
         "ExecStart=%h/.local/bin/uv run python scripts/coverage_map.py record "
         "--if-changed",
