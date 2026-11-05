@@ -9,14 +9,14 @@ import { trapTab } from "@/lib/modal-focus";
 import { usePathname } from "next/navigation";
 import surface from "./docs-surface.module.css";
 
-const Reader = dynamic(() => import("./docs-reader").then((module) => module.DocsReader), { ssr: false, loading: () => <p className="p-4">Loading documentation…</p> });
+const Reader = dynamic(/** Load the documentation reader on demand. */ () => import("./docs-reader").then(/** Select the loaded reader component. */ (module) => module.DocsReader), { ssr: false, loading: /** Show the reader loading state. */ () => <p className="p-4">Loading documentation…</p> });
 const FLOORS = { left: 360, right: 480 };
 /** Watch the breakpoint that turns the reader into a modal on narrow screens. */
 function subscribeWidth(changed: () => void) {
-  if (!window.matchMedia) return () => {};
+  if (!window.matchMedia) return /** Return a no-op cleanup when media queries are unavailable. */ () => {};
   const media = window.matchMedia(DOCS_MODAL_QUERY);
   media.addEventListener("change", changed);
-  return () => media.removeEventListener("change", changed);
+  return /** Remove the registered event listener. */ () => media.removeEventListener("change", changed);
 }
 /** The browser's modal breakpoint; the server starts with the desktop layout. */
 function narrowSnapshot() { return window.matchMedia?.(DOCS_MODAL_QUERY).matches ?? false; }
@@ -38,7 +38,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
   const editing = pathname.startsWith("/docs/") && pathname.endsWith("/edit");
   const visible = docs.open && !editing;
   const modal = narrow;
-  useEffect(() => {
+  useEffect(/** Manage focus when the documentation dock opens or closes. */ () => {
     if (visible && modal) panel.current?.focus();
     else if (!visible && restoreFocus.current) { restoreFocus.current = false; document.querySelector<HTMLButtonElement>("[data-docs-trigger]")?.focus(); }
   }, [visible, modal]);
@@ -51,11 +51,11 @@ export function DocsDock({ children }: { children: ReactNode }) {
     <div ref={row} className={`h-full min-h-0 min-w-0 ${visible && !modal ? "lg:grid" : ""}`} style={{ ...style, gridTemplateColumns: visible && !modal ? "minmax(var(--pane-floor-left),var(--pane-left,40%)) 1px minmax(var(--pane-floor-right),1fr)" : undefined }}>
       <aside ref={panel} hidden={!visible} role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label="Documentation" tabIndex={-1}
         className={`${!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col overflow-hidden border-r border-border bg-bg"} ${surface.docsSurface}`}
-        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } else if (modal) trapTab(event, panel.current); }}>
+        onKeyDown={/** Close on Escape or trap focus inside the modal. */ (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } else if (modal) trapTab(event, panel.current); }}>
         {visible && <>
           <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
             <strong className="mr-auto">Documentation</strong>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={(event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={/** Update the follow setting. */ (event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
             <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
           </div>
           {docs.appNotice && <p role="status" className="border-b border-border p-3 text-sm text-muted">{docs.appNotice}</p>}
