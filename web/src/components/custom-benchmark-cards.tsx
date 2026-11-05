@@ -24,8 +24,8 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to custom benchmarks the caller owns or was shared, each with its task count, primary
-    taxonomy and a ⋯ menu: Share for an owner or operator, Delete when the benchmark allows it. */
+/** Links to custom benchmarks the caller owns, was shared or finds in Community, each with its task
+    count, primary taxonomy and a ⋯ menu: Share for an owner or operator, Delete when allowed. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {
@@ -94,8 +94,11 @@ function BenchmarkCard({
       >
         <span className="flex items-center gap-2">
           <span className="text-[13px] font-medium">{benchmark.name}</span>
-          <Chip>private</Chip>
+          <Chip>{benchmark.visibility === "public" ? "community" : "private"}</Chip>
         </span>
+        {benchmark.visibility === "public" && benchmark.ownerName ? (
+          <span className="font-mono text-[11px] text-faint">by {benchmark.ownerName}</span>
+        ) : null}
         <span className="font-mono text-[11px] text-muted">
           {benchmark.taskCount} {benchmark.taskCount === 1 ? "task" : "tasks"}
           {benchmark.domainKeys[0] ? ` · ${label(benchmark.domainKeys[0])}` : ""}
