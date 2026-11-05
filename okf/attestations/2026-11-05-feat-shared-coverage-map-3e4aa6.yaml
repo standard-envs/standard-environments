@@ -157,3 +157,17 @@
   status: pass
   method: "Read the hooks-off and SIGTERM clauses against infra/beast/ge-coverage-map-record.service, coverage_map.NO_HOOKS, _run_ended, _fetch and publish, and against test_a_git_past_its_time_gets_sigterm_so_it_can_drop_its_locks and the unit test's hooks assertion; the rest of the note was not re-read."
   details: "Every git step in the credentialed nightly steps, and publish's and refresh's fetch and push, runs with core.hooksPath=/dev/null; a fetch or push past its bound gets SIGTERM, not SIGKILL."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T14:07:40Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Sharing the coverage map' section's unit, sandbox, trust and install text against infra/beast/ge-coverage-map-record.service, ge-coverage-map-publish.service, coverage_map.mirror and main, and against the four tests in cli/tests/test_coverage_map_nightly.py, all failing on b3448f3f4; probed on beast that systemd-run, docker and sudo each reach a secret hidden by InaccessiblePaths; the clone-side paragraphs were not re-read."
+  details: "The credentialed step copies main's publisher and mirrors main's GitHub git dependencies outside the worktree; the dependency sync is sandboxed and reads the mirrors; publish runs the copy with system Python from the root checkout; the recording cannot write the publisher, mirrors, units or git config; units are copied, not linked; the sandbox is named as no credential boundary on beast."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T14:07:41Z"
+  kind: reread
+  status: pass
+  method: "Read the coverage-map paragraph against infra/beast/ge-coverage-map-record.service and ge-coverage-map-publish.service; the rest of the runbook was not re-read."
+  details: "The publish runs main's publisher copied out of git, not the worktree's."
