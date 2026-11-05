@@ -436,7 +436,7 @@ async def test_the_stream_sends_ready_changes_resync_and_heartbeats(
     viewer = await DatabasePrincipalRepository.read_principal(
         session, users["contributor"]
     )
-    response = await live_router.stream(
+    response = await live_router.stream_changes(
         request, viewer, s=[f"job:{mine.job_id}", f"job:{theirs.job_id}"]
     )
     frames = response.body_iterator

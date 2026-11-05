@@ -484,8 +484,8 @@ async def _regradable(
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
     found = [
-        (trial, source, stored)
-        for trial, source, stored in rows.tuples()
+        (trial, job, stored)
+        for trial, job, stored in rows.tuples()
         if trial.task_id is not None and agent_outputs_recorded(trial.harbor_payload)
     ]
     # A regrade grades the latest version, so on an older round it could never fill
@@ -511,7 +511,7 @@ async def _regradable(
         session, [trial.trial_id for trial, _, _ in found]
     )
     candidates: dict[UUID, UUID] = {}
-    for trial, source, stored in found:
+    for trial, job, stored in found:
         task_id = trial.task_id
         if task_id is None or task_id in candidates:
             continue
@@ -524,7 +524,7 @@ async def _regradable(
         )
         if task_regrade_refusal_reason(reasons) is not None:
             continue
-        if grading_evidence_refusal(source, trial) is None:
+        if grading_evidence_refusal(job, trial) is None:
             candidates[task_id] = trial.trial_id
     # One read for every candidate's replacements, newest first per trial.
     newest: dict[UUID, JobSubmission] = {}

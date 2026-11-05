@@ -1,0 +1,203 @@
+"""The Zero sources the web imports find web's packages through per-package links,
+made by the Makefile and by the pre-push gate."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts import run_touched_tests as gate
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _link(tree: Path) -> None:
+    """Run the Makefile's link target in *tree*."""
+    subprocess.run(["make", "services/zero/node_modules"], cwd=tree, check=True)
+
+
+def _web_and_zero(tree: Path) -> None:
+    """This repository's Makefile, installed web packages, and a Zero service needing
+    two of them and one more."""
+    shutil.copy2(ROOT / "Makefile", tree / "Makefile")
+    (tree / "web").mkdir()
+    for name in ("package.json", "pnpm-lock.yaml"):
+        (tree / "web" / name).write_text("{}\n")
+    for package in ("zod", "@rocicorp/zero"):
+        (tree / "web/node_modules" / package).mkdir(parents=True)
+        (tree / "web/node_modules" / package / "index.js").write_text("// web's\n")
+    (tree / "services/zero").mkdir(parents=True)
+    dependencies = {"@rocicorp/zero": "1", "postgres": "1", "zod": "1"}
+    (tree / "services/zero/package.json").write_text(
+        json.dumps({"dependencies": dependencies})
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "check"),
+    [
+        ("lint-web", "pnpm type-check"),
+        ("test-web", "pnpm test"),
+        ("build-web", "pnpm build"),
+    ],
+)
+def test_web_checks_link_the_zero_sources_to_web_packages(
+    tmp_path: Path, target: str, check: str
+) -> None:
+    """Each package Zero's sources need that web has links to web's copy before a web
+    check, as images/web/Dockerfile resolves them, and git ignores the links."""
+    _web_and_zero(tmp_path)
+    planned = subprocess.run(
+        ["make", "-n", target], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert planned.returncode == 0, planned.stderr
+    assert 0 <= planned.stdout.find("ln -sfn") < planned.stdout.find(check)
+    _link(tmp_path)
+    linked = tmp_path / "services/zero/node_modules"
+    assert not linked.is_symlink()
+    for package in ("zod", "@rocicorp/zero"):
+        assert (linked / package).is_symlink()
+        assert (linked / package).resolve() == (
+            tmp_path / "web/node_modules" / package
+        ).resolve()
+    assert not (linked / "postgres").exists()
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "--", "services/zero/node_modules/zod"], cwd=ROOT
+    )
+    assert ignored.returncode == 0
+
+
+def test_a_fresh_checkout_installs_web_before_linking(tmp_path: Path) -> None:
+    """The hook may link ahead of an older tree's own web lint, before anything is
+    installed, so the link target installs web's packages first."""
+    _web_and_zero(tmp_path)
+    shutil.rmtree(tmp_path / "web/node_modules")
+    planned = subprocess.run(
+        ["make", "-n", "services/zero/node_modules"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert planned.returncode == 0, planned.stderr
+    install = planned.stdout.find("cd web && pnpm install --frozen-lockfile")
+    assert 0 <= install < planned.stdout.find("ln -sfn")
+
+
+def test_a_zero_dependency_added_after_linking_links_on_the_next_check(
+    tmp_path: Path,
+) -> None:
+    """A package Zero comes to depend on that web has links on the next run, beside an
+    installed one (a half-run `npm ci`), which is left as it is."""
+    _web_and_zero(tmp_path)
+    installed = tmp_path / "services/zero/node_modules/@rocicorp/zero"
+    installed.mkdir(parents=True)
+    (installed / "index.js").write_text("// zero's own\n")
+    _link(tmp_path)
+    (tmp_path / "web/node_modules/yaml").mkdir()
+    manifest = tmp_path / "services/zero/package.json"
+    package = json.loads(manifest.read_text())
+    manifest.write_text(
+        json.dumps({"dependencies": {**package["dependencies"], "yaml": "1"}})
+    )
+    _link(tmp_path)
+    for name in ("zod", "yaml"):
+        linked = tmp_path / "services/zero/node_modules" / name
+        assert linked.resolve() == (tmp_path / "web/node_modules" / name).resolve()
+    assert not installed.is_symlink()
+    assert (installed / "index.js").read_text() == "// zero's own\n"
+
+
+def test_an_npm_ci_in_zero_keeps_webs_packages(tmp_path: Path) -> None:
+    """`npm ci` empties node_modules by removing each entry, which through a link to
+    web's folder would delete web's packages; per-package links only unlink."""
+    _web_and_zero(tmp_path)
+    _link(tmp_path)
+    # npm's own `ci` step (lib/commands/ci.js): rm each entry, recursive and forced.
+    script = (
+        "const fs = require('fs'); const p = 'services/zero/node_modules';"
+        "for (const f of fs.readdirSync(p)) fs.rmSync(`${p}/${f}`, "
+        "{recursive: true, force: true});"
+    )
+    subprocess.run(["node", "-e", script], cwd=tmp_path, check=True)
+    for package in ("zod", "@rocicorp/zero"):
+        assert (tmp_path / "web/node_modules" / package / "index.js").is_file()
+
+
+def test_web_tests_link_the_zero_sources_before_vitest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A web test reaching services/zero runs with its packages linked, even when web's
+    own packages are already installed."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "web/node_modules").mkdir(parents=True)
+    (tmp_path / "web/src").mkdir()
+    (tmp_path / "web/src/zero-reads.test.tsx").write_text("")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.execute(["web/src/zero-reads.test.tsx"], lint_web=False)
+    assert commands == [
+        ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"],
+        ["pnpm", "--dir", "web", "exec", "vitest", "run", "src/zero-reads.test.tsx"],
+    ]
+
+
+def _installed_web(tree: Path) -> None:
+    """A web folder whose packages (zod alone) are installed after its manifests."""
+    (tree / "web").mkdir()
+    for name in ("package.json", "pnpm-lock.yaml"):
+        (tree / "web" / name).write_text("{}\n")
+    (tree / "web/node_modules/zod").mkdir(parents=True)
+
+
+def test_a_pushed_tree_whose_makefile_predates_the_zero_link_still_gets_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older branch's own Makefile has no link target, so the hook's makes it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Makefile").write_text("lint-web:\n\ttrue\n")
+    _installed_web(tmp_path)
+    (tmp_path / "services/zero").mkdir(parents=True)
+    (tmp_path / "services/zero/package.json").write_text(
+        '{"dependencies": {"zod": "4.6.7"}}'
+    )
+    gate.ensure_web_dependencies()
+    link = tmp_path / "services/zero/node_modules/zod"
+    assert link.resolve() == (tmp_path / "web/node_modules/zod").resolve()
+
+
+def test_a_pushed_tree_without_zero_needs_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tree from before Zero has no services/zero to link into, and is not refused."""
+    monkeypatch.chdir(tmp_path)
+    _installed_web(tmp_path)
+    gate.ensure_web_dependencies()
+    assert not (tmp_path / "services").exists()
+
+
+@pytest.mark.parametrize(
+    ("lint_web", "linked_first"),
+    [
+        ("lint-web: web/node_modules\n", True),
+        ("lint-web: web/node_modules services/zero/node_modules\n", False),
+    ],
+)
+def test_only_a_tree_whose_web_lint_makes_no_zero_link_gets_the_hooks_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lint_web: str,
+    linked_first: bool,
+) -> None:
+    """`tsc` reads Zero's sources: an older tree's lint-web makes no link, so the hook
+    links first; a current one links itself, and a second pass would only repeat it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Makefile").write_text(lint_web + "\tpnpm type-check\n")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(gate, "production_gate", lambda _: ("lint-web", "static"))
+    gate.execute_gate([])
+    link = ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"]
+    expected = [link, ["make", "lint-web"]] if linked_first else [["make", "lint-web"]]
+    assert commands == expected
