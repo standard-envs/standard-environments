@@ -1,0 +1,6 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/fix-eval-judge-cli-pins"
+  at: "2026-11-05T13:07:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for grader, agy, claude-code, codex and pin: its only grader line is about the judge network, and it names no judge CLI version or install_agy source, so this change (generate.py now takes install_agy_py() with no bundle argument) touches nothing it states. The rest of the note was not re-read."
