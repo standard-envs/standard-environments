@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -123,13 +124,24 @@ def test_javascript_deadlines_and_comment_examples_are_not_recurrence() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["infra/start.sh", "infra/main-vm/compose.yaml", "mise.toml"]
+    "path,source",
+    [
+        ("infra/start.sh", "while :; do\n read_state\n sleep 5\ndone\n"),
+        (
+            "infra/main-vm/compose.yaml",
+            "command: |\n  while :; do\n    read_state\n    sleep 5\n  done\n",
+        ),
+        (
+            "mise.toml",
+            "[tasks.read]\nrun = '''\nwhile :; do\n read_state\n sleep 5\ndone\n'''\n",
+        ),
+    ],
 )
-def test_shell_waits_in_scripts_and_embedded_configuration(path: str) -> None:
+def test_shell_waits_in_scripts_and_embedded_configuration(
+    path: str, source: str
+) -> None:
     """Deployment commands remain visible when they live inside configuration."""
-    sites = policy.scan_source(
-        path, "command: |\n  while :; do\n    read_state\n    sleep 5\n  done\n"
-    )
+    sites = policy.scan_source(path, source)
     assert sites == Counter({policy.Site(path, "<shell>", "shell-loop-sleep"): 1})
 
 
@@ -427,7 +439,7 @@ def test_runtime_polling_inventory_matches_reviewed_rows() -> None:
         "const poll = function tick({id}) { setTimeout(() => tick({id}), 1000); };",
     ],
 )
-def test_followup_common_function_bindings_keep_recursive_timers(source):
+def test_common_function_bindings_keep_recursive_timers(source):
     """Assigned names, internal names and flat destructuring retain direct recursion."""
     sites = policy.scan_source("services/zero/src/example.ts", source)
     assert (
@@ -436,7 +448,7 @@ def test_followup_common_function_bindings_keep_recursive_timers(source):
     )
 
 
-def test_followup_preserves_callback_parameter_types():
+def test_function_ownership_preserves_callback_parameter_types():
     """The studio retry helper retains its owner with function-typed arguments."""
     source = (
         "function readWithRetries(read: () => Promise<void>, stopped: () => boolean) "
@@ -449,7 +461,7 @@ def test_followup_preserves_callback_parameter_types():
 
 @pytest.mark.parametrize("api,keyword", [("timeout", "delay"), ("timeout_at", "when")])
 @pytest.mark.parametrize("value,count", [("5", 1), ("None", 0)])
-def test_followup_asyncio_timeout_keyword_names(api, keyword, value, count):
+def test_asyncio_timeout_keyword_names(api, keyword, value, count):
     """Use each timing API's real keyword while preserving None as indefinite."""
     source = (
         "async def run():\n while True:\n"
@@ -460,7 +472,7 @@ def test_followup_asyncio_timeout_keyword_names(api, keyword, value, count):
     assert sum(n for site, n in sites.items() if site.kind == "loop-timeout") == count
 
 
-def test_followup_actual_custom_dockerfile_is_a_scanner_and_gate_input():
+def test_actual_custom_dockerfile_is_a_scanner_and_gate_input():
     """The checked-in production toolchain Dockerfile has the same guard as images."""
     path = "infra/runner-builder/toolchain.Dockerfile"
     assert (policy.ROOT / path).is_file()
@@ -472,7 +484,7 @@ def test_followup_actual_custom_dockerfile_is_a_scanner_and_gate_input():
 
 
 @pytest.mark.parametrize("value,count", [("true", 1), ("false", 0)])
-def test_followup_space_separated_docker_environment(value, count):
+def test_space_separated_docker_environment(value, count):
     """Docker ENV key value declarations enable the same setting as key=value."""
     sites = policy.scan_source(
         "images/example/Dockerfile", f"ENV WATCHFILES_FORCE_POLLING {value}\n"
@@ -487,7 +499,7 @@ def test_followup_space_separated_docker_environment(value, count):
         'while true; do echo "# waiting"; sleep 1; done # comment',
     ],
 )
-def test_followup_quoted_shell_hashes_do_not_hide_waits(source):
+def test_quoted_shell_hashes_do_not_hide_waits(source):
     """A quoted hash does not start a shell comment or swallow later commands."""
     assert sum(policy.shell_sites("infra/example.sh", source).values()) == 1
 
@@ -575,7 +587,7 @@ def test_lambda_body_has_its_own_loop_scope(source, count):
         ),
     ],
 )
-def test_followup_comprehension_bodies_count_repeated_waits(expression, kind):
+def test_comprehension_bodies_count_repeated_waits(expression, kind):
     """Native comprehension bodies and filters are bounded loop contexts."""
     sites = policy.scan_source(
         "services/api/src/example.py", f"async def run():\n return {expression}\n"
@@ -583,7 +595,7 @@ def test_followup_comprehension_bodies_count_repeated_waits(expression, kind):
     assert sum(count for site, count in sites.items() if site.kind == kind) == 1
 
 
-def test_followup_comprehension_outer_iterable_deadline_is_one_shot():
+def test_comprehension_outer_iterable_deadline_is_one_shot():
     """Fetching a comprehension's outer iterable once is not a repeated wait."""
     source = (
         "async def run():\n return [item for item in "
@@ -593,7 +605,7 @@ def test_followup_comprehension_outer_iterable_deadline_is_one_shot():
 
 
 @pytest.mark.parametrize("commented", [False, True])
-def test_followup_javascript_template_shell_commands(commented):
+def test_javascript_template_shell_commands(commented):
     """Literal template shell commands count; the same text in a comment does not."""
     source = "const script = `while true; do sleep 1; done`;"
     sites = policy.scan_source(
@@ -608,9 +620,197 @@ def test_followup_javascript_template_shell_commands(commented):
     "name",
     ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS", "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS"],
 )
-def test_followup_zero_environment_word_undefined_is_not_a_disabled_interval(name):
+def test_zero_environment_word_undefined_is_not_a_disabled_interval(name):
     """Environment text is parsed as a numeric interval, not JavaScript undefined."""
     assert (
         sum(policy.scan_source("infra/example.yaml", f"{name}: undefined").values())
         == 1
     )
+
+
+@pytest.mark.parametrize("header", ["for await (const item of stream)", "do"])
+@pytest.mark.parametrize(
+    "call,kind", [("sleep(1)", "loop-sleep"), ("setTimeout(read, 1)", "loop-timeout")]
+)
+def test_javascript_block_loop_forms(header, call, kind):
+    """Async iteration and do-while blocks repeat their direct waits."""
+    source = f"{header} {{ await {call}; }}" + (
+        " while (pending());" if header == "do" else ""
+    )
+    assert policy.scan_source("scripts/example.mjs", source) == Counter(
+        {policy.Site("scripts/example.mjs", "<module>", kind): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "callback,count",
+    [
+        ("poll", 1),
+        ("() => poll()", 1),
+        ("() => consume(poll)", 0),
+        ("() => poll", 0),
+        ("() => other.poll()", 0),
+        ("consume, poll()", 0),
+    ],
+)
+def test_recursive_timeouts_require_callback_invocation(callback, count):
+    """Passing a function object or invoking it as the delay is not recursion."""
+    source = f"function poll() {{ setTimeout({callback}, 1000); }}"
+    assert sum(policy.scan_source("scripts/example.mjs", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "body,count",
+    [
+        ("for item in await asyncio.wait_for(read_items(), 5):\n  consume(item)", 0),
+        ("for item in items:\n  consume(item)\n else:\n  await asyncio.sleep(1)", 0),
+        ("while pending():\n  consume()\n else:\n  await asyncio.sleep(1)", 0),
+        ("for item in items:\n  await asyncio.sleep(1)", 1),
+        ("while await asyncio.wait_for(pending(), 5):\n  consume()", 1),
+        ("for item in items:\n  def later(delay=time.sleep(1)):\n   pass", 1),
+        ("for item in items:\n  async def later(*, delay=time.sleep(1)):\n   pass", 1),
+        ("for item in items:\n  def later():\n   time.sleep(1)", 0),
+        (
+            "for outer in items:\n"
+            "  for item in await asyncio.wait_for(read_items(), 5):\n   pass",
+            1,
+        ),
+    ],
+)
+def test_python_definition_and_loop_execution_scopes(body, count):
+    """Definition defaults repeat in an outer loop; iterable and else run once."""
+    sites = policy.scan_source("scripts/example.py", f"async def run():\n {body}\n")
+    assert sum(sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("until ready; do sleep 1; done", 1),
+        ("for item in items; do sleep 1; done", 1),
+        ("while test -n ${value#prefix}; do\n sleep 1\ndone", 1),
+        ("while :; do echo done; sleep 1; done", 1),
+        ("while :; do echo sleep; done", 0),
+        (r"while :; do \bsleep\b; done", 0),
+    ],
+)
+def test_shell_commands_and_parameter_hashes(source, count):
+    """Only command-position keywords alter loops; parameter hashes remain data."""
+    assert sum(policy.shell_sites("scripts/example.sh", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '[tasks.poll]\nrun = "while :; do sleep 1; done"\n',
+        "[tasks.poll]\nrun = 'while :; do sleep 1; done'\n",
+        '[tasks.poll]\nrun = """\nwhile :; do\nsleep 1\ndone\n"""\n',
+        "[tasks.poll]\nrun = '''\nwhile :; do\nsleep 1\ndone\n'''\n",
+        '[tasks.poll]\nrun = ["echo ready", "while :; do sleep 1; done"]\n',
+        'run = "while :; do sleep 1; done"\n',
+    ],
+)
+def test_toml_run_values_are_shell_commands(source):
+    """Task strings and component commands execute after TOML removes quotes."""
+    assert sum(policy.scan_source("infra/tasks.toml", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"while :; do echo \\"done\\"; sleep 1; done"',
+        "'while :; do echo ''done''; sleep 1; done'",
+        "while :; do sleep 1; done",
+    ],
+)
+def test_yaml_run_values_are_shell_commands(value):
+    """Workflow scalar quotes surround the command, not its shell arguments."""
+    sites = policy.scan_source(".github/workflows/example.yml", f"run: {value}\n")
+    assert sum(sites.values()) == 1
+
+
+@pytest.mark.parametrize("operator", ["==", "===", "!=", "!=="])
+def test_setting_comparisons_are_not_assignments(operator):
+    """Checks of a polling option do not enable a scheduler."""
+    assert not policy.scan_source(
+        "scripts/example.mjs", f"WATCHFILES_FORCE_POLLING {operator} false"
+    )
+
+
+def test_deployment_poll_interval_is_inventoried():
+    """Temporal's literal dynamic-config interval declares recurring file reads."""
+    assert policy.scan_source(
+        "infra/service.yaml", "dynamicConfigClient:\n  pollInterval: 60s\n"
+    ) == Counter(
+        {policy.Site("infra/service.yaml", "pollInterval", "polling-config"): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "catalog/mcp/clock/server.py",
+        "catalog/mcp/notes/component.toml",
+        "images/minimal/runtime/ge-entrypoint",
+        "images/minimal/mcp/echo/run",
+    ],
+)
+def test_shipped_catalog_and_extensionless_scripts_select_guard(path):
+    """The source catalog and image launchers share inventory and gate coverage."""
+    assert policy.runtime_source(path)
+    assert (
+        "cli/tests/test_polling_policy.py"
+        in run_touched_tests._shared_guard_readers(path)
+    )
+
+
+def test_extensionless_shebang_sources_use_the_inventory_root(tmp_path, monkeypatch):
+    """Only executable shell inputs enter the inventory among extensionless data."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    script = tmp_path / "images/new/run"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/usr/bin/env bash\nwhile :; do sleep 1; done\n")
+    data = script.with_name("roots")
+    data.write_text("/state\n")
+    guard = tmp_path / "cli/tests/test_polling_policy.py"
+    guard.parent.mkdir(parents=True)
+    guard.touch()
+    monkeypatch.chdir(tmp_path)
+    assert policy.runtime_source("images/new/run")
+    assert not policy.runtime_source("images/new/roots")
+    assert (
+        "cli/tests/test_polling_policy.py"
+        in run_touched_tests._shared_guard_readers("images/new/run")
+    )
+    assert policy.inventory(tmp_path) == Counter(
+        {policy.Site("images/new/run", "<shell>", "shell-loop-sleep"): 1}
+    )
+    assert not policy.runtime_source("catalog/datasets/example.py")
+
+
+@pytest.mark.parametrize("version", [True, 1.0])
+def test_policy_version_requires_an_integer(tmp_path, version):
+    """Boolean and floating metadata are not the version-one integer schema."""
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": version, "sites": []}))
+    with pytest.raises(ValueError, match="unsupported polling policy version"):
+        policy.read_policy(path)
+
+
+def test_inventory_cli_prints_json_without_editing_policy():
+    """The documented inventory command prints candidate rows without allowances."""
+    before = policy.POLICY.read_bytes()
+    result = subprocess.run(
+        [sys.executable, str(policy.ROOT / "scripts/polling_policy.py"), "--inventory"],
+        cwd=policy.ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rows = json.loads(result.stdout)
+    assert rows and all(set(row) == {"path", "symbol", "kind", "count"} for row in rows)
+    assert all(type(row["count"]) is int and row["count"] > 0 for row in rows)
+    assert rows == sorted(
+        rows, key=lambda row: (row["path"], row["symbol"], row["kind"])
+    )
+    assert policy.POLICY.read_bytes() == before

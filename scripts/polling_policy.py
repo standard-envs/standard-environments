@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import json
 import re
 import subprocess
+import tomllib
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +25,7 @@ CONFIG_NAMES = (
     "WATCHFILES_FORCE_POLLING",
     "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS",
     "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS",
+    "pollInterval",
 )
 JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
 CATEGORIES = {
@@ -59,7 +62,7 @@ def tracked_sources(root: Path) -> list[str]:
         {
             path
             for path in result.stdout.decode().split("\0")
-            if path and runtime_source(path) and (root / path).is_file()
+            if path and runtime_source(path, root=root) and (root / path).is_file()
         }
     )
 
@@ -123,10 +126,19 @@ class PythonSites(ast.NodeVisitor):
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
     ) -> None:
         """Reset loop context when entering a separately invoked declaration."""
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self.visit(node.args)
+            for expression in (*node.decorator_list, node.returns):
+                if expression is not None:
+                    self.visit(expression)
         old_loops = self.loops
         self.loops = 0
         self.owners.append(node.name)
-        self.generic_visit(node)
+        if isinstance(node, ast.ClassDef):
+            self.generic_visit(node)
+        else:
+            for statement in node.body:
+                self.visit(statement)
         self.owners.pop()
         self.loops = old_loops
 
@@ -145,10 +157,16 @@ class PythonSites(ast.NodeVisitor):
         self.loops = old_loops
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
-        """Include bounded loops; their retry or batch purpose needs an explicit row."""
+        """Visit one-shot iterable and completion waits in their enclosing scope."""
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            self.visit(node.iter)
         self.loops += 1
-        self.generic_visit(node)
+        self.visit(node.test if isinstance(node, ast.While) else node.target)
+        for statement in node.body:
+            self.visit(statement)
         self.loops -= 1
+        for statement in node.orelse:
+            self.visit(statement)
 
     visit_For = loop
     visit_AsyncFor = loop
@@ -252,9 +270,12 @@ def mask_shell(source: str) -> str:
             if char == quote:
                 quote = ""
         elif char == "\\":
+            if not quote and offset + 1 < len(source) and source[offset + 1] != "\n":
+                masked[offset : offset + 2] = "__"
             offset += 2
             continue
         elif source.startswith("$(", offset):
+            masked[offset : offset + 2] = "$("
             contexts.append((quote, parentheses))
             quote, parentheses = "", 1
             offset += 2
@@ -264,6 +285,7 @@ def mask_shell(source: str) -> str:
                 quote = ""
         elif char in {"'", '"'}:
             quote = char
+        # Parameter operators such as `${value#prefix}` are not comment starts.
         elif char == "#" and (offset == 0 or source[offset - 1] in " \t\r\n;()&|"):
             end = source.find("\n", offset)
             offset = len(source) if end == -1 else end
@@ -304,16 +326,25 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
         function = re.match(r"\s*(?:function\s+)?([\w-]+)\s*\(\s*\)\s*\{", line)
         if function:
             owner = f"{symbol}.{function[1]}"
+        command = True
         for token in re.finditer(
-            r"\bfor\s*\(\([^\n]*?\)\)\s*;?\s*do\b|\b(?:while|until|for|select)\b[^;\n]*;\s*do\b|^\s*do\b|\bdone\b|\bsleep\b",
+            r"(for\s*\(\([^\n]*?\)\)\s*;?\s*do\b|"
+            r"\b(?:while|until|for|select)\b[^;\n]*;\s*do\b|"
+            r"\bdo\b)|\b(?:done|sleep)\b|[;&|(){}]|[^\s;&|()]+",
             line,
         ):
             word = token[0].strip()
-            if word.endswith("do"):
+            if word in {";", "&", "|", "(", ")", "{", "}"}:
+                command = True
+                continue
+            if not command:
+                continue
+            command = bool(token[1]) or word in {"then", "else"}
+            if token[1]:
                 depth += 1
             elif word == "done":
                 depth = max(0, depth - 1)
-            elif depth:
+            elif word == "sleep" and depth:
                 sites[Site(path, owner, "shell-loop-sleep")] += 1
         if line.strip() == "}" and not depth:
             owner = symbol
@@ -378,6 +409,7 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
             if match[1] in {
                 "if",
                 "for",
+                "await",
                 "while",
                 "switch",
                 "catch",
@@ -408,21 +440,26 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
     owners = javascript_owners(masked)
     sites: Counter[Site] = Counter()
     loops = []
-    for match in re.finditer(r"\b(?:while|for)\s*\(", masked):
+    for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", masked):
         end = closing(masked, match.end() - 1, "(", ")")
         start = end + 1
         while start < len(masked) and masked[start].isspace():
             start += 1
         if start < len(masked) and masked[start] == "{":
             loops.append((start, closing(masked, start, "{", "}")))
+    for match in re.finditer(r"\bdo\s*\{", masked):
+        start = match.end() - 1
+        loops.append((start, closing(masked, start, "{", "}")))
     for match in re.finditer(r"\b(setInterval|setTimeout|sleep)\s*\(", masked):
         enclosing = sorted(
             (span for span in owners if span[0] < match.start() < span[1]), reverse=True
         )
         symbol = ".".join(span[2] for span in reversed(enclosing)) or "<module>"
         body = masked[match.end() : closing(masked, match.end() - 1, "(", ")")]
+        callback = first_javascript_argument(body)
         recursive = any(
-            re.search(rf"\b{re.escape(name)}\b", body)
+            callback in {name, f"this.{name}"}
+            or re.search(rf"(?<![\w$.])(?:this\.)?{re.escape(name)}\s*\(", callback)
             for span in enclosing
             for name in span[3]
         )
@@ -446,6 +483,61 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
     return sites
 
 
+def first_javascript_argument(source: str) -> str:
+    """Extract the callback expression from a timer call with masked strings."""
+    depth = 0
+    for offset, char in enumerate(source):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and not depth:
+            return source[:offset].strip()
+    return source.strip()
+
+
+def toml_commands(source: str) -> list[str]:
+    """Decode task-table and component run commands before scanning shell syntax."""
+    try:
+        config = tomllib.loads(source)
+    except tomllib.TOMLDecodeError:
+        return [source]
+    values = [config.get("run")]
+    tasks = config.get("tasks", {})
+    if isinstance(tasks, dict):
+        values.extend(
+            task.get("run") for task in tasks.values() if isinstance(task, dict)
+        )
+    return [
+        command
+        for value in values
+        for command in (value if isinstance(value, list) else [value])
+        if isinstance(command, str)
+    ]
+
+
+def yaml_run_commands(source: str) -> str:
+    """Decode single-line workflow run values while retaining literal block bodies."""
+    lines = []
+    for line in source.splitlines(keepends=True):
+        match = re.fullmatch(r"\s*(?:-\s*)?run:\s*(.+?)\s*\n?", line)
+        if match and not match[1].startswith(("|", ">")):
+            value = match[1].strip()
+            double = re.match(r'"(?:\\.|[^"\\])*"', value)
+            single = re.match(r"'(?:''|[^'])*'", value)
+            if double:
+                with contextlib.suppress(json.JSONDecodeError):
+                    value = json.loads(double[0])
+            elif single:
+                value = single[0][1:-1].replace("''", "'")
+            else:
+                value = re.split(r"\s+#", value, maxsplit=1)[0]
+            lines.append(value + "\n")
+        else:
+            lines.append(line)
+    return "".join(lines)
+
+
 def scan_source(path: str, source: str) -> Counter[Site]:
     """Collect candidate waits; purpose and exceptions live only in reviewed rows."""
     sites: Counter[Site] = Counter()
@@ -460,13 +552,18 @@ def scan_source(path: str, source: str) -> Counter[Site]:
             r"`((?:\\.|[^`\\])*)`", mask_javascript(source, strings=False)
         ):
             sites.update(shell_sites(path, match[1], "<embedded-shell>"))
+    elif suffix == ".toml":
+        for command in toml_commands(source):
+            sites.update(shell_sites(path, command))
+    elif suffix in {".yaml", ".yml"}:
+        sites.update(shell_sites(path, yaml_run_commands(source)))
     else:
         sites.update(shell_sites(path, source))
     config = configuration_source(source, javascript=suffix in JAVASCRIPT_SUFFIXES)
     code = mask_javascript(source) if suffix in JAVASCRIPT_SUFFIXES else config
     for name in CONFIG_NAMES:
         for match in re.finditer(
-            rf"\b{re.escape(name)}['\"]?\s*[:=]\s*['\"]?([^\s,'\";}}]+)", config
+            rf"\b{re.escape(name)}['\"]?\s*(?::|=(?!=))\s*['\"]?([^\s,'\";}}]+)", config
         ):
             if code[
                 match.start() : match.start() + len(name)
@@ -520,7 +617,7 @@ def inventory(root: Path) -> Counter[Site]:
 def read_policy(path: Path) -> dict[Site, int]:
     """Reject duplicate or unexplained inventory allowances."""
     payload = json.loads(path.read_text())
-    if payload.get("version") != 1:
+    if type(payload.get("version")) is not int or payload["version"] != 1:
         raise ValueError("unsupported polling policy version")
     rows = {}
     for row in payload["sites"]:

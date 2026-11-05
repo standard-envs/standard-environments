@@ -19,3 +19,10 @@
   status: pass
   method: "Read the full polling-policy note against lambda traversal, shell quote masking, YAML literal-block boundaries and their regression tests. Confirmed exact current inventory parity without editing allowances; other scanner families and deployed runtime waits were not re-verified."
   details: "Lambda defaults retain enclosing loop context while bodies reset it. Quoted shell data cannot change loop depth, nested $() commands remain visible, and workflow scalar titles cannot carry quote context into literal run blocks."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review"
+  at: "2026-11-05T22:46:19Z"
+  kind: reread
+  status: pass
+  method: "Read the full polling-policy note against function and loop scopes, JavaScript callback invocation, shell token masking, decoded TOML/YAML run values, runtime roots and strict metadata validation. Read both new inventory deltas and recorded only the actual Temporal configuration-file poll; verified 137 exact candidates without a scanner-self allowance. Deployed runtime behavior and other guard families were not re-verified."
+  details: "Common literal forms and executable MCP/image sources now share scanner and gate coverage. One-time expressions and function-object mentions no longer imply recurring waits; unsupported shell and YAML grammar remains documented."

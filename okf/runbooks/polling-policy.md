@@ -31,28 +31,37 @@ with `uv run pytest cli/tests/test_polling_policy.py -q`.
 The scanner covers tracked production Python, JavaScript and TypeScript, operational
 shell scripts and configuration under services, packages, CLI source, scripts,
 infrastructure, images, web, landing, ramp-up and Git hooks/workflows, plus the root
-Makefile and mise configuration. Tests, task/eval fixtures and dependency trees are
+Makefile, mise configuration and the executable catalog under `catalog/mcp`.
+Tests, task/eval fixtures and dependency trees are
 outside this runtime inventory. Existing worker architecture tests and web ESLint
 remain in force.
 The scanner and gate share `polling_runtime_source` in the existing gate module;
 the shared-root gate imports no new scanner module. JSX and extensionless Git
-hooks are included. Unscanned root configuration, documentation and tests do not
+hooks are included. Extensionless shell programs under the runtime roots are
+identified by their shebang; extensionless files deleted from those roots still
+select the guard so stale inventory rows cannot remain. Unscanned root
+configuration, documentation and tests do not
 select this guard, including when its tests mention those paths as examples.
 
 Python AST traversal finds loop sleeps, timed loop waits, callback timers and
 Temporal schedule declarations; it records each named worker sweep separately.
 Comprehension bodies, later iterables and filters are loop contexts; obtaining
 their outer iterable once is not. Timed contexts use the APIs' `delay` and `when`
-keywords as well as positional arguments.
-Lambda defaults use the enclosing loop context; each lambda body starts without
-it and can introduce its own comprehension loop.
+keywords as well as positional arguments. A `for` iterable and a loop's `else`
+body use the enclosing scope; the loop's body and `while` condition repeat.
+Function and lambda defaults use the enclosing loop context; their bodies start
+without it and can introduce their own loops.
 An indefinite event wait and a deadline outside a loop do not count as polling.
 A per-item deadline inside a loop is a candidate whose `blocking` row explains it.
 Shell scanning finds literal `while`, `until` and `for` loops with sleeps, including
 commands embedded in Python strings, JavaScript templates and configuration.
 JavaScript scanning masks comments and strings, then finds intervals, direct
-recursive timeouts and timeout calls in block loops. It also counts forced
-watchfiles polling and Zero authorization interval settings.
+recursive timeouts and timeout calls in block loops, including `for await` and
+`do`/`while`. A timeout callback must invoke its owner or name it as the direct
+callback; merely passing the owner as data does not imply recursion.
+The scanner also counts forced watchfiles polling, Zero authorization interval
+settings and literal deployment `pollInterval` values. Comparisons of these
+settings do not assign a polling interval.
 This includes quoted `refetchInterval` keys, assigned function expressions and
 `sleep` calls in JavaScript loops. A separately declared nested callback does not
 inherit an outer loop's timer classification. Python docstrings, commented
@@ -64,9 +73,12 @@ data, so they cannot hide later waits. Quoted shell loop keywords are also data,
 including across newlines; `$()` command substitutions keep their own quote
 context so executed waits remain visible. YAML literal blocks keep quote context
 within their indented body; surrounding scalar lines are masked separately.
-An assigned function's literal internal
-name remains available for direct recursion; flat destructured parameters are
-recognized for functions and arrows.
+Single-line YAML `run` values and TOML task/component `run` strings are decoded
+before shell argument masking. Shell command boundaries distinguish `done` from
+an argument such as `echo done`; parameter operators such as `${value#prefix}`
+do not start comments. An assigned function's literal internal name remains
+available for direct recursion; flat destructured parameters are recognized for
+functions and arrows.
 Zero 1.11.1 treats a defined zero interval as due now, so zero remains a security
 candidate. Its environment options are numeric and default to 300 seconds when
 absent; the word `undefined` is invalid environment input. Passing actual
@@ -76,7 +88,9 @@ nonempty strings, and validated policy state retains only the positive counts.
 This syntax guard does not prove that polling is absent. Dynamic aliases,
 interprocedural waits, indirect or mutually recursive timers, generated commands,
 non-block JavaScript loops and timer APIs not named in the scanner still need
-review. Shell here-documents, backtick substitutions and `case` patterns are not
-parsed as shell grammar. Nested destructuring and computed JavaScript names also
-remain outside this lexical scanner. A replacement wait at the same owner and kind can preserve its count;
+review. Shell here-documents, backtick substitutions, escaped command names and
+`case` patterns are not parsed as shell grammar. Nested destructuring and computed
+JavaScript names also remain outside this lexical scanner. YAML folded and
+multiline quoted scalar commands need review, as do double-quoted YAML escapes
+outside the JSON string subset. A replacement wait at the same owner and kind can preserve its count;
 review must assess behavior as well as the inventory diff.

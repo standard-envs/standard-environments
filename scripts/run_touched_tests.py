@@ -108,7 +108,7 @@ SHARED_GUARD_INPUTS = {
 }
 
 
-def polling_runtime_source(path: str) -> bool:
+def polling_runtime_source(path: str, *, root: Path | None = None) -> bool:
     """Share the polling scanner's exact inputs with the affected-surface gate."""
     file = Path(path)
     if any(
@@ -116,9 +116,36 @@ def polling_runtime_source(path: str) -> bool:
         for part in file.parts
     ) or re.search(r"\.(?:test|spec)\.[cm]?[jt]sx?$", path):
         return False
-    if path.startswith(".githooks/") and not file.suffix:
-        return True
-    if not (
+    admitted = path.startswith(
+        (
+            "services/",
+            "packages/",
+            "cli/src/",
+            "scripts/",
+            "infra/",
+            "images/",
+            ".github/",
+            ".githooks/",
+            "web/",
+            "landing/",
+            "ramp-up/",
+            "catalog/mcp/",
+        )
+    ) or path in {"mise.toml", "Makefile"}
+    if not admitted:
+        return False
+    if not file.suffix and file.name not in {"Makefile", "Dockerfile"}:
+        target = (root or Path.cwd()) / file
+        if path.startswith(".githooks/") or not target.is_file():
+            return True
+        with target.open("rb") as handle:
+            return bool(
+                re.match(
+                    rb"#!\s*(?:/\S*/)?(?:env\s+(?:-S\s+)?)?(?:ba|da|k|z)?sh\b",
+                    handle.readline(256),
+                )
+            )
+    return (
         file.suffix
         in {
             ".py",
@@ -135,23 +162,7 @@ def polling_runtime_source(path: str) -> bool:
         }
         or file.name in {"Makefile", "Dockerfile"}
         or file.name.endswith(".Dockerfile")
-    ):
-        return False
-    return path.startswith(
-        (
-            "services/",
-            "packages/",
-            "cli/src/",
-            "scripts/",
-            "infra/",
-            "images/",
-            ".github/",
-            ".githooks/",
-            "web/",
-            "landing/",
-            "ramp-up/",
-        )
-    ) or path in {"mise.toml", "Makefile"}
+    )
 
 
 # Exact scanner inputs also constrain example-string matches in reader discovery.
