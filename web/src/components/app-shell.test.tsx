@@ -11,8 +11,8 @@ import { AppShell } from "./app-shell";
 const navigation = vi.hoisted(() => ({ pathname: "/tasks" }));
 const pageViews = vi.hoisted(() => ({ sendPageView: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(window.location.search),
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
+  useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search),
   usePathname: () => navigation.pathname,
   useRouter: () => ({ push: vi.fn() }),
 }));
@@ -128,8 +128,8 @@ describe("AppShell narrow-screen controls", () => {
   });
 });
 
-it("makes the header inert for the narrow docs modal and restores focus on close", async () => {
-  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+it("makes the header inert for the narrow docs modal and restores focus on close", /** Makes the header inert for the narrow docs modal and restores focus on close. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   localStorage.clear();
   const user = userEvent.setup();
   renderShell();
