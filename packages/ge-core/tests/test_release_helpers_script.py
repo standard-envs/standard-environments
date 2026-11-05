@@ -252,12 +252,31 @@ def beast(tmp_path: Path) -> dict[str, object]:
     (checkout / ".env").write_text("GE_API_DATABASE_URL=x\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool, script in (("uv", FAKE_TOOL), ("systemctl", FAKE_SYSTEMCTL)):
+    for tool, script in (
+        ("uv", FAKE_TOOL),
+        ("systemctl", FAKE_SYSTEMCTL),
+        ("temporal", "#!/usr/bin/env bash\necho '[]'\n"),
+    ):
         (bin_dir / tool).write_text(script)
         (bin_dir / tool).chmod(0o755)
+    (tmp_path / "orchestrator.env").write_text(
+        "".join(
+            f"GE_TEMPORAL__{key}=x\n"
+            for key in (
+                "ENDPOINT",
+                "NAMESPACE",
+                "TLS_CA_FILE",
+                "TLS_CERT_FILE",
+                "TLS_KEY_FILE",
+                "TLS_SERVER_NAME",
+            )
+        )
+    )
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GE_ORCHESTRATOR_ENV": str(tmp_path / "orchestrator.env"),
+        "GE_RELEASE_STATE": str(tmp_path / "state"),
         "FAKE_LOG": str(tmp_path / "tools.log"),
         "GE_CHECKOUT": str(checkout),
         "GE_RELEASE_WORKTREE": str(tmp_path / "ge-release"),

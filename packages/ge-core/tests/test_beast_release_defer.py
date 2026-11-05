@@ -1,0 +1,500 @@
+"""infra/beast/release.sh against stub temporal, git, uv, systemctl and systemd-run:
+a release waits for open dataset runs, then applies the newest commit."""
+
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "infra" / "beast" / "release.sh"
+MAIN = ROOT / "services" / "orchestrator" / "src" / "ge_orchestrator" / "main.py"
+OLD = "a" * 40
+NEW = "b" * 40
+
+#: Every workflow the dataset worker registers, decided once: a restart either must
+#: wait for it (the script's `protected` list) or may interrupt it.
+PROTECTED = {"DatasetPublishWorkflow", "DatasetImagesWorkflow"}
+EXEMPT = {
+    # Open for days and resumable, so waiting would block every deploy.
+    "RunnerPublicationWorkflow",
+    # Short; a restart retries them at once.
+    "CatalogSyncWorkflow",
+    "ImageLivenessWorkflow",
+}
+
+STUBS = {
+    "temporal": """#!/usr/bin/env bash
+echo "temporal $*" >>"$FAKE/calls"
+case "$1 $2" in
+  "workflow list")
+    [[ ! -e "$FAKE/list-fails" ]] || exit 1
+    n=$(( $(cat "$FAKE/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FAKE/n"
+    [[ "$n" != "$(cat "$FAKE/list-fails-at" 2>/dev/null)" ]] || exit 1
+    f="$FAKE/running.$n"; [[ -e "$f" ]] || f="$FAKE/running"
+    jq -nR '[inputs | select(length > 0) | {execution: {workflowId: .}}]' <"$f" ;;
+  "workflow result")
+    [[ ! -e "$FAKE/result-fails" ]] || exit 1
+    while [[ "$1" != --workflow-id ]]; do shift; done
+    grep -vx "$2" "$FAKE/running" >"$FAKE/running.tmp" || true
+    mv "$FAKE/running.tmp" "$FAKE/running" ;;
+esac
+""",
+    "git": """#!/usr/bin/env bash
+echo "git $*" >>"$FAKE/calls"
+[[ ! -e "$FAKE/git-fails" ]] || exit 1
+""",
+    "uv": """#!/usr/bin/env bash
+echo "uv $*" >>"$FAKE/calls"
+""",
+    "systemd-run": """#!/usr/bin/env bash
+echo "systemd-run $*" >>"$FAKE/calls"
+[[ ! -e "$FAKE/systemd-run-fails" ]]
+""",
+    "systemctl": """#!/usr/bin/env bash
+echo "systemctl $*" >>"$FAKE/calls"
+case "$2" in
+  is-active)
+    if [[ "$3" == ge-release-apply ]]; then
+      state="$(cat "$FAKE/unit-active" 2>/dev/null || echo inactive)"
+      echo "${state:-active}"
+      [[ "${state:-active}" == active ]]
+      exit
+    fi
+    [[ "$4" == ge-dataset-orchestrator ]] ;;
+  link) [[ ! -e "$FAKE/link-fails" ]] ;;
+  show) echo 0 ;;
+esac
+""",
+}
+
+
+class Box:
+    """A fake HOME holding the stubs, the orchestrator env and the state folder."""
+
+    def __init__(self, root: Path) -> None:
+        """Lay out the fake home, the stub tools and the worker env."""
+        self.home = root / "home"
+        self.fake = root / "fake"
+        bin_dir = self.home / ".local" / "bin"
+        bin_dir.mkdir(parents=True)
+        self.fake.mkdir()
+        for name, body in STUBS.items():
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        env = self.home / ".config" / "ge" / "orchestrator.env"
+        env.parent.mkdir(parents=True)
+        env.write_text(
+            "".join(
+                f"GE_TEMPORAL__{key}=x\n"
+                for key in (
+                    "ENDPOINT",
+                    "NAMESPACE",
+                    "TLS_CA_FILE",
+                    "TLS_CERT_FILE",
+                    "TLS_KEY_FILE",
+                    "TLS_SERVER_NAME",
+                )
+            )
+        )
+        (root / "worktree").mkdir()
+        (root / "checkout").mkdir()
+        self.root = root
+        self.state = self.home / ".local" / "state" / "ge"
+        self.running([])
+
+    def running(self, ids: list[str], *, call: int | None = None) -> None:
+        """Set the open protected workflows one listing call (or every call) returns."""
+        name = "running" if call is None else f"running.{call}"
+        (self.fake / name).write_text("".join(f"{i}\n" for i in ids))
+
+    def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        """Run release.sh with a clean environment and the box's paths."""
+        return subprocess.run(
+            ["bash", str(SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**_env(self), **env},
+        )
+
+    def calls(self, prefix: str = "") -> list[str]:
+        """The stub tools' recorded calls that start with `prefix`."""
+        path = self.fake / "calls"
+        lines = path.read_text().splitlines() if path.exists() else []
+        return [line for line in lines if line.startswith(prefix)]
+
+    @property
+    def pending(self) -> str | None:
+        """The pending commit, or None."""
+        path = self.state / "release-pending"
+        return path.read_text().strip() if path.exists() else None
+
+
+@pytest.fixture
+def box(tmp_path: Path) -> Box:
+    """A fresh box per test."""
+    return Box(tmp_path)
+
+
+def test_an_idle_worker_is_released_at_once(box: Box) -> None:
+    """With nothing open, the release checks out, syncs and restarts straight away."""
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+    assert not box.calls("systemd-run")
+    assert box.pending is None
+
+
+def test_a_release_waits_for_an_open_run_and_touches_nothing(box: Box) -> None:
+    """An open run defers all of it, since a checkout or sync would swap live code."""
+    box.running(["dataset-publish-1"])
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert "::notice title=Worker restart deferred::dataset-publish-1" in result.stdout
+    assert NEW in result.stdout
+    assert box.pending == NEW
+    assert not box.calls("git")
+    assert not box.calls("uv")
+    assert not box.calls("systemctl --user restart")
+    (start,) = box.calls("systemd-run")
+    assert "--unit=ge-release-apply" in start
+    assert "Restart=on-failure" in start
+    assert "RestartSec=60" in start
+    assert "RestartPreventExitStatus=2" in start
+    assert (box.state / "release-apply.sh").read_text() == SCRIPT.read_text()
+
+
+def test_the_query_names_the_protected_types_and_not_runner_publication(
+    box: Box,
+) -> None:
+    """Runner publications stay open for days and must not block deploys."""
+    box.run(NEW)
+
+    (listing,) = box.calls("temporal workflow list")
+    assert '"DatasetPublishWorkflow","DatasetImagesWorkflow"' in listing
+    assert "RunnerPublicationWorkflow" not in listing
+
+
+def test_a_second_merge_replaces_the_pending_commit_and_starts_no_second_unit(
+    box: Box,
+) -> None:
+    """The newest merge wins and the one waiting unit applies it."""
+    box.running(["dataset-publish-1"])
+    box.run(OLD)
+    (box.fake / "unit-active").write_text("")
+
+    box.run(NEW)
+
+    assert box.pending == NEW
+    assert len(box.calls("systemd-run")) == 1
+
+
+def test_force_releases_over_an_open_run(box: Box) -> None:
+    """GE_RELEASE_FORCE is the hand override for a run that hangs."""
+    box.running(["dataset-publish-1"])
+
+    result = box.run(NEW, GE_RELEASE_FORCE="1")
+
+    assert result.returncode == 0, result.stderr
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+
+
+def test_a_failed_listing_neither_releases_nor_defers(box: Box) -> None:
+    """Without a listing the release fails (70) instead of guessing either way."""
+    (box.fake / "list-fails").write_text("")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 70
+    assert not box.calls("systemctl --user restart")
+    assert box.pending is None
+
+
+def test_a_stranded_pending_commit_is_warned_about_and_replaced(box: Box) -> None:
+    """A pending commit with no unit is reported, then replaced by this release."""
+    box.state.mkdir(parents=True)
+    (box.state / "release-pending").write_text(OLD)
+
+    result = box.run(NEW)
+
+    assert f"::warning title=Deferred release stranded::{OLD}" in result.stdout
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+    assert box.pending is None
+
+
+def test_the_unit_waits_on_each_open_run_then_releases_the_pending_commit(
+    box: Box,
+) -> None:
+    """The unit blocks on every open run, then releases the newest pending commit."""
+    box.running(["dataset-publish-1", "dataset-images/x"])
+    box.run(NEW)
+
+    result = _apply(box)
+
+    assert result.returncode == 0, result.stderr
+    waited = box.calls("temporal workflow result")
+    assert len(waited) == 2
+    assert any("--workflow-id dataset-publish-1" in line for line in waited)
+    assert any("--workflow-id dataset-images/x" in line for line in waited)
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+    assert box.pending is None
+
+
+def _env(box: Box) -> dict[str, str]:
+    """The environment both release.sh and its unit copy run under."""
+    return {
+        "PATH": f"{box.home}/.local/bin:/usr/bin:/bin",
+        "HOME": str(box.home),
+        "FAKE": str(box.fake),
+        "GE_CHECKOUT": str(box.root / "checkout"),
+        "GE_RELEASE_WORKTREE": str(box.root / "worktree"),
+        "GE_RELEASE_SETTLE_SECONDS": "0",
+        "XDG_RUNTIME_DIR": str(box.root),
+    }
+
+
+def _apply(box: Box) -> subprocess.CompletedProcess[str]:
+    """Run the unit's copy of the script as `--apply`, as systemd would."""
+    return subprocess.run(
+        ["bash", str(box.state / "release-apply.sh"), "--apply"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env(box),
+    )
+
+
+def test_a_run_that_opens_before_the_release_sends_the_unit_back_to_waiting(
+    box: Box,
+) -> None:
+    """Exit 75 from the release returns the unit to waiting; it does not give up."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)  # list call 1 sees the run
+    # Calls 2 (the unit's listing) and 3 (the release's check) differ: the run opens
+    # in between, the release exits 75, the unit waits on it and tries again.
+    (box.fake / "n").write_text("1")
+    box.running([], call=2)
+    box.running(["dataset-publish-2"], call=3)
+    box.running(["dataset-publish-2"], call=4)
+    box.running([], call=5)
+    box.running([])
+    (box.fake / "running").write_text("dataset-publish-2\n")
+
+    result = _apply(box)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow result")) == 1
+    assert len(box.calls("systemctl --user restart ge-dataset-orchestrator")) == 1
+    assert box.pending is None
+
+
+def test_a_listing_failure_in_the_unit_exits_for_systemd_to_restart_it(
+    box: Box,
+) -> None:
+    """A failed listing exits 1: systemd restarts the unit, the worker is left alone."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    (box.fake / "list-fails").write_text("")
+
+    result = _apply(box)
+
+    assert result.returncode not in (0, 2)
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_failed_release_in_the_unit_keeps_the_pending_commit_and_is_not_retried(
+    box: Box,
+) -> None:
+    """A broken release exits 2, which systemd does not retry; pending stays."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    box.running([])
+    (box.fake / "git-fails").write_text("")
+
+    result = _apply(box)
+
+    assert result.returncode == 2
+    assert box.pending == NEW
+
+
+def test_every_registered_workflow_is_classified_once() -> None:
+    """A new workflow fails here until it is marked protected (waited on) or exempt."""
+    tree = ast.parse(MAIN.read_text())
+    registered: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "workflows":
+            assert isinstance(node.value, ast.List)
+            registered = {
+                element.id
+                for element in node.value.elts
+                if isinstance(element, ast.Name)
+            }
+    assert registered
+    assert PROTECTED.isdisjoint(EXEMPT)
+    assert registered == PROTECTED | EXEMPT, (
+        "classify the new workflow as protected (release.sh waits for it) or exempt"
+    )
+    listed = re.search(r"^protected='(.*)'$", SCRIPT.read_text(), re.MULTILINE)
+    assert listed is not None
+    assert set(re.findall(r'"(\w+)"', listed.group(1))) == PROTECTED
+
+
+def test_a_listing_failure_inside_the_unit_release_is_retried_not_given_up(
+    box: Box,
+) -> None:
+    """The release's own listing is call 2 of the unit's pass; failing it exits 1."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    box.running([])
+    (box.fake / "n").write_text("1")
+    (box.fake / "list-fails-at").write_text("3")
+
+    result = _apply(box)
+
+    assert result.returncode == 1
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_failed_wait_exits_for_systemd_to_back_off_and_restart(box: Box) -> None:
+    """A `result` that fails at once must not spin against Temporal."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    (box.fake / "result-fails").write_text("")
+
+    result = _apply(box)
+
+    assert result.returncode == 1
+    assert len(box.calls("temporal workflow result")) == 1
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_unit_held_for_its_restart_delay_counts_as_existing(box: Box) -> None:
+    """`activating` is the state systemd reports during RestartSec; no second unit."""
+    box.running(["dataset-publish-1"])
+    box.run(OLD)
+    (box.fake / "unit-active").write_text("activating")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert box.pending == NEW
+    assert len(box.calls("systemd-run")) == 1
+    assert not (box.state / "release-pending.new").exists()
+
+
+def test_the_listing_follows_the_queue_the_worker_is_configured_with(
+    box: Box,
+) -> None:
+    """The worker reads GE_TEMPORAL__DATASET_TASK_QUEUE from the same env file."""
+    env = box.home / ".config" / "ge" / "orchestrator.env"
+    env.write_text(env.read_text() + "GE_TEMPORAL__DATASET_TASK_QUEUE=other-queue\n")
+
+    box.run(NEW)
+
+    (listing,) = box.calls("temporal workflow list")
+    assert 'TaskQueue="other-queue"' in listing
+
+
+def test_the_unit_skips_a_commit_a_newer_deploy_replaced(box: Box) -> None:
+    """A child that chose OLD finds NEW pending under the lock and does nothing."""
+    box.state.mkdir(parents=True)
+    (box.state / "release-pending").write_text(NEW)
+
+    result = box.run(OLD, GE_RELEASE_APPLYING="1")
+
+    assert result.returncode == 0, result.stderr
+    assert not box.calls("git")
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_failure_after_the_restart_keeps_the_pending_commit(box: Box) -> None:
+    """The healer's units are the last step; their failure must not clear pending."""
+    infra = box.root / "worktree" / "infra" / "beast"
+    infra.mkdir(parents=True)
+    for suffix in ("service", "timer"):
+        (infra / f"ge-release-healer.{suffix}").write_text("")
+    (box.fake / "link-fails").write_text("")
+    box.state.mkdir(parents=True)
+    (box.state / "release-pending").write_text(NEW)
+
+    result = box.run(NEW)
+
+    assert result.returncode != 0
+    assert box.pending == NEW
+
+
+def test_a_pending_write_that_fails_fails_the_deploy_with_no_notice(box: Box) -> None:
+    """An unwritable state folder must not read as a deferral."""
+    box.state.mkdir(parents=True)
+    (box.state / "release.lock").write_text("")
+    box.running(["dataset-publish-1"])
+    box.state.chmod(0o500)
+    try:
+        result = box.run(NEW)
+    finally:
+        box.state.chmod(0o700)
+
+    assert result.returncode != 0
+    assert "Worker restart deferred" not in result.stdout
+    assert box.pending is None
+
+
+def test_a_unit_that_cannot_start_fails_the_deploy_with_no_notice(box: Box) -> None:
+    """A deferral nothing will apply must not read as success."""
+    box.running(["dataset-publish-1"])
+    (box.fake / "systemd-run-fails").write_text("")
+
+    result = box.run(NEW)
+
+    assert result.returncode != 0
+    assert "Worker restart deferred" not in result.stdout
+    assert box.pending == NEW
+
+
+def test_a_failed_copy_of_the_apply_script_fails_the_deploy(box: Box) -> None:
+    """The unit runs that copy, so a copy that did not happen must stop the deploy."""
+    box.state.mkdir(parents=True)
+    stale = box.state / "release-apply.sh.new"
+    stale.write_text("")
+    stale.chmod(0o400)
+    box.running(["dataset-publish-1"])
+
+    result = box.run(NEW)
+
+    assert result.returncode != 0
+    assert "Worker restart deferred" not in result.stdout
+    assert not box.calls("systemd-run")
+
+
+def test_a_missing_temporal_cli_is_named_and_fails_before_any_change(box: Box) -> None:
+    """The runner's PATH must carry temporal (okf/runbooks/main-vm.md says how)."""
+    (box.home / ".local" / "bin" / "temporal").unlink()
+
+    result = box.run(NEW)
+
+    assert result.returncode == 70
+    assert "temporal is not on PATH" in result.stderr
+    assert not box.calls("git")
+    assert not box.calls("systemctl --user restart")
+
+
+def test_the_runbook_installs_the_temporal_cli_version_the_repo_pins() -> None:
+    """The runner's temporal is the release.toml pin, in the place release.sh looks."""
+    pin = tomllib.loads((ROOT / "infra/temporal/release.toml").read_text())
+    version = pin["temporal_cli"]["version"]
+    runbook = (ROOT / "okf/runbooks/main-vm.md").read_text()
+
+    assert f"temporal` {version} in `~/.local/bin`" in runbook
