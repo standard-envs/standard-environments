@@ -9,49 +9,49 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 # The Actions runner is a system service with no login shell; temporal and uv live here.
-export PATH="${PATH}:${HOME}/.local/bin"
+export PATH="${HOME}/.local/bin:${PATH}"
 state="${GE_RELEASE_STATE:-${HOME}/.local/state/ge}"
 pending="${state}/release-pending"
 apply_unit=ge-release-apply
+# Run ids the apply unit has already waited on (passed to the release it starts).
+awaited="${GE_RELEASE_AWAITED:-}"
 # Workflow types a restart must not interrupt. Every other type on the queue is short or
 # resumable (RunnerPublicationWorkflow stays open for days).
 protected='"DatasetPublishWorkflow","DatasetImagesWorkflow"'
 
-# The worker's own connection settings; the four TLS ones are optional, as in its Settings.
-temporal_cli() {
-  (
-    set -a
-    # shellcheck source=/dev/null
-    . "${GE_ORCHESTRATOR_ENV:-${HOME}/.config/ge/orchestrator.env}" || exit 1
-    set +a
-    temporal "$1" "$2" --address "${GE_TEMPORAL__ENDPOINT}" --namespace "${GE_TEMPORAL__NAMESPACE}" \
-      ${GE_TEMPORAL__TLS_CA_FILE:+--tls-ca-path "${GE_TEMPORAL__TLS_CA_FILE}"} \
-      ${GE_TEMPORAL__TLS_CERT_FILE:+--tls-cert-path "${GE_TEMPORAL__TLS_CERT_FILE}"} \
-      ${GE_TEMPORAL__TLS_KEY_FILE:+--tls-key-path "${GE_TEMPORAL__TLS_KEY_FILE}"} \
-      ${GE_TEMPORAL__TLS_SERVER_NAME:+--tls-server-name "${GE_TEMPORAL__TLS_SERVER_NAME}"} "${@:3}"
-  )
+# One GE_TEMPORAL__ value from the worker's systemd env file (read, never sourced as shell).
+env_value() {
+  sed -n "s/^GE_TEMPORAL__$1=//p" "${GE_ORCHESTRATOR_ENV:-${HOME}/.config/ge/orchestrator.env}" \
+    | tail -n 1 | sed -e "s/^\(['\"]\)\(.*\)\1\$/\2/"
 }
-# The queue the worker serves, from the same env file the worker reads.
-dataset_queue() {
-  (
-    set -a
-    # shellcheck source=/dev/null
-    . "${GE_ORCHESTRATOR_ENV:-${HOME}/.config/ge/orchestrator.env}" || exit 1
-    printf '%s' "${GE_TEMPORAL__DATASET_TASK_QUEUE:-ge-dataset-publish}"
-  )
+# The TLS settings are optional, as in the worker's Settings; endpoint and namespace are not.
+temporal_cli() {
+  local endpoint namespace ca cert key name
+  endpoint="$(env_value ENDPOINT)"
+  namespace="$(env_value NAMESPACE)"
+  ca="$(env_value TLS_CA_FILE)"
+  cert="$(env_value TLS_CERT_FILE)"
+  key="$(env_value TLS_KEY_FILE)"
+  name="$(env_value TLS_SERVER_NAME)"
+  temporal "$1" "$2" --address "${endpoint:?no GE_TEMPORAL__ENDPOINT in the worker env}" \
+    --namespace "${namespace:?no GE_TEMPORAL__NAMESPACE in the worker env}" \
+    ${ca:+--tls-ca-path "${ca}"} ${cert:+--tls-cert-path "${cert}"} \
+    ${key:+--tls-key-path "${key}"} ${name:+--tls-server-name "${name}"} "${@:3}"
 }
 # Whether the apply unit exists, including while systemd holds it for its restart delay.
 unit_alive() {
   case "$(systemctl --user is-active "${apply_unit}" || true)" in active | activating | reloading) ;; *) return 1 ;; esac
 }
-# Ids of the protected workflows now open; a failed listing aborts the script.
+# "workflow-id run-id" of each protected run open and not yet waited on; a failed listing aborts.
 in_flight() {
-  local listing queue
+  local listing
   command -v temporal >/dev/null || { echo "release.sh: temporal is not on PATH; see okf/runbooks/main-vm.md" >&2; return 1; }
-  queue="$(dataset_queue)" || return 1
   listing="$(temporal_cli workflow list -o json --query \
-    "TaskQueue=\"${queue}\" AND ExecutionStatus=\"Running\" AND WorkflowType IN (${protected})")" || return 1
-  jq -r '.[].execution.workflowId' <<<"${listing}"
+    "TaskQueue=\"ge-dataset-publish\" AND ExecutionStatus=\"Running\" AND WorkflowType IN (${protected})")" || return 1
+  # Visibility can still list a run that has closed, so a run already waited on is skipped.
+  jq -r --arg awaited " ${awaited}" '.[].execution | . as $run
+    | select(($awaited | contains(" " + $run.runId + " ")) | not)
+    | "\($run.workflowId) \($run.runId)"' <<<"${listing}"
 }
 
 if [[ "${1:-}" == "--apply" ]]; then
@@ -60,15 +60,16 @@ if [[ "${1:-}" == "--apply" ]]; then
   while :; do
     ids="$(in_flight)"
     if [[ -n "${ids}" ]]; then
-      while read -r id; do
-        temporal_cli workflow result --workflow-id "${id}" >/dev/null || exit 1
+      while read -r id run; do
+        temporal_cli workflow result --workflow-id "${id}" --run-id "${run}" >/dev/null || exit 1
+        awaited+="${run} "
       done <<<"${ids}"
       continue
     fi
     next="$(cat "${pending}" 2>/dev/null || true)"
     [[ -n "${next}" ]] || exit 0
     rc=0
-    GE_RELEASE_APPLYING=1 "$0" "${next}" || rc=$?
+    GE_RELEASE_AWAITED="${awaited}" GE_RELEASE_APPLYING=1 "$0" "${next}" || rc=$?
     # 75: a run opened first; 0: released or superseded, so look for a newer pending.
     # 70: the release's listing failed, so the unit exits 1 and systemd restarts it.
     if [[ "${rc}" == 70 ]]; then exit 1; fi
@@ -109,7 +110,7 @@ if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
       systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
         -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply
     fi
-    echo "::notice title=Worker restart deferred::${ids//$'\n'/ } in flight; ${commit} applies when they finish"
+    echo "::notice title=Worker restart deferred::$(cut -d' ' -f1 <<<"${ids}" | tr '\n' ' ')in flight; ${commit} applies when they finish"
     exit 0
   fi
 fi

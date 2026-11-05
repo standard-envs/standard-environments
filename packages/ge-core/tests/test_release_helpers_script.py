@@ -275,6 +275,8 @@ def beast(tmp_path: Path) -> dict[str, object]:
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        # The script puts $HOME/.local/bin first; a fake home keeps the real tools out.
+        "HOME": str(tmp_path / "home"),
         "GE_ORCHESTRATOR_ENV": str(tmp_path / "orchestrator.env"),
         "GE_RELEASE_STATE": str(tmp_path / "state"),
         "FAKE_LOG": str(tmp_path / "tools.log"),

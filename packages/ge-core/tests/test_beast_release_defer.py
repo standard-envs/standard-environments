@@ -4,6 +4,7 @@ a release waits for open dataset runs, then applies the newest commit."""
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
 import tomllib
@@ -37,10 +38,12 @@ case "$1 $2" in
     n=$(( $(cat "$FAKE/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FAKE/n"
     [[ "$n" != "$(cat "$FAKE/list-fails-at" 2>/dev/null)" ]] || exit 1
     f="$FAKE/running.$n"; [[ -e "$f" ]] || f="$FAKE/running"
-    jq -nR '[inputs | select(length > 0) | {execution: {workflowId: .}}]' <"$f" ;;
+    jq -nR '[inputs | select(length > 0)
+      | {execution: {workflowId: ., runId: (. + "-run")}}]' <"$f" ;;
   "workflow result")
     [[ ! -e "$FAKE/result-fails" ]] || exit 1
     while [[ "$1" != --workflow-id ]]; do shift; done
+    [[ ! -e "$FAKE/result-keeps" ]] || exit 0
     grep -vx "$2" "$FAKE/running" >"$FAKE/running.tmp" || true
     mv "$FAKE/running.tmp" "$FAKE/running" ;;
 esac
@@ -181,6 +184,8 @@ def test_the_query_names_the_protected_types_and_not_runner_publication(
 
     (listing,) = box.calls("temporal workflow list")
     assert '"DatasetPublishWorkflow","DatasetImagesWorkflow"' in listing
+    assert 'ExecutionStatus="Running"' in listing
+    assert 'TaskQueue="ge-dataset-publish"' in listing
     assert "RunnerPublicationWorkflow" not in listing
 
 
@@ -394,19 +399,6 @@ def test_a_unit_held_for_its_restart_delay_counts_as_existing(box: Box) -> None:
     assert not (box.state / "release-pending.new").exists()
 
 
-def test_the_listing_follows_the_queue_the_worker_is_configured_with(
-    box: Box,
-) -> None:
-    """The worker reads GE_TEMPORAL__DATASET_TASK_QUEUE from the same env file."""
-    env = box.home / ".config" / "ge" / "orchestrator.env"
-    env.write_text(env.read_text() + "GE_TEMPORAL__DATASET_TASK_QUEUE=other-queue\n")
-
-    box.run(NEW)
-
-    (listing,) = box.calls("temporal workflow list")
-    assert 'TaskQueue="other-queue"' in listing
-
-
 def test_the_unit_skips_a_commit_a_newer_deploy_replaced(box: Box) -> None:
     """A child that chose OLD finds NEW pending under the lock and does nothing."""
     box.state.mkdir(parents=True)
@@ -436,6 +428,7 @@ def test_a_failure_after_the_restart_keeps_the_pending_commit(box: Box) -> None:
     assert box.pending == NEW
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
 def test_a_pending_write_that_fails_fails_the_deploy_with_no_notice(box: Box) -> None:
     """An unwritable state folder must not read as a deferral."""
     box.state.mkdir(parents=True)
@@ -464,6 +457,7 @@ def test_a_unit_that_cannot_start_fails_the_deploy_with_no_notice(box: Box) -> N
     assert box.pending == NEW
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
 def test_a_failed_copy_of_the_apply_script_fails_the_deploy(box: Box) -> None:
     """The unit runs that copy, so a copy that did not happen must stop the deploy."""
     box.state.mkdir(parents=True)
@@ -510,3 +504,39 @@ def test_an_env_without_the_optional_tls_settings_still_lists(box: Box) -> None:
     assert result.returncode == 0, result.stderr
     (listing,) = box.calls("temporal workflow list")
     assert "--tls" not in listing
+
+
+def test_a_run_visibility_still_lists_after_it_closed_does_not_spin_the_unit(
+    box: Box,
+) -> None:
+    """A run already waited on is skipped when the next listing still shows it."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    (box.fake / "result-keeps").write_text("")
+
+    result = _apply(box)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow result")) == 1
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+
+
+def test_an_env_value_the_shell_would_misread_does_not_matter(box: Box) -> None:
+    """The env file is a systemd file: `<` and `&` in a value are read, not run."""
+    env = box.home / ".config" / "ge" / "orchestrator.env"
+    env.write_text("GE_API_X=<a>&b;(c)\n" + env.read_text())
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+
+
+def test_a_missing_worker_env_fails_the_listing_not_the_default(box: Box) -> None:
+    """No env file means no endpoint: the release stops (70) instead of guessing."""
+    (box.home / ".config" / "ge" / "orchestrator.env").unlink()
+
+    result = box.run(NEW)
+
+    assert result.returncode == 70
+    assert not box.calls("systemctl --user restart")
