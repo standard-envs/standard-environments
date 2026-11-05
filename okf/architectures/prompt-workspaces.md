@@ -423,7 +423,8 @@ drafts that run in their members' slots; see `okf/datasets/custom-benchmarks.md`
 The listing carries each edit's content digest; arms built before an edit or discard are
 dropped with "Edits changed since the arms were built", so a launch never runs stale
 prompts. An editor holding an unsaved draft says so when its file changes underneath
-(a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
+(a bulk edit, say), but not while its own save or discard rereads the file and the
+listing, cannot be closed until it is saved or discarded, and holds the
 pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
 Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
 save from another tab raises that warning before Save. Each user's ticks (the files selected for prompts and the tasks picked for a bulk edit) are kept per benchmark in `prompt_workspace_views`, keyed `(user_id, benchmark_id)`: the listing returns the caller's own `view`, and `PUT /custom-benchmarks/{id}/prompts/view` replaces it on every change, one save in flight at a time with only the latest state sent next, so the ticks come back in any browser or on any port. Ticks a browser kept in local storage before 2026-10-17 (`ge.prompts.open.<benchmark id>`) are not imported: that key names no user, so any identity on the same origin could have claimed them. Remembered files and tasks are checked against fresh listings, never the cache. A refreshed saved view replaces settled ticks, while any editor holding unsaved text remains mounted until saved or discarded. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import

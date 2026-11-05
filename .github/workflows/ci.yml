@@ -160,6 +160,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: cd web && pnpm install --frozen-lockfile
+      - run: make services/zero/node_modules
       - name: Vitest
         timeout-minutes: 7
         run: |

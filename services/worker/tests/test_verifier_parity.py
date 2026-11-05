@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import pytest
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
+from ge_core.pinned_clis import pinned_cli
 from ge_worker.verifier_parity import (
     COMMIT_LABEL,
     JUDGES_LABEL,
@@ -307,6 +309,346 @@ def test_the_build_default_tag_is_the_scaffold_default() -> None:
     assert parser_defaults.tag == DEFAULT_VERIFIER_IMAGE
 
 
+def _pinned_spec(artifact) -> dict:
+    """*artifact* as `pinned_clis.toml` holds it: url, digest, member, helpers and each
+    companion's own spec, read from the row rather than from the build script."""
+    return {
+        "url": artifact.url,
+        "digest": artifact.digest,
+        "member": artifact.member,
+        "helpers": list(artifact.helpers),
+        "companions": {
+            name: _pinned_spec(companion)
+            for name, companion in artifact.companions.items()
+        },
+    }
+
+
+def test_the_build_bakes_each_judge_cli_at_its_pinned_minimum() -> None:
+    """`JUDGE_CLIS` is every offered CLI judge's `pinned_clis.toml` row per image arch,
+    under RewardKit's command name, and `JUDGE_MINIMUMS` is the runner's minimum."""
+    from rewardkit.judge_clis import JUDGE_CLIS
+
+    from ge_core.pinned_clis import judge_minimum_env
+
+    args = _build_script().resolve("0.4.0", "ge-verifier", stage=False).build_args()
+    baked = {entry["judge"]: entry for entry in json.loads(args["JUDGE_CLIS"])}
+    assert set(baked) == {j for j in expected_judges() if j in JUDGE_CLIS}
+    for judge, entry in baked.items():
+        row = pinned_cli(judge)
+        assert row is not None
+        assert (entry["binary"], entry["version"]) == (
+            JUDGE_CLIS[judge].binary,
+            row.version,
+        )
+        for arch, target in (("AMD64", "linux-x86_64"), ("ARM64", "linux-arm64")):
+            assert entry["artifacts"][arch] == _pinned_spec(row.artifacts[target])
+    minimums = dict(pair.split("=") for pair in args["JUDGE_MINIMUMS"].split(","))
+    assert minimums == {
+        judge: judge_minimum_env(judge)["REWARDKIT_JUDGE_MIN_VERSION"]
+        for judge in baked
+    }
+
+
+def _fourth_judge(monkeypatch: pytest.MonkeyPatch, targets: tuple[str, ...]):
+    """The build script with a fake fourth CLI judge, `newcli`, offered and registered,
+    pinned for *targets* only."""
+    from dataclasses import replace
+
+    from rewardkit.judge_clis import JUDGE_CLIS
+
+    build_script = _build_script()
+    codex = pinned_cli("codex")
+    assert codex is not None
+    row = replace(
+        codex,
+        name="newcli",
+        version="3.2.1",
+        artifacts={t: codex.artifacts["linux-x86_64"] for t in targets},
+    )
+    monkeypatch.setattr(
+        build_script, "host_judges", lambda: (*expected_judges(), "newcli")
+    )
+    monkeypatch.setitem(
+        build_script.JUDGE_CLIS, "newcli", replace(JUDGE_CLIS["codex"], binary="newcli")
+    )
+    monkeypatch.setattr(
+        build_script,
+        "pinned_cli",
+        lambda name: row if name == "newcli" else pinned_cli(name),
+    )
+    return build_script
+
+
+def test_a_fourth_cli_judge_is_baked_from_the_registry_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A judge added to the selector, RewardKit's registry and `pinned_clis.toml` is
+    baked and held to its minimum with no edit to the build or the Dockerfile."""
+    build_script = _fourth_judge(monkeypatch, ("linux-x86_64", "linux-arm64"))
+
+    args = build_script.judge_cli_args()
+
+    newcli = [j for j in json.loads(args["JUDGE_CLIS"]) if j["judge"] == "newcli"]
+    assert [(j["binary"], j["version"], sorted(j["artifacts"])) for j in newcli] == [
+        ("newcli", "3.2.1", ["AMD64", "ARM64"])
+    ]
+    assert "newcli=3.2.1" in args["JUDGE_MINIMUMS"].split(",")
+
+
+@pytest.mark.parametrize("targets", [("linux-x86_64",), ()])
+def test_a_cli_judge_with_no_artifact_for_an_image_arch_stops_the_build(
+    monkeypatch: pytest.MonkeyPatch, targets: tuple[str, ...]
+) -> None:
+    """A CLI judge the image cannot install for every architecture it is built for
+    fails the build by name instead of shipping an image without it."""
+    build_script = _fourth_judge(monkeypatch, targets)
+
+    with pytest.raises(
+        build_script.PinMismatch, match="CLI judge newcli pins no artifact"
+    ):
+        build_script.judge_cli_args()
+
+
+@pytest.mark.parametrize(
+    "passthrough",
+    [
+        ["--build-arg", "JUDGE_CLIS=[]"],
+        ["--no-cache", "--build-arg=JUDGE_MINIMUMS=codex=9.9.9"],
+        ["--build-arg", "IMAGE_VERSION"],
+    ],
+)
+def test_a_passthrough_build_arg_cannot_override_a_derived_one(
+    passthrough: list[str],
+) -> None:
+    """Docker keeps the last `--build-arg` of a name, so a passthrough naming one the
+    script derives is refused rather than silently replacing the pin."""
+    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
+
+    with pytest.raises(_build_script().PinMismatch, match="would override"):
+        inputs.docker_command(passthrough)
+
+
+def test_other_passthrough_flags_and_build_args_still_reach_docker() -> None:
+    """Flags and build args the script does not derive pass through unchanged."""
+    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
+
+    command = inputs.docker_command(["--no-cache", "--build-arg", "EXTRA=1"])
+
+    assert command[-4:-1] == ["--no-cache", "--build-arg", "EXTRA=1"]
+
+
+def test_the_dockerfile_takes_the_judge_clis_only_from_the_build() -> None:
+    """The judge CLIs come only from `JUDGE_CLIS` through the digest-checking installer;
+    no npm install or per-judge version argument remains to bypass it."""
+    text = VERIFIER_DOCKERFILE.read_text()
+    for name in ("JUDGE_CLIS", "JUDGE_MINIMUMS", "TARGETARCH"):
+        assert re.search(rf"^ARG {name}$", text, re.MULTILINE), name
+    assert "RUN python -I /opt/ge/install_judge_clis.py /usr/local/bin" in text
+    body = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    for unpinned in (
+        "npm install",
+        "@openai/codex",
+        "@anthropic-ai/claude-code",
+        "AGY_",
+    ):
+        assert unpinned not in body, unpinned
+    assert "judge CLIs below their minimum" in text
+
+
+def _judge_minimum_step() -> str:
+    """The Dockerfile's judge-minimum RUN step, as the shell runs it."""
+    joined = VERIFIER_DOCKERFILE.read_text().replace("\\\n", "")
+    (step,) = [
+        line.removeprefix("RUN ")
+        for line in joined.splitlines()
+        if line.startswith('RUN test -n "${JUDGE_MINIMUMS}"')
+    ]
+    return step
+
+
+@pytest.mark.parametrize(
+    ("codex", "passes"),
+    [
+        ("codex-cli 0.147.0", False),
+        ("codex-cli 0.159.2", True),
+        ("codex-cli 0.160.0", True),
+    ],
+)
+def test_the_build_fails_when_a_baked_cli_is_below_its_minimum(
+    tmp_path: Path, codex: str, passes: bool
+) -> None:
+    """The image's own minimum step, run against CLIs that print what the real ones do,
+    stops the build for a stale codex and passes one at or above its minimum."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    outputs = {"codex": codex, "claude": "2.1.296 (Claude Code)", "agy": "1.4.2"}
+    for name, output in outputs.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\necho '{output}'\n")
+    (bin_dir / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    for path in bin_dir.iterdir():
+        path.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "JUDGE_MINIMUMS": "agy=1.4.2,claude-code=2.1.296,codex=0.159.2",
+    }
+
+    run = subprocess.run(
+        ["sh", "-c", _judge_minimum_step()], env=env, capture_output=True, text=True
+    )
+
+    assert (run.returncode == 0) is passes, run.stderr
+    if not passes:
+        assert (
+            "judge CLIs below their minimum: ['codex 0.147.0 < 0.159.2']" in run.stderr
+        )
+
+
+def _installer():
+    """Load the image's judge installer, `images/verifier/install_judge_clis.py`."""
+    path = REPO_ROOT / "images" / "verifier" / "install_judge_clis.py"
+    spec = importlib.util.spec_from_file_location("ge_install_judge_clis", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _archive(members: dict[str, bytes]) -> bytes:
+    """A gzip tar holding *members*."""
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def judge_store(monkeypatch: pytest.MonkeyPatch):
+    """The installer with its fetch answered from memory, plus a `newcli` entry whose
+    artifacts differ per architecture and include a companion."""
+    import hashlib
+
+    installer = _installer()
+    real_fetch = installer.fetch
+    served: dict[str, bytes] = {}
+    fetched: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        """Serve *url* from memory, recording it; the real fetch judges its scheme."""
+        if not url.startswith("https://"):
+            return real_fetch(url)
+        fetched.append(url)
+        return served[url]
+
+    def artifact(name: str, members: dict[str, bytes], member: str) -> dict:
+        """Serve *members* as one archive and describe it as an artifact."""
+        url = f"https://artifacts.test/{name}.tar.gz"
+        served[url] = _archive(members)
+        digest = "sha512:" + hashlib.sha512(served[url]).hexdigest()
+        return {"url": url, "digest": digest, "member": member, "companions": {}}
+
+    entry: dict = {"judge": "newcli", "binary": "newcli", "version": "3.2.1"}
+    entry["artifacts"] = {}
+    for arch in ("AMD64", "ARM64"):
+        body = f"#!/bin/sh\necho 'newcli 3.2.1 ({arch})'\n".encode()
+        spec = artifact(
+            f"newcli-{arch}", {f"bin/newcli-{arch}": body}, f"bin/newcli-{arch}"
+        )
+        host = f"#!/bin/sh\necho host-{arch}\n".encode()
+        spec["companions"] = {"newcli-host": artifact(f"host-{arch}", {"h": host}, "h")}
+        entry["artifacts"][arch] = spec
+    monkeypatch.setattr(installer, "fetch", fetch)
+    return installer, entry, fetched
+
+
+@pytest.mark.parametrize(
+    ("targetarch", "arch"), [("amd64", "AMD64"), ("arm64", "ARM64")]
+)
+def test_the_image_installs_each_judge_from_its_target_architecture_s_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_store, targetarch, arch
+) -> None:
+    """For each `TARGETARCH` the installer fetches only that architecture's artifacts,
+    writes the binary and its companion as executables, and checks the version."""
+    installer, entry, fetched = judge_store
+    monkeypatch.setenv("TARGETARCH", targetarch)
+    monkeypatch.setenv("JUDGE_CLIS", json.dumps([entry]))
+
+    assert installer.main(["install_judge_clis.py", str(tmp_path)]) == 0
+
+    spec = entry["artifacts"][arch]
+    assert fetched == [spec["companions"]["newcli-host"]["url"], spec["url"]][::-1]
+    assert f"({arch})" in (tmp_path / "newcli").read_text()
+    assert (tmp_path / "newcli-host").read_text().strip().endswith(f"host-{arch}")
+    assert all(os.access(tmp_path / n, os.X_OK) for n in ("newcli", "newcli-host"))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"digest": "sha512:" + "0" * 128}, "!= pinned"),
+        ({"digest": "md5:abc"}, "sha256 or sha512"),
+        ({"url": "http://artifacts.test/newcli-ARM64.tar.gz"}, "only https"),
+        ({"member": "bin/missing"}, "has no file bin/missing"),
+    ],
+)
+def test_the_image_refuses_an_artifact_that_is_not_the_pinned_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_store, change, reason
+) -> None:
+    """A digest that does not match, a non-sha2 digest, a non-https url or a missing
+    member stops the build by name with nothing written."""
+    installer, entry, _ = judge_store
+    entry["artifacts"]["ARM64"].update(change)
+    monkeypatch.setenv("TARGETARCH", "arm64")
+    monkeypatch.setenv("JUDGE_CLIS", json.dumps([entry]))
+
+    with pytest.raises(installer.InstallRefused, match=reason):
+        installer.install(entry, "ARM64", tmp_path)
+
+    assert not (tmp_path / "newcli").exists()
+
+
+def test_the_image_refuses_a_binary_that_does_not_report_its_pin(
+    tmp_path: Path, judge_store
+) -> None:
+    """A verified artifact whose binary reports another version stops the build."""
+    installer, entry, _ = judge_store
+    entry["version"] = "3.2.2"
+
+    with pytest.raises(installer.InstallRefused, match="not 3.2.2"):
+        installer.install(entry, "AMD64", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("env", "reason"),
+    [
+        ({"TARGETARCH": "riscv64"}, "unsupported TARGETARCH=riscv64"),
+        ({"JUDGE_CLIS": "not json"}, "JUDGE_CLIS is not JSON"),
+        ({"JUDGE_CLIS": "[]"}, "JUDGE_CLIS names no judge"),
+    ],
+)
+def test_the_image_install_fails_closed_on_what_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, env, reason
+) -> None:
+    """An architecture with no artifacts, or a `JUDGE_CLIS` that is unreadable or
+    empty, fails the build with its reason."""
+    installer = _installer()
+    monkeypatch.setenv("JUDGE_CLIS", json.dumps([{"judge": "x"}]))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(installer, "fetch", pytest.fail)
+
+    assert installer.main(["install_judge_clis.py", str(tmp_path)]) == 1
+    assert reason in capsys.readouterr().err
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()
@@ -409,7 +751,9 @@ def test_the_built_image_has_agy_on_path_and_the_reference_fix() -> None:
         check=True,
     )
     version, has_reference = completed.stdout.strip().splitlines()
-    assert version == "1.1.21", completed.stdout
+    agy = pinned_cli("agy")
+    assert agy is not None
+    assert version == agy.version, completed.stdout
     assert has_reference == "True", completed.stdout
 
 

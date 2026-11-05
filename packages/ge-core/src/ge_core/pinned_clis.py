@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -330,11 +331,49 @@ def pinned_cli(name: str) -> PinnedCli | None:
     )
 
 
+#: Env the runner adds to every verifier, never an agent: litellm's drop-params switch
+#: and a CLI judge's minimum and pinned artifact. None changes what a trial measures.
+VERIFIER_RUNNER_ENV = frozenset(
+    {
+        "LITELLM_DROP_PARAMS",
+        "REWARDKIT_JUDGE_MIN_VERSION",
+        "REWARDKIT_JUDGE_MIN_ARTIFACTS",
+    }
+)
+
+
+def judge_minimum_env(judge: str) -> dict[str, str]:
+    """The verifier env holding CLI judge *judge* to its pinned release: the minimum
+    and, by `uname -m`, each Linux artifact a grader may install; empty when routed."""
+    row = next((row for row in PINNED_CLIS if row.name == judge), None)
+    if row is None:
+        return {}
+    env = {"REWARDKIT_JUDGE_MIN_VERSION": row.version}
+    # Companions are not offered: codex 0.159.2 needs its code-mode host only with
+    # `features.code_mode_host` on, and 0.4.6 bakes that host beside codex.
+    artifacts = {
+        _UNAME_MACHINE.get(arch, arch): {
+            "url": artifact.url,
+            "digest": artifact.digest,
+            "member": artifact.member,
+        }
+        for target, artifact in row.artifacts.items()
+        if artifact.member and (arch := target.removeprefix("linux-")) != target
+    }
+    if artifacts:
+        env["REWARDKIT_JUDGE_MIN_ARTIFACTS"] = json.dumps(artifacts, sort_keys=True)
+    return env
+
+
 def plugin_harnesses() -> tuple[str, ...]:
     """Offer catalog harness identities backed by installed plugin instructions."""
     return tuple(
         row.run.harbor_agent or row.name for row in PINNED_CLIS if row.run is not None
     )
+
+
+#: `uname -m` inside a Linux container, by the arch an artifact target names.
+_UNAME_MACHINE = {"arm64": "aarch64"}
 
 
 def current_platform() -> str:

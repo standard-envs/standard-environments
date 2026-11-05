@@ -69,6 +69,10 @@ WorkOS login and production run authorization remain separate release gates.
 The optional Zero client shares query sources with `services/zero`. Next's Turbopack
 and webpack aliases resolve those imports through the web package's Zero installation,
 so separate service and web dependency installs cannot create two client runtimes.
+Each `mise run web` start installs web's packages and then runs
+`make services/zero/node_modules`. That links each package those sources import and
+`services/zero/node_modules` lacks (`zod`, and `@rocicorp/zero` unless Zero is
+installed there) to web's copy, so a fresh worktree needs no `npm ci` in `services/zero`.
 Leave `NEXT_PUBLIC_GE_ZERO_URL` unset to use prepared REST reads without a replica.
 
 ## 1. Pick ports that do not collide

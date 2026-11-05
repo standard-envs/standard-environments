@@ -198,7 +198,7 @@ without another pass, so neither the verdict nor the findings gate the push
 `run_touched_tests.py` from its own `scripts/`, since `core.hooksPath` shares it
 across worktrees. Pre-push selects the `contracts-*` targets whose inputs changed; `make contracts` remains the complete aggregate. Knowledge validation and the temp-folder guard run for production and documentation changes, including OKF attestations. Attestations do not select the OKF implementation suite or either language's static checks. Dependency manifests and pins select dependency policy; Python manifests, locks, and interpreter pins select resolver checks; the LiteLLM GCP module and mise pins select Terraform; API and package inputs select OpenAPI and schema checks. The Makefile and selector themselves retain all contracts and both language checks.
 
-Application source changes retain owning-package suites. Tooling, workflow, `scripts/` and `images/` files select individual tests that name them by path, pathlib parts, a root file's quoted name, or a script's stem. A reader in a support module selects its suite; no named reader falls back to CLI tests. Web tooling retains its named readers, including dependency security-floor tests. Documentation retains its guard, and nested documents retain named readers; files under retired `docs/` retain the directory guard, and plugin prompts retain their plugin suite. Python tool configurations retain lint/type checks, and interpreter pins retain every Python suite. Python and web static checks remain project-wide within the selected language, but shared data no longer selects both by default. Older Makefiles without scoped targets use full contracts; a differing shared-hook Makefile also runs its complete contracts. Unmapped code retains the full gate. What follows
+Application source changes retain owning-package suites. Tooling, workflow, `scripts/` and `images/` files select individual tests that name them by path, pathlib parts, a root file's quoted name, or a script's stem. A reader in a support module selects its suite; no named reader falls back to CLI tests. Web tooling retains its named readers, including dependency security-floor tests. Documentation retains its guard, and nested documents retain named readers; files under retired `docs/` retain the directory guard, and plugin prompts retain their plugin suite. Python tool configurations retain lint/type checks, and shared Python runtime inputs (`pyproject.toml`, `uv.lock`, `.python-version`) select the tests that name them, in the pre-push gate and the dispatch plan alike, never every Python suite. Python and web static checks remain project-wide within the selected language, but shared data no longer selects both by default. Older Makefiles without scoped targets use full contracts; a differing shared-hook Makefile also runs its complete contracts. Unmapped code retains the full gate. What follows
 describes CI as it runs on dispatch. A dispatch has no PR base or push `before`, so
 the OKF freshness and impact steps then compare against the ref's merge base with
 `origin/main`; on `main` that base is `HEAD` itself (2026-09-27).
@@ -221,7 +221,9 @@ jobs allow twelve minutes, with a ten-minute test step and a bounded 510-second
 pytest command. This retains at least sixty seconds for shard preparation plus
 the ten-second termination grace, and two minutes of job-level setup and cleanup
 headroom. Individual tests retain their 60-second hang limit. Web tests retain
-their nine-minute job, seven-minute step, and 390-second command limits. Logs and
+their nine-minute job, seven-minute step, and 390-second command limits. The
+Vitest job links the packages Zero's sources need to web's copies after installing
+them, as `make lint-web` does, since the web imports Zero's sources. Logs and
 JUnit reports are retained for fourteen days; timeouts remain failures, never
 successful truncation.
 

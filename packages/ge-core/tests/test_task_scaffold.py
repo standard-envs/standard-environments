@@ -74,7 +74,7 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
     assert b"harbor-canary GUID" in files["instruction.md"].data
     assert b"echo done > /app/output.txt" in files["solution/solve.sh"].data
     assert files["tests/test.sh"].data.endswith(b"exec ge-rewardkit /tests\n")
-    assert b"\nFROM ge-verifier:0.4.5\n" in files["tests/Dockerfile"].data
+    assert b"\nFROM ge-verifier:0.4.6\n" in files["tests/Dockerfile"].data
     assert not [
         path for path in files if path.startswith("tests/") and path.endswith(".toml")
     ]

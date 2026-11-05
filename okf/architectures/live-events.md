@@ -102,7 +102,8 @@ columns gets only the insert-and-delete trigger.
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was
-down). `GET /live/stream?s=<subject>...` (`routers/live.py`) checks the asked subjects once
+down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
+`streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
 subjects it kept, then one `data:` frame per batch of changed subjects. After a frame it holds
 `BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
