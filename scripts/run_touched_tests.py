@@ -28,6 +28,7 @@ try:
         applicable,
         failures_of,
         map_path,
+        map_remote,
         refresh,
         test_roots,
     )
@@ -38,6 +39,7 @@ except ModuleNotFoundError:
         applicable,
         failures_of,
         map_path,
+        map_remote,
         refresh,
         test_roots,
     )
@@ -242,8 +244,8 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
         return 1
-    # Before any step reads the map: the one the remote publishes, when it is newer.
-    if note := refresh(remote_name):
+    # Before any step reads the map: the one this clone's map remote has, if newer.
+    if note := refresh(map_remote()):
         print(note, file=sys.stderr)
     grouped: dict[str, list[str]] = {}
     status = 0

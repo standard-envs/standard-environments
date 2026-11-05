@@ -51,13 +51,15 @@ updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
 # The nightly publish pushes the coverage map as one parentless commit of its two files,
 # which has no review, PR base or tests; only such a commit on that branch skips them.
-map_files="blob ge-coverage-map-failures.json blob ge-coverage-map.json "
+map_files=$(printf '%s\0%s\0' '100644 blob ge-coverage-map-failures.json' \
+  '100644 blob ge-coverage-map.json' | od -An -tx1 | tr -d ' \n')
 while read -r local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_ref" = refs/heads/ge-coverage-map ]; then
     parents=$(git rev-list --no-walk --count --min-parents=1 "$local_sha" \
       2>/dev/null || true)
-    files=$(git ls-tree "$local_sha" 2>/dev/null | awk '{printf "%s %s ", $2, $4}' ||
-      true)
+    # Whole entries, NUL-ended and hex-encoded: mode, type and exact name.
+    files=$(git ls-tree -z --format='%(objectmode) %(objecttype) %(path)' \
+      "$local_sha" 2>/dev/null | od -An -tx1 | tr -d ' \n' || true)
     [ "$parents" = 0 ] && [ "$files" = "$map_files" ] && continue
   fi
   printf '%s %s %s %s\n' "$local_ref" "$local_sha" "$remote_ref" "$remote_sha"

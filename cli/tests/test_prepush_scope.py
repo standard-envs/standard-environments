@@ -1161,8 +1161,8 @@ def test_the_collect_step_asks_for_the_shared_map_before_anything_reads_one(
     capsys: pytest.CaptureFixture[str],
     note: str | None,
 ) -> None:
-    """Each push's first step asks the push's remote for the published map and says
-    what came of it, before any later step reads the map."""
+    """Each push's first step asks the clone's map remote, never the push's, for the
+    published map and says what came of it, before any later step reads the map."""
     asked: list[str] = []
 
     def refresh(remote: str) -> str | None:
@@ -1176,6 +1176,7 @@ def test_the_collect_step_asks_for_the_shared_map_before_anything_reads_one(
 
     monkeypatch.setattr(gate, "refresh", refresh)
     monkeypatch.setattr(gate, "coverage_map", read)
+    monkeypatch.setattr(gate, "map_remote", lambda: "canonical")
     monkeypatch.chdir(tmp_path)
     updates = tmp_path / "updates"
     updates.write_text("")
@@ -1184,5 +1185,5 @@ def test_the_collect_step_asks_for_the_shared_map_before_anything_reads_one(
     sha = "a" * 40
     updates.write_text(f"refs/heads/x {sha} refs/heads/x {'0' * 40}\n")
     gate.collect_paths("upstream", updates, tmp_path / "paths")
-    assert asked == ["upstream"]
+    assert asked == ["canonical"]
     assert capsys.readouterr().err == (f"{note}\n" if note else "")

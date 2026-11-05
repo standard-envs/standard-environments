@@ -35,6 +35,9 @@ TEST_TREES = frozenset({"cli", "packages", "services"})
 RECORDING_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_coverage_map"
 #: The orphan branch whose one commit holds the published map and its failures file.
 BRANCH = "ge-coverage-map"
+#: Names the remote whose branch a clone trusts, so a push to a fork never installs
+#: the fork's map.
+REMOTE_SETTING = "ge.coverageMapRemote"
 #: Where a fetch keeps that commit here, outside the branches and tags a clone shows.
 FETCHED = "refs/ge/coverage-map"
 #: Beside the map: touched each time the gate asks for the published one.
@@ -78,6 +81,15 @@ def _git(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def map_remote() -> str:
+    """The remote this clone takes the published map from: `ge.coverageMapRemote`, or
+    `origin`, whichever remote a push goes to."""
+    try:
+        return _git("config", "--get", REMOTE_SETTING) or "origin"
+    except subprocess.CalledProcessError:
+        return "origin"
 
 
 def map_path(cwd: Path | None = None) -> Path:
@@ -202,8 +214,10 @@ def parse(text: str, strict: bool = True) -> CoverageMap | None:
     if not isinstance(commit, str) or not isinstance(recorded, str):
         return None
     try:
-        zoned = datetime.fromisoformat(recorded).tzinfo is not None
-    except ValueError:
+        when = datetime.fromisoformat(recorded)
+        # A zone that takes the time past datetime's range would raise at every compare.
+        zoned = when.tzinfo is not None and when.astimezone(UTC) is not None
+    except (ValueError, OverflowError):
         return None
     if not _commit_id(commit) or not zoned or not isinstance(files, dict):
         return None
@@ -288,8 +302,9 @@ def record(ref: str, if_changed: bool = False) -> int:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("coverage-map: a recording is already running", file=sys.stderr)
-            return 0
+            # A recording, install or publish holds it: wait, then decide afresh.
+            print("coverage-map: waiting for this clone's map", file=sys.stderr)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         commit = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
         # A recording stopped between its map and its failures file left no such pair.
         now = datetime.now(UTC)
@@ -475,7 +490,9 @@ def publish(remote: str, destination: Path) -> int:
     if failed := _fetch(remote):
         print(f"coverage-map: cannot read {BRANCH} ({failed}); publishing nothing")
         return 1
+    leased = ""  # the remote had no map: the push must still find none
     if failed is None:
+        leased = _git("rev-parse", "--verify", f"{FETCHED}^{{commit}}")
         held = _published()
         there = _pair(held)
         # Only a pair a clone would take holds this back, so a skewed one is replaced.
@@ -500,18 +517,23 @@ def publish(remote: str, destination: Path) -> int:
     # No parent, so each publish replaces the branch and its history never grows.
     message = f"Coverage map at {current.commit}, recorded {current.recorded}"
     commit = _git("commit-tree", tree, "-m", message)
-    # `--` first, so a remote named like an option is never read as one.
-    push = ["git", "push", "--force", "--quiet", "--", remote]
-    push.append(f"{commit}:refs/heads/{BRANCH}")
+    # Leased on the map compared, so a publish that lost a race never replaces a newer
+    # one; `--` first, so a remote named like an option is never read as one.
+    push = ["git", "push", f"--force-with-lease=refs/heads/{BRANCH}:{leased}"]
+    push += ["--quiet", "--", remote, f"{commit}:refs/heads/{BRANCH}"]
     try:
-        subprocess.run(
-            push, check=True, capture_output=True, text=True, timeout=PUSH_SECONDS
+        pushed = subprocess.run(
+            push, capture_output=True, text=True, timeout=PUSH_SECONDS
         )
     except subprocess.TimeoutExpired:
         print(
             f"coverage-map: the push to {remote} took over {PUSH_SECONDS} s",
             file=sys.stderr,
         )
+        return 1
+    if pushed.returncode:
+        why = pushed.stderr.strip().splitlines()[-1:] or ["failed"]
+        print(f"coverage-map: {remote} refused the map ({why[0]})", file=sys.stderr)
         return 1
     print(f"coverage-map: published the map at {current.commit[:9]} as {BRANCH}")
     return 0
@@ -591,7 +613,13 @@ def refresh(remote: str, destination: Path | None = None) -> str | None:
     holds its commit; a line saying what happened, or `None` for nothing to say."""
     try:
         return _refresh(remote, destination or map_path())
-    except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as error:
+    except (
+        OSError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+        subprocess.SubprocessError,
+    ) as error:
         # A push never waits on the shared map, whatever went wrong with it.
         return (
             f"coverage-map: could not use the published map ({error}); this "
@@ -648,7 +676,12 @@ def _refresh(remote: str, destination: Path) -> str | None:
             )
         # Read under the lock, so a recording that just ended is never overwritten.
         local = load(destination)
-        if local is not None and _when(local) >= _when(published):
+        # One dated past this clock's skew holds nothing back: no clone would take it.
+        if (
+            local is not None
+            and _usable(local, now)
+            and _when(local) >= _when(published)
+        ):
             return None
         _install(destination, texts)
     finally:

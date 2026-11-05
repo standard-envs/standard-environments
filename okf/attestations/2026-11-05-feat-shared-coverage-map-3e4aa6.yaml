@@ -109,3 +109,23 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: The service's comment changed only in how it states the fetch tries' bound; the paragraph here names neither."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T12:45:47Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Sharing the coverage map' section against coverage_map.map_remote, record (waits on the lock), publish (--force-with-lease on the fetched commit), parse (UTC conversion), _refresh (_usable local map) and .githooks/pre-push (ls-tree -z --format, hex-compared), and against test_a_night_that_finds_the_map_busy_waits_then_decides, test_a_publish_that_lost_a_race_leaves_the_newer_map_there, test_a_local_map_dated_past_the_clock_gives_way_to_the_published, test_a_clone_takes_the_map_only_from_its_map_remote, the zone-overflow case and the two new hook cases, all failing on 696b6f0b0's code; the rest of the note was not re-read."
+  details: "The map comes only from ge.coverageMapRemote (else origin); publish is leased; a busy lock delays the night's recording instead of skipping it; an overflowing zone or a future-dated local map is no longer honoured; the hook compares whole entries; fetch tries end by SIGTERM alone."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T12:45:48Z"
+  kind: reread
+  status: pass
+  method: "Read the hook-exception sentence against .githooks/pre-push's exact-entry comparison and the map-of-executables hook case; the rest of the note was not re-read."
+  details: "The exception names plain 100644 blobs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T12:45:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The service's fetch tries now end by SIGTERM alone (no timeout -k); the paragraph here names neither."
