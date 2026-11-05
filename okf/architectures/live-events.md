@@ -129,7 +129,8 @@ Before composition, a listener availability check defers an unstarted build with
 charging its launch attempt. Listener loss or worker shutdown during a Docker wait
 stops and reaps the subprocess, then uses the charged attempt's normal retry budget.
 An exhausted attempt fails both the job and its build spec; the original start time
-is retained. Reconnection subscribes every channel before waking remaining waits.
+is retained. Reconnection subscribes every channel before enabling retries to read
+fresh state, including changes committed while the listener was disconnected.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
 

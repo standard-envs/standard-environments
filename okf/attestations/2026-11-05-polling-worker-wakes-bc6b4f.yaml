@@ -75,3 +75,17 @@
   status: pass
   method: "Read only the worker cancellation passages against WorkerWakes.require_available, JobService.claim_and_launch, process_image_build and image_compose._run. Read the migrated test fixture path through Alembic upgrade(head), the suspension trigger migration and the image/listener regression tests. Other worker waits, browser paths, schedules and remaining note bodies were not re-verified."
   details: "Unavailable listeners defer before composition without charging; listener loss after a real child spawn is reaped and charged through retry exhaustion with job/spec terminal parity and retained started_at. Four regressions fail before the fix and pass afterward; the real-PG suspension trigger test passes. Three existing SSE terminal-event assertions remain baseline failures reproduced on pre-fix source."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-late-review"
+  at: "2026-11-05T21:22:40Z"
+  kind: reread
+  status: pass
+  method: "Read only the worker cancellation and image-build reconnect passages against WorkerWakes, TaskShareAuthorizationListener and worker main wiring. The controlled connection test fails when reconnect callback dispatch is removed; 10 worker-wake and listener tests pass with dispatch restored, including the existing real-PG suspension case. Other note bodies, browser paths, schedules and worker lifecycle cases were not re-tested."
+  details: "Reconnection enables retries to read changes made during the outage; disconnect still interrupts active children. This round adds coverage and clarifies the existing behavior without changing runtime code."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-late-review"
+  at: "2026-11-05T21:22:40Z"
+  kind: reread
+  status: pass
+  method: "Read only the worker cancellation and image-build reconnect passages against WorkerWakes, TaskShareAuthorizationListener and worker main wiring. The controlled connection test fails when reconnect callback dispatch is removed; 10 worker-wake and listener tests pass with dispatch restored, including the existing real-PG suspension case. Other note bodies, browser paths, schedules and worker lifecycle cases were not re-tested."
+  details: "Reconnection enables retries to read changes made during the outage; disconnect still interrupts active children. This round adds coverage and clarifies the existing behavior without changing runtime code."

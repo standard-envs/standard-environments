@@ -372,8 +372,8 @@ certification all race the cancellation wait against child exit and a deadline.
 An unavailable listener before composition defers the claim without charging work.
 Listener loss or worker shutdown after a child starts stops and reaps it, then charges
 the attempt through the normal retry budget, retaining the original start time.
-Exhaustion fails the job and its build spec together. After resubscription, remaining
-waits read fresh state. This conversion adds no
+Exhaustion fails the job and its build spec together. After resubscription, retried
+work reads fresh state before waiting. This conversion adds no
 reconcile and changes no Temporal schedule or Zero authorization timer. The event
 producer and connection lifecycle are described in [Live events](live-events.md).
 
