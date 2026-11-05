@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-pages-merge-contracts"
+  at: "2026-11-05T23:53:57Z"
+  kind: reread
+  status: pass
+  method: "Read the merged content contract and page API sections against the current validators and router; other sections were not reverified."
+  details: "Retained content hardening, page and bridge limits, and the measured image-query result."
