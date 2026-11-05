@@ -64,3 +64,21 @@ def test_a_vm_limit_never_raises_or_adds_one(
     monkeypatch.setenv(CONTAINER_MEMORY_ENV, "6144")
     env = _environment(tmp_path, EnvironmentConfig(cpus=4))
     assert (env._env_vars.cpus, env._env_vars.memory) == (4, None)
+
+
+async def test_the_vms_lowered_limits_reach_the_resources_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor's resources override sets `main`'s CPUs from the task, not the VM; 4 on a
+    2-vCPU grader made Docker refuse the replayed agent container (job 52f6ad09)."""
+    import json
+
+    monkeypatch.setenv(CONTAINER_CPUS_ENV, "2")
+    monkeypatch.setenv(CONTAINER_MEMORY_ENV, "6144")
+    env = _environment(tmp_path, EnvironmentConfig(cpus=4, memory_mb=8192))
+
+    main = json.loads((await env._write_resources_compose_file()).read_text())[
+        "services"
+    ]["main"]
+
+    assert (main["cpus"], main["mem_limit"]) == (2.0, "6144m")

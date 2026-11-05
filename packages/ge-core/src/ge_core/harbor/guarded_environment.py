@@ -3,7 +3,7 @@
 import asyncio
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from harbor.environments.docker.docker import DockerEnvironment
 
@@ -55,15 +55,11 @@ class GuardedDockerEnvironment(DockerEnvironment):
         self._service_env = service_channel_env()
         super().__init__(*args, **kwargs)
 
-    @property
-    def _effective_cpus(self) -> int | None:
-        """Harbor's CPU limit, lowered to what this VM holds."""
-        return _lowered(super()._effective_cpus, CONTAINER_CPUS_ENV)
-
-    @property
-    def _effective_memory_mb(self) -> int | None:
-        """Harbor's memory limit, lowered to what this VM holds."""
-        return _lowered(super()._effective_memory_mb, CONTAINER_MEMORY_ENV)
+    def _resource_value(self, resource: Literal["cpu", "memory"]) -> int | None:
+        """Harbor's CPU or memory value, lowered to what this VM holds: its Compose
+        variables and its resources override both read it."""
+        name = CONTAINER_CPUS_ENV if resource == "cpu" else CONTAINER_MEMORY_ENV
+        return _lowered(super()._resource_value(resource), name)
 
     def _compose_env_vars(self, include_os_env: bool = True) -> dict[str, str]:
         """Harbor's Compose variables plus the judge names a task's file may use; a
