@@ -21,6 +21,9 @@ covers:
   - "services/api/tests/test_docs_pages.py"
   - "services/api/src/ge_api/services/docs_comments.py"
   - "services/api/tests/test_docs_comments.py"
+  - "services/api/src/ge_api/services/docs_proposals.py"
+  - "services/api/migrations/versions/20261105_docs_proposal_decision.py"
+  - "services/api/tests/test_docs_proposals.py"
 ---
 
 # In-app documentation persistence
@@ -68,8 +71,8 @@ to `docs`. These subjects expose change names only.
 
 ## Migration and verification boundary
 
-The creation migration is `cbcb6d8445ff` → `09c37f5a812d`, matching the runtime schema
-revision. It creates the final stored audiences and constraints directly; no released
+The creation migration is `cbcb6d8445ff` → `09c37f5a812d`; decision audit migration
+`b5d3a9f728e1` follows it and matches the runtime schema revision. It creates the final stored audiences and constraints directly; no released
 documentation schema or legacy discussion data needs conversion. Downgrading to the
 former main head removes the documentation tables and all three trigger functions.
 
@@ -104,3 +107,13 @@ comment on the current draft. Anchors validate selection offsets and retain orig
 text when content changes. A thread's audience is fixed at creation and replies inherit
 it; publishing a page does not expose a private thread. Only operators resolve threads
 and read the cross-page queue. Committed events follow the stored audience.
+
+## Proposals and decisions
+
+Signed-in viewers may suggest a new page or insert or replace blocks in an accessible
+revision. Admission validates the complete resulting snapshot and uploaded images.
+Operators accept a pending suggestion into a private draft or reject it with a nonblank
+reason; stale bases cannot overwrite a newer draft. Each new decision stores the
+operator's user ID, display name if available, and time. Pre-existing decisions have
+unknown audit fields; the migration does not invent attribution. Readers cannot see
+private proposals or accepted draft revision IDs.

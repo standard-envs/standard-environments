@@ -5,7 +5,7 @@ import io
 import json
 import re
 import warnings
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -17,6 +17,7 @@ from ge_api.deps import CurrentUser, DbSession, Storage
 from ge_api.services import docs_comments as comments
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
+from ge_api.services import docs_proposals as proposals
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -175,6 +176,49 @@ async def resolve_comment(
 ) -> dict:
     """Resolve or reopen a thread and its replies as an operator."""
     return await comments.resolve_comment(session, principal, comment_id, body)
+
+
+@router.get("/proposals")
+async def list_proposals(
+    principal: CurrentUser,
+    session: DbSession,
+    page_id: UUID | None = None,
+    status: Literal["pending", "accepted", "rejected"] | None = None,
+    limit: Limit = 100,
+    offset: Offset = 0,
+) -> dict:
+    """Read public suggestions, including private draft suggestions for operators."""
+    return await proposals.proposals(session, principal, page_id, status, limit, offset)
+
+
+@router.post("/proposals")
+async def add_proposal(
+    body: content.ProposalIn, principal: CurrentUser, session: DbSession
+) -> dict:
+    """Suggest a block replacement, insertion, or new page without editing drafts."""
+    return await proposals.add_proposal(session, principal, body)
+
+
+@router.post("/proposals/{proposal_id}/accept")
+async def accept_proposal(
+    proposal_id: UUID,
+    body: content.AcceptIn,
+    principal: CurrentUser,
+    session: DbSession,
+) -> dict:
+    """Accept a pending suggestion into a draft without publishing it."""
+    return await proposals.accept_proposal(session, principal, proposal_id, body)
+
+
+@router.post("/proposals/{proposal_id}/reject")
+async def reject_proposal(
+    proposal_id: UUID,
+    body: content.RejectIn,
+    principal: CurrentUser,
+    session: DbSession,
+) -> dict:
+    """Reject a pending suggestion as an operator."""
+    return await proposals.reject_proposal(session, principal, proposal_id, body)
 
 
 def image_type(data: bytes) -> str:

@@ -179,6 +179,9 @@ class DocProposal(Base):
     status: Mapped[str] = mapped_column(sa.Text, default="pending", index=True)
     public: Mapped[bool] = mapped_column(sa.Boolean, default=False)
     decision_note: Mapped[str | None] = mapped_column(sa.Text)
+    decided_by: Mapped[str | None] = mapped_column(sa.Text)
+    decided_by_name: Mapped[str | None] = mapped_column(sa.Text)
+    decided_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     author_id: Mapped[str] = mapped_column(sa.Text, sa.ForeignKey("users.user_id"))
     author_name: Mapped[str | None] = mapped_column(sa.Text)
     accepted_revision_id: Mapped[UUID | None] = mapped_column(
