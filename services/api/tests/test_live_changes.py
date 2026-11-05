@@ -21,7 +21,7 @@ from test_analysis_deletion_api import _analysis
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
-from ge_api.db.tables import JobSubmission, User
+from ge_api.db.tables import CustomBenchmark, JobSubmission, User
 from ge_api.routers import live as live_router
 from ge_api.services import live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
@@ -283,6 +283,46 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
             await asyncio.wait_for(heard.get(), timeout=0.3)
 
 
+async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engine):
+    """Publishing, editing and unpublishing a benchmark each send `community` at commit;
+    a private benchmark's edit sends nothing."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id="owner",
+            name="community-live",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(benchmark)
+        await seed.commit()
+
+    async def write(**values) -> None:
+        """Commit one update to the benchmark row."""
+        async with factory() as writer:
+            await writer.execute(
+                sa.update(CustomBenchmark)
+                .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
+                .values(**values)
+            )
+            await writer.commit()
+
+    async with _heard(isolated_engine) as heard:
+        await write(name="renamed while private")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), timeout=0.3)
+        for values in (
+            {"visibility": "public", "published_at": sa.func.now()},
+            {"name": "renamed while published"},
+            {"visibility": "private", "published_at": None},
+        ):
+            await write(**values)
+            assert await asyncio.wait_for(heard.get(), timeout=5) == "community"
+
+
 async def test_a_purge_names_its_job_and_owner(isolated_engine):
     """A purge or owned-run delete stamps `purged_at`; open run lists drop that row."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -413,6 +453,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
             f"user:{users['reviewer']}",
             "scores",
             "pipelines",
+            "community",
             "scores:extra",
             "job:not-a-uuid",
             "campaign:" + str(uuid4()),
@@ -424,6 +465,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
         f"user:{users['contributor']}",
         "scores",
         "pipelines",
+        "community",
     }
 
 

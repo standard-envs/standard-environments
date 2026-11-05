@@ -336,6 +336,8 @@ export const liveSubject = {
   skill2env: (id: string | null | undefined) => (id ? `skill2env:${id}` : null),
   scores: "scores",
   pipelines: "pipelines",
+  /** Any change to a published benchmark, or its unpublish. */
+  community: "community",
   /** The owner's Settings > Activity counts: work starting or ending, and plugin launches. */
   activity: "activity",
 } as const;

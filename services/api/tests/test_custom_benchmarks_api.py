@@ -175,7 +175,7 @@ async def test_create_refuses_values_outside_the_registry(client, users) -> None
         headers=as_user(OWNER),
     )
     assert public.status_code == 422
-    assert "not available yet" in public.json()["detail"]
+    assert "with Publish" in public.json()["detail"]
 
 
 async def test_duplicate_live_name_is_a_conflict(client, users) -> None:

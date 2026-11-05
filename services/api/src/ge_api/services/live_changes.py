@@ -44,6 +44,7 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "owner"]] = {
     "skill2env": "self",
     "scores": "open",
     "pipelines": "open",
+    "community": "open",
     "activity": "owner",
 }
 
