@@ -96,3 +96,31 @@
   status: pass
   method: "Re-read the Activity sentence against services/activity.py's task_qa_sessions source after the read_activity refactor; schemas.py now only gains the Activity models (PageViewWrite is gone), which this note does not describe. The rest of the note was not re-read."
   details: "Settings > Activity counts conversational sessions (2026-11-05)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:15:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the record_user bullet against deps.py (get_current_user, get_optional_user, get_draft_author) and routers/sync_reads.py authorize after review round 4; searched routers for principal_for/read_principal: only sync_reads resolves the caller itself (task_qa's read_principal loads a session owner). The rest of the note was not re-read."
+  details: "Zero's /sync/authorize names its user in api_request."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:15:57Z"
+  kind: reread
+  status: pass
+  method: "Read the sync-token security paragraph and the /sync/authorize description against routers/sync_reads.py after adding record_user; the route's auth, caps and answers are unchanged. The rest of the note was not re-read."
+  details: "/sync/authorize names its user in the api_request line (2026-11-05)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:16:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for record_user, api_request, sync/authorize, log line and user id; campaigns.md's three hits concern user ids kept out of the browser and replica, which this change does not touch, and the research note has none. The bodies were not otherwise re-read."
+  details: "zero-display-sync gained one sentence: /sync/authorize names its user in api_request."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T21:16:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for record_user, api_request, sync/authorize, log line and user id; campaigns.md's three hits concern user ids kept out of the browser and replica, which this change does not touch, and the research note has none. The bodies were not otherwise re-read."
+  details: "zero-display-sync gained one sentence: /sync/authorize names its user in api_request."

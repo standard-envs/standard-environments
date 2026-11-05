@@ -328,9 +328,10 @@ Who is on, which pages they open and which routes are busiest come from log line
 in `dashboard.tf`, 30-day retention). The upgrade is one-way. Upgrading and querying cost
 nothing. No log-based metric is added, because those bill per data point.
 
-- `get_current_user`, `get_optional_user` and the blog draft-token path of `get_draft_author`
-  call `performance.record_user`, so every authenticated `api_request` line carries `user`.
-  Browser sessions, API keys, draft tokens and dev users are covered alike.
+- `get_current_user`, `get_optional_user`, the blog draft-token path of `get_draft_author` and
+  Zero's `POST /sync/authorize` (`routers/sync_reads.py`, which resolves its own token) call
+  `performance.record_user`, so every authenticated `api_request` line carries `user`.
+  Browser sessions, API keys, draft tokens, sync tokens and dev users are covered alike.
 - The shell (`web/src/components/app-shell.tsx`) posts each signed-in pathname to the web
   server's own `POST /api/usage/page-views` (`web/src/app/api/usage/page-views/route.ts`),
   not to the API. It logs one `page_view {"path", "user"}` line from the `web` container

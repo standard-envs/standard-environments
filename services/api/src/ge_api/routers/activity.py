@@ -22,6 +22,9 @@ DEFAULT_WINDOW = timedelta(days=30)
 async def get_activity(
     principal: Owner,
     session: DbSession,
+    # Review finding (2026-11-05): a `since` with no offset is no 500. asyncpg reads a
+    # naive datetime in the API process's zone (probe: 200; UTC on the main VM, whose
+    # containers set no TZ), and the web always sends UTC.
     since: Annotated[datetime | None, Query()] = None,
 ) -> ActivityRead:
     """Counts only: no task, run or trajectory leaves this route (runs.py ruling)."""
