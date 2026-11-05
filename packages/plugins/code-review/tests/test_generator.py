@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from ge_core.harbor.reward_details import parse_reward_details
+from ge_core.pinned_clis import Artifact, PinnedCli
 
 PACKAGE = Path(__file__).resolve().parents[1]
 GENERATOR = PACKAGE / "generator"
@@ -368,18 +369,19 @@ def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
             info.size = len(body)
             tar.addfile(info, io.BytesIO(body))
         tars[f"https://example.test/{name}.tar.gz"] = payload.getvalue()
-    row = {
-        "version": "1.2.14",
-        "builds": {
-            key: {
-                "url": f"https://example.test/{name}.tar.gz",
-                "digest": "sha256:"
+    row = PinnedCli(
+        name="agy",
+        version="1.2.14",
+        artifacts={
+            target: Artifact(
+                url=f"https://example.test/{name}.tar.gz",
+                digest="sha256:"
                 + hashlib.sha256(tars[f"https://example.test/{name}.tar.gz"]).hexdigest(),
-                "member": "antigravity",
-            }
-            for key, name in (("x86_64", "x64"), ("arm64", "arm64"))
+                member="antigravity",
+            )
+            for target, name in (("linux-x86_64", "x64"), ("linux-arm64", "arm64"))
         },
-    }
+    )
     script = gen.install_agy_py(row)
     dest = tmp_path / "agy"
     monkeypatch.setattr(platform, "machine", lambda: machine)
@@ -397,16 +399,17 @@ def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_p
     import urllib.request
 
     gen = _load("generate_agy_bad", GENERATOR / "generate.py")
-    row = {
-        "version": "1.2.14",
-        "builds": {
-            "x86_64": {
-                "url": "https://example.test/x64.tar.gz",
-                "digest": "sha256:" + "0" * 64,
-                "member": "antigravity",
-            }
+    row = PinnedCli(
+        name="agy",
+        version="1.2.14",
+        artifacts={
+            "linux-x86_64": Artifact(
+                url="https://example.test/x64.tar.gz",
+                digest="sha256:" + "0" * 64,
+                member="antigravity",
+            )
         },
-    }
+    )
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"x"))
 
@@ -421,11 +424,11 @@ def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_p
 def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
     monkeypatch, machine, release
 ):
-    """The real bundle pins, not a fixture: each machine fetches its own arch's release asset."""
+    """The real platform pins, not a fixture: each machine fetches its own arch's release asset."""
     import platform
     import urllib.request
 
-    agy = BUNDLE["images"]["agy"]
+    agy = GEN.JUDGE_CLIS["agy"]
     fetched: list[str] = []
 
     def urlopen(url, timeout):
@@ -435,18 +438,40 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
 
     monkeypatch.setattr(platform, "machine", lambda: machine)
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    script = _load("generate_agy_pins", GENERATOR / "generate.py").install_agy_py(agy)
+    script = _load("generate_agy_pins", GENERATOR / "generate.py").install_agy_py()
     with pytest.raises(ConnectionAbortedError):
         exec(compile(script, "install_agy", "exec"))
 
-    version = agy["version"]
+    version = agy.version
     assert fetched == [
         "https://github.com/google-antigravity/antigravity-cli/releases/download/"
         f"{version}/agy_cli_{release}.tar.gz"
     ]
-    digests = [build["digest"] for build in agy["builds"].values()]
+    digests = [
+        build.digest for target, build in agy.artifacts.items() if target.startswith("linux-")
+    ]
     assert len(set(digests)) == len(digests)
     assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests)
+
+
+def test_every_committed_grader_bakes_its_judge_clis_at_the_platform_pin():
+    """Harbor holds a CLI judge to packages/ge-core/src/ge_core/pinned_clis.toml; a grader's network
+    cannot fetch an upgrade, so an older baked CLI fails each judged trial (judge_cli_stale)."""
+    from ge_core.pinned_clis import PINNED_CLIS
+
+    want = {
+        row.name: row.version for row in PINNED_CLIS if row.name in ("claude-code", "codex", "agy")
+    }
+    plugins = PACKAGE.parent
+    graders = [path for path in sorted(plugins.glob("*/evals/**/tests/Dockerfile"))
+               if "@anthropic-ai/claude-code@" in path.read_text()]  # fmt: skip
+    assert {path.relative_to(plugins).parts[0] for path in graders} == {
+        "benchmark-builder", "code-review", "run-analysis"}  # fmt: skip
+    for path in graders:
+        found = re.search(r"@anthropic-ai/claude-code@(\S+) @openai/codex@(\S+)", path.read_text())
+        assert found and found.groups() == (want["claude-code"], want["codex"]), path
+        agy = (path.parent / "vendor" / "install_agy.py").read_text()
+        assert agy.startswith(f'"""Install agy {want["agy"]},'), path
 
 
 @pytest.fixture
