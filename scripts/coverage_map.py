@@ -339,16 +339,17 @@ def _pair(texts: list[str]) -> CoverageMap | None:
 def publish(remote: str, destination: Path) -> int:
     """Push the map at *destination* and its failures file as the one commit of the
     orphan branch `ge-coverage-map` on *remote*, replacing the last."""
-    lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    paths = (destination, destination.with_name(FAILURES_NAME))
     try:
-        # A recording still running writes a newer pair: wait for it, then publish it.
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        paths = (destination, destination.with_name(FAILURES_NAME))
-        texts = [path.read_text(encoding="utf-8") for path in paths]
+        lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            # A recording still running writes a newer pair: wait, then publish it.
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            texts = [path.read_text(encoding="utf-8") for path in paths]
+        finally:
+            os.close(lock)
     except (OSError, ValueError):
         texts = ["", ""]
-    finally:
-        os.close(lock)
     if (current := _pair(texts)) is None:
         print(
             "coverage-map: no recorded map and failures file of one commit to publish",

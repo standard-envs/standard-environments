@@ -685,15 +685,19 @@ def test_a_published_map_at_a_commit_the_clone_lacks_is_not_installed(
 
 
 @pytest.mark.parametrize(
-    ("branch", "status"),
-    [("ge-coverage-map", 0), ("feature", 1)],
-    ids=["map", "branch"],
+    ("branch", "parented", "status"),
+    [
+        ("ge-coverage-map", False, 0),
+        ("ge-coverage-map", True, 1),
+        ("feature", False, 1),
+    ],
+    ids=["map", "map-with-history", "branch"],
 )
 def test_the_hook_lets_the_published_map_through_unchecked(
-    tmp_path: Path, branch: str, status: int
+    tmp_path: Path, branch: str, parented: bool, status: int
 ) -> None:
-    """A push of the map branch skips the receipt, base and tests a branch needs; any
-    other new branch still needs its receipt."""
+    """A parentless commit pushed as the map branch, as publish makes, skips the
+    receipt, base and tests; history on that branch, or any other branch, does not."""
     tooling = tmp_path / "tooling"
     (tooling / "scripts").mkdir(parents=True)
     (tooling / ".githooks").mkdir()
@@ -706,7 +710,11 @@ def test_the_hook_lets_the_published_map_through_unchecked(
         (tooling / "scripts" / name).write_text(stub + "sys.exit(1)\n")
     repo = tmp_path / "repo"
     _git(tmp_path, "init", "-q", str(repo))
-    head = "a" * 40
+    for name in ("first", "second"):
+        (repo / name).write_text(name)
+        _git(repo, "add", name)
+        _git(repo, "commit", "-qm", name)
+    head = _git(repo, "rev-parse", "HEAD" if parented else "HEAD~1")
     result = subprocess.run(
         [str(hook), "origin", "unused"],
         cwd=repo,
@@ -717,7 +725,7 @@ def test_the_hook_lets_the_published_map_through_unchecked(
     )
     assert result.returncode == status, result.stderr
     called = calls.read_text().split() if calls.exists() else []
-    assert ("review_receipt.py" in called) is (branch != "ge-coverage-map")
+    assert ("review_receipt.py" in called) is bool(status)
 
 
 def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
