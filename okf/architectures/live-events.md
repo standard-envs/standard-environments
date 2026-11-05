@@ -15,6 +15,7 @@ sources:
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/worker/src/ge_worker/schedules.py"
   - resource: "services/worker/src/ge_worker/workflows/dispatcher.py"
@@ -38,6 +39,8 @@ covers:
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/lib/api-transport.ts"
+  - "web/src/lib/api-transport.test.ts"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/eslint.config.mjs"
   - "services/api/src/ge_api/routers/trials.py"
@@ -253,6 +256,12 @@ falls between them. `readUntil` and `waitForQuery` serve the two imperative wait
 pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
+
+For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
+verified access token's `exp` with one deadline independent of private writes. A fresh
+stream request passes through AuthKit again; the browser re-reads after reconnection.
+The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
+development-identity, other API requests and other streams retain their existing lifetime.
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
