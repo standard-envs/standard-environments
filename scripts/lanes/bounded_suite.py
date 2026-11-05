@@ -142,15 +142,24 @@ def _limits(budget: Budget) -> tuple[str, ...]:
 
 
 def _start_units(*call: str) -> bool:
-    """Whether the user manager took the transient units *call* names; their start
-    jobs run after it answers."""
+    """Whether the user manager took the transient units *call* names, saying why not
+    when it did not; their start jobs run after it answers."""
     try:
         done = subprocess.run(
-            [*START_UNITS, *call], capture_output=True, timeout=PROBE_SECONDS
+            [*START_UNITS, *call], capture_output=True, text=True, timeout=PROBE_SECONDS
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return done.returncode == 0
+    except subprocess.TimeoutExpired:
+        why = f"no answer within {PROBE_SECONDS} s"
+    except OSError as error:
+        why = str(error)
+    else:
+        if done.returncode == 0:
+            return True
+        why = (done.stderr.strip().splitlines() or ["refused"])[-1]
+    print(
+        f"bounded-suite: the user bus did not start the units ({why})", file=sys.stderr
+    )
+    return False
 
 
 @functools.cache
@@ -164,7 +173,7 @@ def _kills() -> bool:
     """Whether this kernel ends a cgroup at once through `cgroup.kill` (Linux 5.14),
     so a lane's scope ends with nothing read again and again."""
     try:
-        return (own_cgroup() / "cgroup.kill").exists()
+        return os.access(own_cgroup() / "cgroup.kill", os.W_OK)
     except (OSError, StopIteration):
         return False
 

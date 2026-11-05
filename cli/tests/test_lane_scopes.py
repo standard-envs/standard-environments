@@ -63,6 +63,10 @@ def test_a_systemd_refusing_the_lane_policy_keeps_the_cap_and_samples_each_lane(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
+    # This kernel's own `cgroup.kill` must not decide what the OOMPolicy probe does.
+    (tmp_path / "cgroup").mkdir()
+    (tmp_path / "cgroup" / "cgroup.kill").write_text("")
+    monkeypatch.setattr(bounded_suite, "own_cgroup", lambda: tmp_path / "cgroup")
     pinned: list[bounded_suite.Budget] = []
 
     def pin(budget: bounded_suite.Budget) -> str:
@@ -123,7 +127,10 @@ def test_the_share_is_decided_by_the_process_that_runs_the_lanes(
 
 @pytest.mark.parametrize("answer", ["took", "refused", "silent"])
 def test_the_run_s_slice_is_asked_for_with_its_budget_and_a_pinning_scope(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: str,
 ) -> None:
     """`pin` asks the user manager, in one call, for a scope holding this process in a
     new slice capped at the budget and stopped once unneeded; refused or mute, none."""
@@ -135,8 +142,9 @@ def test_the_run_s_slice_is_asked_for_with_its_budget_and_a_pinning_scope(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(bounded_suite, "PROBE_SECONDS", 0.5)
     held = bounded_suite.pin(GATE)
+    said = capsys.readouterr().err
     if answer != "took":
-        assert held is None
+        assert held is None and "the user bus did not start the units" in said
         return
     assert held is not None
     token = held.removeprefix("app-ge_bounded_").removesuffix(".slice")
@@ -420,17 +428,17 @@ def test_a_scoped_lane_s_parent_is_its_runner(tmp_path: Path) -> None:
     assert int(printed) == lane.pid
 
 
-#: Enters a 64 MB budget, which execs it into its slice, then prints that slice, the
-#: slice it names, its `memory.max` and `StopWhenUnneeded`, and a 512 MB lane's status.
+#: Enters a 64 MB budget, which execs it into its slice, then prints that slice, the one
+#: it names, its `memory.max`, systemd's view of it, and a 512 MB lane's status.
 ENTERED = """import os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import bounded_suite as b
 b.enter(b.Budget("t", 1, 64, 1, background=False))
 held = b.own_cgroup().parent
-show = ["systemctl", "--user", "show", "--value", "-p", "StopWhenUnneeded", held.name]
-stops = subprocess.run(show, capture_output=True, text=True).stdout.strip()
-print(held.name, os.environ[b.SLICE], (held / "memory.max").read_text().strip(), stops)
+show = ["systemctl", "--user", "show", "--value", "-p", "StopWhenUnneeded,MemoryMax"]
+unit = subprocess.run([*show, held.name], capture_output=True, text=True).stdout.split()
+print(held.name, os.environ[b.SLICE], (held / "memory.max").read_text().strip(), *unit)
 lane = b.lane_scope(b.Budget("t", 1, 512, 1, background=False), Path(sys.argv[2]))
 print(subprocess.run([*lane, sys.executable, "-c", "bytearray(200 << 20)"]).returncode)
 """
@@ -456,9 +464,10 @@ def test_the_runner_and_its_lanes_share_one_slice_of_the_budget(
         timeout=60,
         check=False,
     )
-    held, named, memory, stops, code = done.stdout.split()
+    held, named, memory, *unit, code = done.stdout.split()
     assert held == named and held.startswith("app-ge_bounded_"), done.stdout
-    assert memory == str(64 << 20) and stops == "yes"
+    # The slice systemd-run started in is the capped one asked for, not a default one.
+    assert memory == str(64 << 20) and sorted(unit) == sorted([str(64 << 20), "yes"])
     assert int(code) == -signal.SIGKILL, done.stderr
     assert "at the run's total" in done.stderr
 
