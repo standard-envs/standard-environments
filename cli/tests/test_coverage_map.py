@@ -648,12 +648,52 @@ def test_a_recording_running_here_holds_the_published_map_back(
     fcntl.flock(lock, fcntl.LOCK_EX)
     try:
         said = coverage_map.refresh("origin", shared.installed)
-        assert said and "a recording is running here" in said
+        assert said and "this clone's map is being written" in said
         assert not shared.installed.exists()
     finally:
         os.close(lock)
     said = coverage_map.refresh("origin", shared.installed)
     assert said and "installed the published map" in said
+
+
+def test_a_recording_that_ends_while_a_push_fetches_keeps_its_map(
+    shared: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clone's map is read again under the lock, so a recording that finished
+    after the first read is not overwritten by an older published one."""
+    _publish(shared, "2026-11-04T03:00:00+00:00")
+    newer = _map_text(shared.commit, "2026-11-06T03:00:00+00:00")
+    reads: list[Path] = []
+    real = coverage_map.load
+
+    def load(path: Path) -> coverage_map.CoverageMap | None:
+        """Find no map at first, then the one a recording just wrote."""
+        reads.append(path)
+        if len(reads) == 1:
+            return None
+        path.write_text(newer)
+        return real(path)
+
+    monkeypatch.setattr(coverage_map, "load", load)
+    assert coverage_map.refresh("origin", shared.installed) is None
+    assert shared.installed.read_text() == newer
+
+
+def test_a_remote_named_like_an_option_runs_nothing(
+    shared: SimpleNamespace, tmp_path: Path
+) -> None:
+    """A remote name git could read as `--upload-pack` reaches it only as a name."""
+    marker = tmp_path / "ran"
+    said = coverage_map._fetch(f"--upload-pack=touch {marker}")
+    assert said and not marker.exists()
+    published = tmp_path / "source" / ".git" / coverage_map.MAP_NAME
+    published.write_text(_map_text(shared.commit, "2026-11-04T03:00:00+00:00"))
+    published.with_name(coverage_map.FAILURES_NAME).write_text(
+        _failures_text(shared.commit)
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        coverage_map.publish(f"--receive-pack=touch {marker}", published)
+    assert not marker.exists()
 
 
 def test_a_publish_whose_push_hangs_fails_at_its_timeout(

@@ -373,14 +373,9 @@ def publish(remote: str, destination: Path) -> int:
     # No parent, so each publish replaces the branch and its history never grows.
     message = f"Coverage map at {current.commit}, recorded {current.recorded}"
     commit = _git("commit-tree", tree, "-m", message)
-    push = [
-        "git",
-        "push",
-        "--force",
-        "--quiet",
-        remote,
-        f"{commit}:refs/heads/{BRANCH}",
-    ]
+    # `--` first, so a remote named like an option is never read as one.
+    push = ["git", "push", "--force", "--quiet", "--", remote]
+    push.append(f"{commit}:refs/heads/{BRANCH}")
     try:
         subprocess.run(
             push, check=True, capture_output=True, text=True, timeout=PUSH_SECONDS
@@ -401,7 +396,8 @@ def _fetch(remote: str) -> str | None:
     fetch = [
         *("git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch"),
         *("--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules"),
-        *(remote, f"+refs/heads/{BRANCH}:{FETCHED}"),
+        # `--` first: a remote named `--upload-pack=...` would otherwise run it.
+        *("--", remote, f"+refs/heads/{BRANCH}:{FETCHED}"),
     ]
     environment = os.environ | {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
     try:
@@ -504,16 +500,20 @@ def _refresh(remote: str, destination: Path) -> str | None:
             f"coverage-map: the published map is at {published.commit[:9]}, which this "
             "clone lacks; fetch main to use it"
         )
-    if local is not None and _when(local) >= _when(published):
-        return None
     lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        # A recording here writes its own pair; this one waits rather than mix them.
+        # A recording or install here writes its own pair; this one waits, not mixes.
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             checked.unlink(missing_ok=True)
-            return "coverage-map: a recording is running here; the published map waits"
+            return (
+                "coverage-map: this clone's map is being written; the published waits"
+            )
+        # Read under the lock, so a recording that just ended is never overwritten.
+        local = load(destination)
+        if local is not None and _when(local) >= _when(published):
+            return None
         _install(destination, texts)
     finally:
         os.close(lock)
