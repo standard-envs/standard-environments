@@ -34,6 +34,10 @@ infrastructure, images, web, landing, ramp-up and Git hooks/workflows, plus the 
 Makefile and mise configuration. Tests, task/eval fixtures and dependency trees are
 outside this runtime inventory. Existing worker architecture tests and web ESLint
 remain in force.
+The scanner and gate share `polling_runtime_source` in the existing gate module;
+the shared-root gate imports no new scanner module. JSX and extensionless Git
+hooks are included. Unscanned root configuration, documentation and tests do not
+select this guard, including when its tests mention those paths as examples.
 
 Python AST traversal finds loop sleeps, timed loop waits, callback timers and
 Temporal schedule declarations; it records each named worker sweep separately.
@@ -44,6 +48,14 @@ commands embedded in Python strings, JavaScript templates and configuration.
 JavaScript scanning masks comments and strings, then finds intervals, direct
 recursive timeouts and timeout calls in block loops. It also counts forced
 watchfiles polling and Zero authorization interval settings.
+This includes quoted `refetchInterval` keys, assigned function expressions and
+`sleep` calls in JavaScript loops. A separately declared nested callback does not
+inherit an outer loop's timer classification. Python docstrings, commented
+settings, JavaScript example strings and literal `None` timeouts are excluded.
+Deployment settings also recognize adjacent `name`/`value` environment entries.
+Zero 1.11.1 treats a defined zero interval as due now, so zero remains a security
+candidate; only an undefined interval disables that recurrence. Reasons must be
+nonempty strings, and validated policy state retains only the positive counts.
 
 This syntax guard does not prove that polling is absent. Dynamic aliases,
 interprocedural waits, indirect or mutually recursive timers, generated commands,

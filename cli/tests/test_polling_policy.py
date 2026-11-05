@@ -60,6 +60,9 @@ def test_python_wait_candidates(source: str, kind: str, count: int) -> None:
         "async def wait():\n while True:\n  await queue.get()\n",
         "async def wait():\n for item in work:\n"
         "  await asyncio.wait(tasks, return_when=FIRST_COMPLETED)\n",
+        "async def wait():\n while True:\n  await asyncio.wait(tasks, timeout=None)\n",
+        "def wait():\n while True:\n  stop.wait(None)\n",
+        "async def wait():\n while True:\n  await asyncio.wait_for(task, None)\n",
         "def build():\n for _ in work:\n  def later():\n   time.sleep(1)\n",
     ],
 )
@@ -96,6 +99,10 @@ def test_one_shot_and_blocking_waits_are_not_periodic(source: str) -> None:
             "loop-timeout",
         ),
         ("const query = { refetchInterval: 1000 };", "refetch-interval"),
+        ('const query = { "refetchInterval": 1000 };', "refetch-interval"),
+        ("const query = { 'refetchInterval': 1000 };", "refetch-interval"),
+        ("const poll = function () { setTimeout(poll, 1000); };", "recursive-timeout"),
+        ("async function poll() { while (true) { await sleep(1000); } }", "loop-sleep"),
     ],
 )
 def test_javascript_recurrence(source: str, kind: str) -> None:
@@ -140,7 +147,7 @@ def test_hidden_polling_configuration_is_counted() -> None:
 def test_new_and_increased_sites_fail_and_removal_retires_the_allowance() -> None:
     """Reject extra delays and retire removed waits."""
     site = policy.Site("services/api/src/example.py", "poll", "loop-sleep")
-    recorded: dict[policy.Site, dict[str, object]] = {site: {"count": 1}}
+    recorded = {site: 1}
     assert not policy.violations(Counter({site: 1}), recorded)
     assert policy.violations(Counter({site: 2}), recorded)
     assert policy.violations(Counter(), recorded)
@@ -166,6 +173,7 @@ def test_purpose_categories_are_explicit_and_do_not_exempt_new_sites(
     path.write_text(json.dumps({"version": 1, "sites": [row]}))
     recorded = policy.read_policy(path)
     site = next(iter(recorded))
+    assert recorded[site] == 1
     assert not policy.violations(Counter({site: 1}), recorded)
     assert policy.violations(Counter({site: 2}), recorded)
     row["path"] = "services/*"
@@ -207,8 +215,19 @@ def test_inventory_reads_new_runtime_files_without_grandfathering_them(
     [
         "services/new/src/poll.py",
         "web/src/new.tsx",
+        "services/zero/src/new.ts",
+        "landing/src/new.js",
+        "ramp-up/app/layout.jsx",
+        "scripts/new.mjs",
+        "scripts/new.cjs",
         "scripts/new.py",
         "infra/new.sh",
+        "infra/new.toml",
+        "infra/new.yaml",
+        ".github/workflows/new.yml",
+        "images/control-plane/Dockerfile",
+        "Makefile",
+        ".githooks/pre-push",
         "mise.toml",
         "scripts/polling_policy.py",
         "scripts/polling_policy.json",
@@ -222,6 +241,161 @@ def test_gate_selects_the_guard_for_direct_source_and_configuration_changes(
         "cli/tests/test_polling_policy.py"
         in run_touched_tests._shared_guard_readers(path)
     )
+    assert (
+        "cli/tests/test_polling_policy.py"
+        in run_touched_tests.touched_surfaces([path])[0]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "pyproject.toml",
+        "README.md",
+        ".githooks/README.md",
+        "services/api/tests/test_example.py",
+        "web/src/example.test.ts",
+        "packages/x/fixtures/example.toml",
+    ],
+)
+def test_review_unrelated_inputs_do_not_select_polling_guard(path, monkeypatch):
+    """The shared gate selects this guard only for files the scanner reads."""
+    monkeypatch.setattr(
+        run_touched_tests,
+        "_suite_texts",
+        lambda _root: [("cli/tests/test_polling_policy.py", repr(path))],
+    )
+    assert not policy.runtime_source(path)
+    assert (
+        "cli/tests/test_polling_policy.py"
+        not in run_touched_tests._shared_guard_readers(path)
+    )
+    assert (
+        "cli/tests/test_polling_policy.py"
+        not in run_touched_tests.touched_surfaces([path])[0]
+    )
+
+
+@pytest.mark.parametrize("path", ["ramp-up/app/layout.jsx", ".githooks/pre-push"])
+def test_review_jsx_and_extensionless_hooks_are_scanned(path):
+    """Both existing runtime forms participate in the scanner and gate."""
+    assert policy.runtime_source(path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["for ((;;)); do sleep 1; done", "for ((i=0;i<3;i++)); do\n sleep 1\ndone"],
+)
+def test_review_c_style_shell_loops(source):
+    """Semicolons inside a Bash loop header do not hide the delayed loop."""
+    assert sum(policy.shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_review_nested_javascript_declarations_are_not_loop_timeouts():
+    """Defining a callback in a loop does not execute its one-shot timer."""
+    source = (
+        "for (const item of items) { "
+        "function later() { setTimeout(done, 1000); } callbacks.push(later); }"
+    )
+    assert not policy.scan_source("services/zero/src/example.ts", source)
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        ("mise.toml", "# WATCHFILES_FORCE_POLLING=true is forbidden"),
+        (
+            "services/zero/src/example.ts",
+            "// Do not set WATCHFILES_FORCE_POLLING=true here",
+        ),
+        (
+            "services/zero/src/example.ts",
+            'const example = "WATCHFILES_FORCE_POLLING=true";',
+        ),
+    ],
+)
+def test_review_configuration_comments_and_examples_are_not_settings(path, source):
+    """Commented settings and JavaScript example strings enable no recurrence."""
+    assert not policy.scan_source(path, source)
+
+
+def test_review_environment_name_value_pairs_are_counted():
+    """Deployment env-list entries count just like direct mapping entries."""
+    source = "env:\n  - name: WATCHFILES_FORCE_POLLING\n    value: 'true'\n"
+    assert sum(policy.scan_source("infra/deployment.yaml", source).values()) == 1
+
+
+def test_review_python_docstrings_are_not_embedded_commands():
+    """Usage text in module, class and function docstrings is not shell execution."""
+    source = (
+        '"""while true; do sleep 5; done"""\n'
+        'class Example:\n """while true; do sleep 5; done"""\n'
+        ' def run(self):\n  """while true; do sleep 5; done"""\n'
+    )
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS", "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS"],
+)
+def test_review_zero_interval_remains_a_security_recurrence(name):
+    """Pinned Zero uses now plus zero; only undefined disables its interval."""
+    assert sum(policy.scan_source("infra/example.yaml", f"{name}: 0").values()) == 1
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("reason", None),
+        ("reason", {}),
+        ("reason", []),
+        ("reason", 3),
+        ("reason", True),
+        ("reason", ""),
+        ("reason", "  "),
+        ("count", 0),
+        ("count", -1),
+        ("count", "1"),
+        ("count", True),
+        ("count", 1.5),
+        ("category", "unknown"),
+    ],
+)
+def test_review_malformed_policy_rows_are_rejected(tmp_path, field, value):
+    """Reasons must be strings, categories supported and counts positive integers."""
+    row = dict(
+        path="services/api/src/example.py",
+        symbol="poll",
+        kind="loop-sleep",
+        count=1,
+        category="outstanding",
+        reason="Existing poll awaits removal.",
+    )
+    row[field] = value
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "sites": [row]}))
+    with pytest.raises(ValueError, match="invalid polling policy row"):
+        policy.read_policy(path)
+
+
+def test_review_duplicate_rows_and_unsupported_version_are_rejected(tmp_path):
+    """Duplicate allowances and unknown ledger versions cannot enter the ratchet."""
+    row = dict(
+        path="services/api/src/example.py",
+        symbol="poll",
+        kind="loop-sleep",
+        count=1,
+        category="outstanding",
+        reason="Existing poll awaits removal.",
+    )
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "sites": [row, row]}))
+    with pytest.raises(ValueError, match="invalid polling policy row"):
+        policy.read_policy(path)
+    path.write_text(json.dumps({"version": 2, "sites": [row]}))
+    with pytest.raises(ValueError, match="unsupported polling policy version"):
+        policy.read_policy(path)
 
 
 def test_scanner_limits_are_visible() -> None:

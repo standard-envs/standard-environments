@@ -12,20 +12,19 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from run_touched_tests import polling_runtime_source as runtime_source
+except ModuleNotFoundError:
+    from scripts.run_touched_tests import polling_runtime_source as runtime_source
+
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "scripts/polling_policy.json"
-SUFFIXES = {
-    ".py",
-    ".ts",
-    ".tsx",
-    ".js",
-    ".mjs",
-    ".cjs",
-    ".sh",
-    ".toml",
-    ".yaml",
-    ".yml",
-}
+CONFIG_NAMES = (
+    "WATCHFILES_FORCE_POLLING",
+    "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS",
+    "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS",
+)
+JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
 CATEGORIES = {
     "outstanding",
     "retry",
@@ -45,37 +44,6 @@ class Site:
     path: str
     symbol: str
     kind: str
-
-
-def runtime_source(path: str) -> bool:
-    """Scan shipped source and operational scripts, excluding test and task data."""
-    parts = Path(path).parts
-    if any(
-        part in {"tests", "__tests__", "fixtures", "evals", "node_modules"}
-        for part in parts
-    ):
-        return False
-    if re.search(r"\.(?:test|spec)\.[cm]?[jt]sx?$", path):
-        return False
-    if not (
-        Path(path).suffix in SUFFIXES or Path(path).name in {"Makefile", "Dockerfile"}
-    ):
-        return False
-    return path.startswith(
-        (
-            "services/",
-            "packages/",
-            "cli/src/",
-            "scripts/",
-            "infra/",
-            "images/",
-            ".github/",
-            ".githooks/",
-            "web/",
-            "landing/",
-            "ramp-up/",
-        )
-    ) or path in {"mise.toml", "Makefile"}
 
 
 def tracked_sources(root: Path) -> list[str]:
@@ -114,6 +82,26 @@ class PythonSites(ast.NodeVisitor):
         self.loops = 0
         self.sites: Counter[Site] = Counter()
         self.aliases: dict[str, str] = {}
+        self.docstrings: set[ast.AST] = set()
+
+    def visit_Module(self, node: ast.Module) -> None:
+        """Keep usage examples in declaration docstrings out of embedded shell scans."""
+        for declaration in ast.walk(node):
+            if (
+                isinstance(
+                    declaration,
+                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                )
+                and declaration.body
+            ):
+                first = declaration.body[0]
+                if (
+                    isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)
+                ):
+                    self.docstrings.add(first.value)
+        self.generic_visit(node)
 
     def add(self, kind: str, detail: str = "") -> None:
         """Count a site under its stable enclosing declaration."""
@@ -161,14 +149,20 @@ class PythonSites(ast.NodeVisitor):
         first, dot, rest = name.partition(".")
         name = self.aliases.get(first, first) + (dot + rest if dot else "")
         tail = name.rsplit(".", 1)[-1]
-        if self.loops and tail in {"sleep", "wait_for", "timeout", "timeout_at"}:
-            self.add("loop-sleep" if tail == "sleep" else "loop-timeout")
-        elif (
-            self.loops
-            and tail == "wait"
-            and (
-                (node.args and name != "asyncio.wait")
-                or any(arg.arg == "timeout" for arg in node.keywords)
+        if self.loops and tail == "sleep":
+            self.add("loop-sleep")
+        elif self.loops and (
+            (
+                tail in {"wait_for", "timeout", "timeout_at"}
+                and timed_argument(
+                    node,
+                    1 if tail == "wait_for" else 0,
+                    "when" if tail == "timeout_at" else "timeout",
+                )
+            )
+            or (
+                tail == "wait"
+                and timed_argument(node, 0 if name != "asyncio.wait" else None)
             )
         ):
             self.add("loop-timeout")
@@ -193,9 +187,22 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Constant(self, node: ast.Constant) -> None:
         """Scan shell loops stored in Python script strings."""
-        if isinstance(node.value, str):
+        if isinstance(node.value, str) and node not in self.docstrings:
             symbol = ".".join(self.owners) or "<module>"
             self.sites.update(shell_sites(self.path, node.value, symbol))
+
+
+def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") -> bool:
+    """Literal None disables a timeout; dynamic expressions remain candidates."""
+    value = next(
+        (arg.value for arg in node.keywords if arg.arg == name),
+        node.args[position]
+        if position is not None and len(node.args) > position
+        else None,
+    )
+    return value is not None and not (
+        isinstance(value, ast.Constant) and value.value is None
+    )
 
 
 def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site]:
@@ -209,7 +216,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
         if function:
             owner = f"{symbol}.{function[1]}"
         for token in re.finditer(
-            r"\b(?:while|until|for|select)\b[^;\n]*;\s*do\b|^\s*do\b|\bdone\b|\bsleep\b",
+            r"\bfor\s*\(\([^\n]*?\)\)\s*;?\s*do\b|\b(?:while|until|for|select)\b[^;\n]*;\s*do\b|^\s*do\b|\bdone\b|\bsleep\b",
             line,
         ):
             word = token[0].strip()
@@ -224,13 +231,28 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     return sites
 
 
-def mask_javascript(source: str) -> str:
+def mask_javascript(source: str, *, strings: bool = True) -> str:
     """Mask comments and string bodies while preserving offsets and newlines."""
     pattern = (
         r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"
         r'"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`'
     )
-    return re.sub(pattern, lambda match: re.sub(r"[^\n]", " ", match[0]), source)
+
+    def masked(match: re.Match[str]) -> str:
+        """Keep actual quoted setting keys while masking example string values."""
+        text = match[0]
+        if not text.startswith(("//", "/*")):
+            if not strings:
+                return text
+            if (
+                text[0] in {"'", '"'}
+                and text[1:-1] in {"refetchInterval", *CONFIG_NAMES}
+                and source[match.end() :].lstrip().startswith(":")
+            ):
+                return " " + text[1:-1] + " "
+        return re.sub(r"[^\n]", " ", text)
+
+    return re.sub(pattern, masked, source)
 
 
 def closing(source: str, start: int, left: str, right: str) -> int:
@@ -249,6 +271,7 @@ def closing(source: str, start: int, left: str, right: str) -> int:
 def javascript_owners(source: str) -> list[tuple[int, int, str]]:
     """Locate named functions, block arrows and methods for stable site ownership."""
     patterns = (
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?function(?:\s+[\w$]+)?\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
         r"\bfunction\s+([\w$]+)\s*(?:<[^{};]*>)?\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
         r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^{};]*\)|[\w$]+)\s*(?::[^{};=]+)?\s*=>\s*\{",
         r"\b([\w$]+)\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
@@ -256,7 +279,15 @@ def javascript_owners(source: str) -> list[tuple[int, int, str]]:
     spans: dict[int, tuple[int, int, str]] = {}
     for pattern in patterns:
         for match in re.finditer(pattern, source):
-            if match[1] in {"if", "for", "while", "switch", "catch", "with"}:
+            if match[1] in {
+                "if",
+                "for",
+                "while",
+                "switch",
+                "catch",
+                "with",
+                "function",
+            }:
                 continue
             start = match.end() - 1
             spans.setdefault(start, (start, closing(source, start, "{", "}"), match[1]))
@@ -281,7 +312,7 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
             start += 1
         if start < len(masked) and masked[start] == "{":
             loops.append((start, closing(masked, start, "{", "}")))
-    for match in re.finditer(r"\b(setInterval|setTimeout)\s*\(", masked):
+    for match in re.finditer(r"\b(setInterval|setTimeout|sleep)\s*\(", masked):
         enclosing = sorted(
             (span for span in owners if span[0] < match.start() < span[1]), reverse=True
         )
@@ -290,8 +321,12 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
         recursive = any(
             re.search(rf"\b{re.escape(span[2])}\b", body) for span in enclosing
         )
-        in_loop = any(start < match.start() < end for start, end in loops)
-        if match[1] == "setInterval" or recursive or in_loop:
+        owner_start = enclosing[0][0] if enclosing else -1
+        in_loop = any(owner_start < start < match.start() < end for start, end in loops)
+        if match[1] == "sleep":
+            if in_loop:
+                sites[Site(path, symbol, "loop-sleep")] += 1
+        elif match[1] == "setInterval" or recursive or in_loop:
             kind = (
                 "interval"
                 if match[1] == "setInterval"
@@ -314,27 +349,54 @@ def scan_source(path: str, source: str) -> Counter[Site]:
         visitor = PythonSites(path)
         visitor.visit(ast.parse(source, filename=path))
         sites.update(visitor.sites)
-    elif suffix in {".ts", ".tsx", ".js", ".mjs", ".cjs"}:
+    elif suffix in JAVASCRIPT_SUFFIXES:
         sites.update(javascript_sites(path, source))
-        for match in re.finditer(r"`((?:\\.|[^`\\])*)`", source):
+        for match in re.finditer(
+            r"`((?:\\.|[^`\\])*)`", mask_javascript(source, strings=False)
+        ):
             sites.update(shell_sites(path, match[1], "<embedded-shell>"))
     else:
         sites.update(shell_sites(path, source))
-    for name in (
-        "WATCHFILES_FORCE_POLLING",
-        "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS",
-        "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS",
-    ):
+    config = configuration_source(source, javascript=suffix in JAVASCRIPT_SUFFIXES)
+    code = mask_javascript(source) if suffix in JAVASCRIPT_SUFFIXES else config
+    for name in CONFIG_NAMES:
         for match in re.finditer(
-            rf"\b{re.escape(name)}\s*[:=]\s*['\"]?([^\s,'\";}}]+)", source
+            rf"\b{re.escape(name)}['\"]?\s*[:=]\s*['\"]?([^\s,'\";}}]+)", config
         ):
-            if name != "WATCHFILES_FORCE_POLLING" or match[1].lower() not in {
-                "false",
-                "0",
-                "no",
-            }:
+            if code[
+                match.start() : match.start() + len(name)
+            ] == name and config_enabled(name, match[1]):
+                sites[Site(path, name, "polling-config")] += 1
+        for match in re.finditer(
+            rf"\bname:\s*['\"]?{re.escape(name)}['\"]?\s*\n\s*value:\s*['\"]?([^\s,'\";}}]+)",
+            config,
+        ):
+            if config_enabled(name, match[1]):
                 sites[Site(path, name, "polling-config")] += 1
     return sites
+
+
+def configuration_source(source: str, *, javascript: bool) -> str:
+    """Ignore comments while retaining quoted deployment values."""
+    if javascript:
+        return mask_javascript(source, strings=False)
+    return re.sub(
+        r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|#[^\n]*",
+        lambda match: (
+            re.sub(r"[^\n]", " ", match[0]) if match[0].startswith("#") else match[0]
+        ),
+        source,
+    )
+
+
+def config_enabled(name: str, value: str) -> bool:
+    """Zero 1.11.1 disables only undefined intervals; defined zero is due now.
+    ConnectionContextManagerImpl applies this to both authorization deadlines."""
+    return name != "WATCHFILES_FORCE_POLLING" or value.lower() not in {
+        "false",
+        "0",
+        "no",
+    }
 
 
 def inventory(root: Path) -> Counter[Site]:
@@ -345,7 +407,7 @@ def inventory(root: Path) -> Counter[Site]:
     return sites
 
 
-def read_policy(path: Path) -> dict[Site, dict[str, object]]:
+def read_policy(path: Path) -> dict[Site, int]:
     """Reject duplicate or unexplained inventory allowances."""
     payload = json.loads(path.read_text())
     if payload.get("version") != 1:
@@ -356,7 +418,8 @@ def read_policy(path: Path) -> dict[Site, dict[str, object]]:
         if (
             site in rows
             or row["category"] not in CATEGORIES
-            or not str(row["reason"]).strip()
+            or not isinstance(row["reason"], str)
+            or not row["reason"].strip()
             or type(row["count"]) is not int
             or row["count"] < 1
         ):
@@ -365,17 +428,15 @@ def read_policy(path: Path) -> dict[Site, dict[str, object]]:
             raise ValueError(
                 f"policy paths must name a scanned runtime file: {site.path}"
             )
-        rows[site] = row
+        rows[site] = row["count"]
     return rows
 
 
-def violations(
-    sites: Counter[Site], policy: dict[Site, dict[str, object]]
-) -> list[str]:
+def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
     """Reject new and increased sites; removed sites require their row to be retired."""
     errors = []
     for site in sorted(sites.keys() | policy.keys()):
-        expected = int(str(policy[site]["count"])) if site in policy else 0
+        expected = policy.get(site, 0)
         actual = sites[site]
         if actual != expected:
             errors.append(

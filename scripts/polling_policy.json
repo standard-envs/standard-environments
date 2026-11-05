@@ -1,6 +1,7 @@
 {
   "version": 1,
   "sites": [
+    {"path": ".githooks/pre-push", "symbol": "<shell>", "kind": "shell-loop-sleep", "count": 1, "category": "outstanding", "reason": "The BSD shlock gate child rereads its parent's start file every 50 ms; replace that file poll with an explicit start handshake."},
     {"path": ".github/workflows/migrate-database.yml", "symbol": "<shell>", "kind": "shell-loop-sleep", "count": 1, "category": "outstanding", "reason": "Existing shell-loop-sleep in <shell>; purpose audit and event conversion remain outstanding."},
     {"path": "cli/src/ge_cli/_gateway_smoke.py", "symbol": "_terminate_active_smoke", "kind": "loop-sleep", "count": 1, "category": "outstanding", "reason": "Existing loop-sleep in _terminate_active_smoke; purpose audit and event conversion remain outstanding."},
     {"path": "cli/src/ge_cli/_gateway_smoke.py", "symbol": "run_gateway_smoke", "kind": "loop-sleep", "count": 1, "category": "outstanding", "reason": "Existing loop-sleep in run_gateway_smoke; purpose audit and event conversion remain outstanding."},

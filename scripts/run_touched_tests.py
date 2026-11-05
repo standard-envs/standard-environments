@@ -50,22 +50,12 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
-# Slash-free guard patterns match basenames, as the repository-wide scans do.
+# Slash-free guard patterns match basenames; polling uses its runtime classifier.
 SHARED_GUARD_INPUTS = {
     "cli/tests/test_polling_policy.py": (
-        "*.py",
-        "*.ts",
-        "*.tsx",
-        "*.js",
-        "*.mjs",
-        "*.cjs",
-        "*.sh",
-        "*.toml",
-        "*.yaml",
-        "*.yml",
-        "Dockerfile*",
-        "Makefile",
+        "scripts/polling_policy.py",
         "scripts/polling_policy.json",
+        "scripts/run_touched_tests.py",
     ),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
@@ -116,6 +106,55 @@ SHARED_GUARD_INPUTS = {
         "packages/*/src/*",
     ),
 }
+
+
+def polling_runtime_source(path: str) -> bool:
+    """Share the polling scanner's exact inputs with the affected-surface gate."""
+    file = Path(path)
+    if any(
+        part in {"tests", "__tests__", "fixtures", "evals", "node_modules"}
+        for part in file.parts
+    ) or re.search(r"\.(?:test|spec)\.[cm]?[jt]sx?$", path):
+        return False
+    if path.startswith(".githooks/") and not file.suffix:
+        return True
+    if not (
+        file.suffix
+        in {
+            ".py",
+            ".ts",
+            ".tsx",
+            ".js",
+            ".jsx",
+            ".mjs",
+            ".cjs",
+            ".sh",
+            ".toml",
+            ".yaml",
+            ".yml",
+        }
+        or file.name in {"Makefile", "Dockerfile"}
+    ):
+        return False
+    return path.startswith(
+        (
+            "services/",
+            "packages/",
+            "cli/src/",
+            "scripts/",
+            "infra/",
+            "images/",
+            ".github/",
+            ".githooks/",
+            "web/",
+            "landing/",
+            "ramp-up/",
+        )
+    ) or path in {"mise.toml", "Makefile"}
+
+
+# Exact scanner inputs also constrain example-string matches in reader discovery.
+SHARED_GUARD_SCANNERS = {"cli/tests/test_polling_policy.py": polling_runtime_source}
 
 
 def test_kind(path: str) -> str | None:
@@ -413,6 +452,7 @@ def _suites_naming(path: str) -> list[str]:
     found = [
         reached
         for test, text in _suite_texts(str(Path.cwd()))
+        if test not in SHARED_GUARD_SCANNERS or test in _shared_guard_readers(path)
         if any(name in text for name in names)
         or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
         # A helper no test imports (a capture script run by hand) adds no tests.
@@ -868,14 +908,17 @@ def _run_shared_contracts() -> None:
 
 
 def _shared_guard_readers(path: str) -> list[str]:
-    """Select existing generic guards whose declared input patterns cover a path."""
+    """Select existing guards from declared patterns and exact scanner inputs."""
     return [
         guard
         for guard, patterns in SHARED_GUARD_INPUTS.items()
         if Path(guard).is_file()
-        and any(
-            fnmatchcase(path if "/" in pattern else Path(path).name, pattern)
-            for pattern in patterns
+        and (
+            (guard in SHARED_GUARD_SCANNERS and SHARED_GUARD_SCANNERS[guard](path))
+            or any(
+                fnmatchcase(path if "/" in pattern else Path(path).name, pattern)
+                for pattern in patterns
+            )
         )
     ]
 

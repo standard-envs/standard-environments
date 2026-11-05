@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review"
+  at: "2026-11-05T19:16:55Z"
+  kind: reread
+  status: pass
+  method: "Read the full polling-policy runbook against polling_policy.py, its ledger, the shared polling_runtime_source classifier, guard selection and reader discovery. Added only verified review fixes and one exact outstanding pre-push file wait; runtime event conversion and unrelated gate contracts were not re-verified."
+  details: "JSX, extensionless hooks, common lexical forms, None waits, examples and strict allowance counts now share focused regression coverage."
