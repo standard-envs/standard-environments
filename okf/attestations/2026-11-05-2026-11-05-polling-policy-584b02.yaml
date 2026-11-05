@@ -1,14 +1,14 @@
 - note: "okf/architectures/live-events.md"
-  by: "codex/feat-polling-policy"
-  at: "2026-11-05T16:28:54Z"
+  by: "codex/polling-policy"
+  at: "2026-11-05T16:34:35Z"
   kind: reread
   status: pass
-  method: "Read the complete live-events note against current live-event, Zero and stream findings from the polling audit; read the agent-and-review Implementation Protocol, including item 17. Re-read the changed sections against CLAUDE.md Code rules 10 and 11. Did not re-read unrelated runbook sections or verify any polling conversion."
-  details: "Clarifies the rule against recurring unchanged-state reads, names permitted waits, records the pending Zero security exception and corrects the additional-polling scope."
+  method: "Read the complete live-events note, the exact Studio, trial, Zero and release polling source locations from the audit, and CLAUDE.md Code rules 10 and 11; no runtime conversion or deployed behavior is attested."
+  details: "Records the specific outstanding timers, qualifies the browser claim, identifies the external plan location and preserves Zero security checks pending server-side proof."
 - note: "okf/runbooks/agent-and-review.md"
-  by: "codex/feat-polling-policy"
-  at: "2026-11-05T16:28:54Z"
+  by: "codex/polling-policy"
+  at: "2026-11-05T16:34:36Z"
   kind: reread
   status: pass
-  method: "Read the complete live-events note against current live-event, Zero and stream findings from the polling audit; read the agent-and-review Implementation Protocol, including item 17. Re-read the changed sections against CLAUDE.md Code rules 10 and 11. Did not re-read unrelated runbook sections or verify any polling conversion."
-  details: "Clarifies the rule against recurring unchanged-state reads, names permitted waits, records the pending Zero security exception and corrects the additional-polling scope."
+  method: "Read only the Implementation Protocol list, including item 17, against CLAUDE.md Code rules 10 and 11; the rest of the runbook was not reread."
+  details: "Item 17 follows the canonical no-polling rule and single bounded recovery reconcile; no runtime change is attested."

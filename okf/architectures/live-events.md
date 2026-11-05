@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Browser Live Events"
-description: "How an open page waits for the row change it needs: table triggers notify subjects on commit, the API streams subject names over SSE, and the page re-reads through REST; no page re-reads on a timer."
+description: "Browser queries follow committed row changes through Postgres NOTIFY and SSE; backend followers and Zero authorization timers listed below remain pending conversion."
 resource: "web/src/lib/live-events.tsx"
 tags:
   - architecture
@@ -41,7 +41,7 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
-  second. No page re-reads on a timer. The one change no write announces, a zone
+  second. These browser queries do not poll; backend reads listed below remain. The one change no write announces, a zone
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
@@ -171,11 +171,19 @@ re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
-The 2026-11-05 polling audit found additional state reads in Zero publication and
-authorization refresh, release reports, trial-file streaming, and Studio endpoint-use
-checks. This note records their current behavior; it does not claim that those reads have
-been converted. The approved scope and sequence are in
-`.notes/plans/2026-11-05-event-driven-polling-removal.md`.
+The 2026-11-05 audit identified these remaining reads; no conversion is claimed here:
+
+- Studio `_follow_loads` reads external progress every 2 s; replace it with a producer
+  hook or start/completion events and manual refresh when no hook is available.
+- Studio `_wait_for_endpoint` reads endpoint use every 2 s; it needs job-change wakes.
+- `routers/trials.py` re-asks the bucket every 1.5 s and periodically rereads local files;
+  object notifications and native filesystem events must also wake on access revocation.
+- Zero checks the publication every 60 s and authorization/retransformation every 5 s.
+- The main and Zero VMs read release objects, and Deploy repeatedly reads their reports;
+  they need generation-bound command and completion notifications.
+
+The full approved sequence is kept outside this repository in the maintainer's local
+documentation checkout, exposed by `.notes/plans/2026-11-05-event-driven-polling-removal.md`.
 
 Zero's five-second authorization validation and query retransformation remain a security
 exception until a server-side invalidation hook proves that revocation and token expiry
