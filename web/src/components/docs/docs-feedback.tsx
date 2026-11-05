@@ -113,7 +113,7 @@ export function DocsProposals({ page, pages }: { page?: DocsPageSummary; pages?:
     queryFn: ({ pageParam, signal }) => fetchDocsProposals(page?.id, status, pageParam, signal),
     getNextPageParam: (last) => last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined,
   });
-  useLiveSubjects(["docs"], queryKey);
+  useLiveSubjects(["docs", capabilities.isAdmin && "docs_drafts"], queryKey);
   return <section className="space-y-3" aria-label="Documentation suggestions">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Suggestions</h3>
       <label className="text-xs">Status <select className="rounded border border-border-soft bg-panel p-1" value={status} onChange={(event) => setStatus(event.target.value)}><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label>

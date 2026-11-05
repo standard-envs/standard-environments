@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock } from "./docs-dock";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/benchmarks", useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => "/benchmarks", useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/dynamic", () => ({ default: () => function Reader() { return <p>Guide content</p>; } }));
 
 /** Keep an uncontrolled app form mounted while manipulating its documentation. */
@@ -14,16 +14,21 @@ function Workspace() {
 
 beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); });
 
-it("opens, expands and closes the reader without remounting the active app form", () => {
+it("keeps the app visible beside the reader through repeated open and close clicks", () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
   const input = screen.getByRole("textbox", { name: "Task filter" });
   fireEvent.change(input, { target: { value: "unsaved selection" } });
   fireEvent.click(screen.getByText("Docs"));
   expect(screen.getByText("Guide content")).toBeVisible();
-  fireEvent.click(screen.getByText("Expand"));
-  expect(screen.getByRole("dialog", { name: "Documentation" })).toHaveAttribute("aria-modal", "true");
+  expect(screen.getByRole("separator", { name: "Resize documentation and app" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+  expect(input.closest("[data-docs-workspace]")).not.toHaveAttribute("inert");
   fireEvent.click(screen.getByRole("button", { name: "Close documentation" }));
   expect(screen.getByRole("textbox", { name: "Task filter" })).toBe(input);
   expect(input).toHaveValue("unsaved selection");
   expect(screen.getByText("Docs")).toHaveFocus();
+  for (let click = 0; click < 8; click += 1) fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByRole("textbox", { name: "Task filter" })).toBe(input);
+  expect(input).toHaveValue("unsaved selection");
 });

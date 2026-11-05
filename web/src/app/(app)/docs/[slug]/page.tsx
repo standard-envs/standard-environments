@@ -1,7 +1,8 @@
-import { DocsReader } from "@/components/docs/docs-reader";
+import { redirect } from "next/navigation";
+import { DEFAULT_APP_PATH } from "@/lib/app-path";
 
-/** Read a stable published documentation route. */
+/** Preserve shared guide links while keeping the application visible. */
 export default async function DocsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  return <DocsReader slug={slug} />;
+  redirect(`${DEFAULT_APP_PATH}?${new URLSearchParams({ docs: slug })}`);
 }

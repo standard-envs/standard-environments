@@ -1115,13 +1115,13 @@ async def add_proposal(
         ):
             raise HTTPException(422, "proposal target is not in the base revision")
         try:
-            validate_blocks(
-                apply_blocks(base_blocks, body.target_block_id, body.blocks, body.kind)
+            block_proposal_snapshot(
+                revision, body.target_block_id, body.blocks, body.kind
             )
         except ValueError as exc:
             raise HTTPException(
                 422,
-                "proposal conflicts with the base document's block IDs or structure",
+                "proposal conflicts with base blocks or contextual targets",
             ) from exc
     if body.parent_id:
         await page_revision(
@@ -1177,6 +1177,24 @@ def apply_blocks(
     return result
 
 
+def block_proposal_snapshot(
+    revision: DocRevision,
+    target: str,
+    replacement: list[dict[str, Any]],
+    kind: str,
+) -> PageIn:
+    """Apply a suggestion and validate the complete snapshot and its retained links."""
+    return PageIn(
+        slug=revision.slug,
+        title=revision.title,
+        parent_id=revision.parent_id,
+        position=revision.position,
+        blocks=apply_blocks(json.loads(revision.blocks), target, replacement, kind),
+        targets=json.loads(revision.targets),
+        source_refs=json.loads(revision.source_refs),
+    )
+
+
 async def accept_proposal(
     session: AsyncSession, principal: Principal, proposal_id: UUID, body: AcceptIn
 ) -> dict[str, Any]:
@@ -1213,21 +1231,12 @@ async def accept_proposal(
             raise HTTPException(
                 409, "proposal is based on earlier text; submit a new proposal"
             )
-        blocks = apply_blocks(
-            json.loads(previous.blocks),
-            proposal.target_block_id,
-            json.loads(proposal.blocks),
-            proposal.kind,
-        )
         try:
-            snapshot = PageIn(
-                slug=previous.slug,
-                title=previous.title,
-                parent_id=previous.parent_id,
-                position=previous.position,
-                blocks=blocks,
-                targets=json.loads(previous.targets),
-                source_refs=json.loads(previous.source_refs),
+            snapshot = block_proposal_snapshot(
+                previous,
+                proposal.target_block_id,
+                json.loads(proposal.blocks),
+                proposal.kind,
             )
         except ValueError as exc:
             raise HTTPException(

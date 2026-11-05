@@ -2,8 +2,10 @@
 
 import { Fragment, type ReactNode } from "react";
 import Image from "next/image";
+import { MessageSquare } from "lucide-react";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { DocsDiagram } from "./docs-diagram";
 
 const colors: Record<string, string> = { gray: "#787774", brown: "#9f6b53", red: "#c73631", orange: "#bc6b21", yellow: "#a98116", green: "#337b54", blue: "#2874ad", purple: "#8053a8", pink: "#b54b82" };
 
@@ -30,6 +32,11 @@ function inlineContent(items: DocsInline[] = []): ReactNode {
   });
 }
 
+/** Read the stored diagram source without generated rendering labels. */
+function inlineText(items: DocsInline[]): string {
+  return items.map((item) => item.text ?? inlineText(item.content ?? [])).join("");
+}
+
 /** Accept documentation images only from the authenticated image route. */
 export function docsImageUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -50,7 +57,7 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     body = <figure>{src ? <Image unoptimized src={src} width={width > 0 && width <= 4096 ? width : 1200} height={800} alt={String(block.props?.name ?? "Documentation image")} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${imageAlignment}`} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
-    body = <pre className="overflow-auto rounded-lg bg-panel p-4 text-sm"><code>{content}</code></pre>;
+    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? inlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
   } else if (block.type === "quote") {
     body = <blockquote className="border-l-2 border-border pl-4 italic">{content}</blockquote>;
   } else if (block.type === "divider") {
@@ -63,9 +70,9 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
     body = <p className="min-h-6 whitespace-pre-wrap">{content}</p>;
   }
   const alignment = block.props?.textAlignment;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`scroll-mt-24 rounded px-2 py-2 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
-    {onBlockClick && <button type="button" className="float-right ml-2 text-xs text-muted hover:text-accent" aria-label={`Discuss this ${block.type} block`} onClick={() => onBlockClick(block.id)}>Discuss</button>}
-    <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) ? undefined : block.id}>{body}</div>
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-2 pr-8 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+    {onBlockClick && <button type="button" className="absolute right-0 top-2 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={() => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
+    <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
     {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
   </div>;
 }
@@ -78,5 +85,5 @@ export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "
     listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
     rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} />);
   }
-  return <div className="docs-blocks space-y-1 leading-7">{rendered}</div>;
+  return <div className="docs-blocks space-y-1 text-[15px] leading-7">{rendered}</div>;
 }

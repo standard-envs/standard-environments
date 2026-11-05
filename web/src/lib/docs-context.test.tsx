@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
 
 const push = vi.fn();
-vi.mock("next/navigation", () => ({ usePathname: () => "/benchmarks", useRouter: () => ({ push }) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => "/benchmarks", useRouter: () => ({ push }) }));
 
 /** Expose the context and an ordinary stateful app action. */
 function Workspace() {
@@ -11,7 +11,7 @@ function Workspace() {
   return <><output>{docs.open ? docs.slug : "closed"}</output><button onClick={() => docs.setOpen(!docs.open)}>Docs</button><button onClick={() => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={() => push("normal-action")}>Settings action</button><button onClick={() => docs.select("results", "score")}>Read score</button><button onClick={() => docs.showInApp("run-agent")}>Show setup</button></>;
 }
 
-beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); });
+beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); });
 
 it("follows declared targets only when opted in without cancelling their action", () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
@@ -38,6 +38,18 @@ it("addresses a passage without replacing app filters and restores it on browser
 
 it("uses a safe list destination when a context-dependent control is not mounted", () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
   fireEvent.click(screen.getByText("Show setup"));
   expect(push).toHaveBeenCalledWith("/benchmarks");
+  expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
+});
+
+it("reveals the app when following a target from the narrow modal reader", () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(push).toHaveBeenCalledWith("/benchmarks");
+  expect(screen.getByRole("status")).toHaveTextContent("closed");
 });

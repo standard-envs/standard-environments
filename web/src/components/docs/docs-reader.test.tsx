@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import type { DocsPage, DocsPageSummary } from "@/data/docs-client";
 import { DocsBlocks } from "./docs-blocks";
 import { DocsDiscussion } from "./docs-discussion";
@@ -12,11 +13,12 @@ const state = vi.hoisted(() => ({
   admin: true, request: vi.fn(), page: vi.fn(), pages: vi.fn(), push: vi.fn(), select: vi.fn(), showInApp: vi.fn(),
   selectedSlug: "guide", blockId: undefined as string | undefined,
   contextTarget: undefined as string | undefined,
+  contextValue: undefined as Record<string, unknown> | undefined,
 }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.push }) }));
-vi.mock("@/lib/docs-context", () => ({ useDocs: () => ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp }) }));
+vi.mock("@/lib/docs-context", () => ({ useDocs: () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp }) }));
 vi.mock("@/data/docs-client", async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), docsRequest: state.request, fetchDocsPage: state.page, fetchDocsPageById: state.page, fetchDocsPages: state.pages }));
 
 /** Keep fixtures identical to the persisted API envelopes. */
@@ -53,7 +55,7 @@ const clients: QueryClient[] = [];
 afterEach(() => { clients.splice(0).forEach((client) => client.clear()); });
 
 beforeEach(() => {
-  vi.resetAllMocks(); state.admin = true; state.selectedSlug = "guide"; state.blockId = undefined; state.contextTarget = undefined;
+  vi.resetAllMocks(); state.admin = true; state.selectedSlug = "guide"; state.blockId = undefined; state.contextTarget = undefined; state.contextValue = undefined;
   state.page.mockResolvedValue(page());
   state.pages.mockResolvedValue({ items: [summary()], total: 1, limit: 100, offset: 0 });
   state.request.mockImplementation(async (path: string) => path.endsWith("/accept") ? page() : ({ items: path.startsWith("/proposals") ? [proposal()] : [], total: path.startsWith("/proposals") ? 1 : 0, limit: 30, offset: 0 }));
@@ -62,6 +64,24 @@ beforeEach(() => {
 });
 
 describe("documentation reader", () => {
+  it("keeps one discussion through repeated Docs context toggles without posting comments", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    /** Rerender the real reader with controlled shell state while preserving its mounted identity. */
+    function Shell() {
+      const [clicks, setClicks] = useState(0);
+      state.contextValue = { slug: "guide", blockId: undefined, contextTarget: undefined, select: state.select, showInApp: state.showInApp, open: clicks % 2 === 0, follow: clicks % 2 === 1 };
+      return <><button onClick={() => setClicks((value) => value + 1)}>Docs</button><DocsReader slug="guide" compact /></>;
+    }
+    mount(<Shell />);
+    await screen.findByRole("region", { name: "Documentation discussion" });
+    for (let index = 0; index < 8; index += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+      expect(screen.getAllByRole("region", { name: "Documentation discussion" })).toHaveLength(1);
+    }
+    expect(errors.mock.calls.filter((call) => /same key|unique.*key/i.test(String(call[0])))).toEqual([]);
+    expect(state.request.mock.calls.filter((call) => call[1]?.method === "POST")).toEqual([]);
+  });
+
   it("loads the complete tree through sequential bounded pages", async () => {
     state.pages.mockResolvedValueOnce({ items: [summary()], total: 2, limit: 1, offset: 0 }).mockResolvedValueOnce({ items: [{ ...summary(), id: "child", parent_id: "page-id" }], total: 2, limit: 1, offset: 1 });
     expect(await fetchDocsTree("published")).toHaveLength(2);
@@ -85,11 +105,13 @@ describe("documentation reader", () => {
     expect(selectedDocsAnchor(container, selection)).toBeUndefined(); selection.removeAllRanges();
   });
 
-  it("keeps full-page section navigation on the documentation route", async () => {
+  it("keeps section navigation inside the dock without replacing the app route", async () => {
     mount(<DocsReader slug="guide" />);
+    fireEvent.click(screen.getByRole("button", { name: "Browse guides" }));
     fireEvent.click(await screen.findByRole("link", { name: "First section" }));
-    expect(state.push).toHaveBeenCalledWith("/docs/guide#section");
-    expect(state.select).not.toHaveBeenCalled();
+    expect(state.select).toHaveBeenCalledWith("guide", "section");
+    expect(state.push).not.toHaveBeenCalled();
+    expect(screen.queryByRole("link", { name: "Full page" })).not.toBeInTheDocument();
   });
 
   it("resolves a followed control through editor-assigned metadata after it loads", async () => {
@@ -115,7 +137,8 @@ describe("documentation reader", () => {
     fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: "matching" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByRole("button", { name: "Guide Matching content" }));
-    expect(state.push).toHaveBeenCalledWith("/docs/guide");
+    expect(state.select).toHaveBeenCalledWith("guide", undefined);
+    expect(state.push).not.toHaveBeenCalled();
   });
 });
 
@@ -124,6 +147,7 @@ describe("documentation contributions", () => {
     state.admin = false;
     state.request.mockResolvedValue({ items: [comment()], total: 1, offset: 0, limit: 30 });
     mount(<DocsDiscussion page={page()} onLocate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Discussion (1)" }));
     expect(await screen.findByText(/Earlier text —/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Go to section" })).toBeNull();
@@ -133,6 +157,16 @@ describe("documentation contributions", () => {
     await waitFor(() => expect(state.request).toHaveBeenCalledWith("/pages/page-id/comments", expect.objectContaining({ method: "POST" })));
     const posted = state.request.mock.calls.find((call) => call[1]?.method === "POST");
     expect(JSON.parse(posted![1].body)).toEqual({ revision_id: "revision-earlier", body: "My reply", parent_id: "comment-id" });
+  });
+
+  it("opens the comment composer only after its section icon is activated", async () => {
+    mount(<DocsReader slug="guide" compact />);
+    expect(await screen.findByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Comment on this page" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));
+    expect(screen.getByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Comment on selected section" })).toBeVisible();
+    expect(state.request.mock.calls.filter((call) => call[1]?.method === "POST")).toEqual([]);
   });
 
   it("blocks accepting a suggestion when the draft has changed", async () => {

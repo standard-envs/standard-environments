@@ -6,7 +6,7 @@ import { DocsEditorVisual } from "./docs-editor-visual";
 import { clearDocsRecovery, readDocsRecovery } from "./docs-editor-recovery";
 
 const api = vi.hoisted(() => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn() }));
-const editor = vi.hoisted(() => ({ document: [] as unknown[], replaceBlocks: vi.fn() }));
+const editor = vi.hoisted(() => ({ document: [] as unknown[], replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: () => ({ block: { id: "intro" } }) }));
 const auth = vi.hoisted(() => ({ userId: "operator-a" }));
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("@/data/docs-client", () => api);
@@ -14,6 +14,7 @@ vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ capabilities: { isAdmin
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@blocknote/react", () => ({ useCreateBlockNote: () => editor, FilePanelController: () => null }));
 vi.mock("@blocknote/ariakit", () => ({ BlockNoteView: ({ onChange }: { onChange: () => void }) => <button onClick={onChange}>Change content</button> }));
+vi.mock("./docs-diagram", () => ({ DocsDiagram: ({ code }: { code: string }) => <pre data-testid="diagram-preview">{code}</pre> }));
 
 const page: DocsPage = { id: "10b8fe94-1e32-4e2c-85e3-d47e164462ad", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision-1", published_revision_id: null, blocks: [{ id: "intro", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Introduction" }] }], targets: [], updated_at: "2026-11-05T12:00:00Z" };
 const nativeShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
@@ -31,6 +32,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearDocsRecovery(); auth.userId = "operator-a";
   editor.document = page.blocks;
+  editor.insertBlocks.mockImplementation((blocks: object[]) => { editor.document = [...editor.document, ...blocks.map((block) => ({ ...block, id: "new-visual-block" }))]; });
   api.fetchDocsPage.mockResolvedValue(page);
   api.fetchDocsPageById.mockResolvedValue({ ...page, slug: "renamed", revision_id: "revision-latest" });
   api.fetchDocsPages.mockResolvedValue({ items: [page], total: 1, offset: 0, limit: 100 });
@@ -202,5 +204,29 @@ describe("documentation editor", () => {
     fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
     fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
+  });
+
+  it("inserts a diagram after the selected block without replacing its stable identity", async () => {
+    await load();
+    fireEvent.click(screen.getByRole("button", { name: "Insert diagram" }));
+    fireEvent.change(screen.getByLabelText("Diagram source"), { target: { value: "flowchart LR\nA[Task]-->B[Run]" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview diagram" }));
+    expect(screen.getByTestId("diagram-preview")).toHaveTextContent("A[Task]-->B[Run]");
+    fireEvent.click(screen.getByRole("button", { name: "Insert into page" }));
+    expect(editor.insertBlocks).toHaveBeenCalledWith([{ type: "codeBlock", props: { language: "mermaid" }, content: "flowchart LR\nA[Task]-->B[Run]" }], "intro", "after");
+    expect(editor.document[0]).toEqual(page.blocks[0]);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+  });
+
+  it("uploads an image before inserting its authenticated asset URL", async () => {
+    await load();
+    const url = `/api/ge/docs/images/${"a".repeat(64)}`;
+    const file = new File(["image"], "guide.png", { type: "image/png" });
+    api.uploadDocsImage.mockResolvedValue(url);
+    fireEvent.click(screen.getByRole("button", { name: "Insert image" }));
+    fireEvent.change(screen.getByLabelText("Upload documentation image"), { target: { files: [file] } });
+    await waitFor(() => expect(editor.insertBlocks).toHaveBeenCalledWith([{ type: "image", props: { url, name: "guide.png" } }], "intro", "after"));
+    expect(api.uploadDocsImage).toHaveBeenCalledWith(file);
+    expect(editor.document[0]).toEqual(page.blocks[0]);
   });
 });

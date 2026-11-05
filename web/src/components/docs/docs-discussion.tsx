@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, MessageSquare } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { DocsPage } from "@/data/docs-client";
@@ -70,7 +71,12 @@ export function DocsCommentCard({ comment, page, onLocate, children }: {
 }
 
 /** Load comments in bounded pages and keep discussion current through events. */
-export function DocsDiscussion({ page, anchor, onLocate }: { page: DocsPage; anchor?: DocsAnchor; onLocate: (blockId: string) => void }) {
+export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, children }: {
+  page: DocsPage; anchor?: DocsAnchor; onLocate: (blockId: string) => void; open?: boolean;
+  onOpenChange?: (open: boolean) => void; children?: React.ReactNode;
+}) {
+  const [localOpen, setLocalOpen] = useState(false);
+  const expanded = open ?? localOpen;
   const queryKey = ["docs", "comments", page.id];
   const comments = useInfiniteQuery({
     queryKey, initialPageParam: 0,
@@ -86,13 +92,18 @@ export function DocsDiscussion({ page, anchor, onLocate }: { page: DocsPage; anc
       {rows.filter((row) => row.parent_id === comment.id).map(thread)}
     </DocsCommentCard>;
   }
-  return <section aria-label="Documentation discussion" className="space-y-4 border-t border-border-soft pt-5">
-    <h2 className="text-lg font-semibold">Discussion</h2>
-    <p className="text-xs text-muted">Comments and suggestions are visible to verified users. Select a section or highlight its text to anchor a comment.</p>
+  return <section aria-label="Documentation discussion" className="border-t border-border-soft pt-4">
+    <button type="button" aria-expanded={expanded} aria-controls={`docs-discussion-${page.id}`} className="flex w-full items-center gap-2 rounded py-2 text-sm font-medium text-muted hover:text-text" onClick={() => (onOpenChange ?? setLocalOpen)(!expanded)}>
+      <MessageSquare aria-hidden="true" size={16} /><span>Discussion ({comments.data?.pages[0]?.total ?? 0})</span><ChevronDown aria-hidden="true" size={15} className={`ml-auto transition-transform ${expanded ? "rotate-180" : ""}`} />
+    </button>
+    <div id={`docs-discussion-${page.id}`} hidden={!expanded} className="mt-4 space-y-4">
+    <p className="text-xs text-muted">Select a section or highlight text to anchor your comment. Contributions are visible to verified users.</p>
     <CommentForm key={`${page.revision_id}:${anchor?.block_id ?? ""}:${anchor?.quote ?? ""}`} page={page} anchor={anchor} />
     {comments.isPending && <p className="text-sm text-muted">Loading discussion…</p>}
     {comments.error && <p role="alert" className="text-sm text-err">{comments.error.message}</p>}
     {rows.filter((row) => !row.parent_id || !ids.has(row.parent_id)).map(thread)}
     {comments.hasNextPage && <Button disabled={comments.isFetchingNextPage} onClick={() => comments.fetchNextPage()}>Load more comments</Button>}
+    {children}
+    </div>
   </section>;
 }

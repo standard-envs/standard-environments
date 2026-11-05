@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
-import { useDocs } from "@/lib/docs-context";
+import { DOCS_MODAL_QUERY, useDocs } from "@/lib/docs-context";
 import { docsRouteTarget } from "@/lib/docs-targets";
 import { trapTab } from "@/lib/modal-focus";
 import { usePathname } from "next/navigation";
@@ -13,12 +13,12 @@ const FLOORS = { left: 360, right: 480 };
 /** Watch the breakpoint that turns the reader into a modal on narrow screens. */
 function subscribeWidth(changed: () => void) {
   if (!window.matchMedia) return () => {};
-  const media = window.matchMedia("(max-width: 1023px)");
+  const media = window.matchMedia(DOCS_MODAL_QUERY);
   media.addEventListener("change", changed);
   return () => media.removeEventListener("change", changed);
 }
 /** The browser's modal breakpoint; the server starts with the desktop layout. */
-function narrowSnapshot() { return window.matchMedia?.("(max-width: 1023px)").matches ?? false; }
+function narrowSnapshot() { return window.matchMedia?.(DOCS_MODAL_QUERY).matches ?? false; }
 /** A deterministic server-side layout snapshot. */
 function serverSnapshot() { return false; }
 
@@ -30,16 +30,15 @@ export function DocsDock({ children }: { children: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   const narrow = useSyncExternalStore(subscribeWidth, narrowSnapshot, serverSnapshot);
   const { share, setShare, style } = usePaneShare("ge.docs.width", FLOORS);
-  const isDocsRoute = pathname === "/docs" || pathname.startsWith("/docs/");
-  const visible = docs.open && !isDocsRoute;
-  const modal = narrow || docs.expanded;
+  const editing = pathname.startsWith("/docs/") && pathname.endsWith("/edit");
+  const visible = docs.open && !editing;
+  const modal = narrow;
   useEffect(() => {
     if (visible && modal) panel.current?.focus();
   }, [visible, modal]);
   /** Dismiss the reader and put keyboard focus back on its header control. */
   function close() {
     docs.setOpen(false);
-    docs.setExpanded(false);
     document.querySelector<HTMLButtonElement>("[data-docs-trigger]")?.focus();
   }
   return (
@@ -51,15 +50,14 @@ export function DocsDock({ children }: { children: ReactNode }) {
           <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border p-3 text-sm">
             <strong className="mr-auto">Documentation</strong>
             <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={(event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
-            <button type="button" onClick={() => docs.setExpanded(!docs.expanded)} className="text-accent">{docs.expanded ? "Dock" : "Expand"}</button>
             <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
           </div>
           {docs.appNotice && <p role="status" className="border-b border-border p-3 text-sm text-muted">{docs.appNotice}</p>}
           <div className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.slug} compact /></div>
         </>}
       </aside>
-      <div hidden={!visible || modal} className="h-full"><PaneResizer rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} /></div>
-      <div className="h-full min-h-0 min-w-0 overflow-hidden" data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>{children}</div>
+      {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
+      <div key="workspace" className="h-full min-h-0 min-w-0 overflow-hidden" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>{children}</div>
     </div>
   );
 }

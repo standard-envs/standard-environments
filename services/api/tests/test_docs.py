@@ -838,3 +838,49 @@ async def test_proposal_admission_preserves_valid_replacement_ids(
         else ["intro", "elsewhere"]
     )
     assert [item["id"] for item in accepted.json()["blocks"]] == expected_ids
+
+
+@pytest.mark.parametrize("retain_targeted_child", [False, True])
+async def test_proposal_admission_preserves_existing_child_targets(
+    client, users, retain_targeted_child
+):
+    """A replacement must retain every block referenced by the base page's links."""
+    child = block("Linked child section", "linked-child")
+    page = await create(
+        client,
+        blocks=[block() | {"children": [child]}],
+        targets=[
+            {"key": "guide", "block_id": "intro"},
+            {"key": "linked-section", "block_id": "linked-child"},
+        ],
+    )
+    await publish(client, page)
+    replacement = block("Proposed replacement", "replacement")
+    if retain_targeted_child:
+        replacement["children"] = [child]
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "page_id": page["id"],
+            "base_revision_id": page["revision_id"],
+            "kind": "replace",
+            "target_block_id": "intro",
+            "blocks": [replacement],
+        },
+    )
+    if not retain_targeted_child:
+        assert response.status_code == 422, response.text
+        assert (await client.get("/docs/proposals", headers=READER)).json()[
+            "total"
+        ] == 0
+        return
+    assert response.status_code == 200, response.text
+    accepted = await client.post(
+        f"/docs/proposals/{response.json()['id']}/accept",
+        headers=ADMIN,
+        json={"expected_revision_id": page["revision_id"]},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["targets"] == page["targets"]
+    assert accepted.json()["blocks"][0]["children"][0]["id"] == "linked-child"

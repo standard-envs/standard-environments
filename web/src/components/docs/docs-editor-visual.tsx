@@ -17,10 +17,16 @@ import { DocsBlocks, docsImageUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
 import { forgetDocsRecovery, readDocsRecovery, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity } from "./docs-editor-recovery";
+import { DocsDiagram } from "./docs-diagram";
 
 const button = "rounded-md border border-border px-3 py-2 text-sm hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50";
 const input = "mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm";
 type EditorBlock = PartialBlock<typeof docsEditorSchema.blockSchema, typeof docsEditorSchema.inlineContentSchema, typeof docsEditorSchema.styleSchema>;
+const diagramTemplates = {
+  Flowchart: "flowchart LR\n  accTitle: Evaluation and refinement\n  accDescr: Choose a task, run the agent, inspect the results, then refine and repeat.\n  A[Choose a task] --> B[Run the agent]\n  B --> C[Inspect results]\n  C --> D[Refine]\n  D --> B",
+  Sequence: "sequenceDiagram\n  accTitle: Starting a run\n  accDescr: An operator starts a run, the agent completes the task, and the evaluator returns results.\n  participant Operator\n  participant Agent\n  participant Evaluator\n  Operator->>Agent: Start run\n  Agent->>Evaluator: Submit result\n  Evaluator-->>Operator: Return evaluation",
+  States: "stateDiagram-v2\n  accTitle: Documentation publishing\n  accDescr: A private draft is reviewed, published, and can return to a draft for further edits.\n  [*] --> Draft\n  Draft --> Review\n  Review --> Published\n  Published --> Draft",
+};
 
 /** Explain mutation errors without discarding the operator's local document. */
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : "Documentation request failed."; }
@@ -125,6 +131,9 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(recovery ? "Recovered your unsaved local draft." : "");
   const [preview, setPreview] = useState(false);
+  const [diagramOpen, setDiagramOpen] = useState(false);
+  const [diagramSource, setDiagramSource] = useState(diagramTemplates.Flowchart);
+  const [diagramPreview, setDiagramPreview] = useState(diagramTemplates.Flowchart);
   const [history, setHistory] = useState<DocsRevision[] | null>(null);
   const [historyTotal, setHistoryTotal] = useState(0);
   const [selectedRevision, setSelectedRevision] = useState<DocsRevision | null>(null);
@@ -135,6 +144,9 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   const savingPromise = useRef<Promise<DocsPage | null> | null>(null);
   const halted = useRef(recoveredConflict);
   const historyDialog = useRef<HTMLDialogElement>(null);
+  const diagramDialog = useRef<HTMLDialogElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const insertionAnchor = useRef<string | null>(null);
   const editor = useCreateBlockNote({
     schema: docsEditorSchema,
     initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
@@ -144,6 +156,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   });
   useUnsavedDocs(dirty);
   useEffect(() => { if (history !== null && !historyDialog.current?.open) historyDialog.current?.showModal?.(); }, [history]);
+  useEffect(() => { if (diagramOpen && !diagramDialog.current?.open) diagramDialog.current?.showModal?.(); }, [diagramOpen]);
 
   /** Track user changes independently from whichever revision is currently saving. */
   const change = useCallback((patch: Partial<DocsDraft>) => {
@@ -153,6 +166,33 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
     rememberDocsRecovery(userId, initial.id, local.current, revision.current);
     setDraft(local.current); setDirty(true); setNotice(""); setError("");
   }, [userId, initial.id]);
+
+  /** Insert visual content after the block selected before opening its picker. */
+  function insertVisual(block: EditorBlock) {
+    const anchor = insertionAnchor.current ?? editor.document[editor.document.length - 1]!.id;
+    editor.insertBlocks([block], anchor, "after");
+    change({ blocks: editor.document as DocsBlock[] });
+  }
+
+  /** Open the existing image upload flow with the cursor position retained. */
+  function pickImage() {
+    insertionAnchor.current = editor.getTextCursorPosition().block.id;
+    imageInput.current?.click();
+  }
+
+  /** Upload an image privately before inserting its authenticated URL into the draft. */
+  async function insertImage(file: File) {
+    setBusy(true); setError("");
+    try { const url = await uploadDocsImage(file); insertVisual({ type: "image", props: { url, name: file.name } }); }
+    catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); if (imageInput.current) imageInput.current.value = ""; }
+  }
+
+  /** Add an editable Mermaid code block with a fresh editor-assigned identity. */
+  function insertDiagram() {
+    insertVisual({ type: "codeBlock", props: { language: "mermaid" }, content: diagramSource });
+    setDiagramOpen(false);
+  }
 
   /** Save one snapshot; edits made during the request remain marked unsaved. */
   const save = useCallback(async (): Promise<DocsPage | null> => {
@@ -255,6 +295,8 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   return <section className="docs-editor fixed inset-0 z-50 flex flex-col bg-bg text-text">
     <header className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
       <Link className={button} href="/docs">← Close editor</Link><span className="mr-auto text-sm text-muted" role="status">{saving ? "Saving private draft…" : dirty ? "Unsaved changes" : "Private draft saved"}</span>
+      <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload documentation image" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void insertImage(file); }} />
+      <button className={button} disabled={busy || preview} onClick={pickImage}>Insert image</button><button className={button} disabled={busy || preview} onClick={() => { insertionAnchor.current = editor.getTextCursorPosition().block.id; setDiagramOpen(true); }}>Insert diagram</button>
       <button className={button} onClick={() => void openHistory()} disabled={busy}>History</button><button className={button} onClick={() => setPreview(!preview)}>{preview ? "Edit content" : "Preview"}</button><button className={button} onClick={() => void save()} disabled={busy || saving || !dirty || conflict}>Save draft</button><button className={`${button} bg-accent text-accent-foreground`} disabled={busy || conflict || !draft.title.trim()} onClick={() => void publish()}>{busy ? "Working…" : "Publish"}</button>
     </header>
     {(error || notice) && <p className={`border-b border-border px-5 py-3 text-sm ${error ? "text-danger" : "text-muted"}`} role={error ? "alert" : "status"}>{error || notice}</p>}
@@ -268,6 +310,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-6 md:p-10"><div className="mx-auto max-w-4xl"><h1 className="mb-7 text-3xl font-semibold">{draft.title || "Untitled page"}</h1>{preview ? <DocsBlocks blocks={draft.blocks} /> : <BlockNoteView editor={editor} editable={!busy} onChange={() => change({ blocks: editor.document as DocsBlock[] })} theme="light" filePanel={false}><FilePanelController filePanel={DocsImagePanel} /></BlockNoteView>}</div></main>
     </div>
+    {diagramOpen && <dialog ref={diagramDialog} aria-label="Insert diagram" onClose={() => setDiagramOpen(false)} className="fixed inset-0 m-auto max-h-[90dvh] w-[min(68rem,94vw)] max-w-none overflow-auto rounded-xl border border-border bg-bg p-0 text-text shadow-xl"><header className="flex flex-wrap items-center gap-3 border-b border-border p-5"><h2 className="mr-auto text-lg font-semibold">Insert diagram</h2><button className={button} onClick={() => setDiagramOpen(false)}>Cancel</button><button className={`${button} bg-accent text-accent-foreground`} disabled={!diagramSource.trim()} onClick={insertDiagram}>Insert into page</button></header><div className="grid gap-6 p-5 md:grid-cols-2"><div><label className="block text-sm">Start from a template<select className={input} defaultValue="Flowchart" onChange={(event) => { const source = diagramTemplates[event.target.value as keyof typeof diagramTemplates]; setDiagramSource(source); setDiagramPreview(source); }}>{Object.keys(diagramTemplates).map((name) => <option key={name}>{name}</option>)}</select></label><label className="mt-4 block text-sm">Diagram source<textarea className={`${input} min-h-72 font-mono leading-6`} maxLength={20_000} spellCheck={false} value={diagramSource} onChange={(event) => setDiagramSource(event.target.value)} /></label><p className="mt-2 text-xs text-muted">Use Mermaid syntax. Include accTitle and accDescr to describe the diagram for screen readers.</p><button className={`${button} mt-4`} onClick={() => setDiagramPreview(diagramSource)}>Preview diagram</button></div><div><h3 className="text-sm font-medium">Preview</h3><DocsDiagram code={diagramPreview} /><p className="text-xs text-muted">The diagram stays editable in the page as a Mermaid code block. The page preview and published guide show the rendered diagram.</p></div></div></dialog>}
     {history !== null && <dialog ref={historyDialog} aria-label="Revision history" onClose={() => { setHistory(null); setSelectedRevision(null); }} className="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col bg-bg text-text"><header className="flex items-center gap-3 border-b border-border p-4"><h2 className="mr-auto text-xl font-semibold">Revision history</h2><button className={button} disabled={!selectedRevision || busy || conflict} onClick={() => void restore()}>Restore as draft</button><button className={button} onClick={() => { setHistory(null); setSelectedRevision(null); }}>Close history</button></header><div className="flex min-h-0 flex-1"><nav className="w-72 overflow-auto border-r border-border p-4">{history.map((entry) => <button key={entry.id} onClick={() => setSelectedRevision(entry)} className={`mb-2 w-full rounded border border-border p-3 text-left text-sm ${selectedRevision?.id === entry.id ? "bg-panel" : ""}`}><span className="block font-medium">{entry.title}</span><span className="text-xs text-muted">{new Date(entry.created_at).toLocaleString()}{entry.id === page.published_revision_id ? " · Published" : ""}</span></button>)}{history.length < historyTotal && <button className={button} onClick={() => void openHistory(history.length)}>Load earlier revisions</button>}</nav><article className="min-w-0 flex-1 overflow-auto p-8">{selectedRevision ? <><h2 className="mb-6 text-2xl font-semibold">{selectedRevision.title}</h2><DocsBlocks blocks={selectedRevision.blocks} idPrefix="history-" /></> : <p className="text-muted">Select a revision to preview it.</p>}</article></div></dialog>}
   </section>;
 }

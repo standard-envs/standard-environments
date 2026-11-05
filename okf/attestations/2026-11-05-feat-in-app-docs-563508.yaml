@@ -103,3 +103,10 @@
   status: pass
   method: "Read add_proposal, apply_blocks and validate_blocks against the proposal-admission paragraph; read collision and removed-subtree reuse regressions with failing-before/passing-after outputs. No browser or production evidence is claimed."
   details: "Reject impossible block proposals before they enter the queue using the actual acceptance transformation."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/in-app-docs"
+  at: "2026-11-05T18:17:36Z"
+  kind: reread
+  status: pass
+  method: "Read docs routes, dock, context, reader keys/layout, editor image and diagram insertion, diagram sanitizer, proposal event subscriptions and complete proposal snapshot validation against the note. Reviewed regression logs and native Chrome split-view and diagram rendering; no production behavior is attested."
+  details: "Docs links open beside the mounted app; narrow Show in app dismisses its modal; discussion toggles retain one region; image upload and local Mermaid diagrams are available; private proposal updates and retained targets are validated."

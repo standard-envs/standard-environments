@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DOCS_TARGETS, docsRouteTarget } from "./docs-targets";
 
 type DocsState = {
@@ -9,10 +9,10 @@ type DocsState = {
   open: boolean; setOpen: (value: boolean) => void;
   slug: string; blockId: string | undefined; select: (slug: string, blockId?: string) => void;
   follow: boolean; setFollow: (value: boolean) => void;
-  expanded: boolean; setExpanded: (value: boolean) => void;
   showInApp: (key: string) => void; appNotice: string | undefined;
 };
 const DocsContext = createContext<DocsState | null>(null);
+export const DOCS_MODAL_QUERY = "(max-width: 1023px)";
 
 /** Restore only layout preferences; document text never enters browser storage. */
 function preference(key: string): boolean {
@@ -25,7 +25,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [open, updateOpen] = useState(false);
   const [follow, updateFollow] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const initialized = useRef(false);
+  const searchParams = useSearchParams();
+  const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined });
   const [pendingTarget, setPendingTarget] = useState<string>();
   const [appNotice, setAppNotice] = useState<string>();
@@ -57,14 +59,21 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     /** Restore a direct passage link or the user's previous layout. */
     function restore() {
       const url = new URL(window.location.href);
-      setSelection({ slug: url.searchParams.get("docs") || "", blockId: url.searchParams.get("docsBlock") || undefined });
-      updateOpen(url.searchParams.has("docs") || preference("ge.docs.open"));
-      updateFollow(preference("ge.docs.follow"));
+      const selected = url.searchParams.get("docs");
+      if (selected) {
+        let hash = "";
+        try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
+        const blockId = url.searchParams.get("docsBlock") || hash || undefined;
+        setSelection((previous) => previous.slug === selected && previous.blockId === blockId ? previous : { slug: selected, blockId });
+        updateOpen(true);
+      } else if (!initialized.current) updateOpen(preference("ge.docs.open"));
+      if (!initialized.current) updateFollow(preference("ge.docs.follow"));
+      initialized.current = true;
     }
     restore();
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, []);
+  }, [pathname, query]);
   useEffect(() => {
     if (!open || !follow) return;
     /** Follow declared targets without canceling the app's ordinary interactions. */
@@ -102,7 +111,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const showInApp = useCallback((key: string) => {
     const target = DOCS_TARGETS.find((item) => item.key === key);
     if (!target) return;
-    setExpanded(false);
+    if (window.matchMedia?.(DOCS_MODAL_QUERY).matches) setOpen(false);
     const mounted = document.querySelector<HTMLElement>(`[data-docs-target="${key}"]`);
     if (mounted) { setAppNotice(undefined); setPendingTarget(key); }
     else {
@@ -112,9 +121,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       setPendingTarget(page?.key || key);
       router.push(target.href);
     }
-  }, [router]);
+  }, [router, setOpen]);
   const contextTarget = selection.slug ? undefined : docsRouteTarget(pathname)?.key;
-  const value = useMemo(() => ({ contextTarget, open, setOpen, slug, blockId: selection.blockId, select, follow, setFollow, expanded, setExpanded, showInApp, appNotice }), [contextTarget, open, setOpen, slug, selection.blockId, select, follow, setFollow, expanded, showInApp, appNotice]);
+  const value = useMemo(() => ({ contextTarget, open, setOpen, slug, blockId: selection.blockId, select, follow, setFollow, showInApp, appNotice }), [contextTarget, open, setOpen, slug, selection.blockId, select, follow, setFollow, showInApp, appNotice]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
 }
 

@@ -30,17 +30,18 @@ site serves no documentation, and image reads require the same authenticated API
 ## Reader and app navigation
 
 The header's Docs control opens a left pane beside the mounted app. The existing
-pane resizer saves its width; mobile and expanded readers cover the app. Search,
-page hierarchy, outlines and passage links operate on published revisions.
+pane resizer saves its width; only narrow screens use a modal reader. Legacy
+`/docs` links open this split view; search, hierarchy and outlines stay in the pane.
 
 Scroll to selection is opt-in. Declared app target keys connect app interactions
 to guides without cancelling the app's interaction. Show in app reveals a mounted
 target or opens its safe list route; it never activates a submit control. A target
 that needs an item first returns the reader to the list where they can choose one.
+On narrow screens, Show in app dismisses the modal so its destination is usable.
 
 ## Editing and publishing
 
-BlockNote supplies the visual editor; structured blocks retain IDs across ordinary
+Full-screen authoring uses BlockNote; structured blocks retain IDs across ordinary
 edits and moves. Cloud SQL stores immutable revisions with draft and publication
 pointers. Expected-revision guards refuse stale writes. Draft metadata, source
 references and draft-only assets are not available through reader APIs.
@@ -53,6 +54,7 @@ server revision blocks automatic saving of a recovered draft.
 Block proposals are applied to their immutable base and the combined document is
 validated before admission. Conflicting IDs are refused, while IDs freed by a
 replaced subtree remain usable.
+Admission and acceptance validate the same snapshot, including contextual targets.
 
 Accepting a proposal writes a draft revision. It does not publish that revision.
 Revision history allows an operator to restore earlier content into a new draft.
@@ -69,11 +71,17 @@ Comments retain their original revision, block text and optional selection quote
 A modified or deleted block leaves the comment under Earlier text rather than
 attaching it to a guessed passage. Replies and decisions retain their authors.
 Proposals are visible to vetted readers and operator decisions do not erase them.
+Discussion opens on demand; repeated Docs clicks preserve one discussion region.
+Operator proposal queries also subscribe to private draft events.
 
 Images use the existing CAS bucket and authenticated docs asset routes. Only
 supported image formats are admitted; references are checked against visible
 revisions before a reader receives an asset. No docs image is written to the
 landing site's public assets or the Batch run bucket.
+
+The editor offers image upload and Mermaid templates with preview. Mermaid code
+renders locally as sanitized SVG images; resource embeds and configuration
+directives are refused, and invalid diagrams retain a readable source fallback.
 
 ## Live updates
 

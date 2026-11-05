@@ -33,6 +33,21 @@
         "children": []
       },
       {
+        "id": "getting-started-evaluation-loop",
+        "type": "codeBlock",
+        "props": {
+          "language": "mermaid"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "flowchart TD\n  accTitle: From task to refinement\n  accDescr: Tasks form a benchmark. Run a benchmark with a harness and model, inspect the results, then refine the task or setup and repeat.\n  A[Tasks] --> B[Benchmark]\n  B --> C[Run with a harness and model]\n  C --> D[Inspect results and transcripts]\n  D --> E[Refine task or setup]\n  E --> C",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
         "id": "getting-started-section-1",
         "type": "heading",
         "props": {
