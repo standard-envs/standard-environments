@@ -12,6 +12,7 @@ import CommunityBenchmarksPage from "./page";
 /** Renders the Community page with a fresh query client. */
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  /** Provides this test's query client to the page under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );

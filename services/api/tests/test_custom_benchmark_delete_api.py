@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     RunPurge,
 )
 from ge_api.services import benchmark_deletion, owned_run_deletion
+from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
 from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
@@ -249,14 +250,32 @@ async def test_an_admin_deletes_someone_elses_benchmark_only_after_30_idle_days(
 async def test_a_public_benchmark_is_deleted_only_by_an_admin(
     client, session, users
 ) -> None:
-    """D8: its owner cannot delete it while it is public; an admin can at once."""
+    """D8: its owner cannot delete it while it is public (409, as for every other
+    change); a stranger is told nothing; an admin can at once."""
     benchmark, _, _ = await _seeded(session)
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
     await session.flush()
 
-    assert (await _preview(client, benchmark, OWNER)).status_code == 404
+    locked = await _preview(client, benchmark, OWNER)
+    assert locked.status_code == 409, locked.text
+    assert locked.json()["detail"] == PUBLISHED_LOCKED
+    assert (await _preview(client, benchmark, STRANGER)).status_code == 404
     assert (await _preview(client, benchmark, ADMIN)).status_code == 200
+
+
+async def test_an_admin_delete_holds_back_runs_a_community_reader_launched(
+    client, session, users
+) -> None:
+    """A published benchmark's readers launch on their own credentials; deleting it
+    keeps their runs and leaves the benchmark archived, as for anyone else's runs."""
+    benchmark, _, _ = await _seeded(session, submitted_by=STRANGER)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    await session.flush()
+
+    preview = (await _preview(client, benchmark, ADMIN)).json()
+    assert (preview["deletable"], preview["held_back"]) == (0, 2)
 
 
 async def test_a_token_is_spent_by_one_confirmation(client, session, users) -> None:

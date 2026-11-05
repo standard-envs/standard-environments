@@ -32,9 +32,19 @@ def benchmark_grant(
 
 
 def public_benchmark() -> sa.ColumnElement[bool]:
-    """Whether the selected benchmark is published, so any signed-in account may read
-    and run it."""
-    return CustomBenchmark.visibility == "public"
+    """Whether the selected benchmark is published and live, so any signed-in account
+    may read and run it; archiving or deleting it closes it again."""
+    return sa.and_(
+        CustomBenchmark.visibility == "public",
+        CustomBenchmark.archived_at.is_(None),
+        CustomBenchmark.deletion_started_at.is_(None),
+    )
+
+
+def is_published(benchmark: CustomBenchmark) -> bool:
+    """Whether this benchmark is published, live or not: the state its lock and
+    Unpublish follow."""
+    return benchmark.visibility == "public"
 
 
 def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:

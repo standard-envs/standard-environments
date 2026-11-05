@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -20,12 +21,13 @@ from ge_api.services.benchmark_access import (
     benchmark_access,
     benchmark_grant,
     launch_access,
+    may_launch,
 )
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     task_graded_counts,
 )
-from ge_api.services.task_access import public_benchmark
+from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -73,7 +75,7 @@ class OwnedBenchmark:
     @property
     def launch_granted(self) -> bool:
         """Whether the caller may launch runs: Edit access, or a published benchmark."""
-        return self.edit_granted or self.benchmark.visibility == "public"
+        return may_launch(self.benchmark, can_edit=self.edit_granted)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,7 +219,7 @@ PUBLISHED_LOCKED = "this benchmark is published; only an admin changes it now"
 
 def require_unpublished(benchmark: CustomBenchmark, principal: Principal) -> None:
     """Refuse a non-admin change to a published benchmark's fields or members."""
-    if benchmark.visibility == "public" and not principal.is_admin:
+    if is_published(benchmark) and not principal.is_admin:
         raise CustomBenchmarkConflict(PUBLISHED_LOCKED)
 
 
@@ -305,11 +307,7 @@ async def list_published(
 ) -> tuple[list[OwnedBenchmark], int]:
     """One page of published live benchmarks, newest published first, matching the
     name or description and each key given."""
-    where: list[sa.ColumnElement[bool]] = [
-        public_benchmark(),
-        CustomBenchmark.archived_at.is_(None),
-        CustomBenchmark.deletion_started_at.is_(None),
-    ]
+    where: list[sa.ColumnElement[bool]] = [public_benchmark()]
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         where.append(
@@ -319,14 +317,14 @@ async def list_published(
             )
         )
     if domain:
-        where.append(CustomBenchmark.domain_keys.any(domain))
+        where.append(CustomBenchmark.domain_keys.contains([domain]))
     if capability:
-        where.append(CustomBenchmark.capability_keys.any(capability))
+        where.append(CustomBenchmark.capability_keys.contains([capability]))
     return await _benchmark_page(
         session,
         principal,
         where,
-        (CustomBenchmark.published_at.desc(), CustomBenchmark.benchmark_id),
+        (CustomBenchmark.published_at.desc(), CustomBenchmark.benchmark_id.asc()),
         limit=limit,
         offset=offset,
     )
@@ -336,7 +334,7 @@ async def _benchmark_page(
     session: AsyncSession,
     principal: Principal,
     where: Sequence[sa.ColumnElement[bool]],
-    order: Sequence[sa.ColumnElement[object]],
+    order: Sequence[sa.UnaryExpression[Any]],
     *,
     limit: int,
     offset: int,

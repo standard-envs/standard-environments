@@ -218,12 +218,10 @@ async def test_the_owner_cannot_change_a_published_benchmark_but_an_admin_can(
         ),
         await client.post(f"{path}/archive", headers=as_user(OWNER)),
     ]
+    refused.append(await client.post(f"{path}/delete/preview", headers=as_user(OWNER)))
     for response in refused:
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == PUBLISHED_LOCKED
-    assert (
-        await client.post(f"{path}/delete/preview", headers=as_user(OWNER))
-    ).status_code == 404
 
     renamed = await client.patch(
         path, json={**BODY, "name": "renamed"}, headers=as_user(ADMIN)
@@ -385,3 +383,91 @@ async def test_a_signed_out_caller_still_sees_nothing(client, session, users) ->
         # A header naming nobody is a visitor; no header is the dev default user.
         visitor = await client.get(route, headers=as_user("nobody-at-all"))
         assert visitor.status_code == 401, route
+
+
+async def test_a_fork_from_community_leaves_launches_unblocked(
+    isolated_engine, bundle_storage, tmp_path
+) -> None:
+    """A stranger's fork share-locks the published benchmark: a launch's share lock
+    still goes through, and unpublish waits for the fork to commit."""
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_benchmark_sharing_authoring_locks import _seed
+
+    from ge_api.db.tables import User
+    from ge_api.services.forks import fork_for_user
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, benchmark_id, task_id, _ = await _seed(
+        factory, bundle_storage, tmp_path / "source"
+    )
+    stranger = Principal(user_id="community-reader", role=Role.CONTRIBUTOR)
+    async with factory() as db:
+        db.add(User(user_id=stranger.user_id, role=stranger.role))
+        row = await db.get(CustomBenchmark, benchmark_id)
+        row.visibility, row.published_at = "public", datetime.now(UTC)
+        await db.commit()
+
+    def row_lock(strength: str) -> sa.TextClause:
+        return sa.text(
+            "SELECT 1 FROM custom_benchmarks WHERE benchmark_id = :id "
+            f"FOR {strength} NOWAIT"
+        ).bindparams(id=benchmark_id)
+
+    async with factory() as forker, factory() as launcher, factory() as publisher:
+        try:
+            await fork_for_user(forker, bundle_storage, stranger, [task_id])
+            await launcher.execute(row_lock("SHARE"))
+            with pytest.raises(DBAPIError, match="could not obtain lock"):
+                await publisher.execute(row_lock("UPDATE"))
+        finally:
+            await forker.rollback()
+            await launcher.rollback()
+            await publisher.rollback()
+
+
+async def test_archiving_a_published_benchmark_closes_it_to_strangers(
+    client, session, users
+) -> None:
+    """An admin's archive takes the benchmark, its tasks and its launches away from
+    every reader but the owner and admins, though it stays published."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 1)
+    path = f"/custom-benchmarks/{benchmark_id}"
+    task_path = f"/tasks/{forks[0].task_id}"
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    assert (await client.get(task_path, headers=as_user(STRANGER))).status_code == 200
+
+    archived = await client.post(f"{path}/archive", headers=as_user(ADMIN))
+    assert archived.status_code == 200, archived.text
+
+    for route in (path, task_path):
+        assert (
+            await client.get(route, headers=as_user(STRANGER))
+        ).status_code == 404, route
+    assert (await client.get(path, headers=as_user(OWNER))).status_code == 200
+    assert (await client.get(path, headers=as_user(ADMIN))).json()["can_publish"]
+
+
+async def test_the_owner_cannot_delete_a_member_task_of_a_published_benchmark(
+    client, session, users
+) -> None:
+    """Deleting a member task would shrink the published benchmark, so it waits for
+    an admin to unpublish, like every other member change."""
+    benchmark_id, forks = await _benchmark_with_forks(session, client, 1)
+    preview = f"/tasks/{forks[0].task_id}/delete/preview"
+    assert (await _publish(client, benchmark_id)).status_code == 200
+
+    refused = await client.post(preview, headers=as_user(OWNER))
+    assert refused.status_code == 409, refused.text
+    assert "1 published benchmark" in refused.json()["detail"]
+
+    assert (await _publish(client, benchmark_id, published=False)).status_code == 200
+    assert (await client.post(preview, headers=as_user(OWNER))).status_code == 200
+
+
+async def test_the_owners_create_response_says_it_may_launch(client, users) -> None:
+    """The response to a create carries the owner's launch right, as a read does."""
+    created = await client.post("/custom-benchmarks", json=BODY, headers=as_user(OWNER))
+    assert created.status_code == 201, created.text
+    assert created.json()["can_launch"] is True

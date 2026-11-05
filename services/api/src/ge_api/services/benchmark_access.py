@@ -27,6 +27,7 @@ from ge_api.services.task_access import (
     benchmark_grant as benchmark_grant,
 )
 from ge_api.services.task_access import (
+    is_published,
     public_benchmark,
     visible_to,
 )
@@ -64,6 +65,11 @@ def launch_access(principal: Principal) -> sa.ColumnElement[bool]:
     """Who may launch runs over the benchmark: Edit access, or any signed-in account
     on a published benchmark."""
     return sa.or_(benchmark_access(principal, edit=True), public_benchmark())
+
+
+def may_launch(benchmark: CustomBenchmark, *, can_edit: bool) -> bool:
+    """`launch_access` for one loaded benchmark; the launch checks liveness itself."""
+    return can_edit or is_published(benchmark)
 
 
 async def lock_task_benchmark_grants(

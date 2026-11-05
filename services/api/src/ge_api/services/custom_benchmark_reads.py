@@ -3,6 +3,7 @@
 from ge_api.schemas import CustomBenchmarkRead
 from ge_api.services.benchmark_access import edit_grant_applies
 from ge_api.services.custom_benchmarks import OwnedBenchmark
+from ge_api.services.task_access import is_published
 from ge_core.ports.identity import Principal
 
 
@@ -12,12 +13,15 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
     can_share = principal.is_admin or benchmark.owner_id == principal.user_id
     live = benchmark.archived_at is None and benchmark.deletion_started_at is None
     return CustomBenchmarkRead(
+        # Pre-push review (2026-11-05): can_edit keeps meaning Edit access while
+        # published, as the leaderboard, Analyze and Prompts settings stay editable;
+        # `locked` freezes fields and members.
         can_edit=edit_grant_applies(principal, benchmark)
         and (can_share or row.edit_granted),
         can_share=can_share,
-        can_launch=live and row.launch_granted,
-        can_publish=principal.is_admin and (live or benchmark.visibility == "public"),
-        locked=benchmark.visibility == "public" and not principal.is_admin,
+        can_launch=live and (can_share or row.launch_granted),
+        can_publish=principal.is_admin and (live or is_published(benchmark)),
+        locked=is_published(benchmark) and not principal.is_admin,
         owner_name=row.owner_name,
         published_at=benchmark.published_at,
         # This read took `benchmark_access`, the check every Prompts read makes. An

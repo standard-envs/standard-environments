@@ -20,8 +20,11 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
+    User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.custom_benchmarks import (
+    PUBLISHED_LOCKED,
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
 )
@@ -33,7 +36,8 @@ from ge_api.services.owned_run_deletion import (
 )
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
-from ge_core.ports.identity import Principal
+from ge_api.services.task_access import is_published
+from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 #: An admin may delete someone else's private benchmark after this long idle (D1).
 ABANDONED_AFTER = timedelta(days=30)
@@ -98,7 +102,7 @@ def can_delete(
 ) -> bool:
     """D1 and D8: the owner deletes a private benchmark, an admin one idle 30 days;
     a public benchmark only an admin deletes."""
-    if benchmark.visibility == "public":
+    if is_published(benchmark):
         return principal.is_admin
     if benchmark.owner_id == principal.user_id:
         return True
@@ -118,6 +122,8 @@ async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: 
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     idle_since = await last_activity(session, benchmark)
     if not can_delete(principal, benchmark, idle_since):
+        if is_published(benchmark) and benchmark.owner_id == principal.user_id:
+            raise CustomBenchmarkConflict(PUBLISHED_LOCKED)
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     await _refuse_pinned_skills(session, benchmark_id)
     await _refuse_pinned_reports(session, benchmark_id)
@@ -185,11 +191,20 @@ async def _open_jobs(session: AsyncSession, benchmark_id: UUID) -> list[JobSubmi
 
 
 async def _submitters(session: AsyncSession, benchmark: CustomBenchmark) -> set[str]:
-    """The owner and whoever launched a run group on it (only the owner or an admin
-    may, `load_owned`); a run anyone else submitted is held back, never deleted."""
+    """The owner and the launchers with Edit (an admin or an Edit grant); a Community
+    reader's runs, like anyone else's, are held back, never deleted."""
+    edit_grant = sa.exists().where(
+        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id,
+        CustomBenchmarkShare.user_id == RunGroup.submitted_by,
+        CustomBenchmarkShare.can_edit.is_(True),
+    )
     launchers = await session.scalars(
         sa.select(RunGroup.submitted_by)
-        .where(RunGroup.custom_benchmark_id == benchmark.benchmark_id)
+        .join(User, User.user_id == RunGroup.submitted_by)
+        .where(
+            RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+            sa.or_(User.role.in_(ADMIN_ROLES), edit_grant),
+        )
         .distinct()
     )
     return {benchmark.owner_id, *launchers}

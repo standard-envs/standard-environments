@@ -89,3 +89,24 @@
   status: pass
   method: "Re-read the 'Custom benchmarks stay out of discovery' section against list_published and site_counts; nothing else in the note changes."
   details: "Custom benchmarks stay out of discovery (2026-11-05): a published one lists on Community, filtered on its own keys, never in /datasets or site_counts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T19:18:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Publishing section against task_access.public_benchmark and is_published, benchmark_access.may_launch, forks.fork_for_user's lock loop, routers/forks.py (Contributor), task_deletion._others, benchmark_deletion._deletable and _submitters, prompt_workspaces.read_prompt_file, repo_imports._hold and link_benchmark, custom_benchmark_reads.benchmark_read and fork-dialog.tsx; the rest of the note was not re-read."
+  details: "Review round (2026-11-05): Publishing now says access needs a live benchmark, lab accounts run but cannot fork, a publication-only fork source is share-locked, the lock also refuses repository imports, Make current and member-task deletes, the owner's delete preview is a 409, an admin's delete holds back Community readers' runs, Prompts reads declared prompt files only, and clients read locked while can_edit keeps its meaning."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T19:19:00Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against repo_imports._hold (RepoImportRefused from replace_owned_tasks), the finish's 'the benchmark was not moved' reason, make_current and link_benchmark's require_unpublished; the rest of the note was not re-read."
+  details: "Review round (2026-11-05): the repository benchmark section says a published benchmark is not moved: the import ends done with the published message as its reason, and Make current or linking answers 409, until an admin unpublishes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-community-benchmarks"
+  at: "2026-11-05T19:19:02Z"
+  kind: reread
+  status: pass
+  method: "Read the section against prompt_workspaces.read_prompt_file (repo.files() lookup, WorkspaceInvalid otherwise) and task_access.public_benchmark; the rest of the note was not re-read."
+  details: "Review round (2026-11-05): the published-benchmark section adds that Prompts reads fetch only declared prompt files with the owner's installation token, and that archiving or deleting closes a published benchmark to everyone but the owner, editors and admins."

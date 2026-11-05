@@ -15,6 +15,7 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
 )
+from ge_api.services.task_access import is_published
 from ge_api.services.task_share_invalidation import invalidate_all_share_authorization
 from ge_core.ports.identity import Principal
 
@@ -27,7 +28,7 @@ async def set_published(
     if not principal.is_admin:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
-    if published == (benchmark.visibility == "public"):
+    if published == is_published(benchmark):
         return benchmark
     if published:
         require_live(benchmark)

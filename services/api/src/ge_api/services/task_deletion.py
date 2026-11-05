@@ -234,6 +234,19 @@ async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[s
         )
         if count:
             held.append(f"{count} of other people's {label}")
+    # The owner's own published benchmark is frozen too, as `require_unpublished` says.
+    published = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CustomBenchmarkTask)
+        .join(CustomBenchmark)
+        .where(
+            CustomBenchmarkTask.task_id == task_id,
+            CustomBenchmark.owner_id == owner_id,
+            CustomBenchmark.published_at.is_not(None),
+        )
+    )
+    if published:
+        held.append(f"{published} published benchmark{'' if published == 1 else 's'}")
     return held
 
 

@@ -416,29 +416,34 @@ async def fork_for_user(
             .execution_options(populate_existing=True)
         )
     }
+    edit_source = benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True)
     source_benchmarks = sa.and_(
         CustomBenchmark.benchmark_id.in_(
             sa.select(CustomBenchmarkTask.benchmark_id).where(
                 CustomBenchmarkTask.task_id.in_(list(parents))
             )
         ),
-        sa.or_(
-            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
-            public_benchmark(),
-        ),
+        sa.or_(edit_source, public_benchmark()),
     )
+    exclusive: sa.ColumnElement[bool] = edit_source
     if benchmark_id is not None:
         await load_owned(session, principal, benchmark_id)
-        source_benchmarks = sa.or_(
-            source_benchmarks, CustomBenchmark.benchmark_id == benchmark_id
-        )
-    # Lock the whole source/target union once; per-task ordering can invert in bulk.
-    await session.execute(
-        sa.select(CustomBenchmark.benchmark_id)
+        target = CustomBenchmark.benchmark_id == benchmark_id
+        source_benchmarks = sa.or_(source_benchmarks, target)
+        exclusive = sa.or_(exclusive, target)
+    # Lock the source/target union in one id order (per-task order can invert in bulk);
+    # a source reached only through publication is share-locked, so launches go on.
+    union = await session.execute(
+        sa.select(CustomBenchmark.benchmark_id, exclusive)
         .where(source_benchmarks)
         .order_by(CustomBenchmark.benchmark_id)
-        .with_for_update()
     )
+    for locked_id, is_exclusive in union.tuples().all():
+        await session.execute(
+            sa.select(CustomBenchmark.benchmark_id)
+            .where(CustomBenchmark.benchmark_id == locked_id)
+            .with_for_update(read=not is_exclusive)
+        )
     # A fork creates an owned runnable copy; benchmark View alone cannot authorize it.
     visible = set(
         await session.scalars(

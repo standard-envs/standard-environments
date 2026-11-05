@@ -26,7 +26,7 @@ from ge_api.routers.round_completion_http import (
     judge_override,
 )
 from ge_api.schemas import DatasetLeaderboardProgressRead, RoundCompletionRead
-from ge_api.services.benchmark_access import benchmark_access
+from ge_api.services.benchmark_access import benchmark_access, may_launch
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -395,7 +395,7 @@ async def _completion_read(
         if owner.benchmark is not None:
             require_launchable(
                 owner.benchmark,
-                can_launch=owner.can_edit or owner.benchmark.visibility == "public",
+                can_launch=may_launch(owner.benchmark, can_edit=owner.can_edit),
             )
         found = await model_group_round_gap(
             session,
