@@ -84,7 +84,9 @@ Page API authorization is covered below; browser behavior belongs to later rollo
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. The page API uses these contracts for complete revisions.
+the creation route slug. Malformed link arrays and block type values produce validation
+errors rather than uncaught type errors. The page API uses these contracts for complete
+revisions.
 
 ## Page and image API
 
