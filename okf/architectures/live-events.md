@@ -176,3 +176,8 @@ authorization refresh, release reports, trial-file streaming, and Studio endpoin
 checks. This note records their current behavior; it does not claim that those reads have
 been converted. The approved scope and sequence are in
 `.notes/plans/2026-11-05-event-driven-polling-removal.md`.
+
+Zero's five-second authorization validation and query retransformation remain a security
+exception until a server-side invalidation hook proves that revocation and token expiry
+remove access without client cooperation. They are not a general polling pattern; Code
+rules 10 and 11 in `CLAUDE.md` define the removal gate and permitted non-poll waits.
