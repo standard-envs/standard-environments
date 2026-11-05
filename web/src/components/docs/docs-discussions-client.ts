@@ -45,7 +45,7 @@ export function docsDiscussionMutation(path: string, body: unknown): Promise<unk
 
 /** Convert suggested prose into portable editor blocks. */
 export function proposalBlocks(text: string, replacementId?: string): DocsBlock[] {
-  return text.trim().split(/\n\s*\n/).map((paragraph, index) => ({
+  return text.trim().split(/\n\s*\n/).map(/** Convert each paragraph into an editor block. */ (paragraph, index) => ({
     id: index === 0 && replacementId ? replacementId : crypto.randomUUID(), type: "paragraph",
     content: [{ type: "text", text: paragraph, styles: {} }],
   }));
