@@ -727,6 +727,7 @@ def _hook_make_calls_for_change(
     for script in (
         "run_touched_tests.py",
         "coverage_map.py",
+        "import_cache.py",
         "review_receipt.py",
         "suite_lock.py",
     ):
