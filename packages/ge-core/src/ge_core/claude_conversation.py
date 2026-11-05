@@ -163,6 +163,11 @@ class ClaudeConversation:
                     if cancelled := self.tool_tasks.get(event.get("request_id")):
                         cancelled.cancel()
                 else:
+                    if event.get("type") == "result" and event.get("session_id") in (
+                        None,
+                        self.thread_id,
+                    ):
+                        self.active = False
                     await self.events.put(event)
         finally:
             for future in self.pending.values():

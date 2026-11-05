@@ -196,6 +196,9 @@ inside that viewport, which adjusts when summaries wrap and counts the list's ow
 between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a visible caption
 counts with the header (2026-10-19). Settings navigation scrolls
 horizontally on narrow screens, and the plugin content stays within its column.
+Settings → Activity (owner only, 2026-11-05) counts conversational sessions by `plugin` and status,
+next to run plugins and skill2env. It reads the session rows as they are and writes nothing
+(`services/activity.py`, `okf/architectures/gcp-control-plane.md`).
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
@@ -370,6 +373,9 @@ read supplies these references without a second history query. Overlapping conne
 keep the union of authorized references until their final connection closes; a slower
 snapshot cannot remove another connection's source wake.
 Each auth wake rechecks the durable sources even when the command revision is unchanged.
+Task-share deletion cannot revoke an admitted runtime: Task QA requires an admin,
+and task visibility grants admins access independently of shares. The targeted share
+hint remains available if runtime admission later includes shared readers.
 Transcript text, answer writes and checkpoints do not trigger command reads. A LISTEN
 reconnect wakes subscriptions to reread durable state; a new HTTP connection always
 receives a fresh ready snapshot. A listener disconnect wakes existing streams for one
@@ -387,8 +393,11 @@ not exhaust it.
 The Stop watcher waits for native start acceptance before requesting interruption.
 Codex waits for its start reply; Claude and Antigravity wait for the initial native write.
 Each adapter clears this readiness at turn end, so an early Stop also works on the next
-turn. The interrupt request timeout and shutdown grace follow that boundary. The native
-turn cancels its interrupt subscription before checkpoint publication.
+turn. Native readers retire the matching active turn before event dispatch or
+Antigravity trace persistence can wait. A later Stop preserves successful and failed
+native outcomes. The same adapter can run the next turn. The interrupt request timeout
+and shutdown grace follow native start acceptance. The native turn cancels its
+interrupt subscription before checkpoint publication.
 
 A terminal session transition records `execution_ended_at`. A new generation clears that
 time and the previous generation's heartbeat. Task QA usage backfill requires execution

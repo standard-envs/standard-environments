@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-polling-worker-wakes"
+  at: "2026-11-05T23:06:21Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation and reconnect paragraphs and inventory groups 1 and 6 against the listener, worker service, child runner, image-build exception handling and migration chain. Other note bodies, browser flows, schedules and deployment were not re-verified."
+  details: "Document existing cancellation and disconnect callbacks, qualify inventory groups 1 and 6, remove the redundant listener exception arm, and serialize the worker migration after the live-activity revision. Fresh-database listener, cancellation and real child cleanup checks verify the retained behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-worker-wakes"
+  at: "2026-11-05T23:06:21Z"
+  kind: reread
+  status: pass
+  method: "Read only the worker cancellation and reconnect paragraphs against the listener callback, certification runner, image-build exception handling and migration chain. Other note bodies, browser flows, schedules and deployment were not re-verified."
+  details: "Document existing cancellation and disconnect callbacks, remove the redundant listener exception arm, and serialize the worker migration after the newly merged live-activity revision. Existing fresh-database listener, cancellation and real child cleanup checks verify the retained behavior."

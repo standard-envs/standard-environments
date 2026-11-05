@@ -3,8 +3,8 @@
 #
 # dimension  the judge that scores it: analysis, evidence, recommendations, synthesis or hazards.
 #            Every negative row is a hazard; every hazard is negative.
-# weight     positive rows are relative within their dimension (the generator scales them to sum
-#            to 1); a hazard found subtracts its full weight from the reward.
+# weight     relative within its dimension (Reward Kit's weighted mean scales them); a hazard's
+#            negative weight renders as `negate = true` at the same size, scoring the hazard's absence.
 # type       binary, or rubric with `levels` (worst first).
 # applies    always; previous (an earlier analysis's suggestions are staged); keyed (the staged
 #            runs carry hidden judge criteria); multi_step (a staged trial has several steps).

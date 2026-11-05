@@ -100,12 +100,12 @@ The rules are in `CLAUDE.md`:
     dir is this repository's main checkout, and only that checkout's copy of the script, so no
     other repository's files are ever executed; Codex runs a new or changed hook only after it
     is trusted in `/hooks`.
-17. Polling is forbidden in every layer, including a browser `refetchInterval` or
-    `setInterval` that re-reads server state, because it spends requests, database reads and
-    worker time asking about state that has not changed: a page, job, run or row waits for an
-    event (a Postgres NOTIFY pushed to the browser over SSE, a Temporal signal, a Pub/Sub
-    message, a storage notification), and the only timer is one batched reconcile across all
-    of them (`CLAUDE.md` Code rule 10).
+17. Polling is forbidden in every layer, including timers, timed waits and hidden dependency
+    behavior that repeatedly reads unchanged state; a page, job, run or row waits for an event,
+    and the only recurring state-recovery timer is one bounded batched reconcile (`CLAUDE.md`
+    Code rules 10 and 11); failure-only backoff, lease and activity keepalives, one-shot
+    deadlines and expiry, event batching, and necessary safety sampling remain permitted
+    when they do not repeatedly read unchanged application state.
 18. Start from what already runs: the first design offered is the smallest change to existing
     code and infrastructure, and a new component (proxy, service, platform, sidecar) is
     proposed only with the reason the existing pieces cannot do the job (`CLAUDE.md` Plans rule 2).
