@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-content"
+  at: "2026-11-05T22:30:29Z"
+  kind: reread
+  status: pass
+  method: "Read the content validators and input models against this note; no route or UI behavior was evaluated."
+  details: "Added the content-only contract and its limits."

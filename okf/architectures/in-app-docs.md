@@ -13,6 +13,9 @@ covers:
   - "services/api/src/ge_api/db/schema_revision.py"
   - "services/api/migrations/versions/20261105_collaborative_docs.py"
   - "services/api/tests/test_docs_foundation.py"
+  - "services/api/src/ge_api/services/docs_content.py"
+  - "services/api/tests/test_docs_content.py"
+  - "services/api/tests/fixtures/docs-editor-blocknote.json"
 ---
 
 # In-app documentation persistence
@@ -72,3 +75,10 @@ audiences. Decision tests reject invalid inserts and updates after valid outcome
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Documentation API authorization and browser behavior belong to later rollout steps.
+
+## Content contracts
+
+Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
+links use web, mail, fragment or application-relative destinations, and images reference
+uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
+the creation route slug. This layer defines contracts only; it adds no routes.
