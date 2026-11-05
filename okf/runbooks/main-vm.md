@@ -748,7 +748,7 @@ A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow`
 exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow, then
 runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
 60 s, a failed release leaves it failed with the commit still pending, and the next deploy
-warns about a pending commit with no unit. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
+warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
 an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. Workflows
 the worker registers are classified in `test_beast_release_defer.py`.
 
