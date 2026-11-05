@@ -857,7 +857,7 @@ def _mapped_source_readers(path: str) -> list[str]:
     current = coverage_map()
     if current is None:
         return []
-    # Review (#1503): recorded readers intentionally stay narrower than all imports;
+    # Recorded readers intentionally stay narrower than all imports;
     # unchanged helper imports elsewhere do not override the chosen map policy.
     return (
         recorded_readers(path)

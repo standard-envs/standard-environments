@@ -54,3 +54,17 @@
   status: pass
   method: "Read the source-link and cache paragraphs against the final narrow-reader short-circuit before transitive lookup, the new real-data parity failure and both focused regression cases. Checked that the import-only policy fixture does not call source functions. Other judging, release and watcher sections were not re-read."
   details: "Keep direct/helper and immediate recorded-importer readers narrow; transitive recorded readers and conftest folders are fallbacks only when those readers are absent. Preserve bounded cache publication and per-selection reader memoization."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T22:40:02Z"
+  kind: reread
+  status: pass
+  method: "Read both cache paragraphs against the real touched_surfaces fresh-process regression, its mapped/no-map fixture and exact restored production source. Read the four-callsite mutation proof, whose only failures were warm parse counts, and the 26-pass restored cache file. The selector AST is unchanged from the 13bd performance measurement; unrelated note sections were not re-read."
+  details: "Add actual selector persistence coverage across fresh processes, retaining unit scope/fingerprint tests. Count three cold fixture import parses and zero warm parses while preserving exact selected targets. Remove the policy comment review-history prefix; production behavior is unchanged."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-05T22:40:02Z"
+  kind: reread
+  status: pass
+  method: "Read both cache paragraphs against the real touched_surfaces fresh-process regression, its mapped/no-map fixture and exact restored production source. Read the four-callsite mutation proof, whose only failures were warm parse counts, and the 26-pass restored cache file. The selector AST is unchanged from the 13bd performance measurement; unrelated note sections were not re-read."
+  details: "Add actual selector persistence coverage across fresh processes, retaining unit scope/fingerprint tests. Count three cold fixture import parses and zero warm parses while preserving exact selected targets. Remove the policy comment review-history prefix; production behavior is unchanged."

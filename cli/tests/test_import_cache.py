@@ -36,6 +36,27 @@ with ImportCache(Path(path), fingerprint.encode()):
 print(json.dumps({'names': sorted(names), 'parses': len(calls)}))
 """
 
+SELECTOR_PROBE = """
+import ast, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts import run_touched_tests as gate
+watched = {Path(path).read_text() for path in (
+    'cli/src/ge_fixture/target.py', 'cli/src/ge_fixture/dependency.py',
+    'cli/tests/test_target.py',
+)}
+original = ast.parse
+calls = []
+def parse(source, *args, **kwargs):
+    'Count fixture import extraction without the separate launcher-payload scan.'
+    if source in watched:
+        calls.append(source)
+    return original(source, *args, **kwargs)
+ast.parse = parse
+selection = gate.touched_surfaces(['cli/src/ge_fixture/target.py'])
+print(json.dumps({'selection': selection, 'parses': len(calls)}))
+"""
+
 
 def _probe(
     path: Path,
@@ -241,6 +262,77 @@ def test_documentation_selection_does_no_import_cache_io(
         False,
         [],
     )
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_real_selector_reuses_imports_across_fresh_processes(
+    tmp_path: Path, mapped: bool
+) -> None:
+    """Real mapped and fallback routes reuse fixture imports with identical targets."""
+    files = {
+        "cli/src/ge_fixture/target.py": "from . import dependency\n",
+        "cli/src/ge_fixture/dependency.py": "VALUE = 1\n",
+        "cli/tests/test_target.py": (
+            "from ge_fixture import target\n\ndef test_target():\n    assert target\n"
+        ),
+        "cli/tests/test_child.py": (
+            "import subprocess, sys\n\ndef test_child():\n"
+            "    subprocess.run([sys.executable, '-m', 'ge_fixture.target'])\n"
+        ),
+    }
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run(
+        [
+            *git,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    if mapped:
+        commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        (tmp_path / ".git/ge-coverage-map.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "commit": commit,
+                    "recorded": "2026-11-05T00:00:00+00:00",
+                    "files": {},
+                }
+            )
+        )
+    results = []
+    for _ in range(2):
+        result = subprocess.run(
+            [sys.executable, "-c", SELECTOR_PROBE, str(Path(gate.__file__).parents[1])],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        results.append(json.loads(result.stdout))
+    expected = ["cli/tests/test_child.py", "cli/tests/test_target.py"]
+    if not mapped:
+        expected.append("cli/tests")
+    assert results[0]["selection"] == results[1]["selection"] == [expected, False, []]
+    assert results[0]["parses"] == 3
+    assert results[1]["parses"] == 0
+    assert (tmp_path / ".git/ge-import-cache.json").is_file()
 
 
 def test_selector_scopes_persistence_and_fingerprints_its_extractor(
