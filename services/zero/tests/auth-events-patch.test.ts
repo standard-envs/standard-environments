@@ -3,7 +3,7 @@ import {copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:f
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import test from 'node:test';
-import {applyAuthEventsProofPatch} from '../src/auth-events-patch.ts';
+import {applyAuthEventsProofPatch} from '../proof/auth-events-patch.ts';
 
 const sourceRoot = resolve(import.meta.dirname, '../node_modules/@rocicorp/zero');
 const files = ['zero-protocol/src/query-server.js', 'zero-cache/src/custom-queries/transform-query.js',

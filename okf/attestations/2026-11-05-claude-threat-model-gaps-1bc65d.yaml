@@ -1,0 +1,56 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T15:21:12Z"
+  kind: reread
+  status: pass
+  method: "Read each new row and table cell against its cited source: workos-identity-lifecycle.md lines 158-165, deps.get_current_user, api_keys (cap and hourly rate), run_purge_route (admin plus preview token), human_reviews.py line 110 CSP, web/next.config.ts and web/src/proxy.ts (no security headers), config.dev_header_is_local_only, the evidence control row (counted_evidence since 2026-10-19) for the score-counting degradation row, and the runbooks folder list; the degradation rows citing TM-11, TM-13, TM-22, TM-25 and TM-30 restate those rows, not their code. Not checked: WorkOS dashboard settings, load balancer or Cloud Run headers, whether the role comes from the database or the token. The existing 26 rows whose review dates passed were not re-read and keep their dates."
+  details: "Adds TM-31 to TM-35 (account takeover at sign-in, session outliving revocation, no incident runbook, browser security headers, single-approver admin actions), extends TM-13 and TM-22, adds a Degradation policy section, records that the TM-01 dev-header acceptance lapsed on 2026-10-17, and adds six sources."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T16:47:54Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 1475: re-read TM-13, TM-32 and TM-35 against their code. TM-13: run_purges.RunPurge and RunPurgeJobOutcome (requested_by, filters, job_ids, per-job outcomes), ApiKeyEvent, and an rg of db/tables for actor columns (dataset_pipelines.requested_by, analyses.DeletedAnalysisRun.deleted_by); other tables were not searched by meaning. TM-32: oidc_identity.authenticate (sid required, unused after validation), api_keys.authenticate, DatabasePrincipalRepository.resolve/_principal (inactive or tombstoned refused, role read from users), and the identity-sync interval and gateway-key/stream/compute paragraph in workos-identity-lifecycle.md. TM-35: routers/run_purge.py (principal discarded on preview) and services/run_purge.py _store_preview/_consume_preview/execute_purge (owner_id None on both sides, 600 s TTL, delete-returning consume). The rest of the note was not re-read."
+  details: "TM-13 lists the per-feature actor records (api_key_events, run_purges with outcomes, requested_by/deleted_by columns) instead of naming api_key_events alone. TM-32 separates what already holds (deleted, inactive and demoted accounts refused on the next request; user.deleted ingested each sync) from what does not (WorkOS session revocation, open streams, running compute, gateway keys). TM-35 drops the same-admin preview claim: admin previews carry no owner, so any admin with the token can execute. Adds sources for services/run_purge.py and services/identity.py."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T16:48:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only: named because security-threat-model.md changed (TM-13, TM-22, TM-31 to TM-35, the Degradation policy and the TM-01 lapse note). Searched this note for TM- row ids, audit, purge, session, revocation, sign-in, security headers, incident and degradation. Its owned-deletion paragraph describes owner-scoped hashed preview tokens (five per owner), which TM-35's corrected wording (admin previews carry no owner) agrees with; its sharing 'audit record' is not one TM-13 claims to list exhaustively. No sentence here rests on the changed rows. Not re-read otherwise."
+  details: "Threat model rows TM-13, TM-22 and TM-31 to TM-35, a Degradation policy section and the TM-01 lapse note changed; nothing this note describes changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T16:57:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 1475: re-read TM-32's WorkOS deletion claim against identity_lifecycle.WorkOSDeletionFeed.fetch (limit=100, order asc), IdentityLifecycle.reconcile (one fetch per call) and services/api/scripts/reconcile_workos_identities.py (one page per pass), with the 300 s interval from workos-identity-lifecycle.md. Re-read TM-33's runbook claim against platform-gateway-cloud-run.md 'Rotate or tear down', temporal-server.md (CA replacement after a client-key leak), main-vm.md (Temporal client rotation) and relay-operations.md 'Leaked or stuck connector', after an rg of okf/runbooks for rotat/leak/compromis. The rest of the note was not re-read."
+  details: "TM-32 says a WorkOS deletion applies when a sync reaches its event, one page of up to 100 per 300 s pass, not at the next sync. TM-33 lists the per-component rotation and leak steps the runbooks already hold, and keeps the gap: no owner, session or job invalidation, log replay, notification, or end-to-end incident runbook."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T17:04:49Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 on PR 1475. TM-22: listed every google_monitoring_alert_policy in infra (alerting.tf: CRITICAL and ERROR log lines incl. identity-sync, failed jobs, missed run events, uptime; main_vm.tf: Cloud SQL memory and lock waits; zero.tf: storage/WAL) and searched infra and okf for auth, 401/403, deny, revocation, login, MTTD/MTTC, revocation propagation and alert lag; no alert or document defines a security target. Operational runbooks were searched by keyword, not read in full. Degradation row for audit writes: read api_keys.issue/revoke and issue_own_key/revoke_own_key (event added in the key change's own transaction) and execute_purge (RunPurge committed before _purge_one_job; outcomes recorded after each job). The rest of the note was not re-read."
+  details: "TM-22 names the alert policies that exist and why none is a security target. The Degradation policy's audit-write row moves from Required to Partial: API-key events and the purge header fail closed; per-job purge outcomes and other admin actions do not."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T17:14:51Z"
+  kind: reread
+  status: pass
+  method: "Review round 4 on PR 1475 (Codex Security Review): re-read TM-32 against api_keys (authenticate resolves only the stored key and principal_for; issue_own_key has no session field), schemas.py ApiKeyCreate expires_in_days default 90, 1 to 365, tables/identity ApiKey (no session column), and workos-auth-foundation.md self-service keys (browser session only, key-bearing requests refused 403). The rest of the note was not re-read."
+  details: "TM-32 adds the self-service API key minted from a session, which outlives that session's revocation (90 days default, up to 365, no session link), and its mitigation: record the minting session and revoke its keys, or a per-account revocation epoch, with TM-31 step-up before key creation."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T17:19:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 on PR 1475 (Graphite): compared TM-35's parenthetical against the TM-23 row in the same note, whose Mitigate cell says 'dual control where warranted'. The rest of the note was not re-read."
+  details: "TM-35 quotes TM-23 as listing dual control only where warranted, instead of as Required."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/threat-model-gaps"
+  at: "2026-11-05T17:31:22Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 on PR 1475 plus a full pass over every claim this PR adds (TM-13 and TM-22 additions, TM-31 to TM-35, the Degradation policy rows, the TM-01 lapse note). New reads this round: routers/task_qa_sessions.py (IDLE_REAUTHORIZE_SECONDS=60, read_principal), routers/trials.py and services/trial_stream.may_continue_trial_stream (sharing re-checked against the opening principal), routers/live.py (no re-check), api_keys authenticate expires_at, routers/human_reviews.review_document (text/plain), web/src/components/human-review-reader.tsx (srcDoc, sandbox=''), services/human_review_renderer.py (CSP meta), workos-auth-foundation.md WORKOS_COOKIE_MAX_AGE row, main-vm.md Cloudflare tunnel; for TM-31, deps.py 429 paths (per-user slots, not auth limits), an rg for step-up/auth_time/max_age (none), workos-identity-lifecycle.md line 160 (MFA/recovery undecided) and the actor table's credential-stuffing row; for TM-33, the Signed runner publication authority section and services/upload_secrets.py; for the degradation rows, config.dev_header_is_local_only and is_local_environment, and trial_policy.counted_evidence. WorkOS dashboard settings and hosted env values were not checked."
+  details: "TM-32 credits Task QA stream re-authorization, narrows the stream gap to trial and live-event streams, adds key expiry to when a session-minted key stops, and records the web cookie lifetime setting. TM-34 credits the human-review iframe sandbox and the rendered document's CSP meta instead of the route's response header, and names the Cloudflare edge as unchecked."
