@@ -17,6 +17,7 @@ from time import time as _now
 from uuid import uuid4
 
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from ge_api.services.harbor_dataset_curate import CurationRefused
 
@@ -56,13 +57,26 @@ _ATTEMPT_MARKERS: ContextVar[list[Path] | None] = ContextVar(
 def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
     """Heartbeat while the activity runs so a lost attempt is retried in minutes."""
 
-    async def beat(markers: list[Path]) -> None:
-        """Heartbeat and refresh the work dirs' markers until cancelled."""
+    async def beat(markers: list[Path], work_task: asyncio.Task, stale: list[Path]):
+        """Heartbeat and refresh the markers; stop the work once one cannot be."""
+        refreshed: dict[Path, float] = {}
         while True:
             activity.heartbeat()
+            now = _now()
             for marker in markers:
-                with suppress(OSError):  # best effort: only the heartbeat call decides
+                last = refreshed.setdefault(marker, now)
+                try:
                     os.utime(marker)
+                    refreshed[marker] = now
+                except FileNotFoundError:
+                    refreshed.pop(marker, None)  # its attempt already finished
+                except OSError:
+                    if now - last > _STALE_MARKER_AGE.total_seconds() / 2:
+                        stale.append(marker)
+            if stale:
+                # Past half the window a sweep may remove a dir that is still in use.
+                work_task.cancel()
+                return
             await asyncio.sleep(_HEARTBEAT_INTERVAL.total_seconds())
 
     @functools.wraps(work)
@@ -72,14 +86,22 @@ def _heartbeating[**P, R](work: Callable[P, Awaitable[R]]) -> Callable[P, Awaita
             return await work(*args, **kwargs)
         cancelled = _CancelFlag()
         markers: list[Path] = []
+        stale: list[Path] = []
         _ATTEMPT_CANCELLED.set(cancelled)
         _ATTEMPT_MARKERS.set(markers)
-        beating = asyncio.create_task(beat(markers))
+        current = asyncio.current_task()
+        assert current is not None
+        beating = asyncio.create_task(beat(markers, current, stale))
         try:
             return await work(*args, **kwargs)
         except asyncio.CancelledError:
             # Off the loop: `cancel` waits for an install, which must not stall it.
             threading.Thread(target=cancelled.cancel, daemon=True).start()
+            if stale:
+                raise ApplicationError(
+                    f"liveness marker {stale[0].name} could not be refreshed",
+                    type="curating_marker_stale",
+                ) from None
             raise
         finally:
             beating.cancel()

@@ -103,3 +103,10 @@
   status: pass
   method: "Read the changed clause against curate_dataset's should_stop poll and _curate_candidate; test_a_stop_request_ends_curation_between_members failed without the poll and passes with it. The rest of the note was not re-read."
   details: "Curate row says a cancelled attempt stops between members."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T00:03:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause against the heartbeat loop's refresh bookkeeping and the wrapper's ApplicationError in dataset_attempts.py; test_an_attempt_that_cannot_refresh_its_marker_stops_with_a_named_error failed on the previous code and passes now. The rest of the note was not re-read."
+  details: "Curate row says an attempt that cannot refresh its marker stops with curating_marker_stale."

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 from test_dataset_activities import (
     _curated_fixture,
     _workflow_input,
@@ -504,3 +505,42 @@ def test_cancelling_does_not_block_the_event_loop_during_an_install(
         pytest.fail("cancelling blocked the event loop while an install held the lock")
 
     assert outcome == [True, True]
+
+
+async def test_an_attempt_that_cannot_refresh_its_marker_stops_with_a_named_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never keep working in a dir a sweep may remove once the marker has gone stale."""
+    clock = [1_000_000.0]
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts._now", lambda: clock[0])
+    monkeypatch.setattr(activity, "in_activity", lambda: True)
+    monkeypatch.setattr(activity, "heartbeat", lambda *details: None)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_attempts._HEARTBEAT_INTERVAL",
+        timedelta(milliseconds=20),
+    )
+
+    def refuse(path, times=None):
+        """Fail like a marker on a read-only or foreign-owned file."""
+        raise PermissionError(path)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_attempts.os.utime", refuse)
+    flags: list[_CancelFlag] = []
+
+    @_heartbeating
+    async def work() -> None:
+        """Register a marker, then run while the fake clock passes the half window."""
+        _attempt_root(tmp_path / "envelopes" / "run-id", "curating")
+        flag = _ATTEMPT_CANCELLED.get()
+        assert flag is not None
+        flags.append(flag)
+        for _ in range(100):
+            clock[0] += 120
+            await asyncio.sleep(0.03)
+
+    with pytest.raises(ApplicationError) as caught:
+        await work()
+
+    assert caught.value.type == "curating_marker_stale"
+    assert await asyncio.to_thread(flags[0].wait, 5), "the flag was never raised"
+    assert clock[0] < 1_000_000.0 + 100 * 120  # stopped well before the work ended
