@@ -933,11 +933,15 @@ class AdmissionCancelled(Exception):
     """A scan stopped because its caller asked it to; it reports nothing."""
 
 
-def _stop_if_asked() -> None:
-    """Raise `AdmissionCancelled` once the running scan's caller asks it to stop."""
+def _stop_if_asked(opened: _OpenedRegular | None = None) -> None:
+    """Raise `AdmissionCancelled` once the scan's caller asks it to stop, closing the
+    file being read first so a cancelled scan leaves no descriptor open."""
     should_stop = _SHOULD_STOP.get()
-    if should_stop is not None and should_stop():
-        raise AdmissionCancelled
+    if should_stop is None or not should_stop():
+        return
+    if opened is not None:
+        _close_regular(opened)
+    raise AdmissionCancelled
 
 
 def _read_opened(opened: _OpenedRegular) -> bytes | None:
@@ -946,7 +950,7 @@ def _read_opened(opened: _OpenedRegular) -> bytes | None:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
             chunks.append(chunk)
-            _stop_if_asked()
+            _stop_if_asked(opened)
     except OSError:
         return None
     return b"".join(chunks)
@@ -1982,7 +1986,7 @@ def _index_task_tree_manifests(
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
-            _stop_if_asked()
+            _stop_if_asked(opened)
             scanned += len(chunk)
             if scanned > budget:
                 # Aggregate ceiling: millions of short rows must fail fast, not
@@ -2084,7 +2088,7 @@ def _digest_regular_streaming(
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
-            _stop_if_asked()
+            _stop_if_asked(opened)
             hasher.update(chunk)
     except OSError:
         _close_regular(opened)

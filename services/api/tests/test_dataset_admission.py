@@ -924,6 +924,35 @@ def test_a_stop_request_ends_a_full_admission_scan_at_its_next_read(
     assert len(unstopped) > 3  # the stopped scan was cut short, not just finished
 
 
+def test_a_scan_cancelled_at_any_read_leaves_no_descriptor_open(
+    tmp_path: Path,
+) -> None:
+    """Whichever read the stop lands on, the file it was reading gets closed."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    reads: list[int] = []
+    validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        should_stop=lambda: reads.append(1) is None and False,
+    )
+    open_before = len(os.listdir("/proc/self/fd"))
+
+    for stop_at in range(1, len(reads) + 1):
+        polls: list[int] = []
+
+        def stop_here(stop_at: int = stop_at, polls: list[int] = polls) -> bool:
+            """Ask the scan to stop on poll `stop_at`."""
+            polls.append(1)
+            return len(polls) >= stop_at
+
+        with pytest.raises(AdmissionCancelled):
+            validate_dataset_admission(
+                tmp_path, definition, mode="full", should_stop=stop_here
+            )
+        assert len(os.listdir("/proc/self/fd")) == open_before, f"poll {stop_at}"
+
+
 def test_full_admission_report_projects_approved_metadata_and_task_trees(
     tmp_path: Path,
 ) -> None:
