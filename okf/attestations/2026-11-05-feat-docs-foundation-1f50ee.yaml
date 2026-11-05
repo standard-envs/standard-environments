@@ -1,0 +1,12 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T20:10:13Z"
+  kind: reread
+  status: pass
+  method: "Read both architecture notes against docs table models, both migrations, runtime head and live_changes subject admission; no docs API or UI exists in this foundation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T20:10:13Z"
+  kind: reread
+  status: pass
+  method: "Read both architecture notes against docs table models, both migrations, runtime head and live_changes subject admission; no docs API or UI exists in this foundation."

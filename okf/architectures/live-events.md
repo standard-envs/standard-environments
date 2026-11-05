@@ -96,6 +96,8 @@ columns gets only the insert-and-delete trigger.
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
+| `docs` | none | any signed-in viewer: publication and public contributions |
+| `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 
 ## API: one stream per tab
@@ -175,3 +177,11 @@ Server-side timers stay as they are and are listed in the PR: Zero's publication
 retransform, the Zero VM release read, Deploy's report reads, the bucket trial stream's
 fixed re-ask in `routers/trials.py`, and `_wait_for_endpoint` in `studio_control.py`, which
 re-reads trial use every 2 s before applying Studio settings.
+
+## Documentation changes
+
+Documentation tables notify the shared `docs` reader subject after a publication
+or public contribution commits. Private draft writes notify `docs_drafts`, admitted
+only for Admin and Dev operators. Comment events follow their stored, immutable
+audience, so publication does not expose a draft-created thread. Both subjects reuse
+the tab's existing SSE stream; this foundation adds no docs reader or API.
