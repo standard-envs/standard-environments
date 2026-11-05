@@ -38,6 +38,7 @@ case "$1 $2" in
     f="$FAKE/running.$n"; [[ -e "$f" ]] || f="$FAKE/running"
     jq -nR '[inputs | select(length > 0) | {execution: {workflowId: .}}]' <"$f" ;;
   "workflow result")
+    [[ ! -e "$FAKE/result-fails" ]] || exit 1
     while [[ "$1" != --workflow-id ]]; do shift; done
     grep -vx "$2" "$FAKE/running" >"$FAKE/running.tmp" || true
     mv "$FAKE/running.tmp" "$FAKE/running" ;;
@@ -351,5 +352,19 @@ def test_a_listing_failure_inside_the_unit_release_is_retried_not_given_up(
     result = _apply(box)
 
     assert result.returncode == 1
+    assert not box.calls("systemctl --user restart")
+    assert box.pending == NEW
+
+
+def test_a_failed_wait_exits_for_systemd_to_back_off_and_restart(box: Box) -> None:
+    """A `result` that fails at once must not spin against Temporal."""
+    box.running(["dataset-publish-1"])
+    box.run(NEW)
+    (box.fake / "result-fails").write_text("")
+
+    result = _apply(box)
+
+    assert result.returncode == 1
+    assert len(box.calls("temporal workflow result")) == 1
     assert not box.calls("systemctl --user restart")
     assert box.pending == NEW

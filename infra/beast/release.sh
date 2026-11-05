@@ -37,14 +37,14 @@ in_flight() {
 }
 
 if [[ "${1:-}" == "--apply" ]]; then
-  # Each wait ends when a workflow closes; a failed `result` (a failed workflow, a dropped
-  # connection) only sends the loop back to the listing, which is the truth.
-  # No sleep here: `result` blocks until the close, and a pause would be the polling SE forbids.
+  # Each wait ends when a workflow closes. A failed `result` (a workflow that closed as
+  # failed, an auth error) exits 1, so systemd's RestartSec is the backoff and the
+  # restarted unit lists again; the loop never sleeps, as polling is forbidden.
   while :; do
     ids="$(in_flight)"
     if [[ -n "${ids}" ]]; then
       while read -r id; do
-        temporal_cli workflow result --workflow-id "${id}" >/dev/null || true
+        temporal_cli workflow result --workflow-id "${id}" >/dev/null || exit 1
       done <<<"${ids}"
       continue
     fi
