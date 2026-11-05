@@ -1410,10 +1410,12 @@ describe("BenchmarksPage", () => {
 
     renderPage();
 
-    expect(await screen.findByRole("link")).toHaveAttribute(
+    // The Library | Community switch links too; the card is the link that names its benchmark.
+    expect(await screen.findByRole("link", { name: /Apex Agents/ })).toHaveAttribute(
       "href",
       "/benchmarks/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
     );
+    expect(screen.getByRole("link", { name: "Community" })).toHaveAttribute("href", "/benchmarks/custom");
   });
 
   it("never doubles the org prefix when name already carries it", async () => {

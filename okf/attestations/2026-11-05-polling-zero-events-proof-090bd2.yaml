@@ -26,3 +26,10 @@
   status: pass
   method: "Read the busy-lock experiment section against the proof patcher, raw-socket harness and candidate-safe.log/checks-safe.log. Both sends were held under the real syncer lock across expiry; raw wire and decoded positive controls passed with authorization checks intact. Other architecture sections and hosted behavior were not reverified."
   details: "Move the patcher outside deployable src and add busy-lock expiry coverage; production timers remain unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T21:25:16Z"
+  kind: reread
+  status: pass
+  method: "Read the local proof lifecycle, raw-socket readiness and pre-expiry barrier assertion against the retained candidate-safe.log. Added only ownership/setup comments, the missing timing-helper docstring and the experiment limitation. Other note sections and runtime behavior were not reverified."
+  details: "Keep the existing fixed-token setup precondition and one cleanup owner; no speculative scenario framework or runtime change."
