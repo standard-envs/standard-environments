@@ -165,8 +165,9 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 1. **Settings.** An admin picks the CLI, model, effort and one of their own credentials under
    Settings, then Plugins, and who may launch (everyone, admins, off).
 2. **Launch.** `POST /analyses/launch` checks the setting, the caller's access to the target, the
-   credential and the model, and inserts a queued `analyses` row with the pick copied onto it, so a later settings change
-   never alters the run.
+   credential and the model, and inserts a queued `analyses` row with the pick copied onto it. A
+   later settings change never replaces that pick, but turning the plugin off, limiting it to
+   admins or withdrawing the credential refuses the queued run before it launches.
 3. **Stage.** The control worker's `PluginRunWorkflow` calls the target's read routes as the
    launcher, records the responses (`responses.json`), names each trial file the trial record
    holds, adds `previous-recommendations.json` (a picked earlier analysis plus the benchmark's
@@ -179,9 +180,12 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 5. **Check.** After a clean exit, `ra_restore.py` replays fetch, previous recommendations and plan
    from freshly staged inputs, then `ra_report.py finish --partial` runs from an untouched copy of
    the skill, without egress, within 600 s. A failure stores no report and fails the run.
-6. **File.** The report is stored as one layer; the worker marks the analysis ready, deletes the
-   secret, and turns `results.csv`, `findings.json` and `recommendations.json` into attempt,
-   miss, issue and verdict rows. The workflow waits for the job's end event with no timer.
+6. **File.** The report is stored as one layer; the worker marks the analysis ready and deletes
+   the secret. For a round, run group or jobs target it also turns `results.csv`, `findings.json`
+   and `recommendations.json` into attempt, miss, issue and verdict rows; a comparison's report
+   stays a report. The workflow waits for the job's end event with no timer of its own, and the
+   worker's one batched reconcile (every `reconcile_interval_seconds`, 300 s by default) wakes a
+   run whose end event was missed.
 7. **Loop.** The next analysis of the same tasks reads those issues as memory and owes none a
    verdict. An admin can take an `agent_setup` issue to Task QA's Refine, apply the reviewed edit
    to the Prompts workspace, and run edited against committed prompts; the app's paired verdicts
@@ -227,7 +231,7 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 | Date | Decision | Reason | Source |
 |---|---|---|---|
 | 2026-10-12 | Scripts are stdlib-only and every fetch is a GET | Each script runs under a bare `python3`; the one write is `ra_publish.py` | PR #827, `ra_common.py` |
-| 2026-10-12 | Plugins are folders the app loads as data | A second plugin is a second folder, never a code change | PR #827 |
+| 2026-10-12 | Plugins are folders the app loads as data | A second plugin's manifest, settings, launch route and run need only a folder; the Analyze button names `run-analysis` (`ANALYZE_PLUGIN`), so a second plugin brings its own control | PR #827 |
 | 2026-10-14 | Scripts own every number | Recorded analyses stated counts no script produced | PR #941 |
 | 2026-10-14 | Suggestions never restate grading criteria | Three of six recorded analyses turned hidden criteria into advice | PRs #941, #1237 |
 | 2026-10-15 | Eval inputs live in the content store, not git | 55 to 261 MB of run files per case | PR #950 |
@@ -238,7 +242,7 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 | 2026-10-21 | One page per problem and configuration, never joined | "each task for each model has a analysis file" | PRs #1139, #1237, principal |
 | 2026-10-21 | Helpers, one per 3 pending tasks, at most 6 | One group agent stopped early and 142 of 240 tasks were never written (analysis `2f4c470b`); the numbers are the principal's | PR #1129 |
 | 2026-10-27 | The agent's inputs sit in `$HOME/inputs`, outside the skill folder | Codex watches skill roots; analysis `fa343624` died with "No file descriptors available" | PR #1234 |
-| 2026-10-30 | The workflow waits for events, never a timer | No polling in any layer | PR #1300 |
+| 2026-10-30 | The workflow waits for events, never a timer | No per-run polling; one batched reconcile across all runs catches a missed event | PR #1300 |
 | 2026-10-31 | Run files are scrubbed in the job | Scrubbing on the worker held it at about 100% CPU for 38 minutes | PR #1333 |
 | 2026-11-01 | Issues are memory, not owed verdicts | 846 issues made one analysis owe 476 verdicts | PR #1361 |
 | 2026-11-02 | A last agent checks suggestions against the staged criteria | The checker wrote none of the suggestions; only one it quotes under a rule is held back | PR #1375 |
