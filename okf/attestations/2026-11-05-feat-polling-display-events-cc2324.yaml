@@ -19,3 +19,24 @@
   status: pass
   method: "Read only the display consumer, queue notification and deadline paragraphs against run_display_preparation, _wait_for_display_change, the queue update trigger and the committed-event test fixture. Other prepared reads, storage, Zero and the rest of the note were not re-verified."
   details: "Replaced the 0.3-second fixture race with a captured positive database deadline and controlled expiry of the real persisted row without a scheduling notification. Both retry and foreign-lease cases passed; all 17 Display event cases passed, including sole-future-request deletion. This fixture does not measure native-clock timing; production code is unchanged."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/display-backoff-review"
+  at: "2026-11-05T22:46:12Z"
+  kind: reread
+  status: pass
+  method: "Read the display consumer lifecycle and deadline paragraphs against run_display_preparation and _next_display_delay, and the changed transient-failure test. Other prepared reads, storage, Zero and the rest of the note were not re-verified."
+  details: "Documented exponential database-failure backoff and added captured-delay coverage through the 30-second cap; the test has not yet been run. Removed test and PR history from the NOWAIT comment without changing locking."
+- note: "okf/architectures/live-events.md"
+  by: "codex/display-backoff-review"
+  at: "2026-11-05T23:08:02Z"
+  kind: reread
+  status: pass
+  method: "Read only original conversion group 5 against run_display_preparation, _wait_for_display_change, _next_display_delay and the display queue notification trigger. Other inventory groups and the rest of the note were not re-verified."
+  details: "Updated group 5 to describe startup and reconnect draining, queue notifications, deadline waits and bounded failure backoff."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/display-backoff-review"
+  at: "2026-11-05T23:09:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the display consumer lifecycle and deadline paragraphs against run_display_preparation, _next_display_delay and the changed retry test. Ran the targeted retry case with immediate and uncapped in-process mutations, then the unchanged retry, deadline and deletion cases. Other prepared reads, storage, Zero and the rest of the note were not re-verified."
+  details: "Immediate retry and removed-cap mutations fail the captured-delay assertion; the unchanged consumer and deadline/deletion cases pass. NOWAIT behavior is unchanged."
