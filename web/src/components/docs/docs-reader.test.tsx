@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(() => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), select: vi.fn(), pathname: "/benchmarks", follow: false, contextTarget: undefined as string | undefined }));
+const state = vi.hoisted(() => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), select: vi.fn(), pathname: "/benchmarks", admin: false, follow: false, contextTarget: undefined as string | undefined }));
 vi.mock("next/navigation", () => ({ usePathname: () => state.pathname }));
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "reader" } }) }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", () => ({ useDocs: () => ({ slug: "guide", select: state.select, follow: state.follow, contextTarget: state.contextTarget, showInApp: vi.fn() }) }));
 vi.mock("@/data/docs-client", async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request }));
@@ -13,7 +13,7 @@ const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, po
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(() => {
-  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.follow = false; state.contextTarget = undefined; window.history.replaceState(null, "", "/benchmarks");
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.follow = false; state.contextTarget = undefined; window.history.replaceState(null, "", "/benchmarks");
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.request.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
@@ -60,4 +60,16 @@ it("abandons a followed target when navigation leaves its route before metadata 
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
   await act(async () => finish({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1 }));
   expect(state.select).not.toHaveBeenCalled();
+});
+
+
+it("shows creation and stable-ID draft links to operators only", async () => {
+  state.admin = true;
+  const view = mount();
+  expect(await screen.findByRole("link", { name: "Edit draft" })).toHaveAttribute("href", "/docs/page/edit");
+  expect(screen.getByRole("link", { name: "Create page" })).toHaveAttribute("href", "/docs/new/edit");
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(screen.queryByRole("link", { name: "Edit draft" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Create page" })).not.toBeInTheDocument();
 });

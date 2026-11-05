@@ -1,0 +1,27 @@
+---
+type: architecture
+title: "Documentation authoring"
+description: "Operator drafts, publication and revision-aware editing."
+resource: "web/src/components/docs/docs-editor-visual.tsx"
+status: draft
+tags: [architecture, web, documentation]
+sources:
+  - resource: "okf/architectures/in-app-docs.md"
+  - resource: "okf/architectures/docs-rendering.md"
+covers:
+  - "web/src/components/docs/docs-editor*"
+  - "web/src/app/(app)/docs/**/edit/page.tsx"
+---
+
+# Documentation authoring
+
+Admin and Dev operators create and edit private drafts in a full-screen BlockNote
+editor. Edits preserve block IDs, support image upload and Mermaid preview, and
+are saved after 900 ms without further edits. Publishing requires an explicit
+operator action after the current local snapshot has been saved.
+
+Every save, publication and restore uses the expected draft revision. A conflict
+halts autosave and keeps local work until the operator chooses a resolution.
+Recovery stays in memory for the current operator across in-app navigation; role
+change, sign-out and shell unmount clear it. History restores a selected revision
+as a private draft rather than publishing it.

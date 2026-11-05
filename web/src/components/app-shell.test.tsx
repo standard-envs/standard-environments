@@ -106,3 +106,14 @@ describe("AppShell narrow-screen controls", () => {
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 });
+
+it("clears private editor recovery when an operator loses access", async () => {
+  const recovery = await import("@/components/docs/docs-editor-recovery");
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const user = userEvent.setup();
+  renderShell();
+  recovery.rememberDocsRecovery("dev-admin", "page", { slug: "guide", title: "Private", parent_id: null, position: 0, blocks: [], targets: [] }, "revision");
+  expect(recovery.readDocsRecovery("dev-admin", "page")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "contributor" }));
+  expect(recovery.readDocsRecovery("dev-admin", "page")).toBeUndefined();
+});

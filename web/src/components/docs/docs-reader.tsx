@@ -60,7 +60,7 @@ function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; sel
 export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const docs = useDocs();
   const pathname = usePathname();
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [navigationCollapsed, setNavigationCollapsed] = useState(() => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
@@ -143,6 +143,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
         {tree.data && <DocsTree pages={tree.data} selected={selectedSlug} onSelect={select} />}
         {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map((block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={(event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
+        {capabilities.isAdmin && <Link className="mt-4 block border-t border-border-soft px-2 pt-3 text-xs text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>}
         </div>
       </div>}
       </div>
@@ -153,6 +154,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
         {!selectedSlug && !tree.isPending && <p className="text-sm text-muted">No documentation has been published yet.</p>}
         {page.data && <div key={page.data.id} className="space-y-4">
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
+            {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(page.data.id)}/edit`}>Edit draft</Link>}
           </div></header>
           <div ref={article}><DocsBlocks blocks={page.data.blocks} /></div>
           {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map((target) => {

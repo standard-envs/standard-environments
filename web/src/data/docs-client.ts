@@ -40,6 +40,9 @@ export type DocsPage = z.infer<typeof docsPageSchema>;
 export const docsPageSummarySchema = docsPageSchema.omit({ blocks: true, source_refs: true });
 export type DocsPageSummary = z.infer<typeof docsPageSummarySchema>;
 export type DocsView = "published" | "draft";
+export type DocsDraft = Pick<DocsPage, "slug" | "title" | "parent_id" | "position" | "blocks" | "targets" | "source_refs">;
+const revisionSchema = docsPageSchema.omit({ revision_id: true, published_revision_id: true, updated_at: true }).extend({ page_id: z.string(), created_by: z.string(), created_at: z.string() });
+export type DocsRevision = z.infer<typeof revisionSchema>;
 /** Send one authenticated documentation request through the existing API bridge. */
 export async function docsRequest(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}/docs${path}`, init);
@@ -51,6 +54,11 @@ export async function docsRequest(path: string, init?: RequestInit): Promise<unk
   return payload;
 }
 
+/** Encode a JSON mutation without changing the API bridge's authentication. */
+function json(method: string, body: unknown): RequestInit {
+  return { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+}
+
 /** List one page of documentation in its published or private draft view. */
 export async function fetchDocsPages(view: DocsView = "published", signal?: AbortSignal, offset = 0) {
   return z.object({ items: z.array(docsPageSummarySchema), total: z.number(), limit: z.number(), offset: z.number() }).parse(await docsRequest(`/pages?view=${view}&limit=100&offset=${offset}`, { signal }));
@@ -59,6 +67,44 @@ export async function fetchDocsPages(view: DocsView = "published", signal?: Abor
 /** Read a document by its stable route slug. */
 export async function fetchDocsPage(slug: string, view: DocsView = "published", signal?: AbortSignal): Promise<DocsPage> {
   return docsPageSchema.parse(await docsRequest(`/pages/${encodeURIComponent(slug)}?view=${view}`, { signal }));
+}
+
+/** Recover a draft by stable ID even when another operator changed its slug. */
+export async function fetchDocsPageById(id: string, view: DocsView = "draft", signal?: AbortSignal): Promise<DocsPage> {
+  return docsPageSchema.parse(await docsRequest(`/pages/by-id/${encodeURIComponent(id)}?view=${view}`, { signal }));
+}
+
+/** Create a new private draft page. */
+export async function createDocsPage(input: Pick<DocsDraft, "slug" | "title"> & Partial<DocsDraft>): Promise<DocsPage> {
+  return docsPageSchema.parse(await docsRequest("/pages", json("POST", input)));
+}
+
+/** Save only when the draft revision still matches the editor's version. */
+export async function saveDocsPage(id: string, expectedRevisionId: string, draft: DocsDraft): Promise<DocsPage> {
+  return docsPageSchema.parse(await docsRequest(`/pages/${id}`, json("PUT", { ...draft, expected_revision_id: expectedRevisionId })));
+}
+
+/** Explicitly publish the saved revision selected by the editor. */
+export async function publishDocsPage(id: string, expectedRevisionId: string): Promise<DocsPage> {
+  return docsPageSchema.parse(await docsRequest(`/pages/${id}/publish`, json("POST", { expected_revision_id: expectedRevisionId })));
+}
+
+/** Load retained revisions for a page without polling. */
+export async function fetchDocsHistory(id: string, offset = 0) {
+  return z.object({ items: z.array(revisionSchema), total: z.number(), limit: z.number(), offset: z.number() }).parse(await docsRequest(`/pages/${id}/history?limit=100&offset=${offset}`));
+}
+
+/** Restore a previous revision as a new private draft. */
+export async function restoreDocsRevision(id: string, expectedRevisionId: string, revisionId: string): Promise<DocsPage> {
+  return docsPageSchema.parse(await docsRequest(`/pages/${id}/restore`, json("POST", { expected_revision_id: expectedRevisionId, revision_id: revisionId })));
+}
+
+/** Store an image and return its authenticated, same-origin bridge URL. */
+export async function uploadDocsImage(file: File): Promise<string> {
+  const body = new FormData();
+  body.append("file", file);
+  const image = z.object({ sha256: z.string(), url: z.string(), content_type: z.string(), size_bytes: z.number() }).parse(await docsRequest("/images", { method: "POST", body }));
+  return `${API_BASE_URL}/docs/images/${image.sha256}`;
 }
 
 /** Produce stable query keys shared by documentation readers and editors. */
