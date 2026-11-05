@@ -711,6 +711,7 @@ def _hook_make_calls_for_change(
     base_file_text: dict[str, str] | None = None,
     empty_input: bool = False,
 ) -> tuple[list[str], str]:
+    """Build a pushed repository with the real hook's tooling dependencies."""
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
