@@ -26,6 +26,21 @@ from ge_api.services.task_qa import (
 
 COMMAND_CHANNEL = "ge_task_qa_commands"
 KEEPALIVE_SECONDS = 15
+AUTH_SUBJECTS = frozenset(
+    {
+        "user",
+        "credential",
+        "plugin",
+        "task",
+        "job",
+        "group",
+        "analysis",
+        "trial",
+        "benchmark",
+        "draft",
+        "overlay",
+    }
+)
 
 
 class CommandWakes:
@@ -63,10 +78,7 @@ class CommandWakes:
 
     def receive(self, _connection: Any, _pid: int, _channel: str, payload: str) -> None:
         """Route committed command and authorization hints to open subscriptions."""
-        if payload == "auth":
-            self.resync()
-            return
-        if payload.startswith(("user:", "credential:", "plugin:")):
+        if payload.partition(":")[0] in AUTH_SUBJECTS:
             for session_id, streams in self.streams.items():
                 subjects = self.subjects[session_id]
                 if not subjects or payload in subjects:
@@ -84,6 +96,31 @@ class CommandWakes:
 command_wakes = CommandWakes()
 
 
+def context_subjects(contexts: list[dict[str, Any]]) -> set[str]:
+    """Collect authorized references without another database read."""
+    subjects: set[str] = set()
+    for context in contexts:
+        for kind in ("task", "job", "group", "analysis", "trial"):
+            subjects.update(
+                f"{kind}:{value}" for value in context.get(f"{kind}_ids") or []
+            )
+        for key in ("jobs_by_group", "selected_jobs"):
+            for group_id, jobs in (context.get(key) or {}).items():
+                subjects.add(f"group:{group_id}")
+                subjects.update(f"job:{job_id}" for job_id in jobs)
+        for group in context.get("group_snapshots", {}).values():
+            if group.get("custom_benchmark_id"):
+                subjects.add(f"benchmark:{group['custom_benchmark_id']}")
+        for source in context.get("task_sources", []):
+            for kind in ("task", "job", "group", "draft"):
+                if source.get(f"{kind}_id"):
+                    subjects.add(f"{kind}:{source[f'{kind}_id']}")
+            overlay = source.get("skill_overlay")
+            if overlay:
+                subjects.add(f"overlay:{overlay['overlay_id']}")
+    return subjects
+
+
 def command_listener_available(request: Request) -> bool:
     """Check whether the stream can receive committed-change hints."""
     listener = getattr(request.app.state, "trial_stream_authorization_listener", None)
@@ -99,7 +136,8 @@ async def command_snapshot(
     if principal is None:
         raise HTTPException(403, "Conversation owner is inactive")
     await runtime_allowed(db, row, principal)
-    await session_for(db, principal, session_id)
+    contexts: list[dict[str, Any]] = []
+    await session_for(db, principal, session_id, contexts=contexts)
     turn = await db.scalar(
         sa.select(TaskQaTurn)
         .where(TaskQaTurn.session_id == session_id, TaskQaTurn.status.in_(ACTIVE_TURNS))
@@ -112,6 +150,9 @@ async def command_snapshot(
         f"credential:{row.credential_id}",
         f"plugin:{row.plugin}",
     }
+    subjects.update(context_subjects(contexts))
+    if row.benchmark_id:
+        subjects.add(f"benchmark:{row.benchmark_id}")
     if credential:
         subjects.add(f"user:{credential.user_id}")
     command_wakes.identify(session_id, subjects)

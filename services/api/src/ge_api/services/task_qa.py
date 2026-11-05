@@ -581,18 +581,27 @@ async def owned_session(
 
 
 async def session_for(
-    db: AsyncSession, principal: Principal, session_id: UUID, *, lock: bool = False
+    db: AsyncSession,
+    principal: Principal,
+    session_id: UUID,
+    *,
+    lock: bool = False,
+    contexts: list[dict[str, Any]] | None = None,
 ) -> TaskQaSession:
-    """Check conversation ownership and all retained source scopes before reading."""
+    """Check retained source scopes and optionally collect subscription IDs."""
     row = await owned_session(db, principal, session_id, lock=lock)
-    await authorize_context(db, principal, row.benchmark_id, row.context)
+    resolved = await authorize_context(db, principal, row.benchmark_id, row.context)
+    if contexts is not None:
+        contexts.append(resolved)
     checked = {json.dumps(row.context, sort_keys=True)}
     for context in await db.scalars(
         sa.select(TaskQaTurn.context).where(TaskQaTurn.session_id == session_id)
     ):
         key = json.dumps(context, sort_keys=True)
         if key not in checked:
-            await authorize_context(db, principal, row.benchmark_id, context)
+            resolved = await authorize_context(db, principal, row.benchmark_id, context)
+            if contexts is not None:
+                contexts.append(resolved)
             checked.add(key)
     return row
 

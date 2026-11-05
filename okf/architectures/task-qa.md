@@ -358,8 +358,10 @@ Active turns accept Stop for their own ID and ignore replayed running-turn comma
 `command_revision` changes in the source transaction for messages, Stop, generation
 and lease changes. PostgreSQL publishes `ge_task_qa_commands` on commit. Authorization
 sources remain durable in their own tables: their writes publish auth hints without
-locking session rows. User, credential and plugin hints target subscribed sessions;
-evidence privacy, source identity and membership hints wake all subscribed sessions.
+locking session rows. User, credential, plugin, evidence and membership hints target
+subscribed sessions by current and historical authorized references. Status changes
+for unrelated jobs and analyses do not wake quiet chats. The existing authorization
+read supplies these references without a second history query.
 Each auth wake rechecks the durable sources even when the command revision is unchanged.
 Transcript text, answer writes and checkpoints do not trigger command reads. A LISTEN
 reconnect wakes subscriptions to reread durable state; a new HTTP connection always

@@ -14,27 +14,27 @@ SESSION_COLUMNS = (
 )
 # Authorization sources remain durable; their notifications never lock chat rows.
 AUTH_TABLES = (
-    ("users", ("role", "is_active"), "'user:' || r.user_id"),
-    ("user_capabilities", ("user_id", "capability"), "'user:' || r.user_id"),
-    ("user_credentials", ("user_id", "provider", "kind", "expires_at", "revoked_at"), "'credential:' || r.credential_id"),
-    ("plugin_settings", ("launch", "credential_id"), "'plugin:' || r.plugin"),
-    ("tasks", ("visibility", "state", "contributor_id", "digest", "archive_digest"), "'auth'"),
-    ("task_shares", ("task_id", "user_id"), "'auth'"),
-    ("custom_benchmarks", ("owner_id", "archived_at", "deletion_started_at"), "'auth'"),
-    ("custom_benchmark_shares", ("benchmark_id", "user_id", "can_edit"), "'auth'"),
-    ("custom_benchmark_tasks", ("benchmark_id", "task_id"), "'auth'"),
-    ("run_groups", ("submitted_by", "owner_only", "custom_benchmark_id"), "'auth'"),
-    ("run_group_jobs", ("group_id", "job_id"), "'auth'"),
-    ("run_group_attempt_executions", ("group_id", "job_id"), "'auth'"),
-    ("job_submissions", ("task_id", "submitted_by", "harbor_job_config", "purged_at", "status"), "'auth'"),
-    ("trials", ("job_id", "owner_only", "submitted_by"), "'auth'"),
-    ("analyses", ("status", "manifest_digest", "owner_only", "submitted_by", "group_id"), "'auth'"),
-    ("analysis_jobs", ("analysis_id", "job_id"), "'auth'"),
-    ("analysis_trials", ("analysis_id", "trial_id"), "'auth'"),
-    ("run_group_task_revisions", ("group_id", "task_id", "draft_id", "revision_id", "revision_digest", "manifest_digest"), "'auth'"),
-    ("draft_revision_runs", ("job_id", "revision_id", "digest"), "'auth'"),
-    ("task_drafts", ("contributor_id",), "'auth'"),
-    ("skill_overlays", ("owner_id", "owner_only", "manifest_digest", "folders"), "'auth'"),
+    ("users", ("role", "is_active"), "ARRAY['user:' || r.user_id]"),
+    ("user_capabilities", ("user_id", "capability"), "ARRAY['user:' || r.user_id]"),
+    ("user_credentials", ("user_id", "provider", "kind", "expires_at", "revoked_at"), "ARRAY['credential:' || r.credential_id]"),
+    ("plugin_settings", ("launch", "credential_id"), "ARRAY['plugin:' || r.plugin]"),
+    ("tasks", ("visibility", "state", "contributor_id", "digest", "archive_digest"), "ARRAY['task:' || r.task_id]"),
+    ("task_shares", ("task_id", "user_id"), "ARRAY['task:' || r.task_id]"),
+    ("custom_benchmarks", ("owner_id", "archived_at", "deletion_started_at"), "ARRAY['benchmark:' || r.benchmark_id]"),
+    ("custom_benchmark_shares", ("benchmark_id", "user_id", "can_edit"), "ARRAY['benchmark:' || r.benchmark_id]"),
+    ("custom_benchmark_tasks", ("benchmark_id", "task_id"), "ARRAY['benchmark:' || r.benchmark_id, 'task:' || r.task_id]"),
+    ("run_groups", ("submitted_by", "owner_only", "custom_benchmark_id"), "ARRAY['group:' || r.group_id]"),
+    ("run_group_jobs", ("group_id", "job_id"), "ARRAY['group:' || r.group_id, 'job:' || r.job_id]"),
+    ("run_group_attempt_executions", ("group_id", "job_id"), "ARRAY['group:' || r.group_id, 'job:' || r.job_id]"),
+    ("job_submissions", ("task_id", "submitted_by", "harbor_job_config", "purged_at", "status"), "ARRAY['job:' || r.job_id]"),
+    ("trials", ("job_id", "owner_only", "submitted_by"), "ARRAY['trial:' || r.trial_id, 'job:' || r.job_id]"),
+    ("analyses", ("status", "manifest_digest", "owner_only", "submitted_by", "group_id"), "ARRAY['analysis:' || r.analysis_id]"),
+    ("analysis_jobs", ("analysis_id", "job_id"), "ARRAY['analysis:' || r.analysis_id]"),
+    ("analysis_trials", ("analysis_id", "trial_id"), "ARRAY['analysis:' || r.analysis_id]"),
+    ("run_group_task_revisions", ("group_id", "task_id", "draft_id", "revision_id", "revision_digest", "manifest_digest"), "ARRAY['group:' || r.group_id, 'task:' || r.task_id, 'draft:' || r.draft_id]"),
+    ("draft_revision_runs", ("job_id", "revision_id", "digest"), "ARRAY['job:' || r.job_id]"),
+    ("task_drafts", ("contributor_id",), "ARRAY['draft:' || r.draft_id]"),
+    ("skill_overlays", ("owner_id", "owner_only", "manifest_digest", "folders"), "ARRAY['overlay:' || r.overlay_id]"),
 )
 
 
@@ -94,14 +94,22 @@ EXECUTE FUNCTION task_qa_turn_command();
         writes = "INSERT OR DELETE" if table in INSERT_INVALIDATES else "DELETE"
         op.execute(f"""
 CREATE FUNCTION task_qa_auth_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE r {table}%ROWTYPE;
+DECLARE
+    r {table}%ROWTYPE;
+    subjects text[];
+    subject text;
 BEGIN
     IF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;
-    PERFORM pg_notify('ge_task_qa_commands', {scope});
+    subjects := {scope};
     IF TG_OP = 'UPDATE' THEN
         r := OLD;
-        PERFORM pg_notify('ge_task_qa_commands', {scope});
+        subjects := subjects || {scope};
     END IF;
+    FOREACH subject IN ARRAY subjects LOOP
+        IF subject IS NOT NULL THEN
+            PERFORM pg_notify('ge_task_qa_commands', subject);
+        END IF;
+    END LOOP;
     RETURN NULL;
 END; $$;
 CREATE TRIGGER task_qa_auth_write AFTER {writes} ON {table}

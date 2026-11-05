@@ -337,7 +337,7 @@ def test_auth_hints_scope_known_sessions_and_wake_unidentified_subscribers():
             assert mine.is_set() and unknown.is_set() and not unrelated.is_set()
             mine.clear()
             unknown.clear()
-        wakes.receive(None, 0, commands.COMMAND_CHANNEL, "auth")
+        wakes.resync()
         assert mine.is_set() and unknown.is_set() and unrelated.is_set()
 
 
@@ -487,3 +487,122 @@ async def test_listener_disconnect_reauthorizes_once_then_closes(monkeypatch):
         assert len(reads) == 2
     finally:
         await iterator.aclose()
+
+
+@pytest.mark.parametrize("source", ["job", "analysis"])
+async def test_unrelated_status_changes_do_not_reread_a_quiet_chat(
+    session, active, frames, source
+):
+    """Committed busy-system status traffic wakes subscribers to that source only."""
+    from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+    from ge_api.db.tables import Analysis, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    source_id = uuid4()
+    if source == "job":
+        session.add(
+            JobSubmission(
+                job_id=source_id,
+                submitted_by=ADMIN,
+                status=RunStatus.PENDING,
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+            )
+        )
+    else:
+        session.add(
+            Analysis(
+                analysis_id=source_id,
+                submitted_by=ADMIN,
+                target_kind=AnalysisTarget.JOBS,
+                status=AnalysisStatus.QUEUED,
+                producer="fixture",
+            )
+        )
+    await session.commit()
+    iterator, state = frames
+    await anext(iterator)
+    pending = asyncio.create_task(anext(iterator))
+    other_session = uuid4()
+    try:
+        with commands.command_wakes.subscribe(other_session) as interested:
+            commands.command_wakes.identify(other_session, {f"{source}:{source_id}"})
+            if source == "job":
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == source_id)
+                    .values(status=RunStatus.RUNNING)
+                )
+            else:
+                await session.execute(
+                    sa.update(Analysis)
+                    .where(Analysis.analysis_id == source_id)
+                    .values(status=AnalysisStatus.FAILED)
+                )
+            await session.commit()
+            await asyncio.wait_for(interested.wait(), 1)
+            assert not pending.done()
+            assert state == {"opened": 0, "reads": 1}
+    finally:
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def test_historical_evidence_keeps_its_targeted_revocation_subscription(
+    session, active, frames
+):
+    """Clearing current evidence keeps historical authorization subscriptions."""
+    session_id, _, _ = active
+    row = await session.get(TaskQaSession, session_id)
+    task_id = UUID(row.context["task_ids"][0])
+    row.context = {}
+    row.context_revision += 1
+    await session.commit()
+    iterator, _ = frames
+    await anext(iterator)
+    assert f"task:{task_id}" in commands.command_wakes.subjects[session_id]
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task_id)
+        .values(digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    assert (
+        await asyncio.wait_for(anext(iterator), 1) == "event: unavailable\ndata: {}\n\n"
+    )
+
+
+def test_subscription_subjects_include_frozen_jobs_and_loaded_source_references():
+    """Authorized sources include their draft and overlay dependencies."""
+    subjects = commands.context_subjects(
+        [
+            {
+                "job_ids": ["direct"],
+                "analysis_ids": ["report"],
+                "trial_ids": ["trial"],
+                "jobs_by_group": {"group": ["frozen"]},
+                "group_snapshots": {"group": {"custom_benchmark_id": "benchmark"}},
+                "task_sources": [
+                    {
+                        "task_id": "task",
+                        "job_id": "executed",
+                        "group_id": "source-group",
+                        "draft_id": "draft",
+                        "skill_overlay": {"overlay_id": "overlay"},
+                    }
+                ],
+            }
+        ]
+    )
+    assert {
+        "job:direct",
+        "analysis:report",
+        "trial:trial",
+        "group:group",
+        "job:frozen",
+        "benchmark:benchmark",
+        "task:task",
+        "job:executed",
+        "group:source-group",
+        "draft:draft",
+        "overlay:overlay",
+    } == subjects

@@ -60,3 +60,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA runtime command, authorization, lifecycle and metering paragraphs plus main-vm callback section against scoped PostgreSQL producers, existing-read context reference collection, listener disconnect availability, broker deadlines and backfill. Other sections were not re-read."
+  details: "Command hints remain durable; every authorization hint targets current or historical source IDs. Existing streams reauthorize once on LISTEN loss; new connections return 503 before DB access. Producer-first deployment and legacy runtime drain remain required."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA runtime command, authorization, lifecycle and metering paragraphs plus main-vm callback section against scoped PostgreSQL producers, existing-read context reference collection, listener disconnect availability, broker deadlines and backfill. Other sections were not re-read."
+  details: "Command hints remain durable; every authorization hint targets current or historical source IDs. Existing streams reauthorize once on LISTEN loss; new connections return 503 before DB access. Producer-first deployment and legacy runtime drain remain required."
