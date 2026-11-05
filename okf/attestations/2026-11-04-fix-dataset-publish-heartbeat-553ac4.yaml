@@ -63,41 +63,6 @@
   details: "Failure finalizer joins the cancellation finalizer at five attempts."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/dataset-publish-heartbeat"
-  at: "2026-11-04T20:35:28Z"
-  kind: reread
-  status: pass
-  method: "Read the curate-row addition against _attempt_root, _sweep_stale_attempts, _install_envelope and _curate_atomically; test_overlapping_curation_attempts_leave_one_correct_envelope, test_curate_sweeps_only_work_dirs_too_old_to_be_running and test_cancelled_attempt_installs_nothing failed on the previous code and pass now. The rest of the row and note were not re-read."
-  details: "Curate row describes per-attempt work dirs, the late-attempt rule and the cancel flag."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/dataset-publish-heartbeat"
-  at: "2026-11-04T20:38:40Z"
-  kind: reread
-  status: pass
-  method: "Read the curate-row addition against _sweep_stale_attempts, _STALE_ATTEMPT_AGE, _ORPHAN_ATTEMPT_AGE (since replaced by _STALE_MARKER_AGE) and their three call sites; test_a_finished_envelope_reclaims_lost_attempts_work_dirs failed on the previous commit and passes now. The rest of the note was not re-read."
-  details: "Curate row states when a lost attempt's work dir is swept."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/dataset-publish-heartbeat"
-  at: "2026-11-04T20:46:44Z"
-  kind: reread
-  status: pass
-  method: "Read both changed sentences against dataset_workflow._RETRY_POLICY/_FINALIZER_RETRY_POLICY and dataset_activities._sweep_stale_attempts/_sweep_finished_run; the scheduling test now asserts maximum_attempts 20, and the sweep test removes another run's 3-day-old dir. The rest of the note was not re-read."
-  details: "Stage 5 splits the finalizers' five-attempt policy from the twenty-attempt one; curation start sweeps the whole envelope root."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/dataset-publish-heartbeat"
-  at: "2026-11-04T20:59:18Z"
-  kind: reread
-  status: pass
-  method: "Read the curate-row sentence against _attempt_root, _sweep_stale_attempts, _STALE_MARKER_AGE and the _heartbeating loop; test_a_finished_envelope_reclaims_only_attempts_that_stopped_beating and test_the_heartbeat_keeps_an_attempts_marker_fresh failed on the previous code and pass now. The rest of the note was not re-read."
-  details: "Curate row describes the liveness marker rule for sweeping work dirs."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/dataset-publish-heartbeat"
-  at: "2026-11-04T21:01:38Z"
-  kind: reread
-  status: pass
-  method: "Read the changed clause against _sweep_stale_attempts and its legacy-pattern call; test_curate_sweeps_only_work_dirs_too_old_to_be_running now removes a 3-day-old unsuffixed dir and failed without the legacy sweep. The rest of the note was not re-read."
-  details: "Curate row says unsuffixed legacy work dirs are swept after 25 hours."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/dataset-publish-heartbeat"
   at: "2026-11-04T22:39:48Z"
   kind: reread
   status: pass
@@ -105,15 +70,15 @@
   details: "Curate row says a cancelled attempt stops between members."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/dataset-publish-heartbeat"
-  at: "2026-11-05T00:03:22Z"
-  kind: reread
-  status: pass
-  method: "Read the added clause against the heartbeat loop's refresh bookkeeping and the wrapper's ApplicationError in dataset_attempts.py; test_an_attempt_that_cannot_refresh_its_marker_stops_with_a_named_error failed on the previous code and passes now. The rest of the note was not re-read."
-  details: "Curate row says an attempt that cannot refresh its marker stops with curating_marker_stale."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "claude/dataset-publish-heartbeat"
   at: "2026-11-05T02:00:31Z"
   kind: reread
   status: pass
   method: "Read the curate-row work-dir clause against dataset_attempts._attempt_dir (exclusive flock held until the attempt ends), _sweep_abandoned_attempts and _LEGACY_WORK_DIR_AGE, their two callers _curate_atomically and _expected_manifest_digest, _install_envelope and the cancel check before it; test_a_killed_workers_work_dir_is_swept_as_soon_as_its_process_is_gone and test_curate_sweeps_only_work_dirs_no_running_attempt_holds fail with the sweep's lock check removed, and test_revalidation_reclaims_abandoned_work_dirs_legacy_names_included fails with legacy names excluded. The rest of the row and note were not re-read."
   details: "Curate row: liveness is a flock on each attempt's work dir, not a refreshed marker; curation and revalidation sweep alike; a cancel after the install check leaves a complete envelope."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T02:02:55Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 5 opening sentence on the finalizers against dataset_workflow._FINALIZER_RETRY_POLICY (maximum_attempts=5), used by _finalize_cancel and the three dataset_mark_failed call sites; test_cancellation_finalizer_keeps_the_short_retry_ceiling and test_failure_finalizer_keeps_the_short_retry_ceiling pass. The rest of the note was not re-read."
+  details: "Re-stamps the finalizer five-attempt sentence; superseded stamps that named the removed marker helpers were dropped."
