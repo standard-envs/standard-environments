@@ -39,6 +39,7 @@ in_flight() {
 if [[ "${1:-}" == "--apply" ]]; then
   # Each wait ends when a workflow closes; a failed `result` (a failed workflow, a dropped
   # connection) only sends the loop back to the listing, which is the truth.
+  # No sleep here: `result` blocks until the close, and a pause would be the polling SE forbids.
   while :; do
     ids="$(in_flight)"
     if [[ -n "${ids}" ]]; then
