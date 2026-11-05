@@ -13,7 +13,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 7. Run `uv run ruff format .` before committing, and keep ruff, mypy, `tsc` and eslint clean on what you touched.
 8. Keep parity: what a change does for one lane, route, harness, model kind or page it does for every one of that kind in the same PR, and a case left out is named in the PR body with its reason, never left as a known gap nobody stated.
 9. No band-aids: fix a rule where it lives so every task, lane, harness and provider gets it, never by reshaping one task, caller or dataset around it, and a fix only the case at hand can use is not done.
-10. Polling is forbidden in every layer, including a browser `refetchInterval` or `setInterval` that re-reads server state, because it spends requests, database reads and worker time asking about state that has not changed: a page, job, run or row waits for an event (a Postgres NOTIFY pushed to the browser over SSE, a Temporal signal, a Pub/Sub message, a storage notification), and the only timer allowed is one batched reconcile across all of them.
+10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile across all of them.
 
 ## Tests
 

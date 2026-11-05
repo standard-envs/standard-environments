@@ -169,9 +169,10 @@ The load form retries a failed
 progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
 re-reads an unchanged load.
 
-## Out of scope
+## Additional polling identified for conversion
 
-Server-side timers stay as they are and are listed in the PR: Zero's publication check and
-retransform, the Zero VM release read, Deploy's report reads, the bucket trial stream's
-fixed re-ask in `routers/trials.py`, and `_wait_for_endpoint` in `studio_control.py`, which
-re-reads trial use every 2 s before applying Studio settings.
+The 2026-11-05 polling audit found additional state reads in Zero publication and
+authorization refresh, release reports, trial-file streaming, and Studio endpoint-use
+checks. This note records their current behavior; it does not claim that those reads have
+been converted. The approved scope and sequence are in
+`.notes/plans/2026-11-05-event-driven-polling-removal.md`.
