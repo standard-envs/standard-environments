@@ -1,0 +1,82 @@
+"use client";
+
+import { useEffect, useId, useState } from "react";
+import Image from "next/image";
+
+type DiagramRuntime = { mermaid: typeof import("mermaid").default; purify: typeof import("dompurify").default };
+let runtime: Promise<DiagramRuntime> | undefined;
+
+/** Load diagram code only when a document actually contains a diagram. */
+function diagramRuntime(): Promise<DiagramRuntime> {
+  runtime ??= Promise.all([import("mermaid"), import("dompurify")]).then(([module, sanitizer]) => {
+    const mermaid = module.default;
+    mermaid.initialize({
+      startOnLoad: false, securityLevel: "strict", htmlLabels: false,
+      suppressErrorRendering: true, maxTextSize: 20_000, maxEdges: 200,
+      theme: "neutral", fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif",
+      flowchart: { htmlLabels: false },
+      secure: ["secure", "securityLevel", "htmlLabels", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "themeVariables", "fontFamily", "flowchart"],
+    });
+    return { mermaid, purify: sanitizer.default };
+  });
+  return runtime;
+}
+
+/** Reject CSS capable of importing resources while preserving local SVG marker references. */
+function unsafeDiagramCss(value: string): boolean {
+  if (/[\\]|@import|@font-face|expression\s*\(|image-set\s*\(|-moz-binding|behavior\s*:/i.test(value)) return true;
+  return [...value.matchAll(/url\(([^)]*)\)/gi)].some((match) => !/^#[\w:-]+$/.test(match[1]!.trim().replace(/^["']|["']$/g, "")));
+}
+
+/** Render strict Mermaid into a sanitized SVG image, never executable page markup. */
+export async function renderDocsDiagram(code: string, id: string) {
+  if (!code.trim() || code.length > 20_000) throw new Error("Use a diagram between 1 and 20,000 characters.");
+  if (/%%\s*\{|^\s*---/.test(code)) throw new Error("Remove diagram configuration directives; the app manages diagram settings.");
+  if (/\b(?:https?|ftp|file|data|javascript|vbscript):|@import|@font-face|(?:url|image-set)\s*\(|!\[|\bimg\s*:|^\s*click\b|^\s*(?:style|classDef|linkStyle)\b.*\\/im.test(code)) throw new Error("Use text and shapes in diagrams; remove embedded images, links, and external resources.");
+  const { mermaid, purify } = await diagramRuntime();
+  const scratch = document.createElement("div");
+  scratch.setAttribute("aria-hidden", "true");
+  scratch.style.cssText = "position:absolute;left:-100000px;top:0;visibility:hidden";
+  document.body.append(scratch);
+  try {
+    const { svg } = await mermaid.render(id, code, scratch);
+    const fragment = purify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ["script", "foreignObject", "a", "iframe", "image", "use", "feImage", "animate", "animateMotion", "animateTransform", "set"], FORBID_ATTR: ["href", "xlink:href"], ALLOW_DATA_ATTR: false });
+    const diagram = fragment.querySelector("svg");
+    if (!diagram) throw new Error("The diagram did not produce an image.");
+    for (const style of diagram.querySelectorAll("style")) if (unsafeDiagramCss(style.textContent ?? "")) style.remove();
+    for (const element of [diagram, ...diagram.querySelectorAll("*")]) for (const attribute of [...element.attributes]) {
+      if (unsafeDiagramCss(attribute.value)) element.removeAttribute(attribute.name);
+    }
+    const title = diagram.querySelector("title")?.textContent?.trim();
+    const description = diagram.querySelector("desc")?.textContent?.trim();
+    const viewBox = diagram.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
+    const width = viewBox?.[2] && Number.isFinite(viewBox[2]) && viewBox[2] > 0 ? viewBox[2] : 1200;
+    const height = viewBox?.[3] && Number.isFinite(viewBox[3]) && viewBox[3] > 0 ? viewBox[3] : 800;
+    diagram.setAttribute("width", String(width)); diagram.setAttribute("height", String(height));
+    diagram.style.backgroundColor = "#fff";
+    return { svg: new XMLSerializer().serializeToString(diagram), title: title || "Diagram", description: [title, description].filter(Boolean).join(". ").slice(0, 2000) || "Documentation diagram. A text version is available in the diagram source below.", width, height };
+  } finally { scratch.remove(); }
+}
+
+/** Display a local diagram image with an accessible description and a safe syntax fallback. */
+export function DocsDiagram({ code }: { code: string }) {
+  const id = `docs-diagram-${useId().replace(/[^\w-]/g, "")}`;
+  const [result, setResult] = useState<{ code: string; image?: Awaited<ReturnType<typeof renderDocsDiagram>> & { url: string }; error?: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let url: string | undefined;
+    void renderDocsDiagram(code, id).then((image) => {
+      if (cancelled) return;
+      url = URL.createObjectURL(new Blob([image.svg], { type: "image/svg+xml" }));
+      setResult({ code, image: { ...image, url } });
+    }).catch((error: unknown) => {
+      if (!cancelled) setResult({ code, error: error instanceof Error && /20,000|configuration directives|text and shapes/.test(error.message) ? error.message : "This diagram could not be rendered. Check its Mermaid syntax." });
+    });
+    return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
+  }, [code, id]);
+  const current = result?.code === code ? result : null;
+  return <figure className="my-3 overflow-hidden rounded-xl border border-border bg-panel">
+    <div className="overflow-x-auto p-3">{current?.image ? <Image unoptimized src={current.image.url} width={current.image.width} height={current.image.height} alt={current.image.description} className="mx-auto h-auto max-w-full" /> : <p className="text-sm text-muted" role="status">{current?.error ?? "Rendering diagram…"}</p>}</div>
+    <figcaption className="border-t border-border px-3 py-2"><span className="text-sm font-medium">{current?.image?.title ?? "Diagram"}</span><details className="mt-2 text-xs text-muted"><summary className="cursor-pointer">View diagram source</summary><pre className="mt-3 overflow-x-auto whitespace-pre-wrap font-mono">{code}</pre></details></figcaption>
+  </figure>;
+}

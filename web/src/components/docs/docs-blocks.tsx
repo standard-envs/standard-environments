@@ -1,0 +1,119 @@
+"use client";
+
+import { Fragment, type ReactNode } from "react";
+import Image from "next/image";
+import type { DocsBlock, DocsInline } from "@/data/docs-client";
+import { API_BASE_URL } from "@/lib/api-base";
+import { DocsDiagram } from "./docs-diagram";
+
+const colors: Record<string, string> = { gray: "#787774", brown: "#9f6b53", red: "#c73631", orange: "#bc6b21", yellow: "#a98116", green: "#337b54", blue: "#2874ad", purple: "#8053a8", pink: "#b54b82" };
+
+/** Admit ordinary web and local links while excluding executable protocols. */
+export function docsSafeHref(value: string): string | undefined {
+  return /^(https?:\/\/|mailto:|\/(?!\/)|#)/i.test(value) ? value : undefined;
+}
+
+/** Render structured inline text without injecting persisted HTML. */
+function inlineContent(items: DocsInline[] = []): ReactNode {
+  return items.map((item, index) => {
+    if (item.type === "link") {
+      return <a key={index} href={docsSafeHref(item.href ?? "")} className="text-accent underline">{inlineContent(item.content)}</a>;
+    }
+    let text: ReactNode = item.text ?? "";
+    if (item.styles?.code) text = <code className="rounded bg-panel px-1 font-mono text-sm">{text}</code>;
+    if (item.styles?.bold) text = <strong>{text}</strong>;
+    if (item.styles?.italic) text = <em>{text}</em>;
+    if (item.styles?.underline) text = <u>{text}</u>;
+    if (item.styles?.strike) text = <s>{text}</s>;
+    const color = colors[String(item.styles?.textColor)];
+    const backgroundColor = colors[String(item.styles?.backgroundColor)];
+    return <Fragment key={index}>{color || backgroundColor ? <span style={{ color, backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined }}>{text}</span> : text}</Fragment>;
+  });
+}
+
+/** Read the stored diagram source without generated rendering labels. */
+function inlineText(items: DocsInline[]): string {
+  return items.map((item) => item.text ?? inlineText(item.content ?? [])).join("");
+}
+
+/** Accept documentation images only from the authenticated image route. */
+export function docsImageUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = /^(?:\/api\/ge)?\/docs\/images\/([a-f0-9]{64})$/.exec(value);
+  return match ? `${API_BASE_URL}/docs/images/${match[1]}` : undefined;
+}
+
+/** Bound unvalidated local preview spans before allocating table geometry. */
+function boundedSpan(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100 ? value : 1;
+}
+
+/** Preserve BlockNote table geometry, header relationships, and supported cell styles. */
+function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[] | undefined> }) {
+  const widths = content.columnWidths?.map((width) => typeof width === "number" && width > 0 && width <= 4096 ? width : undefined);
+  const occupiedUntil: number[] = [];
+  return <div className="overflow-auto"><table className={`border-collapse text-left ${widths?.some((width) => width !== undefined) ? "" : "w-full"}`}>
+    {widths?.length ? <colgroup>{widths.map((width, index) => <col key={index} style={width === undefined ? undefined : { width }} />)}</colgroup> : null}
+    <tbody>{content.rows.map((row, index) => {
+      let column = 0;
+      return <tr key={index}>{row.cells.map((cell, cellIndex) => {
+      const props = Array.isArray(cell) ? undefined : cell.props;
+      while (occupiedUntil[column] > index) column++;
+      const cellColumn = column;
+      const colspan = boundedSpan(props?.colspan);
+      const rowspan = boundedSpan(props?.rowspan);
+      for (let offset = 0; offset < colspan; offset++) occupiedUntil[column + offset] = index + rowspan;
+      column += colspan;
+      const headerRow = index < (content.headerRows ?? 0);
+      const headerColumn = cellColumn < (content.headerCols ?? 0);
+      const Cell = headerRow || headerColumn ? "th" : "td";
+      const alignment = props?.textAlignment;
+      const backgroundColor = colors[String(props?.backgroundColor)];
+      return <Cell key={cellIndex} scope={headerRow ? "col" : headerColumn ? "row" : undefined} colSpan={colspan} rowSpan={rowspan} className={`border border-border p-2 ${headerRow || headerColumn ? "bg-panel font-semibold" : ""}`} style={{ textAlign: alignment === "left" || alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined }}>{inlineContent(Array.isArray(cell) ? cell : cell.content)}</Cell>;
+    })}</tr>;
+    })}</tbody>
+  </table></div>;
+}
+
+/** Render a single read-only block using its persisted ID as its deep-link anchor. */
+function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: string; listNumber?: number }) {
+  const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
+  let body: ReactNode;
+  if (block.type === "heading") {
+    const level = Number(block.props?.level ?? 1);
+    body = level === 1 ? <h2 className="text-xl font-semibold leading-snug mt-2">{content}</h2> : level === 2 ? <h3 className="text-lg font-semibold leading-snug mt-2">{content}</h3> : <h4 className="text-base font-semibold leading-snug mt-2">{content}</h4>;
+  } else if (block.type === "image") {
+    const src = docsImageUrl(block.props?.url);
+    const width = Number(block.props?.previewWidth);
+    const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
+    body = <figure>{src ? <Image unoptimized src={src} width={width > 0 && width <= 4096 ? width : 1200} height={800} alt={String(block.props?.name ?? "Documentation image")} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${imageAlignment}`} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+  } else if (block.type === "codeBlock") {
+    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? inlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
+  } else if (block.type === "quote") {
+    body = <blockquote className="border-l-2 border-border pl-4 italic">{content}</blockquote>;
+  } else if (block.type === "divider") {
+    body = <hr className="border-border" />;
+  } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
+    body = <Table content={block.content} />;
+  } else if (block.type === "bulletListItem" || block.type === "numberedListItem" || block.type === "checkListItem") {
+    body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "checkListItem" ? (block.props?.checked ? "☑" : "☐") : block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+  } else {
+    body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
+  }
+  const alignment = block.props?.textAlignment;
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 `}>
+    <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
+    {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>}
+  </div>;
+}
+
+/** Read-only rendering shared by published pages, previews, and revision history. */
+export function DocsBlocks({ blocks, idPrefix = "" }: { blocks: DocsBlock[]; idPrefix?: string }) {
+  const rendered: ReactNode[] = [];
+  let listNumber = 0;
+  for (const block of blocks) {
+    listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
+    rendered.push(<Block key={block.id} block={block} idPrefix={idPrefix} listNumber={listNumber} />);
+  }
+  return <div className="docs-blocks space-y-1 break-words text-sm leading-[1.6]">{rendered}</div>;
+}
