@@ -928,17 +928,30 @@ function holdListingReload(): () => void {
   return release;
 }
 
-/** Wait until the open file was read again, then let React render what it returned. */
-async function afterFileReread(reads: number) {
-  await waitFor(() =>
-    expect(calls.filter((call) => call.method === "GET" && call.url.includes("/prompts/files/")).length).toBeGreaterThanOrEqual(reads),
+/** Render the workspace on a client the test can read the file query from. */
+function renderWorkspaceWithClient(): QueryClient {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
   );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  return client;
+}
+
+/** Wait until the open file's query holds the reread text and is done fetching, then flush renders. */
+async function afterFileReread(client: QueryClient, text: string) {
+  const key = promptWorkspaceKeys.file("dev-contributor", BENCHMARK, SKILL);
+  await waitFor(() => {
+    expect(client.getQueryData(key)).toBe(text);
+    expect(client.getQueryState(key)?.fetchStatus).toBe("idle");
+  });
+  await act(async () => {});
 }
 
 it("never calls its own save a change underneath while the listing reloads", async () => {
   const user = userEvent.setup();
-  renderWorkspace();
+  const client = renderWorkspaceWithClient();
   await user.click(await screen.findByRole("checkbox", { name: SKILL }));
   const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
   await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
@@ -947,7 +960,7 @@ it("never calls its own save a change underneath while the listing reloads", asy
   const release = holdListingReload();
   fixture.state.fileText = "# Orchestrator\nmine";
   await user.click(screen.getByRole("button", { name: `Save ${SKILL}` }));
-  await afterFileReread(2);
+  await afterFileReread(client, "# Orchestrator\nmine");
 
   expect(screen.queryByText(/changed since you started editing/)).toBeNull();
   release();
@@ -961,7 +974,7 @@ it("never calls its own discard a change underneath while the listing reloads", 
   listing.skills[0].files[0].edited = true;
   fixture.state.listing = listing;
   fixture.state.fileText = "# Orchestrator\nedit";
-  renderWorkspace();
+  const client = renderWorkspaceWithClient();
   await user.click(await screen.findByRole("checkbox", { name: SKILL }));
   const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
   await waitFor(() => expect(editor).toHaveValue("# Orchestrator\nedit"));
@@ -970,7 +983,7 @@ it("never calls its own discard a change underneath while the listing reloads", 
   const release = holdListingReload();
   fixture.state.fileText = "# Orchestrator\n";
   await user.click(screen.getByRole("button", { name: `Discard ${SKILL}` }));
-  await afterFileReread(2);
+  await afterFileReread(client, "# Orchestrator\n");
 
   expect(screen.queryByText(/changed since you started editing/)).toBeNull();
   release();
