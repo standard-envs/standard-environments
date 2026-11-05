@@ -89,7 +89,8 @@ changed tests, the tests that name each changed path, the tests the coverage map
 recorded calling each changed source file, and the tests whose child Python processes
 import it, and its printed selection, including the map's commit and age, is the
 record. A source file no recorded test called selects the tests naming or importing
-it and the recorded readers reached through production import chains. A package
+it and the recorded readers of immediate importers. Only when those readers
+are absent do transitive imports and reached conftest folders supply readers. A package
 initializer includes tests importing that package or its submodules. With a usable
 map, a source change must have at least one confirmed reader: a recorded test,
 a test importing or naming it, a selected test reached through its conftest,

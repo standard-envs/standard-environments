@@ -110,7 +110,7 @@ def test_recorded_readers_do_not_union_unchanged_helper_imports_in_other_suites(
             ),
             reader: (
                 "from visibility_helpers import count\n\ndef test_count():\n"
-                "    count()\n"
+                "    assert callable(count)\n"
             ),
         },
     )
@@ -568,6 +568,45 @@ def test_unchanged_test_of_transitive_importer_links_an_unrecorded_constant(
         lambda: gate.CoverageMap(commit, "2026-11-05", {top: (reader,)}),
     )
     Path(source).write_text("VALUE = 2\n")
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == [reader]
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_narrow_import_readers_do_not_expand_to_recorded_transitive_ancestors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool
+) -> None:
+    """Transitive recorded readers fill missing links without widening known readers."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/base.py"
+    mid = "services/api/src/ge_api/mid.py"
+    top = "services/api/src/ge_api/top.py"
+    reader = "services/worker/tests/test_narrow.py"
+    broader = "services/worker/tests/test_top.py"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            mid: "from ge_api.base import VALUE\n\ndef read():\n    return VALUE\n",
+            top: "from ge_api.mid import read\n\ndef value():\n    return read()\n",
+            reader: (
+                "from ge_api.base import VALUE\n\ndef test_value():\n"
+                "    assert VALUE == 1\n"
+                if direct
+                else "from ge_api.mid import read\n\ndef test_read():\n"
+                "    assert read() == 1\n"
+            ),
+            broader: "from ge_api.top import value\n\ndef test_top():\n    value()\n",
+        },
+    )
+    files = {top: (broader,)}
+    if not direct:
+        files[mid] = (reader,)
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: gate.CoverageMap(commit, "2026-11-05", files)
+    )
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == [reader]
     assert web is False

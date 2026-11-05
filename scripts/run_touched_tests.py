@@ -830,9 +830,14 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
         if imports_module({name})
         for source in files
     }
-    pending = list(sources)
+    narrowed = found or any(
+        Path(test).is_file()
+        for source in sources
+        for test in current.files.get(source, ())
+    )
+    pending = [] if narrowed else list(sources)
     production = _package_map(tree)
-    reverse = _importers(tree)
+    reverse = _importers(tree) if pending else {}
     while pending:
         for source in reverse.get(pending.pop(), ()):
             if source in production and source not in sources:
