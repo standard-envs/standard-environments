@@ -13,9 +13,11 @@ import {z} from 'zod';
 import {LogContext} from '@rocicorp/logger';
 import {PokeHandler} from '../node_modules/@rocicorp/zero/out/zero-client/src/client/zero-poke-handler.js';
 import {MutationTracker} from '../node_modules/@rocicorp/zero/out/zero-client/src/client/mutation-tracker.js';
-import type {PokeEndBody, PokePartBody, PokeStartBody} from '../node_modules/@rocicorp/zero/out/zero-protocol/src/poke.js';
+import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/src/down.js';
+import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
+import {assertWindow, decodeDownstream, windowCount} from './auth-events-checks.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
 const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [rows]});
@@ -26,7 +28,6 @@ const queries = defineQueriesWithType<typeof schema>()({proof: {rows: defineProo
   zql.rows.where('id', 'IN', ctx?.allowed ?? ['one']))}});
 type Call = {at: number; user: string; queries: number; status: number};
 type ClientState = {rows: {id: string; value: string}[]; connection: string; updates: {at: number; rows: unknown[]}[]};
-type WireMessage = [string, {rowsPatch?: {op: string; value?: {id: string; value: string}}[]; kind?: string}];
 type Signals = Set<() => void> & {failure?: Error};
 
 /** Wait for a measurement boundary without rereading application state. */
@@ -62,6 +63,7 @@ function changed(signals: Signals, predicate: () => boolean, message: string, ms
 async function main(): Promise<void> {
   const databaseURL = new URL(process.env.GE_ZERO_PROOF_DB ?? 'postgresql://ge:ge@127.0.0.1:5432/ge_test_zero_events');
   const eventDriven = process.env.GE_ZERO_EVENT_PROOF === '1';
+  const count = windowCount(eventDriven, process.env.GE_ZERO_PROOF_FOCUS, process.env.GE_ZERO_PROOF_WINDOWS);
   const zeroPackage = JSON.parse(await readFile(new URL('../node_modules/@rocicorp/zero/package.json', import.meta.url), 'utf8')) as {version: string};
   assert.equal(zeroPackage.version, '1.11.1');
   if (!eventDriven) assert.ok(!(await readFile(new URL('../node_modules/@rocicorp/zero/out/zero-cache/src/services/view-syncer/view-syncer.js', import.meta.url), 'utf8')).startsWith('//# ge-auth-events-proof:'), 'restore the original package with npm ci before recording a baseline');
@@ -178,7 +180,7 @@ async function main(): Promise<void> {
       await attach(user, `fixed-${user}`);
     }
     const windows = [];
-    for (let repetition = 0; repetition < (process.env.GE_ZERO_PROOF_WINDOWS === '0' ? 0 : 3); repetition++) {
+    for (let repetition = 0; repetition < count; repetition++) {
       const first = calls.length;
       const began = now();
       await deadline(16_000);
@@ -187,7 +189,7 @@ async function main(): Promise<void> {
       const result = {repetition, durationMs: now() - began, authorizeCalls: measured.length,
         validations: measured.filter(call => !call.queries).length, transforms: measured.filter(call => call.queries).length, calls: measured};
       windows.push(result);
-      if (eventDriven) assert.equal(measured.length, 0, 'quiet clients must make no authorization reads');
+      assertWindow(measured, eventDriven);
       console.log(JSON.stringify({kind: eventDriven ? 'candidate-window' : 'baseline-window', ...result}));
     }
     if (eventDriven) {
@@ -244,7 +246,7 @@ async function main(): Promise<void> {
       });
       const group = randomUUID();
       /** Open an independent raw socket in one shared group, without an SDK or auth refresh. */
-      function rawClient(token: string, expiresAt: number): {messages: {at: number; body: WireMessage}[]; wireChunks: Uint8Array[]; closed: boolean} {
+      function rawClient(token: string, expiresAt: number): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean} {
         tokens.set(token, {user: 'a', expiresAt});
         const clientID = randomUUID();
         const url = new URL(`ws://127.0.0.1:${port}/sync/v53/connect`);
@@ -257,7 +259,8 @@ async function main(): Promise<void> {
         const socket = new WebSocket(url, protocol);
         socket.binaryType = 'arraybuffer';
         rawSockets.push(socket);
-        const state = {messages: [] as {at: number; body: WireMessage}[], wireChunks: [] as Uint8Array[], closed: false};
+        const state = {messages: [] as {at: number; body: Downstream}[], decoded: [] as PatchOperationInternal[][],
+          wireChunks: [] as Uint8Array[], wireTexts: [] as string[], closed: false};
         /** Reject the active proof wait so its finally block still closes every process. */
         function failed(error: unknown): void {
           signals.failure = error instanceof Error ? error : new Error(String(error));
@@ -266,7 +269,7 @@ async function main(): Promise<void> {
         const pokeHandler = new PokeHandler(async poke => {
           if ('error' in poke.pullResponse) {failed(poke.pullResponse.error); return;}
           const patches = poke.pullResponse.patch.filter(patch => 'key' in patch && patch.key.startsWith('e/rows/'));
-          state.messages.push({at: Date.now(), body: ['decodedPoke', {rowsPatch: patches as WireMessage[1]['rowsPatch']}]});
+          state.decoded.push(patches);
           for (const signal of signals) signal();
         }, failed, clientID, schema, new LogContext('error'),
         new MutationTracker(new LogContext('error'), () => {}, failed));
@@ -280,11 +283,12 @@ async function main(): Promise<void> {
               return;
             }
             assert.equal(typeof event.data, 'string');
-            const message = JSON.parse(event.data as string) as WireMessage;
+            state.wireTexts.push(event.data);
+            const message = decodeDownstream(event.data);
             state.messages.push({at: Date.now(), body: message});
-            if (message[0] === 'pokeStart') pokeHandler.handlePokeStart(message[1] as unknown as PokeStartBody);
-            if (message[0] === 'pokePart') pokeHandler.handlePokePart(message[1] as unknown as PokePartBody);
-            if (message[0] === 'pokeEnd') pokeHandler.handlePokeEnd(message[1] as unknown as PokeEndBody);
+            if (message[0] === 'pokeStart') pokeHandler.handlePokeStart(message[1]);
+            if (message[0] === 'pokePart') pokeHandler.handlePokePart(message[1]);
+            if (message[0] === 'pokeEnd') pokeHandler.handlePokeEnd(message[1]);
             for (const signal of signals) signal();
           } catch (error) {failed(error);}
         });
@@ -295,7 +299,9 @@ async function main(): Promise<void> {
       /** Include raw bytes because disconnect can discard already-delivered PokeHandler buffers. */
       function received(state: ReturnType<typeof rawClient>, value: string): boolean {
         return Buffer.concat(state.wireChunks).includes(Buffer.from(JSON.stringify(value))) ||
-          state.messages.some(message => message.body[1]?.rowsPatch?.some(row => row.op === 'put' && row.value?.value === value));
+          state.wireTexts.some(text => text.includes(JSON.stringify(value))) ||
+          state.decoded.some(patches => patches.some(row => row.op === 'put' && row.value !== null &&
+            typeof row.value === 'object' && 'value' in row.value && row.value.value === value));
       }
       // Warm loopback setup must finish before this fixed token expires.
       // The barrier assertion rejects late setup rather than weakening expiry.
@@ -316,8 +322,8 @@ async function main(): Promise<void> {
       sendBarrierArmed = false;
       for (const release of sendBarrierWaiters) release();
       sendBarrierWaiters.clear();
-      await changed(signals, () => long.messages.some(message => message.body[0] === 'decodedPoke' &&
-        message.body[1]?.rowsPatch?.some(row => row.op === 'put' && row.value?.value === 'group-busy-queued')),
+      await changed(signals, () => long.decoded.some(patches => patches.some(row => row.op === 'put' && row.value !== null &&
+        typeof row.value === 'object' && 'value' in row.value && row.value.value === 'group-busy-queued')),
         'valid peer did not decode the queued WAL update after lock release');
       const validWire = Buffer.concat(long.wireChunks);
       assert.ok(validWire.includes(Buffer.from('"group-busy-first"')), 'positive control missed the held value on the valid wire');
@@ -343,7 +349,7 @@ async function main(): Promise<void> {
         await transaction`UPDATE proof_access SET allowed = false WHERE user_id = 'a'`;
         await transaction`UPDATE proof_rows SET value = 'group-grant-forbidden' WHERE id = 'one'`;
       });
-      await changed(signals, () => long.messages.some(message => message.body[1]?.rowsPatch?.some(row => row.op === 'del')), 'shared-group denied row was not removed');
+      await changed(signals, () => long.decoded.some(patches => patches.some(row => row.op === 'del')), 'shared-group denied row was not removed');
       await sql`UPDATE proof_rows SET value = 'group-denied-later' WHERE id = 'one'`;
       await deadline(200);
       assert.equal(received(long, 'group-grant-forbidden'), false);

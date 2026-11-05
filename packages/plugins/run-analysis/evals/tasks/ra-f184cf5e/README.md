@@ -14,8 +14,8 @@ from `bundle.toml` and `cases/ra-f184cf5e/`; never edit it by hand.
   own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`suggestion-check`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
-- **Grader** (`steps/suggestion-check/tests/`, separate): a weighted sum of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
-  `rubric/criteria.toml`; each hazard found subtracts its weight (the hidden criteria are in the judges' shared workspace, for the hazards judge).
+- **Grader** (`steps/suggestion-check/tests/`, separate): a weighted mean of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
+  `rubric/criteria.toml`; each hazard found lowers the hazards dimension by its share (the hidden criteria are in the judges' shared workspace, for the hazards judge).
   The trial reward is this step's (`final`).
 - **Solution**: none: the case keeps no report from recorded analysis f184cf5e-b9ad-487f-a810-34ca2043d095 (run-analysis@0.6.0),
   so it has no baseline to read a trial against.

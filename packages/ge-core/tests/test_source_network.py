@@ -18,6 +18,7 @@ from ge_core.harbor.source_network import (
     BuildNetworkPolicy,
     build_network_policy,
     read_build_network_policy,
+    registry_fetch_policy,
 )
 
 
@@ -760,6 +761,87 @@ async def test_build_proxy_matchers_carry_companion_hosts(tmp_path):
         )
     assert "astral.sh" in policy.allowed_hosts
     assert "releases.astral.sh" not in policy.allowed_hosts
+
+
+_DIGEST = "@sha256:" + "a" * 64
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reference", "transport"),
+    [
+        (
+            "ghcr.io/astral-sh/uv@sha256:"
+            "32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff",
+            ["ghcr.io", "pkg-containers.githubusercontent.com"],
+        ),
+        ("quay.io/prometheus/busybox" + _DIGEST, ["quay.io", "cdn01.quay.io"]),
+        (
+            "public.ecr.aws/docker/library/alpine" + _DIGEST,
+            [
+                "public.ecr.aws",
+                "d2glxqk2uabbnd.cloudfront.net",
+                "d5l0dvt14r5h8.cloudfront.net",
+            ],
+        ),
+        ("nvcr.io/nvidia/cuda" + _DIGEST, ["nvcr.io", "layers.nvcr.io"]),
+        (
+            "mcr.microsoft.com/dotnet/runtime-deps" + _DIGEST,
+            [
+                "mcr.microsoft.com",
+                "eastus.data.mcr.microsoft.com",
+                "centralus.data.mcr.microsoft.com",
+                "westcentralus.data.mcr.microsoft.com",
+                "westus.data.mcr.microsoft.com",
+                "westus2.data.mcr.microsoft.com",
+            ],
+        ),
+        (
+            "registry.k8s.io/pause" + _DIGEST,
+            [
+                "registry.k8s.io",
+                "us-east1-docker.pkg.dev",
+                "us-east4-docker.pkg.dev",
+                "us-east5-docker.pkg.dev",
+                "us-central1-docker.pkg.dev",
+                "us-south1-docker.pkg.dev",
+                "us-west1-docker.pkg.dev",
+                "us-west2-docker.pkg.dev",
+                "cdn.registry.k8s.io",
+            ],
+        ),
+        (
+            "registry.gitlab.com/gitlab-org/gitlab-runner" + _DIGEST,
+            [
+                "registry.gitlab.com",
+                "gitlab.com",
+                "storage.googleapis.com",
+                "cdn.registry.gitlab-static.net",
+            ],
+        ),
+    ],
+)
+async def test_build_daemon_reaches_its_registrys_token_and_blob_hosts(
+    tmp_path, reference, transport
+):
+    """Job fe298acf: a refused layer host failed a ghcr.io base; region-routed rows
+    hold every gcpbatch placement region's hosts (PR 1483, Codex)."""
+    policy = registry_fetch_policy({"base": reference})
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, None)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    (bypass,) = proxy["bypasses"]
+    assert bypass["matchers"] == transport
+    assert policy.allowed_hosts == (transport[0],)
 
 
 @pytest.mark.asyncio

@@ -69,13 +69,16 @@ GE_ZERO_EVENT_PROOF=1 node --experimental-strip-types proof/auth-events.ts
 ```
 
 The first command records three quiet 16-second windows with the unchanged
-five-second maintenance schedule. The second applies `proof/auth-events-patch.ts`
+five-second maintenance schedule and requires successful authorization reads for
+both clients in each window. The second applies `proof/auth-events-patch.ts`
 to this worktree's installed package, verifies every source hash before writing,
 and runs the same windows plus revocation, outage, reconnect and expiry cases.
 It refuses other package versions, modified source and shared dependencies.
 `npm ci` restores the original package. The probe's schema has a separate
 TypeScript project because the application declares its production schema as
 Zero's default type: `node node_modules/typescript/bin/tsc -p proof/tsconfig.json`.
+For the focused raw-socket case only, set `GE_ZERO_EVENT_PROOF=1`,
+`GE_ZERO_PROOF_FOCUS=groups`, and `GE_ZERO_PROOF_WINDOWS=0`.
 
 The fixture commits a revision with each access change. Zero compares revisions
 from its old and new SQLite snapshots before delivering data changes, then uses
@@ -109,7 +112,7 @@ token expires. Releasing the send after expiry must deliver both writes to the
 valid peer and neither to the expired socket. Assertions also retain raw binary
 bytes, because disconnect can discard already-delivered `PokeHandler` buffers.
 The barrier runs before the send fence and exists only in the proof patch;
-neither proof file enters the image.
+the proof files do not enter the image.
 
 This is a fixture experiment. The production launcher retains its five-second
 authorization checks and 60-second publication check. Before replacing them,

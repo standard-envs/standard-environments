@@ -31,7 +31,8 @@ const patches: Patch[] = [
 \t\treturn [...this.#connections.values()];
 \t}
 \tgetBackgroundConnectionContext() {`],
-    ['\t#nextRevalidateAt() {\n\t\treturn this.#revalidateIntervalMs === void 0 ? void 0 : this.#now() + this.#revalidateIntervalMs;\n\t}', `\t#nextRevalidateAt(authorizationExpiresAt) {
+    ['\t#nextRevalidateAt() {\n\t\treturn this.#revalidateIntervalMs === void 0 ? void 0 : this.#now() + this.#revalidateIntervalMs;\n\t}', `\t/** Return the earlier of token expiry and the maintenance deadline. */
+\t#nextRevalidateAt(authorizationExpiresAt) {
 \t\treturn minDefined(authorizationExpiresAt, this.#revalidateIntervalMs === void 0 ? void 0 : this.#now() + this.#revalidateIntervalMs);
 \t}`],
   ]},
