@@ -313,12 +313,12 @@ authorization and durable evidence rules.
 2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
    `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
    channel-failure cancellation paths.
-3. `packages/ge-core/src/ge_core/plugin_session.py` posts `/next` every 2 s while a
-   Task QA turn runs and while it waits idle. `services/api/src/ge_api/routers/task_qa.py`
-   returns `idle` immediately when no turn is queued. The browser event stream does
-   not carry runtime commands. An authenticated command stream must wake idle work
-   and running Stop requests; `/next` stays a short claim/replay after an actionable
-   event, preserving generation, credential, lifetime and usage fences.
+3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
+   Stop requests through the authenticated runtime command stream; `/next` is a short
+   claim/replay after an actionable event. Generation, credential, lifetime and usage
+   fences apply across Claude, Codex and Antigravity. Command wire keepalives read no
+   database state. Already-running older runtimes retain their two-second calls until
+   their current execution ends; browser stream reads remain a separate owner below.
 4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
    database every 2 s until endpoint use ends or its 900 s deadline expires.
 5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
