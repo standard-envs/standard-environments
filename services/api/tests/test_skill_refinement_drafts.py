@@ -470,7 +470,8 @@ async def test_oversized_unicode_candidate_cannot_write_drafts(
     }
     result = await apply(client, base, row)
     assert result.status_code == 409, result.text
-    assert "Retained candidate files are unavailable" in result.text
+    # Task tree errors map through workspace_error, so the refusal names file and cap.
+    assert "review-security/SKILL.md exceeds 2 MiB" in result.text
     save.assert_not_awaited()
     for path, data in before.items():
         assert await contents(client, benchmark, path) == data

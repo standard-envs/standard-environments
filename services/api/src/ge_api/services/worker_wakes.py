@@ -40,6 +40,11 @@ class WorkerWakes:
         self._available = False
         self._wake_all()
 
+    def require_available(self) -> None:
+        """Refuse new work when committed cancellation cannot reach its waiter."""
+        if not self._available:
+            raise WorkerWakesUnavailable("worker change listener unavailable")
+
     def _wake_all(self) -> None:
         """Wake each operation once even when it subscribes to several subjects."""
         for event in {event for events in self._waiters.values() for event in events}:
@@ -72,8 +77,7 @@ class WorkerWakes:
         with self.subscription(subjects) as event:
             while True:
                 event.clear()
-                if not self._available:
-                    raise WorkerWakesUnavailable("worker change listener unavailable")
+                self.require_available()
                 if await ready():
                     return
                 if not self._available:

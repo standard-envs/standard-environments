@@ -117,6 +117,8 @@ async def test_trial_with_tokens_cost_and_timings_stores_complete_values(
         "output_tokens_per_second": (40 / 90, True),
         "verifier_seconds": (10.0, True),
         "reward:reward": (1.0, True),
+        # A scored trial's agent-failure measure is 0, stored beside its usage.
+        "agent_failure": (0.0, True),
     }
 
 

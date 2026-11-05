@@ -792,6 +792,81 @@ async def test_stored_files_meet_the_limits_streamed_ones_do(
         )
 
 
+@pytest.mark.parametrize("quiet_seconds", [0.02, 0.04, 0.06])
+async def test_a_full_upload_queue_waits_without_rechecking(
+    monkeypatch, quiet_seconds: float
+) -> None:
+    """A stalled storage reader causes one full-queue check until it consumes data."""
+    full, release, observed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    checks = 0
+    queue_type = queue.Queue
+
+    class Measured(queue_type):
+        """Count rejected writes while the storage reader is held."""
+
+        def put_nowait(self, item: object) -> None:
+            """Record the full queue without changing its capacity behavior."""
+            nonlocal checks
+            try:
+                super().put_nowait(item)
+            except queue.Full:
+                checks += 1
+                full.set()
+                raise
+
+    async def body():
+        """Fill the queue and leave another chunk waiting for capacity."""
+        for _ in range(bundle_stream._QUEUE_CHUNKS + 1):
+            yield b"abc"
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """Hold the reader until the quiet observation finishes."""
+        await release.wait()
+        return await asyncio.to_thread(reader.read)
+
+    monkeypatch.setattr(queue, "Queue", Measured)
+    call = asyncio.create_task(bundle_stream.stream_into(store, body()))
+    try:
+        await asyncio.wait_for(full.wait(), 1)
+        asyncio.get_running_loop().call_later(quiet_seconds, observed.set)
+        await observed.wait()
+        idle_checks = checks
+    finally:
+        release.set()
+        result = await asyncio.wait_for(call, 1)
+    assert result == b"abc" * (bundle_stream._QUEUE_CHUNKS + 1)
+    assert idle_checks == 1
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_full_upload_queue_wakes_when_the_consumer_stops(
+    failed: bool,
+) -> None:
+    """A store ending without a dequeue releases the blocked producer."""
+    release = asyncio.Event()
+
+    async def body():
+        """Fill the queue before allowing the consumer to finish."""
+        for _ in range(bundle_stream._QUEUE_CHUNKS):
+            yield b"abc"
+        release.set()
+        yield b"def"
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """End without consuming the queued data."""
+        await release.wait()
+        if failed:
+            raise RuntimeError("store failed")
+        return b"stored"
+
+    call = bundle_stream.stream_into(store, body())
+    if failed:
+        with pytest.raises(RuntimeError, match="store failed"):
+            await asyncio.wait_for(call, 1)
+    else:
+        assert await asyncio.wait_for(call, 1) == b"stored"
+
+
 async def test_a_cancel_after_the_last_chunk_leaves_once_the_store_has_finished() -> (
     None
 ):
@@ -838,9 +913,9 @@ async def test_a_cancel_while_the_end_waits_for_room_still_ends_the_store(
     class Recorded(bundle_stream._QueueReader):
         """The stream's reader, keeping its queue for the test's cleanup."""
 
-        def __init__(self, chunks: queue.Queue) -> None:
+        def __init__(self, chunks: queue.Queue, on_dequeue) -> None:
             """Note *chunks*."""
-            super().__init__(chunks)
+            super().__init__(chunks, on_dequeue)
             made.append(chunks)
 
     monkeypatch.setattr(bundle_stream, "_QueueReader", Recorded)
@@ -923,9 +998,9 @@ async def test_a_body_whose_close_fails_still_ends_the_store(monkeypatch) -> Non
     class Recorded(bundle_stream._QueueReader):
         """The stream's reader, keeping its queue for the test's cleanup."""
 
-        def __init__(self, chunks: queue.Queue) -> None:
+        def __init__(self, chunks: queue.Queue, on_dequeue) -> None:
             """Note *chunks*."""
-            super().__init__(chunks)
+            super().__init__(chunks, on_dequeue)
             made.append(chunks)
 
     class Body:

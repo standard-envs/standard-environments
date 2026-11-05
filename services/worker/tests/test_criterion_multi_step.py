@@ -35,6 +35,7 @@ from ge_core.harbor.evidence import (
     inspect_completed_run,
     reconcile_completed_runs,
 )
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -228,7 +229,8 @@ async def test_r5a_two_step_platform_run_is_durably_legacy_unverified(
         "raw_ge_projection": {
             key: value
             for key, value in trial.harbor_payload.items()
-            if key.startswith("_ge_")
+            # Ingest stamps each record's Harbor commit; the rest is authority.
+            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
         },
         "host_attested_present": "host_attested"
         in json.dumps(trial.harbor_payload, sort_keys=True),
@@ -406,7 +408,8 @@ async def test_r5a_end_mutated_root_scope_persists_no_criterion_rows(
         "raw_ge_projection": {
             key: value
             for key, value in trial.harbor_payload.items()
-            if key.startswith("_ge_")
+            # Ingest stamps each record's Harbor commit; the rest is authority.
+            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
         },
     }
     assert observed == {

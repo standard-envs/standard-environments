@@ -1,0 +1,56 @@
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T16:40:44Z"
+  kind: reread
+  status: warning
+  method: "Read both runbooks against uv.lock, .python-version, pyproject.toml, conftest.py, the current pre-push hook, and exact Pants 2.33.1 tagged implementation. Reproduced native export parser failure and diagnostic synthetic-root failure; no application tests or changed graph were verified."
+  details: "Negative pilot: native unchanged workspace lock admission failed; retained reproducible cache fixture and documented that the existing gate remains authoritative."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T16:40:44Z"
+  kind: reread
+  status: warning
+  method: "Read both runbooks against uv.lock, .python-version, pyproject.toml, conftest.py, the current pre-push hook, and exact Pants 2.33.1 tagged implementation. Reproduced native export parser failure and diagnostic synthetic-root failure; no application tests or changed graph were verified."
+  details: "Negative pilot: native unchanged workspace lock admission failed; retained reproducible cache fixture and documented that the existing gate remains authoritative."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T16:41:31Z"
+  kind: reread
+  status: warning
+  method: "Read the report line by line against retained Mac version, list, dependencies, export and diagnostic-export logs; confirmed sw_vers 26.6.2, Darwin 25.6.0, input SHA256s and official release API dates. Read pre-push runbook against its unchanged hook. Applied installed ce-noslop skill, patterns and terminology. Application tests and dependency graph acceptance checks were not run."
+  details: "Mac native lock admission failed without re-resolution. Linux reproduction pending; no implementation or hook replacement retained."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T16:41:31Z"
+  kind: reread
+  status: warning
+  method: "Read the report line by line against retained Mac version, list, dependencies, export and diagnostic-export logs; confirmed sw_vers 26.6.2, Darwin 25.6.0, input SHA256s and official release API dates. Read pre-push runbook against its unchanged hook. Applied installed ce-noslop skill, patterns and terminology. Application tests and dependency graph acceptance checks were not run."
+  details: "Mac native lock admission failed without re-resolution. Linux reproduction pending; no implementation or hook replacement retained."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T16:50:06Z"
+  kind: reread
+  status: warning
+  method: "Read the final report line by line against retained Mac and Linux version/list/dependencies/export timing, exit and error records, unchanged lock SHA256s, platform records and tagged Pants implementation. Read the linked pre-push paragraph against the unchanged hook. Applied installed ce-noslop SKILL.md, patterns.md and terminology.md. File-scoped OKF schema/source/link checks and git diff --check passed. Application graph, tests and caching were not exercised."
+  details: "Both operating systems reproduce native uv.lock parser failure and diagnostic frozen synthetic-root failure. No application dependency re-resolution, implementation or hook replacement retained."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T16:50:06Z"
+  kind: reread
+  status: warning
+  method: "Read the final report line by line against retained Mac and Linux version/list/dependencies/export timing, exit and error records, unchanged lock SHA256s, platform records and tagged Pants implementation. Read the linked pre-push paragraph against the unchanged hook. Applied installed ce-noslop SKILL.md, patterns.md and terminology.md. File-scoped OKF schema/source/link checks and git diff --check passed. Application graph, tests and caching were not exercised."
+  details: "Both operating systems reproduce native uv.lock parser failure and diagnostic frozen synthetic-root failure. No application dependency re-resolution, implementation or hook replacement retained."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T17:00:05Z"
+  kind: reread
+  status: warning
+  method: "Reread changed release paragraph against retained and fresh official GitHub release API payloads: stable scie-pants v0.13.4 published 2026-10-29T09:42:43Z exists; stable Pants engine 2.33.2 published 2026-11-01T19:36:17Z is separate. Checked new reverse related metadata and timestamps; the existing gate body was not reverified in this round. Both file-scoped OKF schema/source/link validations and git diff --check passed."
+  details: "Round 1 invalid release finding answered with an official API citation at the flagged paragraph; engine exclusion clarified and metadata relationship made explicit. Existing native-lock failure findings remain unchanged."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pants-test-pilot"
+  at: "2026-11-05T17:00:05Z"
+  kind: reread
+  status: warning
+  method: "Reread changed release paragraph against retained and fresh official GitHub release API payloads: stable scie-pants v0.13.4 published 2026-10-29T09:42:43Z exists; stable Pants engine 2.33.2 published 2026-11-01T19:36:17Z is separate. Checked new reverse related metadata and timestamps; the existing gate body was not reverified in this round. Both file-scoped OKF schema/source/link validations and git diff --check passed."
+  details: "Round 1 invalid release finding answered with an official API citation at the flagged paragraph; engine exclusion clarified and metadata relationship made explicit. Existing native-lock failure findings remain unchanged."

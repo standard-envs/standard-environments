@@ -1,0 +1,73 @@
+---
+type: architecture
+title: "The run-analysis plugin (GE Analyze)"
+description: "How the analyze-runs skill and its scripts explain a finished run, how the app stages, runs, checks and files one, and the recorded reason for each part."
+status: draft
+tags: [run-analysis, ge-analyze, plugins]
+sources:
+  - resource: "packages/plugins/run-analysis/plugin.toml"
+  - resource: "packages/plugins/run-analysis/src/plugin/skills/analyze-runs/SKILL.md"
+  - resource: "packages/plugins/run-analysis/src/app/instruction.md"
+  - resource: "packages/ge-core/src/ge_core/run_plugins.py"
+  - resource: "packages/ge-core/src/ge_core/plugin_exec.py"
+  - resource: "services/api/src/ge_api/services/plugin_runs.py"
+  - resource: "services/api/src/ge_api/plugin_inputs.py"
+  - resource: "services/worker/src/ge_worker/plugin_runs.py"
+  - resource: "services/worker/src/ge_worker/workflows/plugin_run.py"
+  - resource: "infra/control-plane/dev/plugin_run.tf"
+stale_after: "2027-05-01"
+related:
+  - "okf/architectures/run-analysis-evals.md"
+  - "okf/architectures/run-submission.md"
+  - "okf/architectures/prompt-workspaces.md"
+  - "okf/architectures/temporal-orchestration.md"
+  - "okf/strategy/ge-analyze-implementation.md"
+depends_on: []
+# Code only: SKILL.md and the brief templates are the plugin's `editable` prompts, so an edit from
+# the Prompts tab needs no OKF update.
+covers:
+  - "packages/plugins/run-analysis/plugin.toml"
+  - "packages/plugins/run-analysis/src/app/instruction.md"
+  - "packages/plugins/run-analysis/src/scripts/*.py"
+  - "packages/plugins/run-analysis/src/config/*.toml"
+---
+
+GE Analyze is the in-app name of the `run-analysis` plugin: the `analyze-runs` agent skill plus stdlib-only Python scripts that explain why the attempts of a finished run passed or failed. Scripts fetch, count, plan, check and assemble; agents read the trial files and write only judgment. The plugin README (`packages/plugins/run-analysis/README.md`, "Architecture") is the long-form description with the decision log; this note is the short version. `run-submission.md` ("In-app plugin runs") holds the app-side detail, and `run-analysis-evals.md` the evals that measure the skill.
+
+## The pieces
+
+- **Manifest** (`plugin.toml`, 0.16.0): targets `round`, `run_group`, `jobs` and `comparison`, a 21,600 s agent limit, the skill folder and its `editable` prompts (SKILL.md and five brief templates), the inputs folder, the report files, the trusted `prepare_check` and `check` commands, and the findings files. The app loads it as data with strict models (`ge_core.run_plugins`), so a second plugin's manifest, settings, launch route and run need only a folder (PR #827); the Analyze button names `run-analysis` (`analysis_targets.ANALYZE_PLUGIN`), so a second plugin brings its own control.
+- **Skill** (`SKILL.md`): fetch, plan, ask, helpers, folded groups, master, suggestion check, finish, publish. In the app, `src/app/instruction.md` runs steps 2 to 8 with `--yes` and skips publish, since the platform records the report itself.
+- **Scripts** (commands): `ra_fetch`, `ra_previous`, `ra_plan`, `ra_check`, `ra_report`, `ra_publish` (standalone only) and `ra_restore` (app only, the final check's preparation). **Modules**: `ra_common` (the unit model, drafts, fingerprints), `ra_compare` (the comparison target), `ra_metrics`, `ra_judge_metrics` and `ra_tool_usage` (`metrics.json`).
+- **Registries** (`src/config/`): error types, miss causes, fetch rules (archive suffixes, system-state paths), task files that do not make two tasks differ, and suggestion rules. A new cause or rule is one table.
+
+The unit of analysis is one problem by one configuration: a problem is the tasks that give the agent the same files (a task and its grader variant), and a configuration is harness, model and reasoning setting. Two configurations are never joined (principal, 2026-10-20; PRs #1139, #1237).
+
+## An in-app run
+
+1. **Launch.** `POST /analyses/launch` (`plugin_runs.launch_plugin_run`) applies the admin's launch setting, resolves the target as the caller, checks the saved credential and model, and inserts a queued `analyses` row with the pick copied onto it. No job, trial or lane is created.
+2. **Workflow.** The control worker's dispatcher starts `PluginRunWorkflow` (`plugin-run/<analysis_id>`) for rows its own deployment launched. Its waits hold no timer: the job's end reaches `ge-run-events`, sets `analyses.look_at`, and a `wake` signal moves the workflow (PR #1300). The worker's one batched reconcile (`mark_cloud_run_looks`, every `reconcile_interval_seconds`, 300 s by default) sets the look for a run whose end event was missed or whose execution vanished.
+3. **Stage.** `stage_plugin_run` calls the target's real read routes as the launcher, records the responses, names each trial file the trial record holds, adds `previous-recommendations.json` (a picked analysis's suggestions plus `known_issues`, `do_not_raise` and `measured`), and publishes skill and inputs as one content-store layer.
+4. **Launch the job.** The run's credential goes to a per-run secret `ge-plugin-<analysis_id>`, and one execution of the Cloud Run job `ge-plugin-run` starts (1 task, no retries, 2 CPU, 8 GiB).
+5. **Run.** `ge_core.plugin_exec` builds a fresh HOME, puts the skill under the CLI's skills folder and the scrubbed inputs in `$HOME/inputs`, and runs the admin's CLI once inside `sandbox do --allow-egress`.
+6. **Final check.** After a clean exit, `ra_restore` replays fetch, previous recommendations and, except for a comparison, plan from freshly staged inputs, and `ra_report finish --partial` runs from an untouched copy of the skill, sandboxed without egress, with a 600 s cap. A failure stores no report and fails the run.
+7. **File.** The report's files are stored as one layer and `result.json` is written; the worker files the result (`file_plugin_result`), deletes the secret, and for a round, run group or jobs target (`JUDGING_TARGETS`) `keep_findings` turns `results.csv`, `findings.json` and `recommendations.json` into attempts, misses, improvement issues and verdicts; a comparison's report is not projected. The next analysis of the same scope reads those issues as memory and owes none a verdict.
+
+## Why it is this way
+
+- **Scripts own every number** (PR #941): recorded analyses stated counts no script produced, so agents write judgment only and `ra_check` refuses a script fact in an agent's block.
+- **Helpers, one per 3 pending tasks, at most 6** (PR #1129): in analysis `2f4c470b` a single group agent stopped after a partial batch and 142 of 240 tasks were never written. The numbers are the principal's (2026-10-20), not a measurement.
+- **Drafts named `draft-`**: Claude Code refuses subagent writes to names like `summary.md`, so agents write drafts and `ra_check` promotes valid ones.
+- **Suggestions never restate grading criteria** (PRs #941, #1237, #1375): analyses restated hidden criteria as advice, so every brief carries `SUGGESTION-RULES.md`, the master's run suggestions must cite habits from two or more problems, and a last agent that wrote none of them checks each against the staged criteria; only a suggestion it quotes under a rule is held back.
+- **Inputs in `$HOME/inputs`, outside the skill folder** (PR #1234): Codex walks and watches skill roots, and analysis `fa343624` died with "No file descriptors available".
+- **Recorded evidence only, scrubbed in the job** (PRs #1426, #1333): analysis `17b804ea` staged 46,747 files (3.35 GiB) and ran out of the job's 8 GiB memory-backed disk, and scrubbing on the worker held it at about 100% CPU for 38 minutes.
+- **Final check from fresh inputs and an untouched skill** (PR #1054 and the `ra_restore` review): the agent could edit its own working copy and the skill it ran. `--partial` records a task without a valid analysis as not analyzed instead of failing the run (principal, 2026-10-18).
+- **Pick copied onto the row at launch** (PR #827): a later settings change never replaces the stored pick, though `queued_run_refusal` re-reads the settings and refuses a queued run once the plugin is off, limited to admins and the launcher is not one, or its credential is withdrawn. Saving a credential is the owner's consent to sponsor runs; the accepted risk is TM-30 in `security-threat-model.md`.
+- **Issues as memory, not owed verdicts** (PR #1361): 846 issues made one analysis owe 476 verdicts.
+
+## Known gaps (2026-11-05)
+
+- `ra_judge_metrics.py` derives `key_recall`, `key_f1` and matched bugs from one benchmark family's `recall` and `findings` rewards and runs for every benchmark, against the 2026-10-25 rule that nothing benchmark-specific is hard-coded. It predates the rule (PR #887).
+- `MAX_SUGGESTIONS = 3`, `ra_plan`'s `MAX_JSON_BYTES`, `TAIL_BYTES` and `MAX_LISTED_FILES`, and `ra_compare`'s bounds carry no recorded measurement.
+- SKILL.md step 9 lists fewer files than `ra_publish.REPORT_FILES` requires, and `TASK-BRIEF.md.tmpl` calls its word limits script-checked though `ra_check` checks only their types. Both are editable prompts, so the fix goes through the Prompts tab and the evals' mirrors.
+- The TM-30 acceptance for an egress-enabled agent holding the admin's credential expires on 2026-11-12.
