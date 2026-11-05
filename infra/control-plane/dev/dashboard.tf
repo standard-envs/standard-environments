@@ -139,7 +139,7 @@ locals {
       },
       {
         title      = "API 5xx by route"
-        sql        = "${local.usage_lines.api_request} SELECT timestamp, JSON_VALUE(line.route) AS route FROM lines WHERE CAST(JSON_VALUE(line.status) AS INT64) >= 500"
+        sql        = "${local.usage_lines.api_request} SELECT timestamp, JSON_VALUE(line.route) AS route FROM lines WHERE CAST(JSON_VALUE(line.status) AS INT64) >= 500 AND ${local.not_health}"
         dimensions = [{ column = "timestamp", columnType = "TIMESTAMP", timeBinSize = "3600s" }]
         measures   = [{ aggregationFunction = { type = "count" } }]
         breakdowns = [{ column = "route", limit = 10, aggregationFunction = { type = "count" }, sortOrder = "SORT_ORDER_DESCENDING" }]

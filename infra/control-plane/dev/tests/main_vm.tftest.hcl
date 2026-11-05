@@ -502,6 +502,15 @@ run "the_usage_charts_read_log_analytics" {
   }
 
   assert {
+    condition = alltrue([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles :
+      strcontains(tile.widget.xyChart.dataSets[0].timeSeriesQuery.opsAnalyticsQuery.sql, "NOT LIKE '/health%'")
+      if strcontains(try(tile.widget.xyChart.dataSets[0].timeSeriesQuery.opsAnalyticsQuery.sql, ""), "AS route")
+    ])
+    error_message = "Every route chart leaves out the /health probes that uptime checks hit every minute."
+  }
+
+  assert {
     condition = (
       strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "api_request (")
       && strcontains(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json, "page_view (")
