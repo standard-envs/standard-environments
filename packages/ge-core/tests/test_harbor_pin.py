@@ -16,6 +16,7 @@ thing that would weaken it, and is refused by name.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -579,7 +580,7 @@ async def test_the_pin_keeps_a_stale_judge_reason_from_dockers_merged_output() -
         _runner_holds_a_judge=lambda: True,
     )
 
-    with pytest.raises(JudgeCliStaleError, match=f"^{said}$"):
+    with pytest.raises(JudgeCliStaleError, match=f"^{re.escape(said)}$"):
         await Verifier._hold_judge_cli_to_minimum(verifier, None)
 
 
