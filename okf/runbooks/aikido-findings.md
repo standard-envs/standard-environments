@@ -62,9 +62,10 @@ Then search the whole repository for the package name outside the lockfiles: ima
 
 ## 3. Choose the fixed version for each major line
 
-- The floor for each line is the lowest release that fixes every advisory on it; keep the major line the copy already uses.
+- The floor for each line is the lowest release with no affected release above it: above the last `fixed` event of every range on that line, not the first, so a range that opens again after a fix puts the floor past its later fix.
+  Keep the major line the copy already uses.
   The pin may be a newer release on that line that the repository already locks: #1439's floor for 8.x is 8.12.2, but it pinned landing's 8.x copy to 8.12.3, the version web already locked.
-  A floor is enough because an advisory's affected range on a line closes at its fix and does not open again; undici's 113 OSV ranges across 55 advisories show none re-opening.
+  A floor set that way makes step 5's `version >= floor` hold every affected interval; a range with no later fix leaves the line without a fixed release (next bullet).
 - When the copy's major line has no fixed release, move to the lowest fixed release on the next major and run the tests for the code that calls the package (oauthlib moved from 3.3.1 to 4.0.0 on 2026-10-05, and its note records the OAuth URI construction and token-response parsing checks run on 4.0.0).
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
   Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved.
@@ -74,7 +75,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
     Exclude every package the fixed release needs that is also younger than 14 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
     `minimumReleaseAge` stays `20160`.
-  - npm (`services/zero`): nothing in that root enforces the cooldown, so diff `package-lock.json` and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
+  - npm (`services/zero` and the skill2env lock): nothing enforces the cooldown for either, so diff each changed npm lock and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
 - When the finding is in Node.js, first raise `NODE_FLOOR` in the floor test to the fixed release, so the old runtime fails `test_nvmrc_is_at_the_node_floor`.
   Then move `.nvmrc` and every image and task pin with it (Dependencies rule 4); `test_every_node_pin_follows_nvmrc` fails when a pin differs from `.nvmrc`.
@@ -115,7 +116,8 @@ A transitive Python copy moves with `uv lock --upgrade-package '<package>==<vers
 The skill2env lock has no `package.json` beside it, and no fix has touched it yet; `generator.Dockerfile` copies the pair in as `package.json` and `package-lock.json`, so do the same in a scratch folder under `~/.cache/<slug>/`, run `npm install --package-lock-only --ignore-scripts` there, and copy the lock back to `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/`.
 Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
-For the same reason, pass `--no-build-package <package>` to every `uv lock` and `uv sync` that touches the fixed package, so it must arrive as a wheel and its build backend never runs; no third-party package in either `uv.lock` builds from source, and only the `harbor` git dependencies need a build.
+For the same reason, pass `--no-build` to every `uv lock`, so no build backend runs while resolving; it works on both projects because the `harbor` git dependencies' metadata comes from the lock.
+`uv sync` cannot take `--no-build`, since `harbor` has no wheel, so pass it `--no-build-package` for every package the lock diff adds or updates, not only the fixed one; no registry package in either `uv.lock` is sdist-only today.
 Run the floor test again; it passes against the new lockfiles.
 Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
 The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers only `landing`, so `ramp-up` and `services/zero` need their checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.

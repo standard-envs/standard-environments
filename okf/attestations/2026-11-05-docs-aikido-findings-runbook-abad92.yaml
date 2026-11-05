@@ -54,3 +54,10 @@
   status: pass
   method: "Read creator_image.py (copies generator-package-lock.json into the image context) and generator.Dockerfile lines 11-12 and npm ci; fetch_node.py main() indexing releases[version][arch]; node-releases.json keys for 24.22.1 (arm64, x64, x64-musl); test_every_node_pin_names_the_nvmrc_release_with_every_checksum; _node_manifest_pins and test_node_security_floor in the floor test; main-vm.md's Node bump paragraph; open question r1. The rest of the runbook was not re-read."
   details: "Review round 5b (Codex security, code-review bot): the skill2env creator image's npm lock joins the lockfile table with its regeneration steps; a Node bump adds web/.npmrc and the node-releases.json checksum row; packages with major-scoped overrides stay out of test_node_security_floor and the undici helpers become a per-package table on next use; the host-sandbox request is declined with a note."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T20:21:08Z"
+  kind: reread
+  status: pass
+  method: "Ran uv lock --no-build --dry-run on both projects (also with --upgrade-package certifi): no lockfile changes, exit 0. Ran uv sync --locked --no-build --dry-run: refuses harbor 0.24.0 (git, no wheel). Read both uv.lock files with tomllib: no registry package is sdist-only. The rest of the runbook was not re-read."
+  details: "Review round 6 (Codex): the floor sits above the last fixed event on a line, replacing the claim that ranges never reopen; the npm cooldown check covers the skill2env lock; uv lock runs with --no-build and uv sync takes --no-build-package for every added or updated package."
