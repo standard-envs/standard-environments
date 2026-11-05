@@ -457,9 +457,11 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
 def test_every_committed_grader_bakes_its_judge_clis_at_the_platform_pin():
     """Harbor holds a CLI judge to packages/ge-core/src/ge_core/pinned_clis.toml; a grader's network
     cannot fetch an upgrade, so an older baked CLI fails each judged trial (judge_cli_stale)."""
-    from ge_core.pinned_clis import pinned_cli
+    from ge_core.pinned_clis import PINNED_CLIS
 
-    want = {name: pinned_cli(name).version for name in ("claude-code", "codex", "agy")}
+    want = {
+        row.name: row.version for row in PINNED_CLIS if row.name in ("claude-code", "codex", "agy")
+    }
     plugins = PACKAGE.parent
     graders = [path for path in sorted(plugins.glob("*/evals/**/tests/Dockerfile"))
                if "@anthropic-ai/claude-code@" in path.read_text()]  # fmt: skip
