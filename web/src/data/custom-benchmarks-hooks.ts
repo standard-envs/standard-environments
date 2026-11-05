@@ -165,10 +165,13 @@ export function useSharedBenchmarks(userId: string) {
   });
 }
 
-/** Published Community benchmarks matching the filters. */
+/** Published Community benchmarks matching the filters; they re-read when an admin
+ *  publishes, changes or unpublishes one. */
 export function useCommunityBenchmarks(userId: string, filters: CommunityFilters = {}) {
+  const queryKey = customBenchmarkKeys.community(userId, filters);
+  useLiveSubjects([liveSubject.community], queryKey);
   return useQuery({
-    queryKey: customBenchmarkKeys.community(userId, filters),
+    queryKey,
     queryFn: ({ signal }) => fetchCommunityBenchmarks(filters, signal),
   });
 }

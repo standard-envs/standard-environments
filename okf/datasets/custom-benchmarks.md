@@ -299,9 +299,10 @@ but its owner, editors and admins while it stays published; Unpublish still reac
 - **Run and fork**: `public_member` is part of `runnable_to`, so a member runs for anyone signed in, lab
   accounts included, as a Library task does; forking needs a writing role (`POST /forks` takes
   `Contributor`), so a lab account reads and runs only. `launch_access` admits the benchmark-wide launch,
-  Run again and round completion. A fork lands private under the forker's org, and takes `FOR SHARE` on a
-  source benchmark it reaches only through publication: launches and other forks go on, and only unpublish
-  or a member change waits for it.
+  Run again and round completion. A fork lands private under the forker's org. Both fork routes (`POST /forks` and a fork draft) take
+  `FOR SHARE` on a source benchmark they reach only through publication (`lock_in_id_order`, in one id
+  order with any exclusive lock): launches and other forks go on, and only unpublish or a member change
+  waits for it.
 - **Not granted**: Edit. Leaderboard settings, comparison and model groups, group watches, Prompts drafts,
   sharing and Task QA keep their owner, editor and operator rules.
 
@@ -310,7 +311,9 @@ members with 409 ("this benchmark is published; only an admin changes it now"). 
 rename, reorder, remove, append, fork into it, archive, linking a repository, a repository import or Make
 current into its linked benchmark, and deleting a member task (the task delete names the published
 benchmark). A private save of a member task leaves the published benchmark pinned to the version it held.
-Admins can make every one of these changes. Deleting the benchmark stays admin-only (`can_delete`); its
+Admins can make every one of these changes, deleting a member task included, except that an append of a
+generated version awaiting security approval gets the publish's 422, so a published
+benchmark never holds a member its readers cannot see or run. Deleting the benchmark stays admin-only (`can_delete`); its
 owner's delete preview answers the same 409, and anyone else's a 404. An admin's delete removes only the runs
 of the owner, admins and Edit-grant holders: a Community reader's runs are held back, and the benchmark ends
 archived. A signed-out visitor still reaches none of it.
@@ -328,8 +331,11 @@ Library and above the Community list. The detail page shows a `community` chip, 
 saying anyone signed in can read, run and fork it; an admin's menu holds Publish to Community or Unpublish
 from Community. A locked owner keeps Share and loses Edit, Archive and the member table's reorder and
 remove, and the fork and Add to benchmark pickers leave a locked benchmark out. A reader without Edit can
-still select members and launch runs, because `can_launch` is true. Community benchmarks count nowhere in
-the Library or the landing site's benchmark number.
+still select members and launch runs, because `can_launch` is true. An open Community list re-reads when
+any published benchmark changes or is unpublished: migration `cbcb6d8445ff` adds triggers on
+`custom_benchmarks` that send the open live subject `community` for a row that is or was public, and a member
+write stamps `updated_at`, so card counts follow too. Community benchmarks count nowhere in the Library or the
+landing site's benchmark number.
 
 ## Forking
 

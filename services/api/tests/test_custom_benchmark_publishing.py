@@ -10,12 +10,19 @@ from test_custom_benchmarks_api import (
     OWNER,
     STRANGER,
     _benchmark_with_forks,
+    _create,
     _forks,
     _versions,
 )
 
-from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup, Trial
-from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunGroup,
+    Trial,
+)
+from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED, append_forks
 from ge_api.testing import as_user
 
 ADMIN = "dev-admin"
@@ -250,49 +257,55 @@ async def test_publish_refuses_an_archived_benchmark(client, session, users) -> 
     assert row.visibility == "private"
 
 
-async def test_publish_refuses_an_unapproved_generated_member(
-    client, session, users
-) -> None:
-    """A generated member awaiting security review refuses the publish with the
-    message a share gets, and nothing becomes readable."""
+#: The refusal a share, a publish or a published append gives an unapproved member.
+UNAPPROVED = "Generated tasks require security approval before sharing this benchmark."
+
+
+async def _awaiting_review(session, task, job) -> None:
+    """Record *task* as a generated version whose security review has not passed."""
     from test_benchmark_sharing_generated import (
         Skill2EnvGeneration,
         Skill2EnvSource,
         Skill2EnvTaskOrigin,
     )
-    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _group(session, benchmark, tasks)
-    job, _ = await _trial(session, group, tasks[0])
-    source = Skill2EnvSource(
-        owner_id=OWNER, manifest_digest=tasks[0].digest, snapshot={}
-    )
+    source = Skill2EnvSource(owner_id=OWNER, manifest_digest=task.digest, snapshot={})
     session.add(source)
     await session.flush()
     generation = Skill2EnvGeneration(
         job_id=job.job_id,
         source_id=source.source_id,
         owner_id=OWNER,
-        idempotency_key=str(group.group_id),
+        idempotency_key=str(task.task_id),
         options={},
     )
     session.add(generation)
     await session.flush()
     session.add(
         Skill2EnvTaskOrigin(
-            task_id=tasks[0].task_id,
-            digest=tasks[0].digest,
+            task_id=task.task_id,
+            digest=task.digest,
             generation_id=generation.generation_id,
         )
     )
     await session.flush()
 
+
+async def test_publish_refuses_an_unapproved_generated_member(
+    client, session, users
+) -> None:
+    """A generated member awaiting security review refuses the publish with the
+    message a share gets, and nothing becomes readable."""
+    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, _ = await _trial(session, group, tasks[0])
+    await _awaiting_review(session, tasks[0], job)
+
     refused = await _publish(client, benchmark.benchmark_id)
     assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"] == (
-        "Generated tasks require security approval before sharing this benchmark."
-    )
+    assert refused.json()["detail"] == UNAPPROVED
     assert (
         await client.get(
             f"/custom-benchmarks/{benchmark.benchmark_id}", headers=as_user(STRANGER)
@@ -385,16 +398,18 @@ async def test_a_signed_out_caller_still_sees_nothing(client, session, users) ->
         assert visitor.status_code == 401, route
 
 
+@pytest.mark.parametrize("route", ["forks", "authoring"])
 async def test_a_fork_from_community_leaves_launches_unblocked(
-    isolated_engine, bundle_storage, tmp_path
+    route, isolated_engine, bundle_storage, tmp_path
 ) -> None:
-    """A stranger's fork share-locks the published benchmark: a launch's share lock
-    still goes through, and unpublish waits for the fork to commit."""
+    """A stranger's fork, by either route, share-locks the published benchmark: a
+    launch's share lock still goes through, and unpublish waits for the commit."""
     from sqlalchemy.exc import DBAPIError
     from sqlalchemy.ext.asyncio import async_sessionmaker
     from test_benchmark_sharing_authoring_locks import _seed
 
     from ge_api.db.tables import User
+    from ge_api.services.authoring import create_or_resume_fork_draft
     from ge_api.services.forks import fork_for_user
     from ge_core.ports.identity import Principal, Role
 
@@ -417,10 +432,16 @@ async def test_a_fork_from_community_leaves_launches_unblocked(
 
     async with factory() as forker, factory() as launcher, factory() as publisher:
         try:
-            await fork_for_user(forker, bundle_storage, stranger, [task_id])
-            await launcher.execute(row_lock("SHARE"))
+            if route == "forks":
+                await fork_for_user(forker, bundle_storage, stranger, [task_id])
+            else:
+                await create_or_resume_fork_draft(
+                    forker, bundle_storage, stranger, task_id, name="community-copy"
+                )
+            # The fork's own lock refuses the unpublish; the launch then shares it.
             with pytest.raises(DBAPIError, match="could not obtain lock"):
                 await publisher.execute(row_lock("UPDATE"))
+            await launcher.execute(row_lock("SHARE"))
         finally:
             await forker.rollback()
             await launcher.rollback()
@@ -464,6 +485,53 @@ async def test_the_owner_cannot_delete_a_member_task_of_a_published_benchmark(
 
     assert (await _publish(client, benchmark_id, published=False)).status_code == 200
     assert (await client.post(preview, headers=as_user(OWNER))).status_code == 200
+
+
+async def test_an_admin_deletes_a_member_task_of_their_published_benchmark(
+    client, session, users
+) -> None:
+    """Admins make every change to a published benchmark, so deleting their own member
+    task needs no unpublish first."""
+    created = await _create(client, user=ADMIN)
+    benchmark = await session.get(CustomBenchmark, created["benchmark_id"])
+    forks = await _forks(session, ADMIN, 1)
+    await append_forks(session, benchmark, forks)
+    assert (await _publish(client, created["benchmark_id"])).status_code == 200
+
+    preview = await client.post(
+        f"/tasks/{forks[0].task_id}/delete/preview", headers=as_user(ADMIN)
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["benchmark_count"] == 1
+
+
+async def test_an_admin_append_keeps_unapproved_members_out_of_a_published_benchmark(
+    client, session, users
+) -> None:
+    """Publish admits only approved members, so an admin cannot append a generated
+    version awaiting review afterwards; readers would never see or run it."""
+    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, _ = await _trial(session, group, tasks[0])
+    (generated,) = await _forks(session, OWNER, 1)
+    await _awaiting_review(session, generated, job)
+    assert (await _publish(client, benchmark.benchmark_id)).status_code == 200
+
+    refused = await client.post(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks/append",
+        json={"tasks": _versions([generated])},
+        headers=as_user(ADMIN),
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == UNAPPROVED
+    members = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+    )
+    assert members == 1
 
 
 async def test_the_owners_create_response_says_it_may_launch(client, users) -> None:

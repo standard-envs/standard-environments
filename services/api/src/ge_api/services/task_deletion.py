@@ -174,7 +174,9 @@ async def _blockers(
     return sorted(set(held))
 
 
-async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[str]:
+async def _others(
+    session: AsyncSession, task_id: UUID, owner_id: str, *, is_admin: bool = False
+) -> list[str]:
     """What other people hold of this version: their runs, trials, benchmarks, run
     groups, imports, MCP intakes, or rows on a group the delete would remove."""
     pinned = sa.select(RunGroupTask.group_id).where(RunGroupTask.task_id == task_id)
@@ -234,6 +236,8 @@ async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[s
         )
         if count:
             held.append(f"{count} of other people's {label}")
+    if is_admin:
+        return held
     # The owner's own published benchmark is frozen too, as `require_unpublished` says.
     published = await session.scalar(
         sa.select(sa.func.count())
@@ -270,11 +274,13 @@ async def _runs(session: AsyncSession, task_id: UUID) -> list[JobSubmission]:
 
 
 async def _admit(
-    session: AsyncSession, owner_id: str, task_id: UUID
+    session: AsyncSession, owner_id: str, task_id: UUID, *, is_admin: bool = False
 ) -> tuple[Task, list[JobSubmission]]:
     """The owned version and its runs, refused while held or a run is live."""
     task = await _owned_task(session, owner_id, task_id)
-    held = await _blockers(session, task) + await _others(session, task_id, owner_id)
+    held = await _blockers(session, task) + await _others(
+        session, task_id, owner_id, is_admin=is_admin
+    )
     if held:
         raise TaskDeletionRefused(
             f"task {task.org}/{task.name} v{task.version} is still used by "
@@ -313,10 +319,10 @@ async def _admit(
 
 
 async def preview_task_deletion(
-    session: AsyncSession, owner_id: str, task_id: UUID
+    session: AsyncSession, owner_id: str, task_id: UUID, *, is_admin: bool = False
 ) -> dict:
     """What deleting this version removes, and the run-deletion token that binds it."""
-    task, runs = await _admit(session, owner_id, task_id)
+    task, runs = await _admit(session, owner_id, task_id, is_admin=is_admin)
     token = expires = None
     if runs:
         preview = await preview_owned_deletion(
@@ -359,9 +365,10 @@ async def delete_task(
     *,
     live_relay_store: LiveRelayStore,
     data_root: Path,
+    is_admin: bool = False,
 ) -> dict:
     """Delete this version's previewed runs, then the version itself."""
-    first, runs = await _admit(session, owner_id, task_id)
+    first, runs = await _admit(session, owner_id, task_id, is_admin=is_admin)
     org, name = first.org, first.name
     run_ids = {run.job_id for run in runs}
     deleted: list[UUID] = []
@@ -383,7 +390,7 @@ async def delete_task(
             )
         deleted = list(outcome["deleted_job_ids"])
     await lock_versions(session, [(org, name, task_id)])
-    task, remaining = await _admit(session, owner_id, task_id)
+    task, remaining = await _admit(session, owner_id, task_id, is_admin=is_admin)
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
     try:

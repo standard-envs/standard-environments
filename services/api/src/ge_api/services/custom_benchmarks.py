@@ -613,6 +613,14 @@ async def _append_members(
     ).one()
     if count + len(tasks) > CUSTOM_BENCHMARK_MEMBER_LIMIT:
         raise CustomBenchmarkInvalid("the benchmark member limit would be exceeded")
+    if is_published(benchmark):
+        # Publish admits only approved members, so an admin's append must keep that.
+        # Local: sharing imports this module.
+        from ge_api.services.benchmark_sharing import require_approved_members
+
+        await require_approved_members(
+            session, benchmark.benchmark_id, adding=[task.task_id for task in tasks]
+        )
     session.add_all(
         CustomBenchmarkTask(
             benchmark_id=benchmark.benchmark_id,

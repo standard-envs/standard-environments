@@ -47,7 +47,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
 )
-from ge_api.services.benchmark_access import benchmark_grant
+from ge_api.services.benchmark_access import benchmark_grant, lock_in_id_order
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
@@ -433,17 +433,7 @@ async def fork_for_user(
         exclusive = sa.or_(exclusive, target)
     # Lock the source/target union in one id order (per-task order can invert in bulk);
     # a source reached only through publication is share-locked, so launches go on.
-    union = await session.execute(
-        sa.select(CustomBenchmark.benchmark_id, exclusive)
-        .where(source_benchmarks)
-        .order_by(CustomBenchmark.benchmark_id)
-    )
-    for locked_id, is_exclusive in union.tuples().all():
-        await session.execute(
-            sa.select(CustomBenchmark.benchmark_id)
-            .where(CustomBenchmark.benchmark_id == locked_id)
-            .with_for_update(read=not is_exclusive)
-        )
+    await lock_in_id_order(session, source_benchmarks, exclusive)
     # A fork creates an owned runnable copy; benchmark View alone cannot authorize it.
     visible = set(
         await session.scalars(
