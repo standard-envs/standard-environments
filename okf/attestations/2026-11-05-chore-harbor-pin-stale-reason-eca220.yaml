@@ -1,0 +1,42 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/chore-harbor-pin-stale-reason"
+  at: "2026-11-05T14:56:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1d2f441c to 1ce49a2d). Searched each body for harbor and rewardkit: the hits name the egress sidecar image, Harbor's agents' LiteLLM installs, compose_networks.py and earlier attestations; none names a Harbor commit. Not re-read otherwise."
+  details: "Harbor pin move to 1ce49a2d; no text changes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/chore-harbor-pin-stale-reason"
+  at: "2026-11-05T14:56:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1d2f441c to 1ce49a2d). Searched each body for harbor and rewardkit: the hits name the egress sidecar image, Harbor's agents' LiteLLM installs, compose_networks.py and earlier attestations; none names a Harbor commit. Not re-read otherwise."
+  details: "Harbor pin move to 1ce49a2d; no text changes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/chore-harbor-pin-stale-reason"
+  at: "2026-11-05T14:56:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1d2f441c to 1ce49a2d). Searched each body for harbor and rewardkit: the hits name the egress sidecar image, Harbor's agents' LiteLLM installs, compose_networks.py and earlier attestations; none names a Harbor commit. Not re-read otherwise."
+  details: "Harbor pin move to 1ce49a2d; no text changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/chore-harbor-pin-stale-reason"
+  at: "2026-11-05T14:56:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1d2f441c to 1ce49a2d). Searched each body for harbor and rewardkit: the hits name the egress sidecar image, Harbor's agents' LiteLLM installs, compose_networks.py and earlier attestations; none names a Harbor commit. Not re-read otherwise."
+  details: "Harbor pin move to 1ce49a2d; no text changes."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-harbor-pin-stale-reason"
+  at: "2026-11-05T14:56:17Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-05 section against harbor-patches 1ce49a2d's verifier.py (_hold_judge_cli_to_minimum reads stderr, then stdout) and the new pin test; read harness-library's pin sentence against both pyproject pin lines and uv.lock. The rest of both notes was not re-read."
+  details: "harbor-fork-chain gains '2026-11-05 pin move for the stale judge reason'; harness-library names 1ce49a2d as the shared pin."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/chore-harbor-pin-stale-reason"
+  at: "2026-11-05T14:56:17Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-05 section against harbor-patches 1ce49a2d's verifier.py (_hold_judge_cli_to_minimum reads stderr, then stdout) and the new pin test; read harness-library's pin sentence against both pyproject pin lines and uv.lock. The rest of both notes was not re-read."
+  details: "harbor-fork-chain gains '2026-11-05 pin move for the stale judge reason'; harness-library names 1ce49a2d as the shared pin."
