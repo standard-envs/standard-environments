@@ -6,18 +6,25 @@ import pytest
 
 from ge_api.services.authoring_criteria import project_criteria_sources
 
+EVAL_TASKS = (
+    Path(__file__).resolve().parents[3] / "packages/plugins/run-analysis/evals/tasks"
+)
+
+
+def _rubric(case: str) -> Path:
+    """The case's one rubric folder, in whichever step grades the report."""
+    (rubric,) = (EVAL_TASKS / case).glob("steps/*/tests/rubric")
+    return rubric
+
 
 @pytest.mark.parametrize("case", ["ra-2e58999a", "ra-6596d796", "ra-be80aadf"])
 def test_real_analysis_eval_rubrics_keep_scales_and_penalties(case: str) -> None:
     """Project actual generated eval rubrics without simplifying their scoring."""
-    root = (
-        Path(__file__).resolve().parents[3]
-        / "packages/plugins/run-analysis/evals/tasks"
-        / case
-    )
+    rubric = _rubric(case)
+    root = rubric.parents[1]
     sources = [
         (p.relative_to(root).as_posix(), p.read_text())
-        for p in sorted((root / "tests/rubric").rglob("*.toml"))
+        for p in sorted(rubric.rglob("*.toml"))
     ]
     result = project_criteria_sources(sources)
     assert result.aggregation == "reported"
@@ -68,11 +75,7 @@ async def test_workspace_reads_actual_analysis_rubric(
     from ge_core.ports.identity import Principal, Role
 
     root = write_bundle(tmp_path / "analysis-rubric")
-    actual = (
-        Path(__file__).resolve().parents[3]
-        / "packages/plugins/run-analysis/evals/tasks/ra-be80aadf/tests/rubric"
-    )
-    shutil.copytree(actual, root / "tests/rubric")
+    shutil.copytree(_rubric("ra-be80aadf"), root / "tests/rubric")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     task = (
         await ingest_bundle(session, bundle_storage, owner, root, layered=True)

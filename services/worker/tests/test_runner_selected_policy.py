@@ -174,6 +174,9 @@ async def test_unchanged_reference_keeps_exact_digest_and_run(session):
     service, runner = worker(session, request, reference)
     await selected(session, service, request, reference)
     row = await prepared_job(session, service, request, reference)
+    # A queued job takes its contract's shared verdict; one past launch re-reads its
+    # own exact image.
+    row.status = RunStatus.RUNNING
     identity, digest, run = (
         row.runner_image_workflow_id,
         row.runner_image_digest,
