@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+import { ApiRequestError, requestErrorDetail } from "./client";
+
 /** `ActivityRead` as `routers/activity.py` returns it. */
 const activityWireSchema = z.object({
   since: z.string(),
@@ -51,7 +53,10 @@ export interface Activity {
 export async function fetchActivity(since: string, signal?: AbortSignal): Promise<Activity> {
   const query = new URLSearchParams({ since });
   const result = await fetch(`${API_BASE_URL}/admin/activity?${query}`, { signal });
-  if (!result.ok) throw new Error(`Activity request failed with HTTP ${result.status}`);
+  if (!result.ok) {
+    const payload: unknown = await result.json().catch(() => null);
+    throw new ApiRequestError(requestErrorDetail(payload, result.status, "Activity"), result.status);
+  }
   const wire = activityWireSchema.parse(await result.json());
   return {
     since: wire.since,
