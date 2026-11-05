@@ -237,7 +237,9 @@ Revoked subjects and queued changes leave `LiveWakes` together. Each stream snap
 changed subjects, resync and shared-timer heartbeat intent separately. A private notice
 queued during account lookup may leave a stale wake after revocation, but only explicit
 heartbeat intent emits a heartbeat; pending public changes, resync and timer intent survive.
-Ordinary public-only streams and heartbeats perform no principal lookup. A stream that loses
+Ordinary public-only streams and heartbeats perform no principal lookup after admission.
+A route regression disables authentication after admission and verifies public ready,
+change and resync frames still arrive. A stream that loses
 all subjects stays open for opaque heartbeats. After a frame it holds
 `BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and

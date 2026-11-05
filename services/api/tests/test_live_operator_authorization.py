@@ -214,6 +214,26 @@ async def test_operator_to_operator_role_change_keeps_private_subjects(
         await frames.aclose()
 
 
+async def test_public_only_stream_does_not_reauthenticate(
+    isolated_engine, monkeypatch
+) -> None:
+    """Admitted public streams survive identity outages at ready, change and resync."""
+    _factory, wakes, frames = await _stream(
+        isolated_engine, monkeypatch, Role.CONTRIBUTOR, subjects=["docs"]
+    )
+    authenticate = AsyncMock(side_effect=AssertionError("unexpected reauthentication"))
+    monkeypatch.setattr(OidcIdentity, "authenticate", authenticate)
+    try:
+        assert await anext(frames) == 'event: ready\ndata: ["docs"]\n\n'
+        wakes.notify("docs")
+        assert await anext(frames) == 'data: ["docs"]\n\n'
+        wakes.resync()
+        assert await anext(frames) == "event: resync\ndata: {}\n\n"
+        authenticate.assert_not_awaited()
+    finally:
+        await frames.aclose()
+
+
 @pytest.mark.parametrize("change", ["demoted", "tombstoned"])
 async def test_reconnect_resync_revalidates_operator_subscriptions(
     isolated_engine, monkeypatch, change
