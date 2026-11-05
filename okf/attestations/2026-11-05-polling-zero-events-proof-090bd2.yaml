@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched Zero, zero-display, permission, authorization, retransform, revalidate, poll and interval references after the architecture note gained a separate local experiment. No campaign or historical comparison behavior changed. Neither dependent note was read in full."
   details: "Named only through the changed Zero architecture note; no production behavior or prior measurement changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T20:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read the busy-lock experiment section against the proof patcher, raw-socket harness and candidate-safe.log/checks-safe.log. Both sends were held under the real syncer lock across expiry; raw wire and decoded positive controls passed with authorization checks intact. Other architecture sections and hosted behavior were not reverified."
+  details: "Move the patcher outside deployable src and add busy-lock expiry coverage; production timers remain unchanged."

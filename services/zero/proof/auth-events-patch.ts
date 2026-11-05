@@ -49,7 +49,13 @@ const patches: Patch[] = [
     ['\t#everPoked = false;', '\t#everPoked = false;\n\t#authorizationAllowed;'],
     ['baseCookie, downstream) {', 'baseCookie, downstream, authorizationAllowed = () => true) {'],
     ['\t\tthis.#downstream = downstream;', '\t\tthis.#downstream = downstream;\n\t\tthis.#authorizationAllowed = authorizationAllowed;'],
-    ['\tasync #push(msg, serialized) {', '\tasync #push(msg, serialized) {\n\t\tif (!this.#authorizationAllowed()) return;'],
+    ['\tasync #push(msg, serialized) {', `\tasync #push(msg, serialized) {
+\t\t// The loopback fixture pauses a real locked send before checking its deadline.
+\t\tif (process.env.GE_ZERO_EVENT_PROOF === "1" && process.env.GE_ZERO_PROOF_SEND_BARRIER && msg[0] === "pokeStart") {
+\t\t\tconst response = await fetch(process.env.GE_ZERO_PROOF_SEND_BARRIER);
+\t\t\tif (!response.ok) throw new Error("Authorization proof send barrier failed");
+\t\t}
+\t\tif (!this.#authorizationAllowed()) return;`],
   ]},
   {path: 'zero-cache/src/services/view-syncer/view-syncer.js', hash: 'c842a89c3a313bba2d38ab896d795ddf4c680305d4741af23d36af2f03fafc4b', edits: [
     ['import { Internal, InvalidConnectionRequest,', 'import { Internal, Unauthorized, InvalidConnectionRequest,'],
@@ -73,9 +79,9 @@ const patches: Patch[] = [
 \t\t\tkind: Unauthorized, message: "Replicated read token expired.", origin: ZeroCache
 \t\t}, "warn"));
 \t}
-\t// Review: this timer retries only failed authorization work after an error.
-\t// The approved plan permits failure backoff; successful and quiet views arm none.
-\t// WAL output stays fenced until validation and retransform succeed.
+\t// A review classified this as polling; only failed authorization work arms it.
+\t// Quiet and successful views arm none; WAL stays fenced until authorization succeeds.
+\t/** Retry failed authorization without scheduling reads for quiet views. */
 \t#retryAuthorization() {
 \t\tif (this.#geAuthorizationRetry) return;
 \t\tthis.#geAuthorizationRetry = this.#setTimeout(() => {

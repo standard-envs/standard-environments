@@ -69,7 +69,7 @@ GE_ZERO_EVENT_PROOF=1 node --experimental-strip-types proof/auth-events.ts
 ```
 
 The first command records three quiet 16-second windows with the unchanged
-five-second maintenance schedule. The second applies `src/auth-events-patch.ts`
+five-second maintenance schedule. The second applies `proof/auth-events-patch.ts`
 to this worktree's installed package, verifies every source hash before writing,
 and runs the same windows plus revocation, outage, reconnect and expiry cases.
 It refuses other package versions, modified source and shared dependencies.
@@ -102,6 +102,14 @@ read. Grant removal delivered a decoded row deletion; later writes while denied
 delivered no row, and disabling the user closed the remaining socket. These
 clients used Zero's pinned `PokeHandler` to decode frames and had no auth refresh
 or reconnect code.
+
+The loopback fixture also pauses both outgoing `pokeStart` sends while a real
+ViewSyncer operation holds its lock. A second WAL write queues before the short
+token expires. Releasing the send after expiry must deliver both writes to the
+valid peer and neither to the expired socket. Assertions also retain raw binary
+bytes, because disconnect can discard already-delivered `PokeHandler` buffers.
+The barrier runs before the send fence and exists only in the proof patch;
+neither proof file enters the image.
 
 This is a fixture experiment. The production launcher retains its five-second
 authorization checks and 60-second publication check. Before replacing them,

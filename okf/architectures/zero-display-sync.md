@@ -129,7 +129,8 @@ Improvement issues (2026-11-01) are published from `improvement_issues`, named c
 ## Server authorization experiment
 
 The isolated `services/zero/proof/auth-events.ts` experiment (2026-11-05) applies a
-source-hash-checked patch to Zero 1.11.1 in its own worktree. Its access transaction
+source-hash-checked `proof/auth-events-patch.ts` patch to Zero 1.11.1 in its own
+worktree; the production image copies only `src`. Its access transaction
 bumps a published fixture revision. The cache compares revisions from the old and
 new SQLite snapshots before delivering any data changes, clears cached permission
 filters and runs connection validation plus full retransforms under its existing
@@ -149,6 +150,13 @@ received a later write without another authorization call. Revocation delivered
 a row deletion and withheld later writes; disabling the user closed that peer.
 The raw clients decoded actual frames with the pinned `PokeHandler` and never
 refreshed auth or reconnected.
+
+The busy-lock case pauses both outgoing sends before the deadline check while a
+real ViewSyncer operation holds its lock, queues another WAL write and releases
+after token expiry. The expired socket must receive neither write while its
+valid peer receives both. Assertions retain raw wire bytes as well as decoded
+pokes because disconnect clears `PokeHandler` buffers. This loopback barrier
+belongs only to the proof.
 
 The production launcher still uses its five-second authorization checks and
 60-second publication fingerprint check. The fixture revision changes every

@@ -15,7 +15,7 @@ import {PokeHandler} from '../node_modules/@rocicorp/zero/out/zero-client/src/cl
 import {MutationTracker} from '../node_modules/@rocicorp/zero/out/zero-client/src/client/mutation-tracker.js';
 import type {PokeEndBody, PokePartBody, PokeStartBody} from '../node_modules/@rocicorp/zero/out/zero-protocol/src/poke.js';
 import {stopChildren} from '../src/processes.ts';
-import {applyAuthEventsProofPatch} from '../src/auth-events-patch.ts';
+import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
 const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [rows]});
@@ -82,8 +82,21 @@ async function main(): Promise<void> {
   const signals: Signals = new Set<() => void>();
   let unavailable = false;
   let wrongIdentity = false;
+  let sendBarrierArmed = false;
+  let sendBarrierEntries = 0;
+  const sendBarrierWaiters = new Set<() => void>();
+  /** Validate fixed fixture credentials and transform only their allowed rows. */
   const server = createServer(async (request, response) => {
     try {
+      if (request.url === '/send-barrier') {
+        if (sendBarrierArmed) {
+          sendBarrierEntries++;
+          for (const signal of signals) signal();
+          await new Promise<void>(done => sendBarrierWaiters.add(done));
+        }
+        response.writeHead(204).end();
+        return;
+      }
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString()) as ['transform', {id: string; name: string; args: [Record<string, never>]}[]];
@@ -136,7 +149,8 @@ async function main(): Promise<void> {
         ZERO_PORT: String(port), ZERO_CHANGE_STREAMER_PORT: String(port + 1), ZERO_NUM_SYNC_WORKERS: '1',
         ZERO_ENABLE_TELEMETRY: 'false', ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
         ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '5', ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`,
-        ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`, ZERO_ADMIN_PASSWORD: 'isolated-proof-only', ZERO_LOG_LEVEL: 'error'},
+        ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`,
+        GE_ZERO_PROOF_SEND_BARRIER: eventDriven ? `http://127.0.0.1:${queryPort}/send-barrier` : '', ZERO_ADMIN_PASSWORD: 'isolated-proof-only', ZERO_LOG_LEVEL: 'error'},
       stdio: ['ignore', cacheLog.fd, cacheLog.fd],
       }));
     }
@@ -227,7 +241,7 @@ async function main(): Promise<void> {
       });
       const group = randomUUID();
       /** Open an independent raw socket in one shared group, without an SDK or auth refresh. */
-      function rawClient(token: string, expiresAt: number): {messages: {at: number; body: WireMessage}[]; closed: boolean} {
+      function rawClient(token: string, expiresAt: number): {messages: {at: number; body: WireMessage}[]; wireChunks: Uint8Array[]; closed: boolean} {
         tokens.set(token, {user: 'a', expiresAt});
         const clientID = randomUUID();
         const url = new URL(`ws://127.0.0.1:${port}/sync/v53/connect`);
@@ -240,7 +254,7 @@ async function main(): Promise<void> {
         const socket = new WebSocket(url, protocol);
         socket.binaryType = 'arraybuffer';
         rawSockets.push(socket);
-        const state = {messages: [] as {at: number; body: WireMessage}[], closed: false};
+        const state = {messages: [] as {at: number; body: WireMessage}[], wireChunks: [] as Uint8Array[], closed: false};
         /** Reject the active proof wait so its finally block still closes every process. */
         function failed(error: unknown): void {
           signals.failure = error instanceof Error ? error : new Error(String(error));
@@ -258,6 +272,7 @@ async function main(): Promise<void> {
             if (event.data instanceof ArrayBuffer) {
               const bytes = new Uint8Array(event.data);
               assert.equal(bytes[0], 0);
+              state.wireChunks.push(bytes.subarray(1));
               pokeHandler.handlePokeChunk(bytes.subarray(1));
               return;
             }
@@ -274,15 +289,41 @@ async function main(): Promise<void> {
         socket.addEventListener('error', () => failed(new Error('Raw proof WebSocket failed')));
         return state;
       }
-      /** Find an actual row put on one socket, excluding client-store sharing. */
+      /** Include raw bytes because disconnect can discard already-delivered PokeHandler buffers. */
       function received(state: ReturnType<typeof rawClient>, value: string): boolean {
-        return state.messages.some(message => message.body[1]?.rowsPatch?.some(row => row.op === 'put' && row.value?.value === value));
+        return Buffer.concat(state.wireChunks).includes(Buffer.from(JSON.stringify(value))) ||
+          state.messages.some(message => message.body[1]?.rowsPatch?.some(row => row.op === 'put' && row.value?.value === value));
       }
-      const shortExpiresAt = Date.now() + 3000;
+      const shortExpiresAt = Date.now() + 6000;
       const short = rawClient('raw-short', shortExpiresAt);
       await changed(signals, () => received(short, 'raw-ready'), 'first same-group socket did not receive its row');
       const long = rawClient('raw-long', Date.now() + 30_000);
       await changed(signals, () => received(long, 'raw-ready'), 'second same-group socket did not receive its row');
+      sendBarrierArmed = true;
+      const callsBeforeBusyExpiry = calls.length;
+      await sql`UPDATE proof_rows SET value = 'group-busy-first' WHERE id = 'one'`;
+      await changed(signals, () => sendBarrierEntries === 2, 'both real send paths did not reach the locked barrier');
+      assert.ok(Date.now() < shortExpiresAt, 'send barrier must hold the operation before expiry');
+      await sql`UPDATE proof_rows SET value = 'group-busy-queued' WHERE id = 'one'`;
+      await deadline(shortExpiresAt - Date.now() + 100);
+      assert.equal(short.closed, false, 'busy lock must prevent deadline maintenance before releasing the send');
+      assert.equal(long.closed, false);
+      sendBarrierArmed = false;
+      for (const release of sendBarrierWaiters) release();
+      sendBarrierWaiters.clear();
+      await changed(signals, () => long.messages.some(message => message.body[0] === 'decodedPoke' &&
+        message.body[1]?.rowsPatch?.some(row => row.op === 'put' && row.value?.value === 'group-busy-queued')),
+        'valid peer did not decode the queued WAL update after lock release');
+      const validWire = Buffer.concat(long.wireChunks);
+      assert.ok(validWire.includes(Buffer.from('"group-busy-first"')), 'positive control missed the held value on the valid wire');
+      assert.ok(validWire.includes(Buffer.from('"group-busy-queued"')), 'positive control missed the queued value on the valid wire');
+      assert.equal(received(long, 'group-busy-first'), true, 'valid peer missed the held row after lock release');
+      assert.equal(received(short, 'group-busy-first'), false, 'expired socket received the held row: outgoing send fence missing');
+      assert.equal(received(short, 'group-busy-queued'), false, 'expired socket received the queued row');
+      assert.equal(calls.length, callsBeforeBusyExpiry, 'busy expiry must not read authorization again');
+      console.log(JSON.stringify({kind: 'busy-lock-expiry', barrierEntries: sendBarrierEntries,
+        expiredReceivedHeldRow: received(short, 'group-busy-first'), expiredReceivedQueuedRow: received(short, 'group-busy-queued'),
+        validReceivedHeldRow: received(long, 'group-busy-first'), validReceivedQueuedRow: received(long, 'group-busy-queued')}));
       await changed(signals, () => short.closed, 'expired background socket stayed open');
       assert.ok(short.messages.some(message => message.body[0] === 'error'));
       const shortExpiryLateMs = short.messages.find(message => message.body[0] === 'error')!.at - shortExpiresAt;
@@ -343,6 +384,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({kind: eventDriven ? 'candidate-complete' : 'baseline-complete', node: process.version, zero: zeroPackage.version, database: databaseURL.pathname,
       clients: states, windows, calls}));
   } finally {
+    for (const release of sendBarrierWaiters) release();
     for (const socket of rawSockets) socket.close();
     await Promise.all(clients.map(client => client.close()));
     await stopChildren(children);
