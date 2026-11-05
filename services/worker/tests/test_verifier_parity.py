@@ -308,9 +308,8 @@ def test_the_build_default_tag_is_the_scaffold_default() -> None:
 
 
 def test_the_build_bakes_each_judge_cli_at_its_pinned_minimum() -> None:
-    """The image's codex, claude-code and agy, and the minimums it asserts, are the
-    `pinned_clis.toml` rows the runner holds graders to, so offline grading needs no
-    install."""
+    """The image bakes and asserts codex, claude-code and agy at the `pinned_clis.toml`
+    rows the runner holds graders to, so offline grading installs none."""
     from ge_core.pinned_clis import judge_minimum_env, pinned_cli
 
     args = _build_script().resolve("0.4.0", "ge-verifier", stage=False).build_args()

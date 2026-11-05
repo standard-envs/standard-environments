@@ -349,6 +349,8 @@ def judge_minimum_env(judge: str) -> dict[str, str]:
     if row is None:
         return {}
     env = {"REWARDKIT_JUDGE_MIN_VERSION": row.version}
+    # Companions are not offered: codex 0.159.2 needs its code-mode host only with
+    # `features.code_mode_host` on, and 0.4.6 bakes codex from npm, which ships it.
     artifacts = {
         _UNAME_MACHINE.get(arch, arch): {
             "url": artifact.url,
