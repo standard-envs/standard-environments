@@ -7178,7 +7178,8 @@ async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(
 async def test_submission_uses_pinned_credential_mapping_without_harbor_agents(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:
-    """Known agents queue on the pinned credential map, never on Harbor's factory."""
+    """Admission reads Harbor's task models, but known agents queue on the pinned
+    credential map, never on Harbor's agent factory."""
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
