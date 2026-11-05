@@ -11,13 +11,13 @@ import { AppShell } from "./app-shell";
 const navigation = vi.hoisted(() => ({ pathname: "/tasks" }));
 const pageViews = vi.hoisted(() => ({ sendPageView: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(window.location.search),
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
+  useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search),
   usePathname: () => navigation.pathname,
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/data/page-views-client", () => pageViews);
-vi.mock("next/dynamic", () => ({ default: () => () => <p>Guide content</p> }));
+vi.mock("next/dynamic", /** Replace the lazy reader with a test fixture. */ () => ({ default: /** Supply the mocked reader component. */ () => /** Render the reader fixture. */ () => <p>Guide content</p> }));
 
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 
@@ -48,7 +48,7 @@ describe("AppShell page views", () => {
   });
 });
 
-it("does not record extra page views when the documentation dock opens and closes", async () => {
+it("does not record extra page views when the documentation dock opens and closes", /** Does not record extra page views when the documentation dock opens and closes. */ async () => {
   localStorage.clear();
   const user = userEvent.setup();
   renderShell();
@@ -138,7 +138,7 @@ describe("AppShell narrow-screen controls", () => {
   });
 });
 
-it("clears private editor recovery when an operator loses access", async () => {
+it("clears private editor recovery when an operator loses access", /** Clears private editor recovery when an operator loses access. */ async () => {
   const recovery = await import("@/components/docs/docs-editor-recovery");
   identityStore.setIdentity(identityStore.PRESETS.admin);
   const user = userEvent.setup();
@@ -149,8 +149,8 @@ it("clears private editor recovery when an operator loses access", async () => {
   expect(recovery.readDocsRecovery("dev-admin", "page")).toBeUndefined();
 });
 
-it("makes the header inert for the narrow docs modal and restores focus on close", async () => {
-  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+it("makes the header inert for the narrow docs modal and restores focus on close", /** Makes the header inert for the narrow docs modal and restores focus on close. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   localStorage.clear();
   const user = userEvent.setup();
   renderShell();
