@@ -1,0 +1,7 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/polling-display-review"
+  at: "2026-11-05T20:57:00Z"
+  kind: reread
+  status: pass
+  method: "Read only the display consumer lifecycle, queue producer and deadline paragraphs against the current consumer, wait helper, display queue trigger and real PostgreSQL event tests. The new sole-future-request deletion case fails with only DELETE delivery removed, then passes with the unchanged producer and no read at the removed deadline. Other display reads, storage, Zero and the rest of the note were not re-verified."
+  details: "Added deletion/deadline cancellation coverage and replaced dated plan narration with the current two-line timer invariant; production behavior and the validated NOWAIT lock rule are unchanged."

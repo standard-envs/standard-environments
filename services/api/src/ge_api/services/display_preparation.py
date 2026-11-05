@@ -302,9 +302,8 @@ async def _wait_for_display_change(
     """Wait for one queue change, shutdown, or a known retry or lease deadline."""
     waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
     try:
-        # The approved 2026-11-05 polling-removal plan retains one-shot retry/lease
-        # deadlines and failure backoff; empty queues and lost listeners have
-        # no timer, and only the earliest known display deadline runs.
+        # Only known lease/retry deadlines and failed-operation backoff use timers.
+        # An empty queue or unavailable listener waits for an event.
         await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
     finally:
         for wait in waits:
