@@ -285,7 +285,9 @@ def test_a_hazard_found_lowers_the_root_reward_and_keeps_it_between_0_and_1(
 
     assert reward() == pytest.approx(1.0)
     (workspace / "leak").touch()
-    assert 0.0 < reward() < 1.0
+    weights = BUNDLE["weights"]["dimensions"]
+    quality = sum(w for name, w in weights.items() if name != generate.HAZARDS)
+    assert reward() == pytest.approx(quality / sum(weights.values()))
 
 
 def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:

@@ -123,7 +123,7 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
     if missing:
         print(f"finish: Reward Kit wrote no {missing} score: {scores}", file=sys.stderr)
         return 1
-    # Reward Kit's weighted mean of the dimensions, already within 0 to 1 (owner, 2026-11-05).
+    # Reward Kit's weighted mean of the dimensions, already within 0 to 1.
     reward = {"reward": float(scores["reward"]), "check": 1.0}
     reward |= {name: float(scores[name]) for name in names}
     _write(out, reward, details)
