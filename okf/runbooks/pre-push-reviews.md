@@ -156,51 +156,55 @@ the private Harbor fork among them, with `uv sync --no-install-workspace`, and r
 coverage-map`) with `InaccessiblePaths=` hiding `~/.config/gh`, `~/.ssh`,
 `~/.git-credentials` and `/usr/bin/gh`, so main's tests run with no GitHub or SSH
 credential in reach. Its fetch and dependency steps (`+`) run outside that sandbox: they
-need gh's credential helper and run no workspace code. The publish unit then runs only
-`scripts/coverage_map.py publish` (`uv run --no-sync`, so nothing is built), which
-pushes to the map remote below unless `--remote` names another. A night on which the
-clone already holds a map and failures file of main's commit that it could publish
-records nothing; a recording stopped between the two files leaves no such pair, so the
-next night records again, and the night's recording, finding this clone's map lock held,
-waits for it and then decides, while a plain `make coverage-map` says the map is busy
-and stops. A publish of a map the remote already holds, or one older than a remote map a
-clone would take, pushes nothing (as does one that cannot read the remote's), so an
-unchanged main costs a fetch, not a two-hour recording; a remote map dated past this
-clock's 10 minutes, or empty, never holds a healthy one back. The map lands in that
-clone's git directory, where beast's own gates read it. Publishing waits for any
-recording still running (it takes the recording's lock), then writes the map and its
-failures file, which must name the same commit, as the one commit of the orphan branch
-`ge-coverage-map`; an empty map, one over 64 MB, or one dated more than 10 minutes ahead
-of this clock is never published. The commit's message names the main commit it maps. It
-force-pushes that commit within 300 seconds, leased on the remote map it compared (or on
-there being none), so the map branch never grows a history and a publisher that lost a
-race to another is refused, changing nothing. The pre-push hook lets a parentless commit
-of exactly the map's two files as plain `100644` blobs (each entry compared whole: mode,
-type and name), pushed as that branch, through with no receipt, base or tests; anything
-else on that branch is checked like any other push.
+need gh's credential helper and run no workspace code, and every git step there runs
+with `core.hooksPath=/dev/null`, so no hook main merged runs where the credentials are.
+The publish unit then runs only `scripts/coverage_map.py publish` (`uv run --no-sync`,
+so nothing is built), which pushes to the map remote below unless `--remote` names
+another. A night on which the clone already holds a map and failures file of main's
+commit that it could publish records nothing; a recording stopped between the two files
+leaves no such pair, so the next night records again, and the night's recording, finding
+this clone's map lock held, waits for it and then decides, while a plain `make
+coverage-map` says the map is busy and stops. A publish of a map the remote already
+holds, or one older than a remote map a clone would take, pushes nothing (as does one
+that cannot read the remote's), so an unchanged main costs a fetch, not a two-hour
+recording; a remote map dated past this clock's 10 minutes, or empty, never holds a
+healthy one back. The map lands in that clone's git directory, where beast's own gates
+read it. Publishing waits for any recording still running (it takes the recording's
+lock), then writes the map and its failures file, which must name the same commit, as
+the one commit of the orphan branch `ge-coverage-map`; an empty map, one over 64 MB, or
+one dated more than 10 minutes ahead of this clock is never published. The commit's
+message names the main commit it maps. It force-pushes that commit with git's hooks off,
+ended past 300 seconds by `SIGTERM` (which git catches to remove its locks), leased on
+the remote map it compared (or on there being none), so the map branch never grows a
+history and a publisher that lost a race to another is refused, changing nothing. The
+pre-push hook lets a parentless commit of exactly the map's two files as plain `100644`
+blobs (each entry compared whole: mode, type and name), pushed as that branch, through
+with no receipt, base or tests; anything else on that branch is checked like any other
+push.
 
 Each push's collect step (`run_touched_tests.py --collect`) asks this clone's map remote
 for the published map (`git config ge.coverageMapRemote`, else `origin`; never the
 remote the push goes to, so a push to a fork never installs the fork's map): always when
 the clone has none, or one naming no test, otherwise at most once an hour
 (`ge-coverage-map.checked` in the git directory; a mark dated ahead of the clock does
-not count). It fetches only that branch, into `refs/ge/coverage-map`, gives up after 15
-seconds and never prompts. It installs the map and its failures file into the git
-directory, together or not at all, only when: neither is over 64 MB, both are version 1
-and of the same commit, a full commit id; the map is not empty and lists, for each
-source file in the tree, at least one test file, each a `test_*.py` under a `tests/`
-folder of `cli/`, `packages/` or `services/`; its recording time has a zone, converts to
-UTC within datetime's range, and is at most 10 minutes ahead of this clock; this clone
-holds that commit; and it was recorded after the clone's own map, read again under the
-recording lock, unless that map is dated more than 10 minutes ahead of this clock. A map
-whose commit this clone lacks, or one that arrives while this clone's map is being
-written, is asked for again at the next push. Otherwise it says why on one line, and the
-clone's own map, or none, chooses the tests as before. A remote that publishes no map
-says nothing, and no error with the shared map stops a push. The failures note on each
-push names failing tests only from the failures file of the map's own recording. A
-clone's own map is read more loosely: a reader that is not such a test file, as a map
-recorded before a recording dropped labels a nested pytest session wrote from its own
-folder, is left out rather than refusing the map.
+not count). It fetches only that branch, into `refs/ge/coverage-map`, with git's hooks
+off, ends a fetch past 15 seconds with `SIGTERM` so git removes its locks, and never
+prompts. It installs the map and its failures file into the git directory, together or
+not at all, only when: neither is over 64 MB, both are version 1 and of the same commit,
+a full commit id; the map is not empty and lists, for each source file in the tree, at
+least one test file, each a `test_*.py` under a `tests/` folder of `cli/`, `packages/`
+or `services/`; its recording time has a zone, converts to UTC within datetime's range,
+and is at most 10 minutes ahead of this clock; this clone holds that commit; and it was
+recorded after the clone's own map, read again under the recording lock, unless that map
+is dated more than 10 minutes ahead of this clock. A map whose commit this clone lacks,
+or one that arrives while this clone's map is being written, is asked for again at the
+next push. Otherwise it says why on one line, and the clone's own map, or none, chooses
+the tests as before. A remote that publishes no map says nothing, and no error with the
+shared map stops a push. The failures note on each push names failing tests only from
+the failures file of the map's own recording. A clone's own map is read more loosely: a
+reader that is not such a test file, as a map recorded before a recording dropped labels
+a nested pytest session wrote from its own folder, is left out rather than refusing the
+map.
 
 A map replaced here, by a recording or an install, is kept in `ge-coverage-maps/` in the
 git directory under its recording time and commit, the newest 8 of them. The gate

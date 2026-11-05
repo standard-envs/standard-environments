@@ -207,13 +207,25 @@ def test_a_remote_that_does_not_answer_is_given_up_on(
 ) -> None:
     """A hung fetch ends at its timeout rather than holding the push."""
 
-    def hangs(command: list[str], **kwargs: Any) -> None:
+    def hangs(command: list[str], seconds: float, **options: Any) -> None:
         """Stand in for a fetch that never answers."""
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        raise subprocess.TimeoutExpired(command, seconds)
 
-    monkeypatch.setattr(coverage_map.subprocess, "run", hangs)
+    monkeypatch.setattr(coverage_map, "_run_ended", hangs)
     said = coverage_map._fetch("origin")
     assert said == f"origin did not answer within {coverage_map.FETCH_SECONDS} s"
+
+
+def test_a_git_past_its_time_gets_sigterm_so_it_can_drop_its_locks(
+    tmp_path: Path,
+) -> None:
+    """A fetch or push past its bound gets SIGTERM, which git catches to remove its
+    lock files, not the SIGKILL that would leave them for every later fetch."""
+    cleaned = tmp_path / "cleaned"
+    script = f"trap 'touch {cleaned}; exit 143' TERM; while :; do sleep 0.1; done"
+    with pytest.raises(subprocess.TimeoutExpired):
+        coverage_map._run_ended(["sh", "-c", script], 0.5)
+    assert cleaned.exists(), "it was killed before it could clean up"
 
 
 def test_a_remote_that_publishes_no_map_says_nothing(shared: SimpleNamespace) -> None:
@@ -795,16 +807,18 @@ def test_a_publish_whose_push_hangs_fails_at_its_timeout(
     shared.published.with_name(coverage_map.FAILURES_NAME).write_text(
         _failures_text(shared.commit)
     )
-    real = subprocess.run
+    real = coverage_map._run_ended
 
-    def stalls(command: list[str], **kwargs: Any) -> Any:
-        """Stand in for a push that never finishes; run anything else as it is."""
-        if command[:2] == ["git", "push"]:
-            assert kwargs["timeout"] == coverage_map.PUSH_SECONDS
-            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-        return real(command, **kwargs)
+    def stalls(command: list[str], seconds: float, **options: Any) -> Any:
+        """Stand in for a push that never finishes; run the fetch as it is."""
+        # Both run with git's hooks off, so no hook main merged runs with credentials.
+        assert command[:3] == list(coverage_map.NO_HOOKS)
+        if command[3] == "push":
+            assert seconds == coverage_map.PUSH_SECONDS
+            raise subprocess.TimeoutExpired(command, seconds)
+        return real(command, seconds, **options)
 
-    monkeypatch.setattr(coverage_map.subprocess, "run", stalls)
+    monkeypatch.setattr(coverage_map, "_run_ended", stalls)
     monkeypatch.chdir(shared.source)
     assert coverage_map.publish("origin", shared.published) == 1
     assert "took over 300 s" in capsys.readouterr().err
@@ -932,12 +946,18 @@ def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
     )
     assert [line for line in record if line.startswith("Exec")] == [
         "ExecStartPre=+/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; "
-        "timeout 60 git fetch --quiet origin main && exit 0; done; exit 1'",
-        "ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main",
+        "timeout 60 git -c core.hooksPath=/dev/null fetch --quiet origin main "
+        "&& exit 0; done; exit 1'",
+        "ExecStartPre=/usr/bin/git -c core.hooksPath=/dev/null checkout --quiet "
+        "--detach --force origin/main",
         "ExecStartPre=+%h/.local/bin/uv sync --frozen --quiet --no-install-workspace",
         "ExecStart=%h/.local/bin/uv run --frozen python scripts/coverage_map.py record "
         "--if-changed",
     ]
+    # No git step runs a hook main merged, the credentialed `+` fetch above all.
+    for line in record:
+        if line.startswith("ExecStartPre=") and "git " in line:
+            assert "git -c core.hooksPath=/dev/null " in line, line
     assert [line for line in publish if line.startswith("Exec")] == [
         "ExecStart=%h/.local/bin/uv run --frozen --no-sync python "
         "scripts/coverage_map.py publish",

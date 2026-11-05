@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,8 @@ COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: How far ahead of this clock a map's recording time may be and still be taken or
 #: hold another back, so a future-dated map cannot stay newer than every real one.
 CLOCK_SKEW = timedelta(minutes=10)
+#: Runs git with no hook, so no hook main merged runs where git holds credentials.
+NO_HOOKS = ("git", "-c", "core.hooksPath=/dev/null")
 #: How long the publish push may take before the night's publish fails.
 PUSH_SECONDS = 300
 #: The most a published map or failures file may weigh; a full map is about 4 MB.
@@ -522,12 +525,10 @@ def publish(remote: str, destination: Path) -> int:
     commit = _git("commit-tree", tree, "-m", message)
     # Leased on the map compared, so a publish that lost a race never replaces a newer
     # one; `--` first, so a remote named like an option is never read as one.
-    push = ["git", "push", f"--force-with-lease=refs/heads/{BRANCH}:{leased}"]
+    push = [*NO_HOOKS, "push", f"--force-with-lease=refs/heads/{BRANCH}:{leased}"]
     push += ["--quiet", "--", remote, f"{commit}:refs/heads/{BRANCH}"]
     try:
-        pushed = subprocess.run(
-            push, capture_output=True, text=True, timeout=PUSH_SECONDS
-        )
+        pushed = _run_ended(push, PUSH_SECONDS)
     except subprocess.TimeoutExpired:
         print(
             f"coverage-map: the push to {remote} took over {PUSH_SECONDS} s",
@@ -546,20 +547,15 @@ def _fetch(remote: str) -> str | None:
     """Fetch *remote*'s published map into `FETCHED`: `None` once fetched, an empty
     reason when *remote* publishes none, else why it could not."""
     fetch = [
-        *("git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch"),
+        *(*NO_HOOKS, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch"),
         *("--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules"),
         # `--` first: a remote named `--upload-pack=...` would otherwise run it.
         *("--", remote, f"+refs/heads/{BRANCH}:{FETCHED}"),
     ]
     environment = os.environ | {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
     try:
-        done = subprocess.run(
-            fetch,
-            capture_output=True,
-            text=True,
-            timeout=FETCH_SECONDS,
-            env=environment,
-            stdin=subprocess.DEVNULL,
+        done = _run_ended(
+            fetch, FETCH_SECONDS, env=environment, stdin=subprocess.DEVNULL
         )
     except subprocess.TimeoutExpired:
         return f"{remote} did not answer within {FETCH_SECONDS} s"
@@ -570,6 +566,33 @@ def _fetch(remote: str) -> str | None:
     if "couldn't find remote ref" in done.stderr:
         return ""
     return done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "failed"
+
+
+def _run_ended(
+    command: list[str], seconds: float, **options: Any
+) -> subprocess.CompletedProcess[str]:
+    """Run *command*; past *seconds*, end its process group with SIGTERM, which git
+    catches to remove its lock files, and raise `TimeoutExpired` once it has gone."""
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        **options,
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.communicate(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                # Deaf to SIGTERM for as long again: its locks stay, the push goes on.
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 
 def _published() -> list[str]:

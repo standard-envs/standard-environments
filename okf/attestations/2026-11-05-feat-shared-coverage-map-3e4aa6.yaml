@@ -150,3 +150,10 @@
   status: pass
   method: "Read the coverage-map paragraph and the two unit sources against infra/beast/ge-coverage-map-record.service, ge-coverage-map-publish.service and ge-coverage-map.timer; the rest of the runbook was not re-read."
   details: "The nightly service is two units: the timer starts publish, which requires record first."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T13:29:00Z"
+  kind: reread
+  status: pass
+  method: "Read the hooks-off and SIGTERM clauses against infra/beast/ge-coverage-map-record.service, coverage_map.NO_HOOKS, _run_ended, _fetch and publish, and against test_a_git_past_its_time_gets_sigterm_so_it_can_drop_its_locks and the unit test's hooks assertion; the rest of the note was not re-read."
+  details: "Every git step in the credentialed nightly steps, and publish's and refresh's fetch and push, runs with core.hooksPath=/dev/null; a fetch or push past its bound gets SIGTERM, not SIGKILL."

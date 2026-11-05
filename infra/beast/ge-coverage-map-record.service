@@ -7,14 +7,14 @@ Description=GE nightly coverage map: record
 Type=oneshot
 WorkingDirectory=%h/Projects/general-environments/.worktrees/coverage-map-nightly
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-# `+` steps fetch with gh's credential helper, sandbox-free; four tries over 7.5 minutes,
-# each ended at 60 s by SIGTERM alone, so git removes its ref locks.
-ExecStartPre=+/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; timeout 60 git fetch --quiet origin main && exit 0; done; exit 1'
-ExecStartPre=/usr/bin/git checkout --quiet --detach --force origin/main
+# `+` steps run outside the sandbox, for gh's credential helper, with git hooks off;
+# four fetch tries over 7.5 minutes, each ended at 60 s by SIGTERM: git drops its locks.
+ExecStartPre=+/bin/sh -c 'for wait in 0 30 60 120; do sleep $$wait; timeout 60 git -c core.hooksPath=/dev/null fetch --quiet origin main && exit 0; done; exit 1'
+ExecStartPre=/usr/bin/git -c core.hooksPath=/dev/null checkout --quiet --detach --force origin/main
 # Dependencies only, the private Harbor fork among them; no workspace code runs here.
 ExecStartPre=+%h/.local/bin/uv sync --frozen --quiet --no-install-workspace
-# The bounded recording `make coverage-map` runs, skipped when the map covers main; main's
-# tests run as this account, but with no GitHub or SSH credential in reach.
+# The bounded recording `make coverage-map` runs, skipped when the map covers main;
+# main's tests run as this account, with no GitHub or SSH credential in reach.
 ExecStart=%h/.local/bin/uv run --frozen python scripts/coverage_map.py record --if-changed
 InaccessiblePaths=-%h/.config/gh -%h/.ssh -%h/.git-credentials -/usr/bin/gh
 # A full recording takes about 2 hours, and it hands the lock to each queued gate.
