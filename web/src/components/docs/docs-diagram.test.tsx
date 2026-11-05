@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DocsDiagram, renderDocsDiagram } from "./docs-diagram";
 
@@ -81,5 +81,23 @@ describe("documentation diagrams", () => {
       if (nativeBBox) Object.defineProperty(SVGElement.prototype, "getBBox", nativeBBox);
       else Reflect.deleteProperty(SVGElement.prototype, "getBBox");
     }
+  });
+  it("drops a mixed safe and external CSS attribute while retaining a safe marker", /** Check all URLs in an attribute before retaining it. */ async () => {
+    mermaid.render.mockResolvedValue({ svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><path id="mixed" style="marker-end:url(#arrow);fill:url(https://outside.test/fill)"/><path id="local" marker-end="url(#arrow)"/></svg>' });
+    const result = await renderDocsDiagram("flowchart LR\nA-->B", "diagram-mixed-css");
+    const parsed = new DOMParser().parseFromString(result.svg, "image/svg+xml");
+    expect(parsed.querySelector("#mixed")?.getAttribute("style")).toBeNull();
+    expect(parsed.querySelector("#local")?.getAttribute("marker-end")).toBe("url(#arrow)");
+    expect(result.svg).not.toContain("outside.test");
+  });
+  it("does not create a blob URL when a pending render resolves after unmount", /** Check cancellation wins over a late Mermaid result. */ async () => {
+    let finish!: (value: { svg: string }) => void;
+    mermaid.render.mockClear();
+    mermaid.render.mockImplementation(/** Delay Mermaid until after unmount. */ () => new Promise(/** Retain the completion callback. */ (resolve) => { finish = resolve; }));
+    const view = render(<DocsDiagram code="flowchart LR\nA-->B" />);
+    await waitFor(/** Wait for Mermaid to start rendering. */ () => expect(mermaid.render).toHaveBeenCalled());
+    view.unmount();
+    await act(/** Resolve the pending render. */ async () => { finish({ svg }); await Promise.resolve(); });
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });

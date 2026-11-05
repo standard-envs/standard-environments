@@ -44,6 +44,7 @@ export async function renderDocsDiagram(code: string, id: string) {
     const diagram = fragment.querySelector("svg");
     if (!diagram) throw new Error("The diagram did not produce an image.");
     for (const style of diagram.querySelectorAll("style")) if (unsafeDiagramCss(style.textContent ?? "")) style.remove();
+    // Remove a mixed local/external URL attribute whole; local-only references stay.
     for (const element of [diagram, ...diagram.querySelectorAll("*")]) for (const attribute of [...element.attributes]) {
       if (unsafeDiagramCss(attribute.value)) element.removeAttribute(attribute.name);
     }

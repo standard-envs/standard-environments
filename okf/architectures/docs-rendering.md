@@ -15,9 +15,12 @@ covers:
 
 The typed client validates page and hierarchy responses before use. The shared
 block renderer preserves block anchors, formatted text, table headers, widths and
-merged cells. Read-only checklist controls expose their checked state. Invalid preview spans are limited before table layout. Image URLs
-must name the authenticated documentation image route.
+merged cells. Read-only checklist controls expose their checked state. Invalid
+preview spans are limited before table layout, and invalid numbered-list starts
+continue the current sequence. Rejected links render as text; image URLs must name
+the authenticated documentation image route.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. Invalid diagrams retain their source as a readable fallback.
+remain supported. An attribute mixing local and external URLs is removed whole;
+local-only markers remain. Invalid diagrams retain their source as a readable fallback.

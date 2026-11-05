@@ -17,7 +17,8 @@ export function docsSafeHref(value: string): string | undefined {
 function inlineContent(items: DocsInline[] = []): ReactNode {
   return items.map((item, index) => {
     if (item.type === "link") {
-      return <a key={index} href={docsSafeHref(item.href ?? "")} className="text-accent underline">{inlineContent(item.content)}</a>;
+      const href = docsSafeHref(item.href ?? "");
+      return href ? <a key={index} href={href} className="text-accent underline">{inlineContent(item.content)}</a> : <Fragment key={index}>{inlineContent(item.content)}</Fragment>;
     }
     let text: ReactNode = item.text ?? "";
     if (item.styles?.code) text = <code className="rounded bg-panel px-1 font-mono text-sm">{text}</code>;
@@ -114,7 +115,8 @@ export function DocsBlocks({ blocks, idPrefix = "" }: { blocks: DocsBlock[]; idP
   const rendered: ReactNode[] = [];
   let listNumber = 0;
   for (const block of blocks) {
-    listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
+    const start = block.props?.start;
+    listNumber = block.type === "numberedListItem" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : listNumber + 1 : 0;
     rendered.push(<Block key={block.id} block={block} idPrefix={idPrefix} listNumber={listNumber} />);
   }
   return <div className="docs-blocks space-y-1 break-words text-sm leading-[1.6]">{rendered}</div>;

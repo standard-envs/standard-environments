@@ -96,4 +96,29 @@ describe("documentation blocks", () => {
     expect(screen.getByRole("checkbox", { name: "Finished task" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Remaining task" })).not.toBeChecked();
   });
+  it("renders rejected links as unstyled text while keeping allowed links clickable", /** Check invalid local-preview links do not look interactive. */ () => {
+    const { container } = render(<DocsBlocks blocks={[{ id: "links", type: "paragraph", content: [
+      { type: "link", href: "javascript:alert(1)", content: [{ type: "text", text: "Unsafe", styles: { bold: true } }] },
+      { type: "link", href: "", content: [{ type: "text", text: "Blank" }] },
+      { type: "link", href: "/tasks", content: [{ type: "text", text: "Tasks" }] },
+    ] }]} />);
+    expect(screen.getByText("Unsafe").closest("a")).toBeNull();
+    expect(screen.getByText("Blank").closest("a")).toBeNull();
+    expect(screen.getByText("Unsafe").tagName).toBe("STRONG");
+    expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/tasks");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+  });
+  it("keeps numbered previews finite and retains explicit valid starts", /** Check malformed provisional starts do not poison the rest of a list. */ () => {
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "first", type: "numberedListItem", props: { start: 5 }, content: [{ type: "text", text: "First" }], children: [{ id: "child", type: "numberedListItem", content: [{ type: "text", text: "Child" }] }] },
+      { id: "invalid", type: "numberedListItem", props: { start: NaN }, content: [{ type: "text", text: "Invalid" }] },
+      { id: "next", type: "numberedListItem", props: { start: "broken" }, content: [{ type: "text", text: "Next" }] },
+      { id: "restart", type: "numberedListItem", props: { start: 3 }, content: [{ type: "text", text: "Restart" }] },
+    ]} />);
+    expect(container.querySelector("#first > div > div > span")).toHaveTextContent("5.");
+    expect(container.querySelector("#child > div > div > span")).toHaveTextContent("1.");
+    expect(container.querySelector("#invalid > div > div > span")).toHaveTextContent("6.");
+    expect(container.querySelector("#next > div > div > span")).toHaveTextContent("7.");
+    expect(container.querySelector("#restart > div > div > span")).toHaveTextContent("3.");
+  });
 });
