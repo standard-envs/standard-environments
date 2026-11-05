@@ -16,7 +16,7 @@ All checks passed -- task is submittable.
 
 ## The three wiring details that make it work
 
-1. `tests/Dockerfile` does `FROM ge-verifier:0.4.5` — this, not a
+1. `tests/Dockerfile` does `FROM ge-verifier:0.4.6` — this, not a
    `docker_image` key, is how a task selects the platform verifier image.
 2. `task.toml` declares `artifacts = [{ source = "/app/summary.csv" }]` — a
    separate verifier sees only copied artifacts, so without this every
@@ -28,7 +28,7 @@ Every criterion passes `name=`, so the scores in `reward-details.json` carry
 stable ids that `gt-grades.json` can key against (SPEC §3.3). Without it,
 rewardkit auto-names them all `sheet_cell_matches:summary.csv`.
 
-Requires `ge-verifier:0.4.5` to be built locally:
+Requires `ge-verifier:0.4.6` to be built locally:
 
 ```bash
 uv run python scripts/build_verifier_image.py

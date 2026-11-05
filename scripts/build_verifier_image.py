@@ -31,6 +31,8 @@ Two other values travel the same way, for the same reason:
   selector the platform accepts fails to build rather than failing a paid run.
 * `IMAGE_VERSION` -- the tag, recorded inside the image so a stored grade can
   be traced without the registry still holding it.
+* `JUDGE_CLIS` -- each CLI judge's per-architecture `pinned_clis.toml` artifacts, which
+  the image installs digest-checked, and `JUDGE_MINIMUMS`, the versions it asserts.
 
 Usage:
 
@@ -55,9 +57,12 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from rewardkit.judge_clis import JUDGE_CLIS
+
 from ge_core.harbor.pin import HarborPin
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
+from ge_core.pinned_clis import Artifact, pinned_cli
 
 #: This file lives at `<repo>/scripts/`, and the docker build context is the
 #: repo root -- the build copies `packages/ge-core` and `packages/ge-criteria`
@@ -100,6 +105,8 @@ class BuildInputs:
     unoffered_judges: str
     #: The LiteLLM version `uv.lock` resolves, so the judges run the platform's pin.
     litellm_version: str
+    #: The judge CLI build arguments, each from its `pinned_clis.toml` row.
+    judge_clis: dict[str, str]
     image_version: str
     tag: str
 
@@ -110,10 +117,19 @@ class BuildInputs:
             "HOST_JUDGES": self.host_judges,
             "UNOFFERED_JUDGES": self.unoffered_judges,
             "LITELLM_VERSION": self.litellm_version,
+            **self.judge_clis,
             "IMAGE_VERSION": self.image_version,
         }
 
     def docker_command(self, passthrough: list[str]) -> list[str]:
+        reserved = sorted(
+            set(passthrough_build_args(passthrough)) & set(self.build_args())
+        )
+        if reserved:
+            raise PinMismatch(
+                f"passthrough --build-arg {', '.join(reserved)} would override what "
+                "this script derives; change its source (a pin, --image-version)"
+            )
         command = ["docker", "build", "-t", self.tag, "-f", str(DOCKERFILE)]
         for name, value in self.build_args().items():
             command += ["--build-arg", f"{name}={value}"]
@@ -230,6 +246,70 @@ def host_judges() -> tuple[str, ...]:
     return tuple(sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]))
 
 
+def passthrough_build_args(passthrough: list[str]) -> list[str]:
+    """The names every `--build-arg` in *passthrough* sets, in either flag form."""
+    names = []
+    for index, flag in enumerate(passthrough):
+        if flag == "--build-arg" and index + 1 < len(passthrough):
+            names.append(passthrough[index + 1].split("=", 1)[0])
+        elif flag.startswith("--build-arg="):
+            names.append(flag.removeprefix("--build-arg=").split("=", 1)[0])
+    return names
+
+
+#: The Docker architecture each `pinned_clis.toml` Linux target is baked for.
+IMAGE_TARGETS = {"AMD64": "linux-x86_64", "ARM64": "linux-arm64"}
+
+
+def _artifact_spec(artifact: Artifact) -> dict[str, object]:
+    """One artifact as `install_judge_clis.py` reads it."""
+    return {
+        "url": artifact.url,
+        "digest": artifact.digest,
+        "member": artifact.member,
+        "helpers": list(artifact.helpers),
+        "companions": {
+            name: _artifact_spec(companion)
+            for name, companion in sorted(artifact.companions.items())
+        },
+    }
+
+
+def judge_cli_args() -> dict[str, str]:
+    """`JUDGE_CLIS` and `JUDGE_MINIMUMS` for every CLI judge the platform offers; one
+    without a pinned row, a command name or an artifact per image arch stops it."""
+    judges = []
+    for name in host_judges():
+        if name not in JUDGE_CLIS:
+            continue
+        row, binary = pinned_cli(name), JUDGE_CLIS[name].binary
+        if row is None or not binary:
+            raise PinMismatch(
+                f"CLI judge {name} has no pinned_clis.toml row or command"
+            )
+        missing = [t for t in IMAGE_TARGETS.values() if t not in row.artifacts]
+        if missing:
+            raise PinMismatch(f"CLI judge {name} pins no artifact for {missing}")
+        artifacts = {
+            arch: _artifact_spec(row.artifacts[target])
+            for arch, target in IMAGE_TARGETS.items()
+        }
+        judges.append(
+            {
+                "judge": name,
+                "binary": binary,
+                "version": row.version,
+                "artifacts": artifacts,
+            }
+        )
+    if not judges:
+        raise PinMismatch("the platform offers no CLI judge to bake")
+    return {
+        "JUDGE_CLIS": json.dumps(judges, sort_keys=True),
+        "JUDGE_MINIMUMS": ",".join(f"{j['judge']}={j['version']}" for j in judges),
+    }
+
+
 def resolve(image_version: str, repository: str, *, stage: bool = True) -> BuildInputs:
     spec = declared_rewardkit_spec()
     pin = HarborPin.parse(spec, distribution=REWARDKIT)
@@ -247,6 +327,7 @@ def resolve(image_version: str, repository: str, *, stage: bool = True) -> Build
         host_judges=",".join(host_judges()),
         unoffered_judges=",".join(sorted(UNOFFERED_REWARDKIT_JUDGES)),
         litellm_version=locked_litellm_version(),
+        judge_clis=judge_cli_args(),
         image_version=image_version,
         tag=f"{repository}:{image_version}",
     )

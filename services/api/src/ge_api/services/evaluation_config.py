@@ -53,7 +53,7 @@ from ge_core.models.platform_gateway_providers import (
     is_platform_gateway_model,
 )
 from ge_core.models.sampling import REASONING
-from ge_core.pinned_clis import UPDATE_OFF
+from ge_core.pinned_clis import UPDATE_OFF, VERIFIER_RUNNER_ENV
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -375,16 +375,19 @@ def _safe_retained_env(
     own_env: Mapping[str, str] | None = None,
     task_fills: bool = False,
 ) -> bool:
-    """Whether a retained env holds only what the route, the runner's update switches,
-    `own_env` and, for a verifier (`task_fills`), the runner's task fills put there."""
+    """Whether a retained env holds only what the route, update switches and `own_env`
+    put there, plus a verifier's (`task_fills`) task fills and `VERIFIER_RUNNER_ENV`."""
     if not isinstance(value, Mapping):
         return False
     own_env = own_env or {}
+    # A verifier also carries the runner's own names (`VERIFIER_RUNNER_ENV`); an agent
+    # never does.
+    runner_names = _UPDATE_SWITCH_NAMES | (VERIFIER_RUNNER_ENV if task_fills else set())
     base_url = _channel_base_url(channel, value) if channel is not None else None
     expected_channel_env: Mapping[str, str] = {}
     if channel is not None and base_url is not None:
         expected_channel_env = channel.runtime_env(key="unused", base_url=base_url)
-        names = set(value) - _UPDATE_SWITCH_NAMES
+        names = set(value) - runner_names
         expected = set(expected_channel_env) | {channel.api_key_env} | set(own_env)
         if not expected <= names or any(
             not isinstance(name, str)
@@ -399,7 +402,7 @@ def _safe_retained_env(
         # Review (Codex, PR 1184) asked to check the value too. Not needed: the runner's
         # channels overwrite any earlier value with the table's, so a stored switch only
         # holds that value, and none of 5,508 earlier trial configs carry these names.
-        if name in _UPDATE_SWITCH_NAMES:
+        if name in runner_names:
             continue
         if name in own_env:
             if item != own_env[name] and not _is_harbor_redaction_of(
