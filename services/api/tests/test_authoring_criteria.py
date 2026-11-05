@@ -527,6 +527,64 @@ description = "Only criterion"
         )
 
 
+async def test_removing_a_dimensions_last_criterion_drops_its_reward_weight(
+    session, users, bundle_storage
+) -> None:
+    """Deleting a weighted dimension's last file takes its weight from the parent
+    reward.toml, which Reward Kit would otherwise refuse as an unknown input."""
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="remove-dimension"
+    )
+    revision = draft.current_revision_id
+    judge = (
+        '[judge]\nsamples = 3\n\n[[criterion]]\nname = "{name}"\n'
+        'description = "{name}"\ntype = "binary"\n{negate}weight = 1.0\n'
+    )
+    root = '# Root.\n[[reward]]\nname = "reward"\naggregation = "weighted-mean"\n'
+    files = {
+        "tests/rubric/reward.toml": root
+        + "weights = { quality = 0.5, hazards = 1.0 }\n",
+        "tests/rubric/quality/judge.toml": judge.format(name="sound", negate=""),
+        "tests/rubric/hazards/judge.toml": judge.format(
+            name="leak", negate="negate = true\n"
+        ),
+    }
+    for path, content in files.items():
+        revision = (
+            await write_draft_file(
+                session, bundle_storage, OWNER, draft.draft_id, path, content,
+                expected_revision=revision,
+            )
+        ).current_revision_id  # fmt: skip
+
+    projection = await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "leak",
+        expected_revision=revision,
+    )
+
+    reward = await read_draft_file(
+        session, bundle_storage, OWNER, draft.draft_id, "tests/rubric/reward.toml"
+    )
+    assert reward.content == root + "weights = {quality = 0.5}\n"
+    assert [item.id for item in projection.criteria if item.kind == "judge"] == [
+        "sound"
+    ]
+    with pytest.raises(AuthoringNotFound):
+        await read_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "tests/rubric/hazards/judge.toml",
+        )
+
+
 async def test_removing_one_shared_rubric_criterion_preserves_the_neighbor_block(
     session, users, bundle_storage
 ) -> None:

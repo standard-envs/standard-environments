@@ -11,12 +11,14 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID
 
+import tomlkit
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # The draft service below already uses these API contracts; keep one aggregation type.
 # Moving this alias alone would not remove that dependency.
 from ge_api.authoring_schemas import Aggregation
 from ge_api.services.authoring import (
+    AuthoringNotFound,
     AuthoringValidationError,
     delete_draft_file,
     get_draft,
@@ -1010,6 +1012,14 @@ async def remove_draft_criterion(
             expected_revision=expected_revision,
         )
         return await read_draft_criteria(session, storage, principal, draft_id)
+    folder = PurePosixPath(criterion.path).parent
+    if not any(
+        item is not criterion and PurePosixPath(item.path).is_relative_to(folder)
+        for item in projection.criteria
+    ):
+        expected_revision = await _drop_dimension_weight(
+            session, storage, principal, draft_id, folder, expected_revision
+        )
     await delete_draft_file(
         session,
         storage,
@@ -1019,3 +1029,44 @@ async def remove_draft_criterion(
         expected_revision=expected_revision,
     )
     return await read_draft_criteria(session, storage, principal, draft_id)
+
+
+async def _drop_dimension_weight(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    folder: PurePosixPath,
+    expected_revision: UUID,
+) -> UUID:
+    """Drop *folder*'s weight from the parent reward.toml before its last file goes, as
+    Reward Kit refuses a weight with no input; returns the revision to delete from."""
+    if tests_root(folder.as_posix()) is None or folder.name == "tests":
+        return expected_revision
+    path = (folder.parent / "reward.toml").as_posix()
+    try:
+        source = await read_draft_file(session, storage, principal, draft_id, path)
+    except AuthoringNotFound:
+        return expected_revision
+    document = tomlkit.parse(source.content)
+    weighted = [
+        item
+        for item in document.get("reward", [])
+        if isinstance(item.get("weights"), Mapping) and folder.name in item["weights"]
+    ]
+    if not weighted:
+        return expected_revision
+    for item in weighted:
+        weights = tomlkit.inline_table()
+        weights.update({k: v for k, v in item["weights"].items() if k != folder.name})
+        item["weights"] = weights
+    draft = await write_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        path,
+        tomlkit.dumps(document),
+        expected_revision=expected_revision,
+    )
+    return draft.current_revision_id
