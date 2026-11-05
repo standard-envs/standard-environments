@@ -193,9 +193,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    this change grades on the agent's type at the declaration rather than meeting a field its
    runner's strict `PhaseManifest` would refuse. The VM runner (`runner.container_limits`) puts
    them in Harbor's environment, and `GuardedDockerEnvironment` lowers Harbor's
-   `_resource_value`, which both its Compose variables and its resources override read (since
-   2026-11-05; lowering `_effective_cpus` alone left the override asking for the declared CPUs,
-   and Docker refused a 4-CPU `main` on a 2-vCPU grader, job `52f6ad09`). Nothing enters Harbor's job config, so
+   `_resource_value`, which both its Compose variables and its resources override read. Before
+   2026-11-05 it lowered only `_effective_cpus`, so the override still asked for the declared CPUs
+   and Docker refused a 4-CPU `main` on a 2-vCPU grader (job `52f6ad09`). Nothing enters Harbor's job config, so
    the evaluation identity does not move, and an agent phase always keeps its declared limits.
    A grader that ran under lowered limits keeps its grade only when its `usage.json` was read and
    shows a full OOM watch, no kill and no verifier timeout. A seen kill, a trial whose result.json

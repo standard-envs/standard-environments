@@ -69,8 +69,8 @@ def test_a_vm_limit_never_raises_or_adds_one(
 async def test_the_vms_lowered_limits_reach_the_resources_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Harbor's resources override sets `main`'s CPUs from the task, not the VM; 4 on a
-    2-vCPU grader made Docker refuse the replayed agent container (job 52f6ad09)."""
+    """Harbor's resources override took `main`'s CPUs from the task, so 4 CPUs on a 2-vCPU
+    grader made Docker refuse the replayed agent container (job 52f6ad09)."""
     import json
 
     monkeypatch.setenv(CONTAINER_CPUS_ENV, "2")

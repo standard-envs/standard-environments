@@ -56,7 +56,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
         super().__init__(*args, **kwargs)
 
     def _resource_value(self, resource: Literal["cpu", "memory"]) -> int | None:
-        """Harbor's CPU or memory value, lowered to what this VM holds: its Compose
+        """Harbor's CPU or memory value, lowered to what this VM holds; Harbor's Compose
         variables and its resources override both read it."""
         name = CONTAINER_CPUS_ENV if resource == "cpu" else CONTAINER_MEMORY_ENV
         return _lowered(super()._resource_value(resource), name)
