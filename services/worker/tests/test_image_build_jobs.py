@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -63,6 +64,16 @@ BASE_DIGEST = "sha256:" + "a" * 64
 IMAGE_DIGEST = "sha256:" + "b" * 64
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CATALOG_ROOT = REPO_ROOT / "catalog" / "mcp"
+
+
+@pytest.fixture(autouse=True)
+def connected_worker_wakes(monkeypatch):
+    """Give image-job tests the listener that a serving worker connects."""
+    from ge_worker import service as worker_service
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
 
 
 class _UnusedRunner:
@@ -1174,25 +1185,22 @@ async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     assert row.built_image_id is None
 
 
-@pytest.mark.parametrize("disconnect", [False, True])
 @pytest.mark.parametrize("max_attempts", [1, 2])
 async def test_unavailable_cancellation_listener_retries_with_pending_spec(
-    session, users, tmp_path, monkeypatch, disconnect, max_attempts
+    session, users, tmp_path, monkeypatch, max_attempts
 ) -> None:
-    """An unavailable listener retries the build and keeps its spec pending."""
+    """An unavailable listener defers before composition without charging work."""
     from ge_worker import service as worker_service
 
     _, row, job = await _pending_spec_and_job(session, max_attempts=max_attempts)
     wakes = WorkerWakes()
-    if disconnect:
-        wakes.resync()
     monkeypatch.setattr(worker_service, "worker_wakes", wakes)
+    composed = []
 
     async def compose(persisted, *, progress=None, wait_cancelled=None):
-        """Reach the same cancellation wait used by each Docker subprocess."""
+        """Expose any composition attempted without a connected listener."""
+        composed.append(persisted)
         assert wait_cancelled is not None
-        if disconnect:
-            asyncio.get_running_loop().call_soon(wakes.disconnect)
         await wait_cancelled()
         raise AssertionError("an unavailable listener must interrupt composition")
 
@@ -1201,7 +1209,103 @@ async def test_unavailable_cancellation_listener_retries_with_pending_spec(
     await drive(service)
     await session.refresh(job)
     await session.refresh(row)
+    assert composed == []
     assert job.status is RunStatus.PENDING
     assert job.attempts == 0
+    assert job.started_at is None
     assert row.status is ImageBuildStatus.PENDING
     assert "WorkerWakesUnavailable" in job.last_error
+
+
+@pytest.mark.parametrize("max_attempts", [1, 2])
+async def test_listener_loss_after_real_compose_spawn_charges_the_attempt(
+    session, users, tmp_path, monkeypatch, max_attempts
+) -> None:
+    """Real composition stops its child and retains charged work on listener loss."""
+    from ge_worker import service as worker_service
+
+    _, row, job = await _pending_spec_and_job(session, max_attempts=max_attempts)
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
+    spawn = asyncio.create_subprocess_exec
+    spawned = asyncio.Event()
+    processes = []
+
+    async def start_child(*argv, **kwargs):
+        """Replace Docker with a real child blocked until the composer stops it."""
+        assert argv[0] == "docker"
+        process = await spawn(
+            sys.executable, "-c", "import time; time.sleep(30)", **kwargs
+        )
+        processes.append(process)
+        spawned.set()
+        return process
+
+    which = shutil.which
+    monkeypatch.setattr(
+        image_compose.shutil,
+        "which",
+        lambda name: sys.executable if name == "docker" else which(name),
+    )
+    monkeypatch.setattr(image_compose.asyncio, "create_subprocess_exec", start_child)
+    service, _ = _service(session, tmp_path, max_attempts=max_attempts)
+    running = asyncio.create_task(drive(service))
+    try:
+        await asyncio.wait_for(spawned.wait(), 10)
+        wakes.disconnect()
+        assert await asyncio.wait_for(running, 10) == 1
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    await session.refresh(job)
+    await session.refresh(row)
+    assert len(processes) == 1
+    assert processes[0].returncode is not None
+    assert not wakes._waiters
+    assert job.attempts == 1
+    assert job.started_at is not None
+    assert "WorkerWakesUnavailable" in job.last_error
+    exhausted = max_attempts == 1
+    assert job.status is (RunStatus.FAILED if exhausted else RunStatus.PENDING)
+    assert row.status is (
+        ImageBuildStatus.FAILED if exhausted else ImageBuildStatus.PENDING
+    )
+    assert (row.build_error is not None) == exhausted
+    assert (job.finished_at is not None) == exhausted
+    assert job.output_dir is not None
+    streams = list_live_streams(Path(job.output_dir), job.job_id)
+    assert len(streams) == 1
+    assert streams[0].state is (
+        LiveStreamState.FAILED if exhausted else LiveStreamState.RUNNING
+    )
+
+    if not exhausted:
+        started_at = job.started_at
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+        wakes.resync()
+        spawned.clear()
+        running = asyncio.create_task(drive(service))
+        try:
+            await asyncio.wait_for(spawned.wait(), 10)
+            wakes.disconnect()
+            assert await asyncio.wait_for(running, 10) == 1
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+        await session.refresh(job)
+        await session.refresh(row)
+        assert len(processes) == 2
+        assert all(process.returncode is not None for process in processes)
+        assert not wakes._waiters
+        assert job.attempts == max_attempts
+        assert job.started_at == started_at
+        assert job.status is RunStatus.FAILED
+        assert job.finished_at is not None
+        assert row.status is ImageBuildStatus.FAILED
+        assert row.build_error is not None
+        assert "WorkerWakesUnavailable" in row.build_error
+        streams = list_live_streams(Path(job.output_dir), job.job_id)
+        assert len(streams) == 1
+        assert streams[0].state is LiveStreamState.FAILED
