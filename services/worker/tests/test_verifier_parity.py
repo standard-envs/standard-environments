@@ -16,6 +16,7 @@ import logging
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,6 +24,7 @@ import pytest
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
+from ge_core.pinned_clis import pinned_cli
 from ge_worker.verifier_parity import (
     COMMIT_LABEL,
     JUDGES_LABEL,
@@ -416,6 +418,116 @@ def test_the_build_fails_when_a_baked_cli_is_below_its_minimum(
         )
 
 
+def _agy_fetch_step(scratch: Path) -> str:
+    """The Dockerfile's agy fetch, as Python code, writing under *scratch*, not /tmp."""
+    joined = VERIFIER_DOCKERFILE.read_text().replace("\\\n", "")
+    (step,) = [
+        line
+        for line in joined.splitlines()
+        if line.startswith("RUN ") and "AGY_URL_" in line
+    ]
+    code = step.split('python -c "', 1)[1].split('" ', 1)[0]
+    return code.replace("/tmp", str(scratch))
+
+
+@pytest.fixture
+def agy_archives(tmp_path: Path) -> Iterator[dict[str, tuple[str, str, bytes]]]:
+    """A distinct agy archive per Docker architecture, served over local HTTP, as
+    (url, sha256, the `antigravity` member's bytes)."""
+    import hashlib
+    import http.server
+    import io
+    import tarfile
+    import threading
+
+    served: dict[str, bytes] = {}
+    archives: dict[str, tuple[str, str, bytes]] = {}
+
+    class Serve(http.server.BaseHTTPRequestHandler):
+        """Answer each archive path with its bytes."""
+
+        def do_GET(self) -> None:
+            """Send the archive at this path, or 404."""
+            body = served.get(self.path)
+            self.send_response(200 if body is not None else 404)
+            self.end_headers()
+            self.wfile.write(body or b"")
+
+        def log_message(self, *_args: object) -> None:
+            """Keep the test output quiet."""
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Serve)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for arch in ("AMD64", "ARM64"):
+        member = f"#!/bin/sh\necho agy-{arch}\n".encode()
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+            info = tarfile.TarInfo("antigravity")
+            info.size = len(member)
+            tar.addfile(info, io.BytesIO(member))
+        path = f"/agy_cli_linux_{arch.lower()}.tar.gz"
+        served[path] = buffer.getvalue()
+        url = f"http://127.0.0.1:{server.server_port}{path}"
+        archives[arch] = (url, hashlib.sha256(served[path]).hexdigest(), member)
+    yield archives
+    server.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("targetarch", "arch"), [("amd64", "AMD64"), ("arm64", "ARM64"), ("", "AMD64")]
+)
+def test_the_agy_fetch_takes_the_target_architecture_s_archive(
+    tmp_path: Path,
+    agy_archives: dict[str, tuple[str, str, bytes]],
+    targetarch: str,
+    arch: str,
+) -> None:
+    """The Dockerfile's own agy step, for each `TARGETARCH`, fetches and digest-checks
+    that architecture's archive and unpacks its `antigravity`."""
+    env = {"PATH": "/usr/bin:/bin", "TARGETARCH": targetarch}
+    for name, (url, digest, _) in agy_archives.items():
+        env |= {f"AGY_URL_{name}": url, f"AGY_SHA256_{name}": digest}
+
+    run = subprocess.run(
+        [sys.executable, "-I", "-c", _agy_fetch_step(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "antigravity").read_bytes() == agy_archives[arch][2]
+    assert agy_archives[arch][1] in run.stdout
+
+
+def test_the_agy_fetch_refuses_a_digest_or_architecture_it_does_not_pin(
+    tmp_path: Path, agy_archives: dict[str, tuple[str, str, bytes]]
+) -> None:
+    """An arm64 archive whose bytes miss its pinned digest stops the build before
+    unpacking, and an architecture with no pinned archive is refused by name."""
+    env = {"PATH": "/usr/bin:/bin", "TARGETARCH": "arm64"}
+    for name, (url, digest, _) in agy_archives.items():
+        env |= {f"AGY_URL_{name}": url, f"AGY_SHA256_{name}": digest}
+    env["AGY_SHA256_ARM64"] = agy_archives["AMD64"][1]
+    code = _agy_fetch_step(tmp_path)
+
+    mismatch = subprocess.run(
+        [sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True
+    )
+    unknown = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        env={**env, "TARGETARCH": "riscv64"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert mismatch.returncode != 0
+    assert "agy agy_cli_linux_arm64.tar.gz: sha256" in mismatch.stderr
+    assert not (tmp_path / "antigravity").exists()
+    assert unknown.returncode != 0
+    assert "unsupported TARGETARCH=RISCV64" in unknown.stderr
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()
@@ -518,7 +630,9 @@ def test_the_built_image_has_agy_on_path_and_the_reference_fix() -> None:
         check=True,
     )
     version, has_reference = completed.stdout.strip().splitlines()
-    assert version == "1.1.21", completed.stdout
+    agy = pinned_cli("agy")
+    assert agy is not None
+    assert version == agy.version, completed.stdout
     assert has_reference == "True", completed.stdout
 
 
