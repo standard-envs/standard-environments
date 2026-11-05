@@ -621,6 +621,9 @@ Set up once:
    Runners), running as the user that owns `~/ge-release`, with `docker buildx`, `uv`,
    `gh`, `gcloud` and `jq` on its path and `gcloud auth configure-docker us-east1-docker.pkg.dev`
    done for the pushing account.
+   `release.sh` also needs the Temporal CLI: `temporal` 1.8.2 in `~/.local/bin` (the
+   `[temporal_cli]` pin in `infra/temporal/release.toml`; download its `url`, check its
+   `sha256`, extract `temporal`). Without it every deploy exits 70, naming the missing CLI.
 2. Create the environment `production` and set the repository variables from
    `terraform output`: `GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER`
    (`deploy_workload_identity_provider`), `GCP_DEPLOYER_SERVICE_ACCOUNT`
@@ -740,6 +743,17 @@ symlinked from the checkout; `release.sh` makes the link when it is missing and 
 `.env` written there), so development on beast never changes what it runs. The Actions
 runner has no login session, so `release.sh` points `systemctl --user` at
 `/run/user/<uid>`, which lingering keeps alive.
+
+A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow` activity, so
+`release.sh` lists those two types in Temporal first. While any is open it changes nothing
+(the checkout and sync would swap the live process's code), records the commit in
+`~/.local/state/ge/release-pending`, starts the transient user unit `ge-release-apply` and
+exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow, then
+runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
+60 s, a failed release ends the unit (systemd unloads it; the error is in `journalctl --user -u ge-release-apply`) with the commit still pending, and the next deploy
+warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
+an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. Workflows
+the worker registers are classified in `test_beast_release_defer.py`.
 
 It reaches the hosted server over the tailnet with its own `beast-orchestrator` pair
 (`tls.sh client beast-orchestrator ~/.config/ge/temporal`). Put the overrides in

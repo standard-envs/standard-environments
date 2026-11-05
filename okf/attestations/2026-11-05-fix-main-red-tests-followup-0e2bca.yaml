@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Controls the runner sets for itself' paragraph against _without_runner_hosts and test_evaluation_config_runner_fields; amended it in this PR. No other part of the note re-read."
+  details: "A runner's own setup hosts must appear in the recorded list as recorded, so claude-code's nodejs.org, a companion of deb.nodesource.com, still counts; before, a recorded list holding both read unresolved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retained-ingestion cost paragraph (missing job cost fallback through 'complete positive Harbor contexts remain recorded') against project_retained_job_metrics and test_placeholder_proof_preserves_independent_recorded_cost. No other part of the note re-read."
+  details: "The code now does what the paragraph says: when an exact legacy copy clears the job receipt, the trials' provider receipts and ATIF costs stay the job's total instead of leaving it empty."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test files changed; each change brings a fixture or expectation up to behavior already on main, and no source these notes describe changed. Searched each note for the helpers and keys the tests now use (drain_score_queue, score_projector, SuiteSession, worker_sessions, HARBOR_COMMIT_KEY/_ge_harbor_commit, _task_secret_names, AutomaticRetryBatchResult, GuardedDockerEnvironment, harbor.agents, FOR NO KEY UPDATE, TaskOS, service_download_dir) and for the refusal texts the tests assert; none describes them. Not otherwise re-read."
+  details: "Tests that main recorded as failing now match main: harness drains before counted requests, the Harbor commit stamp, the guarded environment, the shipped plugin version and fakes that carry the methods main now calls."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test files changed; each change brings a fixture or expectation up to behavior already on main, and no source these notes describe changed. Searched each note for the helpers and keys the tests now use (drain_score_queue, score_projector, SuiteSession, worker_sessions, HARBOR_COMMIT_KEY/_ge_harbor_commit, _task_secret_names, AutomaticRetryBatchResult, GuardedDockerEnvironment, harbor.agents, FOR NO KEY UPDATE, TaskOS, service_download_dir) and for the refusal texts the tests assert; none describes them. Not otherwise re-read."
+  details: "Tests that main recorded as failing now match main: harness drains before counted requests, the Harbor commit stamp, the guarded environment, the shipped plugin version and fakes that carry the methods main now calls."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test files changed; each change brings a fixture or expectation up to behavior already on main, and no source these notes describe changed. Searched each note for the helpers and keys the tests now use (drain_score_queue, score_projector, SuiteSession, worker_sessions, HARBOR_COMMIT_KEY/_ge_harbor_commit, _task_secret_names, AutomaticRetryBatchResult, GuardedDockerEnvironment, harbor.agents, FOR NO KEY UPDATE, TaskOS, service_download_dir) and for the refusal texts the tests assert; none describes them. Not otherwise re-read."
+  details: "Tests that main recorded as failing now match main: harness drains before counted requests, the Harbor commit stamp, the guarded environment, the shipped plugin version and fakes that carry the methods main now calls."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test files changed; each change brings a fixture or expectation up to behavior already on main, and no source these notes describe changed. Searched each note for the helpers and keys the tests now use (drain_score_queue, score_projector, SuiteSession, worker_sessions, HARBOR_COMMIT_KEY/_ge_harbor_commit, _task_secret_names, AutomaticRetryBatchResult, GuardedDockerEnvironment, harbor.agents, FOR NO KEY UPDATE, TaskOS, service_download_dir) and for the refusal texts the tests assert; none describes them. Not otherwise re-read."
+  details: "Tests that main recorded as failing now match main: harness drains before counted requests, the Harbor commit stamp, the guarded environment, the shipped plugin version and fakes that carry the methods main now calls."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test files changed; each change brings a fixture or expectation up to behavior already on main, and no source these notes describe changed. Searched each note for the helpers and keys the tests now use (drain_score_queue, score_projector, SuiteSession, worker_sessions, HARBOR_COMMIT_KEY/_ge_harbor_commit, _task_secret_names, AutomaticRetryBatchResult, GuardedDockerEnvironment, harbor.agents, FOR NO KEY UPDATE, TaskOS, service_download_dir) and for the refusal texts the tests assert; none describes them. Not otherwise re-read."
+  details: "Tests that main recorded as failing now match main: harness drains before counted requests, the Harbor commit stamp, the guarded environment, the shipped plugin version and fakes that carry the methods main now calls."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/main-red-tests"
+  at: "2026-11-05T13:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test files changed; each change brings a fixture or expectation up to behavior already on main, and no source these notes describe changed. Searched each note for the helpers and keys the tests now use (drain_score_queue, score_projector, SuiteSession, worker_sessions, HARBOR_COMMIT_KEY/_ge_harbor_commit, _task_secret_names, AutomaticRetryBatchResult, GuardedDockerEnvironment, harbor.agents, FOR NO KEY UPDATE, TaskOS, service_download_dir) and for the refusal texts the tests assert; none describes them. Not otherwise re-read."
+  details: "Tests that main recorded as failing now match main: harness drains before counted requests, the Harbor commit stamp, the guarded environment, the shipped plugin version and fakes that carry the methods main now calls."

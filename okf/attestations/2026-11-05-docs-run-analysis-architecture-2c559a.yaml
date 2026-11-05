@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/docs-run-analysis-architecture"
+  at: "2026-11-05T19:12:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because ge-analyze-implementation.md changed. Searched analyze-board.md for '5 seconds', 're-reads', 'issues panel', 'polls' and its links to the strategy note; it describes neither the issues panel's re-read nor the plugin workflow's wait. Not re-read in full."
+  details: "ge-analyze-implementation.md now says the issues panel re-reads on the report's analysis: live subject instead of after 5 seconds."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/docs-run-analysis-architecture"
+  at: "2026-11-05T19:12:07Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. A read-only survey checked its structure, counts, formulas and test names against generate.py, finish.py, collect_report.py, bundle.toml and the 27 tasks. Checked the added claims myself: guard = penalize on the four quality judge.toml files of ra-32551298 and Reward Kit's min(score, 0.0) in reward.py; the vendored wheel against the installed 1ce49a2d rewardkit (5 differing modules, 4 missing, reward.py identical); Harbor multi_step.py aborting later steps after a failed preparation; 31 of 54 floored trials from the climb plan's baseline entry; the /home/* container-state exclusion via run-submission.md and the 646f6b6c regrade's step rewards."
+  details: "Adds the hazard floor, the guard, the seven judge sessions, the stale Reward Kit wheel, a Regrade section, and corrects 'a step's failure never stops the trial' for a failed setup."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/docs-run-analysis-architecture"
+  at: "2026-11-05T19:12:09Z"
+  kind: reread
+  status: pass
+  method: "New note. A read-only survey traced each claim to file:line and each reason to its PR body; I re-checked plugin_run.tf (1 task, no retries, 2 CPU, 8Gi), ra_plan.py's MAX_HELPERS and MIN_TASKS_PER_HELPER, ra_common.MAX_SUGGESTIONS, plugin_exec.CHECK_TIMEOUT_SEC = 600, plugin.toml's check commands, the timerless wait in workflows/plugin_run.py and batch_events.py (PR #1300), and the PR dates in git log."
+  details: "New note for the plugin's code and its in-app run, which no note covered."

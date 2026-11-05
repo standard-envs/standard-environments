@@ -194,6 +194,14 @@ Listing, picked-root migration and instruction discovery impose no aggregate
 member-count, input-transfer or instruction-path output threshold. Responses retain
 complete ordered selections. Existing per-manifest, file and Harbor declaration
 validation still applies.
+The discovery boundary test lists 1,001 members through the real endpoint. Its shared
+fixture imports two tasks, then seeds the remaining members with distinct verified CAS
+manifests, exact benchmark references and import metadata. Separate marked/unmarked
+cases compare seeded task, gate and import rows against a real reimport. New seeded
+families have no jobs or trials, so their empty score projections are already complete;
+the fixture clears only their refresh marks, with production projection parity checked
+in the small cases. Real-import tests still cover authorization, source changes and
+instruction edits, and the boundary test checks the benchmark's lexical member order.
 The `prompt_instruction_recovery.py` service owns retained lookup, identity checks
 and old-draft read/save/discard, alongside shared instruction text and mutation
 helpers. The workspace service retains base authorization, workspace

@@ -14,6 +14,7 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from ge_api.db.tables import Analysis, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.services import skill_refinement as service
+from ge_api.services.plugin_runs import load as load_plugin
 from ge_api.services.task_tree import read_manifest
 from ge_api.testing import as_user
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -677,7 +678,9 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     analysis = await session.get(Analysis, UUID(first.json()["analysis_id"]))
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
-    assert analysis.producer == "trace-to-skill@0.4.0"
+    assert (
+        analysis.producer == f"trace-to-skill@{load_plugin('trace-to-skill').version}"
+    )
     assert not analysis.public_inputs
     analysis.status = terminal
     await session.commit()

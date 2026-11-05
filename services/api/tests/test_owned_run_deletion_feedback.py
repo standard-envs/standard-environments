@@ -536,16 +536,31 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
     from ge_api.services import trace_metrics
 
     token = await preview(evidence)
-    entered, release, extracted = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    holder = waiter = None
+    entered, release = asyncio.Event(), asyncio.Event()
+    extracted, asked = asyncio.Event(), asyncio.Event()
+    granted_after_purge: list[bool] = []
+    purged = False
 
     async def gated_cleanup(*args):
         """Hold the purge's job lock while numeric extraction finishes."""
-        nonlocal holder
-        holder = await deleting.scalar(sa.text("SELECT pg_backend_pid()"))
         entered.set()
         await release.wait()
         return 0
+
+    def purge_committed(_session):
+        """Mark the purge's commit, the one that releases its job lock."""
+        nonlocal purged
+        purged = purged or entered.is_set()
+
+    def share_lock(_conn, _cursor, statement, *_args):
+        """Mark the cache write asking for the job lock."""
+        if extracted.is_set() and "FOR SHARE OF job_submissions" in statement:
+            asked.set()
+
+    def share_granted(_conn, _cursor, statement, *_args):
+        """Record whether the purge had committed when that lock was granted."""
+        if extracted.is_set() and "FOR SHARE OF job_submissions" in statement:
+            granted_after_purge.append(purged)
 
     async def close():
         """Close the fake artifact handle without changing the database transaction."""
@@ -555,9 +570,7 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
         return SimpleNamespace(aclose=close)
 
     async def extract(*args):
-        """Identify the connection that will perform the final cache-write check."""
-        nonlocal waiter
-        waiter = await accepting.scalar(sa.text("SELECT pg_backend_pid()"))
+        """Finish extraction; the cache write's job lock is asked for next."""
         extracted.set()
         return trace_metrics.MetricsExtraction(
             {"trace_status": "available", "trace_steps": []}
@@ -567,6 +580,10 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
     monkeypatch.setattr(trace_metrics, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(trace_metrics, "extract_async", extract)
     async with evidence.factory() as accepting, evidence.factory() as deleting:
+        engine = accepting.bind.sync_engine
+        sa.event.listen(deleting.sync_session, "after_commit", purge_committed)
+        sa.event.listen(engine, "before_cursor_execute", share_lock)
+        sa.event.listen(engine, "after_cursor_execute", share_granted)
         removal = asyncio.create_task(
             deletion.delete_owned_runs(
                 deleting, "owner", token, live_relay_store=None, data_root=evidence.root
@@ -586,16 +603,21 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
                 )
             )
             tasks.append(reading)
-            await asyncio.wait_for(extracted.wait(), 5)
-            serialized = await blocked_by(evidence, waiter, holder)
+            # The purge holds its job lock until the cache write has asked for it.
+            await asyncio.wait_for(asked.wait(), 5)
             release.set()
             await asyncio.wait_for(removal, 5)
             result = await asyncio.wait_for(reading, 5)
             await accepting.commit()
-            assert serialized, "metrics cache write bypassed the purge lock"
+            assert granted_after_purge == [True], (
+                "metrics cache write bypassed the purge lock"
+            )
             assert result is None
         finally:
             release.set()
             await stop_tasks(tasks)
+            sa.event.remove(engine, "before_cursor_execute", share_lock)
+            sa.event.remove(engine, "after_cursor_execute", share_granted)
+            sa.event.remove(deleting.sync_session, "after_commit", purge_committed)
     async with evidence.factory() as session:
         assert await session.get(TrialMetricProjection, evidence.trial_id) is None

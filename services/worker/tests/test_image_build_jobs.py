@@ -37,7 +37,7 @@ from ge_api.services.images import ResolvedImage
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
-from ge_api.testing import SuiteSession, as_user
+from ge_api.testing import SuiteSession, as_user, worker_sessions
 from ge_core.config import Settings
 from ge_core.live_trajectory import (
     LiveStreamState,
@@ -279,7 +279,7 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
 
 
 async def test_running_image_build_publishes_scrubbed_incremental_progress(
-    client, session, users, tmp_path, monkeypatch
+    api_app, client, session, users, tmp_path, monkeypatch
 ) -> None:
     spec, row, job = await _pending_spec_and_job(session)
     first_progress = asyncio.Event()
@@ -344,6 +344,10 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
         "building layer with [redacted:openai-api-key]\n",
         "exporting image\n",
     ]
+    # The open stream rechecks access in sessions of its own; these see the test's rows.
+    monkeypatch.setattr(
+        api_app.state, "sessionmaker", worker_sessions(session), raising=False
+    )
     stream_response = await client.get(
         f"/trials/{streams[0].stream_ref}/stream",
         headers=as_user("dev-contributor"),
@@ -884,6 +888,8 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
 
     previous = api_app.dependency_overrides[get_session]
     api_app.dependency_overrides[get_session] = independent_session
+    # The open stream rechecks access in sessions of its own, on this test's engine.
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
     transport = httpx.ASGITransport(app=api_app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
 

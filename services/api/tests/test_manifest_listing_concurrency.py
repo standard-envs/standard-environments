@@ -15,7 +15,9 @@ async def test_listing_manifest_transport_probe(
     client, session, users, repo, tmp_path, bundle_storage, monkeypatch
 ):
     """Measure repeated uncached requests with controlled storage latency and parity."""
-    benchmark, _ = await _many_tasks(client, repo, tmp_path, count=17)
+    benchmark, _ = await _many_tasks(
+        client, session, bundle_storage, repo, tmp_path, count=17
+    )
     digests = set(await session.scalars(sa.select(Task.archive_digest)))
     original = bundle_storage.get_prefix
     active = peak = reads = 0

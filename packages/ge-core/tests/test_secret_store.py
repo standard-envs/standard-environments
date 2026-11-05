@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.credentials.grok_session import GROK_ISSUER
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
@@ -745,6 +746,21 @@ def test_an_unresearched_pair_refuses_by_name() -> None:
     assert "google/oauth_subscription" in str(excinfo.value)
 
 
+#: A pair whose mapping parses its secret as a file gets one it accepts; every other
+#: pair takes an opaque token.
+SAMPLE_SECRETS = {
+    (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): json.dumps(
+        {
+            f"{GROK_ISSUER}::client": {
+                "key": "x" * 40,
+                "oidc_client_id": "client",
+                "oidc_issuer": GROK_ISSUER,
+            }
+        }
+    ),
+}
+
+
 def test_every_variable_a_mapping_touches_is_declared() -> None:
     """`PROVIDER_ENV_SURFACE` is what makes "no API key in the child env" checkable.
 
@@ -754,8 +770,9 @@ def test_every_variable_a_mapping_touches_is_declared() -> None:
     """
     for provider in CredentialProvider:
         for kind in CredentialKind:
+            secret = SAMPLE_SECRETS.get((provider, kind), "x" * 40)
             try:
-                material = env_for(provider, kind, "x" * 40)
+                material = env_for(provider, kind, secret)
             except CredentialNotMaterialisable:
                 continue
             assert set(material.env) <= PROVIDER_ENV_SURFACE
