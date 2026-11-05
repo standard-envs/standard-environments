@@ -53,7 +53,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
-from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env, pinned_cli
+from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -2255,9 +2255,8 @@ def test_a_cli_judge_carries_the_pinned_minimum_into_the_verifier(
 def test_the_pins_reach_harbors_job_verifier_env_the_channel_it_trusts(
     tmp_path: Path,
 ) -> None:
-    """Harbor reads the judge pins only from the job's `verifier.env`, which its trial
-    hands the verifier as `override_env`; a step's own env is task-controlled and has
-    them stripped. SE's channel must land there, not in a task-side env."""
+    """Harbor takes judge pins only from the job's `verifier.env` (its `override_env`),
+    never a task or step env, so SE's channel must land there."""
     from harbor.models.job.config import JobConfig
 
     from ge_core.harbor_process import _inject_channels

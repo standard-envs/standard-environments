@@ -330,8 +330,8 @@ def pinned_cli(name: str) -> PinnedCli | None:
     )
 
 
-#: Env the runner adds to every verifier, never to an agent: litellm drops params an API
-#: judge rejects, and a CLI judge's minimum version. Neither changes what a trial measures.
+#: Env the runner adds to every verifier, never an agent: litellm's drop-params switch
+#: and a CLI judge's minimum and pinned artifact. None changes what a trial measures.
 VERIFIER_RUNNER_ENV = frozenset(
     {
         "LITELLM_DROP_PARAMS",
@@ -344,9 +344,8 @@ VERIFIER_RUNNER_ENV = frozenset(
 
 
 def judge_minimum_env(judge: str) -> dict[str, str]:
-    """The verifier env that holds the CLI judge *judge* to its pinned release: the
-    minimum version and the one artifact, with its digest, a grading container may
-    install it from. Empty for a routed judge."""
+    """The verifier env holding CLI judge *judge* to its pinned release: the minimum and
+    the one digest-checked artifact a grader may install. Empty for a routed judge."""
     row = next((row for row in PINNED_CLIS if row.name == judge), None)
     if row is None:
         return {}

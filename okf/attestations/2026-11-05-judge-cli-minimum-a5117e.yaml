@@ -1,0 +1,81 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (uv.lock): the lock moves only harbor and harbor-rewardkit from d8fa519c to 184debdd. Searched each note's body for harbor-patches, d8fa519c, 8082ca5a, harbor-rewardkit and judge CLI (no matches), so nothing it states about other packages changed. The notes were not read in full."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (uv.lock): the lock moves only harbor and harbor-rewardkit from d8fa519c to 184debdd. Searched each note's body for harbor-patches, d8fa519c, 8082ca5a, harbor-rewardkit and judge CLI (no matches), so nothing it states about other packages changed. The notes were not read in full."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (uv.lock): the lock moves only harbor and harbor-rewardkit from d8fa519c to 184debdd. Searched each note's body for harbor-patches, d8fa519c, 8082ca5a, harbor-rewardkit and judge CLI (no matches), so nothing it states about other packages changed. The notes were not read in full."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (uv.lock): the lock moves only harbor and harbor-rewardkit from d8fa519c to 184debdd. Searched each note's body for harbor-patches, d8fa519c, 8082ca5a, harbor-rewardkit and judge CLI (no matches), so nothing it states about other packages changed. The notes were not read in full."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (images/verifier/README.md): the README moves its example tag from ge-verifier:0.4.5 to 0.4.6. Searched each note's body for ge-verifier, 0.4.5, 0.4.6 and DEFAULT_VERIFIER_IMAGE (no matches), so the note names no verifier tag. The notes were not read in full."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (images/verifier/README.md): the README moves its example tag from ge-verifier:0.4.5 to 0.4.6. Searched each note's body for ge-verifier, 0.4.5, 0.4.6 and DEFAULT_VERIFIER_IMAGE (no matches), so the note names no verifier tag. The notes were not read in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (local_runner.py): _credential_channels adds LITELLM_DROP_PARAMS and, for a CLI judge, the REWARDKIT_JUDGE_MIN_* pins to the verifier env. Searched each body for verifier env, LITELLM, REWARDKIT_JUDGE, update switch and _credential_channels; the one match (threat model: the verifier gets only the judge role) still holds, as the added names carry no credential. The notes were not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (local_runner.py): _credential_channels adds LITELLM_DROP_PARAMS and, for a CLI judge, the REWARDKIT_JUDGE_MIN_* pins to the verifier env. Searched each body for verifier env, LITELLM, REWARDKIT_JUDGE, update switch and _credential_channels; the one match (threat model: the verifier gets only the judge role) still holds, as the added names carry no credential. The notes were not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (local_runner.py): _credential_channels adds LITELLM_DROP_PARAMS and, for a CLI judge, the REWARDKIT_JUDGE_MIN_* pins to the verifier env. Searched each body for verifier env, LITELLM, REWARDKIT_JUDGE, update switch and _credential_channels; the one match (threat model: the verifier gets only the judge role) still holds, as the added names carry no credential. The notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (pinned_clis.py): adds VERIFIER_RUNNER_ENV and judge_minimum_env, read by the verifier channel only. Searched the body for pinned_clis, artifact, minimum and REWARDKIT_JUDGE; no match describes the verifier env or a judge minimum. The note was not read in full."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:07Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-11-04 pin move section against packages/ge-core/pyproject.toml and uv.lock (184debdd), harbor-patches 184debdd (src/harbor/verifier/verifier.py, judge_cli_minimum.py, rewardkit/judge_minimum.py) and test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum, which passes. The rest of the note was not re-read."
+  details: "Judge CLI minimum pin move (2026-11-04): the section names 184debdd and harbor-patches 71 to 73, the verifier pre-step before test.sh, the runner-only pins and the renamed pin test."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:09Z"
+  kind: reread
+  status: pass
+  method: "Read the preview pin sentence against packages/ge-core/pyproject.toml and uv.lock (184debdd) and git log for #1403 (d8fa519c, 2026-11-02). The rest of the note was not re-read."
+  details: "Pin provenance (2026-11-04): the preview pin is 184debdd, which #1461 moves main to from d8fa519c."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T01:57:10Z"
+  kind: reread
+  status: pass
+  method: "Read the evaluation configuration paragraph against _safe_retained_env in services/api/src/ge_api/services/evaluation_config.py and VERIFIER_RUNNER_ENV in pinned_clis.py; test_a_verifier_with_the_runners_litellm_and_minimum_version_env_is_retained passes. The rest of the note was not re-read."
+  details: "Runner verifier env (2026-11-04): a verifier's retained VERIFIER_RUNNER_ENV names never enter the identity, so such a trial still resolves and groups."

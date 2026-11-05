@@ -16,6 +16,7 @@ thing that would weaken it, and is refused by name.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -558,10 +559,37 @@ def test_the_pin_admits_the_host_an_allowlisted_srv_record_names() -> None:
     assert snoop.parse_srv_targets(response) == ["debian.map.fastly.net"]
 
 
-def test_the_pin_holds_judge_clis_to_the_minimum() -> None:
-    """A baked judge CLI older than the pinned release must be upgraded or refused by
-    name; fail on the pin move if the installed rewardkit lost that."""
+def _codex_cli(directory: Path, version: str) -> Path:
+    """A codex that prints its version line the way the real one does."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "codex"
+    path.write_text(f"#!/bin/sh\necho 'codex-cli {version}'\n")
+    path.chmod(0o755)
+    return directory
+
+
+@pytest.mark.parametrize(
+    ("baked", "refused"), [("0.150.1", True), ("0.159.2", False), (None, False)]
+)
+def test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, baked: str | None, refused: bool
+) -> None:
+    """With no artifact to install, the installed rewardkit refuses a stale CLI by name,
+    leaves a current one alone and an absent one to its backend's installer."""
     from rewardkit import agents
 
-    assert callable(agents.enforce_judge_minimum)
-    assert issubclass(agents.JudgeCliStale, RuntimeError)
+    bin_dir = _codex_cli(tmp_path / "bin", baked) if baked else tmp_path / "empty"
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
+    monkeypatch.setenv("REWARDKIT_JUDGE_MIN_VERSION", "0.159.2")
+    for name in ("ARTIFACT_URL", "DIGEST", "MEMBER"):
+        monkeypatch.delenv(f"REWARDKIT_JUDGE_MIN_{name}", raising=False)
+
+    if refused:
+        with pytest.raises(
+            agents.JudgeCliStale, match="judge_cli_stale: codex 0.150.1"
+        ):
+            agents.enforce_judge_minimum("codex")
+    else:
+        agents.enforce_judge_minimum("codex")

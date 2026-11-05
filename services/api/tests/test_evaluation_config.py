@@ -205,9 +205,8 @@ def test_a_trial_with_the_runners_update_switches_stays_comparable(tmp_path) -> 
 def test_a_verifier_with_the_runners_litellm_and_minimum_version_env_is_retained() -> (
     None
 ):
-    """The runner adds `LITELLM_DROP_PARAMS` and, for a CLI judge,
-    `REWARDKIT_JUDGE_MIN_VERSION` to every verifier; a completed trial carrying them
-    keeps its configuration, and an agent carrying them does not."""
+    """A verifier carrying the runner's `VERIFIER_RUNNER_ENV` names keeps its
+    configuration; an agent carrying them does not."""
     judge = {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-haiku-5-5"}
     trial = payload()
     trial["config"]["verifier"] = {

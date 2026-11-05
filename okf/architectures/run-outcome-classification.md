@@ -575,7 +575,9 @@ digest are stored together; the digest covers every key but `judge` (since
 2026-10-08, see Community benchmark leaderboard) and `credential_source` (since 2026-10-30, so
 an API key and a sign-in of one setup fill one round); missing harness/model identity, a moving Anthropic
 alias, malformed options, incomplete gateway environment, or any untracked kwarg
-leaves both null because compatibility cannot be proven. An omitted agent or judge
+leaves both null because compatibility cannot be proven. A verifier's retained env may also
+carry the runner's own `VERIFIER_RUNNER_ENV` names (`LITELLM_DROP_PARAMS` and the judge CLI
+minimum pins); they never enter the identity, so such a trial still resolves and groups. An omitted agent or judge
 effort is recorded explicitly as `provider_default`, while an absent judge is
 `task_default`. Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
