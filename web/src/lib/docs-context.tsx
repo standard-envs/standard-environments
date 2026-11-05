@@ -19,7 +19,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const [open, updateOpen] = useState(false);
   const initialized = useRef(false);
   const [selection, setSelection] = useState<{ slug: string; blockId?: string }>({ slug: "" });
-  const setOpen = useCallback((value: boolean) => {
+  const setOpen = useCallback(/** Update the dock visibility preference. */ (value: boolean) => {
     updateOpen(value);
     if (!value) {
       const url = new URL(window.location.href);
@@ -28,14 +28,14 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     }
     try { localStorage.setItem("ge.docs.open", String(value)); } catch { /* Visibility still works without storage. */ }
   }, []);
-  const select = useCallback((slug: string, blockId?: string) => {
+  const select = useCallback(/** Select a guide and write its location to history. */ (slug: string, blockId?: string) => {
     setSelection({ slug, blockId }); setOpen(true);
     const url = new URL(window.location.href);
     url.searchParams.set("docs", slug);
     if (blockId) url.searchParams.set("docsBlock", blockId); else url.searchParams.delete("docsBlock");
     window.history.pushState(null, "", url);
   }, [setOpen]);
-  useEffect(() => {
+  useEffect(/** Restore the selected passage on navigation. */ () => {
     /** Restore a passage or the previously saved dock state. */
     function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href);
@@ -50,9 +50,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       initialized.current = true;
     }
     restore(); window.addEventListener("popstate", restore);
-    return () => window.removeEventListener("popstate", restore);
+    return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
   }, [pathname, query]);
-  const value = useMemo(() => ({ open, setOpen, slug: selection.slug || "getting-started", selectedSlug: selection.slug || undefined, blockId: selection.blockId, select }), [open, setOpen, selection, select]);
+  const value = useMemo(/** Expose the current context state and actions. */ () => ({ open, setOpen, slug: selection.slug || "getting-started", selectedSlug: selection.slug || undefined, blockId: selection.blockId, select }), [open, setOpen, selection, select]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
 }
 
