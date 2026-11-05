@@ -129,17 +129,12 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
             active -= 1
 
     def count_queries(connection, cursor, statement, parameters, context, many):
-        """Count manifest authorizations and reject SQL during concurrent reads."""
+        """Count direct task lookups and reject SQL during concurrent object reads."""
         nonlocal queries
         assert active == 0
         query = context.compiled.statement if context.compiled else None
-        if (
-            isinstance(query, sa.sql.Select)
-            and "archive_digest" in query.selected_columns
-            and any(
-                getattr(item, "name", None) == "tasks"
-                for item in query.get_final_froms()
-            )
+        if isinstance(query, sa.sql.Select) and any(
+            getattr(item, "name", None) == "tasks" for item in query.get_final_froms()
         ):
             queries += 1
 

@@ -202,8 +202,6 @@ families have no jobs or trials, so their empty score projections are already co
 the fixture clears only their refresh marks, with production projection parity checked
 in the small cases. Real-import tests still cover authorization, source changes and
 instruction edits, and the boundary test checks the benchmark's lexical member order.
-The authorization read-budget test counts task archive-digest lookups separately from
-benchmark score-state labels; duplicating the real authorization query fails its budget.
 The `prompt_instruction_recovery.py` service owns retained lookup, identity checks
 and old-draft read/save/discard, alongside shared instruction text and mutation
 helpers. The workspace service retains base authorization, workspace
