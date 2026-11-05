@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
+from ge_api.performance import record_user
 from ge_api.services.sync_reads import (
     SyncAuthorizationRequest,
     issue_token,
@@ -38,6 +39,7 @@ async def authorize(
     principal = await services.identity.principal_for(subject)
     if principal is None:
         raise HTTPException(401, "replicated read identity is no longer active")
+    record_user(principal.user_id)
     allowed = await readable_resources(session, principal, body.resources)
     response.headers["Cache-Control"] = "no-store"
     return {

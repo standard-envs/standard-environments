@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BookOpen, Boxes, Command, Sparkles } from "lucide-react";
-import { type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { CommandPalette, openCommandPalette } from "@/components/command-palette";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -17,6 +17,7 @@ import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock, useDocsNarrow } from "@/components/docs/docs-dock";
+import { sendPageView } from "@/data/page-views-client";
 import { SITE_NAME } from "@/lib/site";
 
 /** Share documentation state across the header, reader and app routes. */
@@ -33,6 +34,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
   const nav = visibleNav(identity, capabilities);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
+  // One page view per signed-in page, on first load and on each client navigation.
+  useEffect(() => sendPageView(pathname), [pathname]);
 
   return (
     <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">

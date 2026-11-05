@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-05T22:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared every pre-existing OpenAPI path and schema with the preceding stack part: none changed. These dependency-only notes were not read."
+  details: "Only documentation endpoints and their schemas were added."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-05T22:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared every pre-existing OpenAPI path and schema with the preceding stack part: none changed. These dependency-only notes were not read."
+  details: "Only documentation endpoints and their schemas were added."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-05T22:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared every pre-existing OpenAPI path and schema with the preceding stack part: none changed. These dependency-only notes were not read."
+  details: "Only documentation endpoints and their schemas were added."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-05T22:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared every pre-existing OpenAPI path and schema with the preceding stack part: none changed. These dependency-only notes were not read."
+  details: "Only documentation endpoints and their schemas were added."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-05T22:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared every pre-existing OpenAPI path and schema with the preceding stack part: none changed. These dependency-only notes were not read."
+  details: "Only documentation endpoints and their schemas were added."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-05T22:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared every pre-existing OpenAPI path and schema with the preceding stack part: none changed. These dependency-only notes were not read."
+  details: "Only documentation endpoints and their schemas were added."

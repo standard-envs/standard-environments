@@ -197,6 +197,22 @@ describe("LiveEvents", () => {
     }
   });
 
+  it("re-reads after EventSource reconnects and resumes change delivery", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["docs_drafts"], ["docs", "drafts"]);
+    await tick();
+    const stream = FakeSource.instances[0];
+    stream.emit("ready");
+    invalidate.mockClear();
+    stream.readyState = 0;
+    stream.onerror?.();
+    stream.readyState = 1;
+    stream.emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    stream.changed(["docs_drafts"]);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
   it("backs off a refused stream's reopen, and starts over once a stream is ready", async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0);
