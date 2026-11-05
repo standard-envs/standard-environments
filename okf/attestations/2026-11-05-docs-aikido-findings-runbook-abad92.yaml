@@ -40,3 +40,10 @@
   status: pass
   method: "Read the two uv.lock files for packages with no wheel (none outside the harbor and harbor-rewardkit git sources) and uv lock/sync --help for --no-build-package. The rest of the runbook was not re-read."
   details: "Review round 4 (Codex security): step 6 refuses a source build of the fixed Python package (--no-build-package) on uv lock and uv sync."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T20:04:36Z"
+  kind: reread
+  status: pass
+  method: "Read images/verifier/Dockerfile (pypdf, pillow pins) and test_verifier_image_uses_the_document_parser_pin; NODE_FLOOR and test_nvmrc_is_at_the_node_floor in the floor test; NODE_PACKAGES in scripts/run_touched_tests.py (landing only); okf/research/aikido-undici-2026-11-03.md (consumer checks); counted undici's OSV ranges (113 across 55 advisories, none re-opened on a line after its fix). The rest of the runbook was not re-read."
+  details: "Review round 5 (Codex, CodeRabbit): repo-wide search for shipped pins outside lockfiles; NODE_FLOOR raised before the runtime pins; every npm lock addition dated; app checks after any dependency or parent change; the red run uses uv run --frozen; a note on why a floor is enough."

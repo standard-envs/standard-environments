@@ -58,11 +58,13 @@ Search every lockfile, not just the one the finding names:
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
 Count nested copies too, such as a copy inside another package's own `node_modules`.
+Then search the whole repository for the package name outside the lockfiles: images and scripts pin some packages directly (`images/verifier/Dockerfile` pins `pypdf` and `pillow` beside `uv.lock`, and `test_verifier_image_uses_the_document_parser_pin` keeps the two together), and every shipped copy moves.
 
 ## 3. Choose the fixed version for each major line
 
 - The floor for each line is the lowest release that fixes every advisory on it; keep the major line the copy already uses.
   The pin may be a newer release on that line that the repository already locks: #1439's floor for 8.x is 8.12.2, but it pinned landing's 8.x copy to 8.12.3, the version web already locked.
+  A floor is enough because an advisory's affected range on a line closes at its fix and does not open again; undici's 113 OSV ranges across 55 advisories show none re-opening.
 - When the copy's major line has no fixed release, move to the lowest fixed release on the next major and run the tests for the code that calls the package (oauthlib moved from 3.3.1 to 4.0.0 on 2026-10-05, and its note records the OAuth URI construction and token-response parsing checks run on 4.0.0).
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
   Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved.
@@ -72,9 +74,10 @@ Count nested copies too, such as a copy inside another package's own `node_modul
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
     Exclude every package the fixed release needs that is also younger than 14 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
     `minimumReleaseAge` stays `20160`.
-  - npm (`services/zero`): nothing in that root enforces the cooldown, so check the date by hand and record it in the research note.
+  - npm (`services/zero`): nothing in that root enforces the cooldown, so diff `package-lock.json` and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
-- When the finding is in Node.js, move `.nvmrc` and every image and task pin with it (Dependencies rule 4); `test_every_node_pin_follows_nvmrc` fails when a pin differs from `.nvmrc`.
+- When the finding is in Node.js, first raise `NODE_FLOOR` in the floor test to the fixed release, so the old runtime fails `test_nvmrc_is_at_the_node_floor`.
+  Then move `.nvmrc` and every image and task pin with it (Dependencies rule 4); `test_every_node_pin_follows_nvmrc` fails when a pin differs from `.nvmrc`.
 
 ## 4. Pin it
 
@@ -99,6 +102,7 @@ Before touching the lockfiles, add or raise the package's rows in `cli/tests/tes
 - A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum (`UNDICI_FLOORS` and `test_undici_security_floor` are the pattern, with `test_undici_floor_checks_nested_copies` for nested copies).
 
 Run the test now, against the old lockfiles, and keep the failure (Tests rule 2).
+Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: after step 4 changes a pin, a plain `uv run` re-locks first, and the red run would read the new lock.
 
 ## 6. Regenerate the lockfiles
 
@@ -108,6 +112,8 @@ Then check a frozen install of each changed root (`uv sync --locked`, `pnpm inst
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
 For the same reason, pass `--no-build-package <package>` to every `uv lock` and `uv sync` that touches the fixed package, so it must arrive as a wheel and its build backend never runs; no third-party package in either `uv.lock` builds from source, and only the `harbor` git dependencies need a build.
 Run the floor test again; it passes against the new lockfiles.
+Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
+The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers only `landing`, so `ramp-up` and `services/zero` need their checks run by hand.
 
 ## 7. Write the research note
 
