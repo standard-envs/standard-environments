@@ -40,3 +40,10 @@
   status: pass
   method: "Read the remaining-conversion list and source coverage against infra/beast/ge-release-healer.timer and release_healer.fetch/live_release; the rest of the architecture note was not re-read."
   details: "Name the release healer as a separate five-minute recovery poll and include its source owners for future impact checks."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T19:34:33Z"
+  kind: reread
+  status: pass
+  method: "Read the conversion list and source metadata against reconcile_workos_identities.run, IdentityLifecycle.reconcile and the DatabasePrincipalRepository import that the executable invokes; the remaining architecture body was not re-read."
+  details: "Track the WorkOS reconciliation executable and implementation owners alongside the launching Compose loop."
