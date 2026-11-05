@@ -170,23 +170,48 @@ async def test_startup_drains_pre_subscription_requests(queue):
     assert queue.cli.calls == ["antigravity-cli"]
 
 
-async def test_committed_requests_wake_with_data_parity_and_no_idle_reads(queue):
-    """Requests finish promptly; unrelated notices leave idle queues alone."""
+async def test_committed_requests_wake_with_data_parity_and_no_idle_reads(
+    queue, monkeypatch
+):
+    """Committed notices drive claims before the guarded writer proceeds."""
+    claimed = asyncio.Queue()
+    release = asyncio.Event()
+    original = listing._list_one
+
+    async def list_after_claim(deps, claim):
+        """Expose the real claim before allowing the existing CLI writer to run."""
+        claimed.put_nowait(claim)
+        await release.wait()
+        return await original(deps, claim)
+
+    monkeypatch.setattr(listing, "_list_one", list_after_claim)
     queue.start()
     await idle(queue)
     latencies = []
     outputs = []
-    for _ in range(3):
-        committed = await enqueue(queue)
-        completed = await asyncio.wait_for(queue.completed.get(), 0.5)
-        latencies.append((completed - committed) * 1000)
-        await idle(queue)
-        async with queue.deps.sessions() as session:
-            row = await read_listing(
-                session, user_id="lister", harness="antigravity-cli"
-            )
-        assert row.requested == []
-        outputs.append(row.versions["1.2.14"][str(queue.credential)]["models"])
+    try:
+        for _ in range(3):
+            for _ in range(queue.notices.qsize()):
+                queue.notices.get_nowait()
+            release.clear()
+            async with asyncio.timeout(10):
+                committed = await enqueue(queue)
+                assert await queue.notices.get() == listing.LISTING_QUEUE_SUBJECT
+                claim = await claimed.get()
+                assert claim.credential_id == queue.credential
+                assert queue.completed.empty()
+                release.set()
+                completed = await queue.completed.get()
+            latencies.append((completed - committed) * 1000)
+            await idle(queue)
+            async with queue.deps.sessions() as session:
+                row = await read_listing(
+                    session, user_id="lister", harness="antigravity-cli"
+                )
+            assert row.requested == []
+            outputs.append(row.versions["1.2.14"][str(queue.credential)]["models"])
+    finally:
+        release.set()
     assert outputs[0] == outputs[1] == outputs[2]
     reads = queue.reads
     queue.wakes.receive(None, 0, QUEUE_CHANNEL, "queue:other")
