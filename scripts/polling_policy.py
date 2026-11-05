@@ -250,7 +250,7 @@ def javascript_owners(source: str) -> list[tuple[int, int, str]]:
     """Locate named functions, block arrows and methods for stable site ownership."""
     patterns = (
         r"\bfunction\s+([\w$]+)\s*(?:<[^{};]*>)?\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
-        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?\([^{};]*\)\s*(?::[^{};=]+)?\s*=>\s*\{",
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^{};]*\)|[\w$]+)\s*(?::[^{};=]+)?\s*=>\s*\{",
         r"\b([\w$]+)\s*\([^{};]*\)\s*(?::[^{};=]+)?\s*\{",
     )
     spans: dict[int, tuple[int, int, str]] = {}

@@ -79,6 +79,14 @@ def test_one_shot_and_blocking_waits_are_not_periodic(source: str) -> None:
         ),
         ("const poll = () => setTimeout(poll, 1000);", "recursive-timeout"),
         (
+            "const poll = state => { setTimeout(() => poll(state), 1000); };",
+            "recursive-timeout",
+        ),
+        (
+            "const poll = async state => { setTimeout(() => poll(state), 1000); };",
+            "recursive-timeout",
+        ),
+        (
             "class Client { open() { setTimeout(() => this.open(), 1000); } }",
             "recursive-timeout",
         ),
