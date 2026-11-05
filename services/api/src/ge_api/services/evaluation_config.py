@@ -654,14 +654,14 @@ def _without_runner_hosts(
     # Runs ingested before setup hosts were recorded (2026-10-12) carry an empty list;
     # a job with several agents shares one environment holding each agent's setup hosts.
     # Companion hosts are compared out: a list recorded before a companion row was
-    # added is the same list.
+    # added is the same list, and a companion the runner needs itself still counts.
     if derived is None or not (
         setup in ([], list(derived.setup))
         or (
             type(setup) is list
             and all(type(host) is str for host in setup)
-            and set(without_companions(derived.setup))
-            <= set(without_companions(setup))
+            and set(without_companions(derived.setup)) <= set(setup)
+            and set(without_companions(setup))
             <= set(without_companions(offered_setup_hosts()))
         )
     ):

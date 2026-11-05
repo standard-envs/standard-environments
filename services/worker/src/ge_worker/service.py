@@ -1663,12 +1663,7 @@ class JobService:
         claimed_job: JobSubmission,
         run_id: str | None = None,
     ) -> JobSubmission:
-        """Hand one admitted reservation to Harbor.
-
-        The handle is persisted immediately after launch and before anything
-        else can fail. That ordering is the durability guarantee: a crash one
-        instruction later leaves a job we can still find.
-        """
+        """Launch admitted work and persist its handle before another step can fail."""
         # The capacity reservation is committed before slow materialisation.
         # Re-read immediately before launch work so cancellation committed in
         # the reservation window wins. Do not retain a row lock across bundle
@@ -1723,6 +1718,7 @@ class JobService:
             image_run_id = job.workflow_run_id
             terminal_stream_state: LiveStreamState | None = None
             try:
+                worker_wakes.require_available()
                 terminal_stream_state = await process_image_build(
                     session,
                     job,

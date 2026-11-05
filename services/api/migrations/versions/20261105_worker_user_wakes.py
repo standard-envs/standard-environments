@@ -25,7 +25,6 @@ def upgrade() -> None:
     """)
 
 
-
 def downgrade() -> None:
     """Remove the owner-change trigger and its notification function."""
     op.execute("DROP TRIGGER live_change_update ON users")
