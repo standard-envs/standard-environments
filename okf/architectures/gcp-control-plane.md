@@ -368,6 +368,8 @@ them from the rows that already exist; `okf/architectures/live-events.md` descri
   `skill2env_generations`.
 - It returns counts only, never task names, run rows or trajectories. For every other viewer
   the `/runs/active` "no global activity projection" ruling stands.
+- The page counts launches over the last 7 or 30 days. While a new window's read is in flight,
+  the previous counts stay dimmed and `aria-busy`; a person whose name lookup failed reads as a dash.
 
 ## Optional Zero display replica
 

@@ -124,3 +124,17 @@
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for record_user, api_request, sync/authorize, log line and user id; campaigns.md's three hits concern user ids kept out of the browser and replica, which this change does not touch, and the research note has none. The bodies were not otherwise re-read."
   details: "zero-display-sync gained one sentence: /sync/authorize names its user in api_request."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T22:05:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings > Activity bullets against activity.tsx and activity-hooks.ts, and the Compute usage page paragraph against compute-usage.tsx (Who, ClosedMonth) and person-name.tsx; did not re-read the metering or close sections, which this round does not touch."
+  details: "Activity dims and marks aria-busy the previous window's counts while a new window loads; both pages pass names.isSuccess as PersonName's settled, so a failed names lookup reads as a dash, not Unnamed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-observability"
+  at: "2026-11-05T22:05:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings > Activity bullets against activity.tsx and activity-hooks.ts, and the Compute usage page paragraph against compute-usage.tsx (Who, ClosedMonth) and person-name.tsx; did not re-read the metering or close sections, which this round does not touch."
+  details: "Activity dims and marks aria-busy the previous window's counts while a new window loads; both pages pass names.isSuccess as PersonName's settled, so a failed names lookup reads as a dash, not Unnamed."
