@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed: its CLI command names now read se, and one new paragraph says where se auth keeps the login and that a ge-era login is still read. Searched each body (word-bounded) for se/ge followed by a CLI command, CONFIG_HOME and config/ge|se/auth: no hit outside earlier attestation records. Not read beyond those searches."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed: its CLI command names now read se, and one new paragraph says where se auth keeps the login and that a ge-era login is still read. Searched each body (word-bounded) for se/ge followed by a CLI command, CONFIG_HOME and config/ge|se/auth: no hit outside earlier attestation records. Not read beyond those searches."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed: its CLI command names now read se, and one new paragraph says where se auth keeps the login and that a ge-era login is still read. Searched each body (word-bounded) for se/ge followed by a CLI command, CONFIG_HOME and config/ge|se/auth: no hit outside earlier attestation records. Not read beyond those searches."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed: its CLI command names now read se, and one new paragraph says where se auth keeps the login and that a ge-era login is still read. Searched each body (word-bounded) for se/ge followed by a CLI command, CONFIG_HOME and config/ge|se/auth: no hit outside earlier attestation records. Not read beyond those searches."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed: its CLI command names now read se, and one new paragraph says where se auth keeps the login and that a ge-era login is still read. Searched each body (word-bounded) for se/ge followed by a CLI command, CONFIG_HOME and config/ge|se/auth: no hit outside earlier attestation records. Not read beyond those searches."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because security-threat-model.md or custom-benchmarks.md changed, where only ge push became se push. Searched each body (word-bounded) for se/ge followed by a CLI command: no hit outside earlier attestation records. Not read beyond that search."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because security-threat-model.md or custom-benchmarks.md changed, where only ge push became se push. Searched each body (word-bounded) for se/ge followed by a CLI command: no hit outside earlier attestation records. Not read beyond that search."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because security-threat-model.md or custom-benchmarks.md changed, where only ge push became se push. Searched each body (word-bounded) for se/ge followed by a CLI command: no hit outside earlier attestation records. Not read beyond that search."
+  details: "CLI rename ge to se (2026-11-04): nothing these notes describe changed."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because cli/src/ge_cli/_gateway_smoke.py changed: a new smoke record's Provenance line now names the command as se registry smoke-gateway. Searched the body for Provenance, Source:, smoke-gateway and se/ge registry: it describes the ledger, registry and tests, not that line. Not read further."
+  details: "CLI rename ge to se (2026-11-04): only the command name a new smoke record states changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/cli-se-command"
+  at: "2026-11-04T18:26:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Context and Decision sections (the ge CLI, ge auth and ge push, the push-capable role) against web/src/app/(app)/settings/api-keys.tsx, which now says se auth and se push. The CLI is still installed as ge, so the ADR's account holds; an ADR keeps its decision-time wording, so its text is unchanged."
+  details: "CLI rename ge to se (2026-11-04): the keys page names the se command; the decision is unchanged."

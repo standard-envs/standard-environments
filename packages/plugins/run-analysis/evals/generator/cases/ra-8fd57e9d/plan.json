@@ -1,0 +1,43 @@
+{
+ "check_agents": 1,
+ "groups": [
+  "unclassified"
+ ],
+ "helper_agents": 3,
+ "helpers": [
+  {
+   "attempts": 3,
+   "brief": "helper-1.md",
+   "capabilities": [
+    "unclassified"
+   ],
+   "reports": [],
+   "tasks": 3
+  },
+  {
+   "attempts": 3,
+   "brief": "helper-2.md",
+   "capabilities": [
+    "unclassified"
+   ],
+   "reports": [],
+   "tasks": 3
+  },
+  {
+   "attempts": 4,
+   "brief": "helper-3.md",
+   "capabilities": [
+    "unclassified"
+   ],
+   "reports": [
+    "unclassified"
+   ],
+   "tasks": 4
+  }
+ ],
+ "master_agents": 1,
+ "mode": "job",
+ "plan_inputs": "sha256:407a9391835fa7a034fa5517fce879216205196ebcd606c2420ffa12fe76ed4a",
+ "plan_producer": "run-analysis@0.16.0",
+ "total_agents": 5
+}

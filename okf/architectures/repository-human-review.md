@@ -52,7 +52,7 @@ command. Bundle validation receives the captured repository defaults, so a task 
 enable human review without repeating its descriptor. A standalone bundle needs a
 complete task-owned descriptor when it enables review.
 
-Static authoring, forks, task compilation and `ge task validate` defer only unresolved
+Static authoring, forks, task compilation and `se task validate` defer only unresolved
 repository defaults while validating recognized review metadata. Malformed settings
 still fail. Import, quality preparation and promotion resolve strictly. An unchanged
 task whose repository defaults left the manifest is read again, so that folder fails as a

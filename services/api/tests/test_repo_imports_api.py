@@ -787,7 +787,7 @@ async def test_a_folder_holding_a_credential_is_refused(
     client, session, users, repo
 ) -> None:
     """Imports get the check `POST /bundles` runs: a finding on a path no `[scan] allow`
-    names fails the folder, and the author can push it with `ge push --allow`."""
+    names fails the folder, and the author can push it with `se push --allow`."""
     (repo.folders["evals/tasks/beta"] / "environment" / ".env").write_text("A=1\n")
     repo.install()
     source_id = await _source(client)
@@ -802,11 +802,11 @@ async def test_a_folder_holding_a_credential_is_refused(
 async def test_a_path_the_manifest_allows_passes_the_credential_check(
     client, session, users, repo
 ) -> None:
-    """`[scan] allow` is `ge push --allow` for an import: here a catalog whose records
-    hold a task name like `world227-sk-task06` right beside the next column's text."""
+    """`[scan] allow` is `se push --allow` for an import: here a catalog holding a
+    key-shaped value its owner checked."""
     beta = repo.folders["evals/tasks/beta"]
     (beta / "environment" / "catalog.sqlite").write_bytes(
-        b"\x00query-sk-wiki-0123query-sk-wiki-0123\x00"
+        b"\x00sk-wiki-0123query-sk-wiki-0123\x00"
     )
     two_sets(repo, extra_b=b'\n[scan]\nallow = ["environment/catalog.sqlite"]\n')
     source_id = await _source(client)
@@ -822,7 +822,7 @@ async def test_the_same_catalog_is_refused_without_the_manifest_naming_it(
     """Allowing a path is the owner's word, so a set that says nothing is refused."""
     beta = repo.folders["evals/tasks/beta"]
     (beta / "environment" / "catalog.sqlite").write_bytes(
-        b"\x00query-sk-wiki-0123query-sk-wiki-0123\x00"
+        b"\x00sk-wiki-0123query-sk-wiki-0123\x00"
     )
     two_sets(repo)
     source_id = await _source(client)
@@ -839,7 +839,7 @@ async def test_narrowing_the_allow_list_checks_an_unchanged_folder_again(
     """A done row was checked under its import's list, so a new list checks again."""
     beta = repo.folders["evals/tasks/beta"]
     (beta / "environment" / "catalog.sqlite").write_bytes(
-        b"\x00query-sk-wiki-0123query-sk-wiki-0123\x00"
+        b"\x00sk-wiki-0123query-sk-wiki-0123\x00"
     )
     two_sets(repo, extra_b=b'\n[scan]\nallow = ["environment/catalog.sqlite"]\n')
     source_id = await _source(client)

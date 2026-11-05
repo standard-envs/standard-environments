@@ -1,14 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, graderName, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
+import { chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -29,9 +30,31 @@ function useTheme(): Theme | null {
   return theme;
 }
 
-/** A small (i) that shows what a chart's metric is and why it matters. */
+/** Read only this viewer's preference, defaulting to expanded when storage is unavailable. */
+function readCollapsedLineup(userId: string) {
+  try { return localStorage.getItem(`analyze-lineup-collapsed:${userId}`) === "true"; } catch { return false; }
+}
+
+/** This viewer's lineup preference, shared by every Analyze board without changing its selection. */
+function useCollapsedLineup(userId: string) {
+  // Review finding (37e915d7d, storage state mismatches hydration) does not hold: useTheme starts
+  // null on the server and first client render, so neither draws lineup markup; the cached-board
+  // renderToString/hydrateRoot regression restores collapsed storage without recoverable errors.
+  const [saved, setSaved] = useState(() => ({ userId, collapsed: readCollapsedLineup(userId) }));
+  if (saved.userId !== userId) setSaved({ userId, collapsed: readCollapsedLineup(userId) });
+  const collapsed = saved.userId === userId && saved.collapsed;
+  /** Toggle locally even when the browser cannot retain the preference. */
+  const toggle = () => {
+    setSaved({ userId, collapsed: !collapsed });
+    try { localStorage.setItem(`analyze-lineup-collapsed:${userId}`, String(!collapsed)); } catch { /* The in-memory preference still applies. */ }
+  };
+  return [collapsed, toggle] as const;
+}
+
+/** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
 function Info({ m, infoKey }: { m: Model; infoKey: string }) {
   const w = whatWhy(m, infoKey), tip = useId();
+  if (!w.what && !w.why) return null;
   return <span className="group relative ml-1.5 inline-block align-middle">
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
     <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
@@ -47,8 +70,10 @@ function Listed({ summary, items }: { summary: string; items: readonly string[] 
 }
 
 /** One card: title, controls, and its chart or table. */
-function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
+function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = false }: {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
+  /** The card has no neighbour in its row, so it takes the whole row. */
+  alone?: boolean;
 }) {
   const [pressed, setScope] = useState<string | null>(null);
   // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
@@ -59,6 +84,8 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
   // repo caps nothing without a measured problem.
   const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [view, setView] = useState<"table" | "chart">("table");
+  const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
@@ -66,26 +93,28 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
-  const built = useMemo(() => (card.list && !list.length ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => (tabled || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   /** A toggle chip's classes, pressed or not. */
-  const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
-  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
+  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
       <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} /></h3>
         <p className="text-xs text-muted">{say(v.m, card.sub(v, metric, tau))}</p></div>
-      {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
-        <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
+      <div className="flex gap-2">
+        {card.views ? <div role="group" aria-label="View" className="flex gap-1">{(["table", "chart"] as const).map((s) =>
+          <button key={s} type="button" aria-pressed={view === s} className={chip(view === s)} onClick={() => setView(s)}>{s === "table" ? "Table" : "Chart"}</button>)}</div> : null}
+        {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
+          <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
+      </div>
     </div>
     {list.length > 1 || card.taus ? <div className="flex flex-wrap gap-1.5">
-      {list.length > 1 ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{list.map((k) =>
-        <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => setChosen(k)}>{whatWhy(v.m, k).label}</button>)}</div> : null}
+      {list.length > 1 ? <MetricChips v={v} list={list} metric={metric} choose={setChosen} /> : null}
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
-    {card.table ? card.table(v, state, judge) : built ? <>
+    {tabled ? card.table!(v, state, judge) : built ? <>
       <EChart built={built} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
       {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
@@ -96,6 +125,34 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau }: {
     {flatNote}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p>
   </article>;
+}
+
+
+/** A card's measure picker: measures every task records first, then each grader's own measures with
+    how many tasks record them, behind a fold when there are many (RandomBench offered 55, 2026-11-03). */
+export function MetricChips({ v, list, metric, choose }: { v: View; list: string[]; metric: string; choose: (k: string) => void }) {
+  const all = v.m.tasks.length;
+  const some = list.filter((k) => graderName(k) !== null && v.m.taskCount(k) < all);
+  const wide = list.filter((k) => !some.includes(k));
+  /** One measure's chip, with its task count when only some tasks record it. */
+  const one = (k: string) => <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => choose(k)}>
+    {whatWhy(v.m, k).label}{some.includes(k) ? <span className="ml-1 text-muted">{v.m.taskCount(k)}/{all}</span> : null}</button>;
+  const graders = <div role="group" aria-label="Grader measures" className="flex flex-wrap gap-1">{some.map(one)}</div>;
+  return <div className="space-y-1">
+    {wide.length ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{wide.map(one)}</div> : null}
+    {some.length ? some.length > 8
+      ? <details open={some.includes(metric)} className="text-xs"><summary className="cursor-pointer text-muted">{some.length} measures only some tasks&apos; graders record</summary><div className="mt-1">{graders}</div></details>
+      : <div className="space-y-1"><div className="text-xs text-muted">Recorded by some tasks&apos; graders</div>{graders}</div> : null}
+  </div>;
+}
+
+/** Whether the half-width card at *i* has no neighbour in its two-column row: the cards before it since the
+    last wide one fill whole rows, and the next card is wide or there is none. */
+export function alone(cards: readonly Card[], i: number): boolean {
+  if (cards[i].wide) return false;
+  let since = 0;
+  for (let j = i - 1; j >= 0 && !cards[j].wide; j -= 1) since += 1;
+  return since % 2 === 0 && (i + 1 >= cards.length || !!cards[i + 1].wide);
 }
 
 /** A failed read's HTTP status from either source's client, or null for any other error. */
@@ -185,7 +242,13 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     placeholderData: sameBoard,
     retry: boardRetry,
   });
-  const shown = live ?? rest.data;
+  // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
+  // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
+  const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
+  const keptKey = JSON.stringify(board);
+  const fresh = live ?? rest.data;
+  if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
+  const shown = fresh ?? (kept?.key === keptKey ? kept.read : undefined);
   // The status read is the fresher of the two for the flags and the calculation time.
   const data = useMemo(() => (shown && ids ? { ...shown, ...ids } : shown), [shown, ids]);
   const read = { data, error: status.error ?? rest.error,
@@ -194,6 +257,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
   const [picking, setPicking] = useState(false);
+  const [collapsed, toggleCollapsed] = useCollapsedLineup(userId);
+  const lineupControls = useId();
+  const lineupElement = useRef<HTMLElement>(null);
+  const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
   const stored = shown?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
   /** The selection id the page's URL carries for a row key. */
@@ -205,8 +272,35 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
+  const showingBoard = !(ids?.building && !shown && !status.error) && !read.isPending
+    && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data;
+  // Review finding (PR #1463, detached observed nodes) does not hold: the shown Lineup section is
+  // unkeyed and stable, and both detail pages keep WorkspaceHeader mounted; a keyed detail change
+  // remounts this component and observer, while leaving the board disconnects through showingBoard.
+  useLayoutEffect(() => {
+    if (!showingBoard) return;
+    const lineup = lineupElement.current;
+    if (!lineup) return;
+    let ancestor = lineup.parentElement, header: HTMLElement | null = null;
+    while (ancestor && !header) {
+      header = ancestor.querySelector<HTMLElement>("header.workspace-header.sticky");
+      ancestor = ancestor.parentElement;
+    }
+    /** Keep the lineup and sector anchors below both wrapping sticky surfaces. */
+    const measure = () => {
+      const next = { header: header?.getBoundingClientRect().height ?? 0, lineup: lineup.getBoundingClientRect().height };
+      setOffsets((previous) => previous.header === next.header && previous.lineup === next.lineup ? previous : next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(lineup);
+    if (header) observer.observe(header);
+    return () => observer.disconnect();
+  }, [showingBoard]);
+
   // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
-  if (ids?.building && !live && !status.error) {
+  if (ids?.building && !shown && !status.error) {
     return <p role="status">{replica && ids.replicated ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
   }
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
@@ -239,6 +333,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   /** The cards a sector draws: those its board and judge pairing have something to show for. */
   const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge))
     && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0));
+  const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
@@ -250,9 +345,17 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {attention?.(m, read.data.computed_at)}
 
-    <section aria-label="Lineup" className="sticky top-0 z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+    <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+      <div className="flex items-start justify-between gap-2">
+        {collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
+        <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}
+          className="ml-auto flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          {collapsed ? "Expand lineup" : "Collapse lineup"}
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-3.5 w-3.5"><path d={collapsed ? "m4 6 4 4 4-4" : "m4 10 4-4 4 4"} /></svg>
+        </button>
+      </div>
+      <div id={lineupControls} hidden={collapsed} className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>
         {lineup.map((id) => <span key={id} className="flex items-center gap-1.5 rounded-full border border-border-soft px-2 py-0.5 text-sm">
           <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id)! }} />{m.label[id]}
           {m.cfg[id].complete ? null : <small className="text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count}</small>}
@@ -278,14 +381,14 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
             </tr>; })}</tbody>
         </table></div>
       </div> : null}
-      <p className="text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>
+      </div>
+      {collapsed ? null : guidance}
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 
-    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} className="scroll-mt-40 space-y-3">
+    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
-      <div className="grid gap-4 xl:grid-cols-2">{list.map((c) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} />)}</div>
+      <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
     </section> : null; })}
-    <p className="text-xs text-muted">Every value here was calculated when this board&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>
   </div>;
 }

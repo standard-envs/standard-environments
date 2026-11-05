@@ -84,7 +84,7 @@ def test_an_invalid_manifest_says_what_is_wrong(raw: bytes, reason: str) -> None
 
 
 def test_a_scan_table_names_the_paths_an_owner_checked() -> None:
-    """Absent, it allows nothing; the globs are the ones `ge push --allow` takes."""
+    """Absent, it allows nothing; the globs are the ones `se push --allow` takes."""
     assert parse_manifest(VALID).scan.allow == []
     path = "environment/world/snapshot/catalog.sqlite"
     raw = VALID + f'\n[scan]\nallow = ["{path}"]\n'.encode()

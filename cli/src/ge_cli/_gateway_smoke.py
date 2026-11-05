@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from ge_cli import COMMAND
 from ge_cli._harbor import resolve_trial_dirs
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -159,7 +160,7 @@ def record_job(
         "# Provenance",
         "",
         f"- Recorded: {datetime.now(UTC).isoformat(timespec='seconds')}",
-        f"- Source: `ge registry smoke-gateway`, Harbor job `{job_dir.name}`",
+        f"- Source: `{COMMAND} registry smoke-gateway`, Harbor job `{job_dir.name}`",
         f"- {proof_note}",
         "",
     ]

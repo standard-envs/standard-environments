@@ -105,7 +105,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   return <section aria-label="Worth analyzing" className="space-y-2 rounded border border-border-soft bg-panel p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm"><span className="font-medium">Worth analyzing</span>
-        <span className="text-muted"> · {trials.length} of {covered.size} trials have no analysis yet</span></p>
+        <span className="text-muted"> · {trials.length} of the {covered.size} trials this board counts, attempts a retry replaced included, have no analysis yet</span></p>
       {read.data.launch_trial_ids.length
         ? <LaunchNew key={read.dataUpdatedAt} jobIds={read.data.launch_job_ids} trialIds={read.data.launch_trial_ids} />
         : null}

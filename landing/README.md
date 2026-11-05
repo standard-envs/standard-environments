@@ -16,7 +16,7 @@ for `/`, the Worker reads the `site-counts` key from its `COUNTS` KV binding (na
 The API writes that key. A change to a publication, a membership or a task's `benchmark`
 visibility sends a Postgres notification; the API recounts its `site_counts` row once per
 burst and pushes the row to KV when a count moved, and once at each start, when it also
-records Harbor's harness roster size. The push needs `GE_API_LANDING_KV_TOKEN`, a Cloudflare
+records how many harnesses the Harnesses page lists (`GET /agents/catalog`). The push needs `GE_API_LANDING_KV_TOKEN`, a Cloudflare
 token that can write KV; until it is set, or while a push fails, the key keeps its last value.
 Before any value is stored, or when a stored count is missing, the Worker serves the page as
 built, with no strip and no figure in the Create step's sentence.

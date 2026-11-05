@@ -1,4 +1,4 @@
-"""`ge models refresh`: ask the platform to list CLI sign-ins' models again."""
+"""`se models refresh`: ask the platform to list CLI sign-ins' models again."""
 
 from __future__ import annotations
 

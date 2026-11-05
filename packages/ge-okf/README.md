@@ -9,7 +9,7 @@ Provides:
 - Link integrity verification, anchor validation, and cycle detection.
 - Structural Knowledge Graph extraction (Graphify-compatible) exporting to JSON, JSONL, GraphML, Markdown, and a self-contained HTML viewer page (`ge-okf graph okf/ -o <dir> --format html`, not part of `--format all`).
 - Deterministic freshness, expiration, transitive staleness, and source code drift auditing.
-- Dedicated CLI entry points (`ge-okf`, `okf`, and `ge okf`).
+- Dedicated CLI entry points (`ge-okf`, `okf`, and `se okf`).
 
 Validate portable protocol conformance independently from local graph quality:
 

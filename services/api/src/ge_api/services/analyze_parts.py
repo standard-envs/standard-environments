@@ -21,6 +21,7 @@ from ge_api.db.tables import AnalyzeBoardPart
 SPLIT: dict[str, tuple[str, ...]] = {
     "cells": ("config", "task"),
     "task_field": ("task",),
+    "tool_names": ("config",),
 }
 #: The stats entries stored apart, since the task correlation matrix changes on every
 #: score.

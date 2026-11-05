@@ -287,7 +287,7 @@ def test_adapter_pull_distinguishes_missing_from_temporary_refusals(tmp_path):
             assert "no adapter available" in str(failure.value)
         else:
             assert str(failure.value) == detail
-            assert "ge harness init" not in str(failure.value)
+            assert "se harness init" not in str(failure.value)
 
 
 @pytest.mark.parametrize("kind", ["fifo", "socket"])

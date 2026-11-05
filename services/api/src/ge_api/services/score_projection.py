@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +31,11 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.agent_receipts import agent_spent_sql
+from ge_api.services.board_inputs import (
+    backfill_stored_inputs,
+    class_of_failure,
+    input_rows,
+)
 from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.metric_registry import (
@@ -93,6 +98,8 @@ class FamilyProjection:
     jobs: dict[UUID, dict[str, Any]]
     #: Keyed by (trial_id, metric_key).
     metric_values: dict[tuple[UUID, str], dict[str, Any]]
+    #: The evaluation-config digests of the stored outcomes this projection replaced.
+    replaced: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -310,6 +317,7 @@ async def compute_family(
                 Trial.n_output_tokens,
                 Trial.artifacts_digest,
                 JobSubmission.output_dir,
+                JobSubmission.failure_reason,
                 duration.label("runtime_seconds"),
                 authoritative_trial(Trial).label("authoritative"),
                 counted_trial(Trial).label("counted"),
@@ -416,6 +424,9 @@ async def compute_family(
             "eligible": trial.trial_id in eligible,
             "ungraded": trial.trial_id in ungraded,
             "outcome_class": trial.outcome_class,
+            "failure_class": class_of_failure(
+                trial.outcome_class, trial.failure_reason
+            ),
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
             "score_reward": score,
@@ -480,11 +491,10 @@ async def compute_family(
                 if outcomes[trial.trial_id]["score_reward"] is not None
             ),
         }
+    values = await _metric_values(session, trials, rewards)
+    values |= input_rows(outcomes, values)
     return FamilyProjection(
-        outcomes=outcomes,
-        grades=grades,
-        jobs=job_rows,
-        metric_values=await _metric_values(session, trials, rewards),
+        outcomes=outcomes, grades=grades, jobs=job_rows, metric_values=values
     )
 
 
@@ -542,14 +552,17 @@ async def project_family(
         )
     )
     # By key too: a task renamed into this family may still hold rows under its old one.
-    await session.execute(
-        sa.delete(TrialOutcome).where(
+    replaced = await session.scalars(
+        sa.delete(TrialOutcome)
+        .where(
             sa.or_(
                 family,
                 TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
             )
         )
+        .returning(TrialOutcome.evaluation_config_digest)
     )
+    projection = replace(projection, replaced=frozenset(d for d in replaced if d))
     job_rows = sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name)
     if jobs is not None:
         job_rows = sa.and_(job_rows, JobOutcome.job_id == sa.any_(uuid_array(jobs)))
@@ -607,10 +620,12 @@ async def lineage_jobs(session: AsyncSession, jobs: Sequence[UUID]) -> list[UUID
 
 async def project_changes(
     session: AsyncSession, changes: Sequence[tuple[str, str, UUID | None]]
-) -> None:
+) -> dict[tuple[str, str], set[str]]:
     """Project each family's changed lineages, or the whole family when a change names
-    no job, in key order so two transactions take family locks the same way."""
+    no job, in key order so two transactions take family locks the same way; returns
+    the evaluation-config digests of the trials each family's projection rewrote."""
     families: dict[tuple[str, str], set[UUID] | None] = {}
+    digests: dict[tuple[str, str], set[str]] = {}
     for org, name, job in changes:
         jobs = families.get((org, name), set())
         if job is None or jobs is None:
@@ -619,7 +634,14 @@ async def project_changes(
             families[(org, name)] = jobs | {job}
     for (org, name), jobs in sorted(families.items()):
         scope = None if jobs is None else await lineage_jobs(session, sorted(jobs))
-        await project_family(session, org, name, scope)
+        projection = await project_family(session, org, name, scope)
+        # A trial re-keyed to another digest leaves its old configuration: both follow.
+        digests[(org, name)] = set(projection.replaced) | {
+            d
+            for o in projection.outcomes.values()
+            if (d := o["evaluation_config_digest"]) is not None
+        }
+    return digests
 
 
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
@@ -696,7 +718,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards a board can read (a removal
     asks for a rebuild after commit) and move campaign cells; returns the failures."""
     # Imported here because the board reads leaderboards, whose modules import this one.
-    from ge_api.services.analyze_rebuild import request_rebuilds
+    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
@@ -713,7 +735,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         for _attempt in range(TRANSIENT_ATTEMPTS):
             try:
                 async with session.begin_nested():
-                    await project_changes(
+                    digests = await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
                     removes = await _removes(session, rows)
@@ -737,6 +759,12 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     # answers needs a second commit.
                     if asked:
                         request_rebuilds(session, asked)
+                    # A scored trial only signals: the stored cells follow after the
+                    # commit, off the scoring transaction, and may lag it.
+                    # Review finding (#1458, bound the fan-out) does not hold: one
+                    # signal per owner this commit already marked, merged per pass;
+                    # no family is in two built benchmarks (production, 2026-11-04).
+                    request_follows(session, owners, digests)
                     await _dequeue(session, ids)
                 error = None
                 projected |= {row.job_id for row in rows if row.job_id is not None}
@@ -931,6 +959,10 @@ async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue the start-up families (stale sentinels, unstarted receipts, lineage-summed
     retained usage), project every queue row, backfill pages; returns families done."""
+    # The stored inputs outcomes projected before them lack come from the stored rows,
+    # a few hundred at a time, without a re-projection. First: each step below commits
+    # queue rows its commit projects, which may start a rebuild or follow reading them.
+    await backfill_stored_inputs(sessions)
     sentinels = await queue_stale_sentinels(sessions)
     logger.info("queued stale sentinel families families=%d", sentinels)
     unstarted = await queue_unstarted_receipts(sessions)

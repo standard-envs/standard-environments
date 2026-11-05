@@ -396,7 +396,7 @@ async def test_a_dataset_joined_later_reprojects_the_task_and_its_forks(session,
 
 
 async def _pushed_over_fork(session, storage, tmp_path, source):
-    """A fork of *source* and a version pushed over it, as `ge push` writes one."""
+    """A fork of *source* and a version pushed over it, as `se push` writes one."""
     fork = await _fork(session, source, "line")
     owner = Principal(user_id=fork.contributor_id, role=Role.CONTRIBUTOR)
     bundle = write_bundle(tmp_path / "pushed", name=fork.qualified_name)

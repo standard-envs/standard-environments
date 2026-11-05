@@ -914,11 +914,16 @@ work; the steps are the agents that plan names ({names}). The last step's report
 """
 
 
-def readme(b: dict, case: dict, keyed: bool, layout: list[dict], own: list[str], replayed: bool) -> str:
-    """The task's README: what runs and how it is graded; *own* names the case's own criteria."""
+def readme(b: dict, case: dict, keyed: bool, layout: list[dict], own: list[str], replayed: bool,
+           held: bool) -> str:  # fmt: skip
+    """The task's README: what runs and how it is graded; *own* names the case's own criteria and
+    *held* says whether the case keeps its recorded report."""
     weights = ", ".join(f"{k} {v}" for k, v in b["weights"]["dimensions"].items())
     if replayed:
         solution = f"recorded analysis {case['report']} of the same target, replayed by the first step."
+    elif case.get("report") and not held:
+        solution = (f"none: the case keeps no report from recorded analysis {case['report']}"
+                    f" ({case.get('report_producer')}),\n  so it has no baseline to read a trial against.")  # fmt: skip
     elif case.get("report"):
         solution = (f"none: recorded analysis {case['report']} was written by {case.get('report_producer')}, and the\n"
                     "  current skill's check rejects an older version's reports, so it is this case's baseline only.")  # fmt: skip
@@ -1016,7 +1021,9 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
     files: dict[str, str | bytes] = {
         "task.toml": task_toml(bundle, shared, found, case, keyed, multi_step, layout),
         "instruction.md": overview(bundle, found, case, layout),
-        "README.md": readme(bundle, case, keyed, layout, sorted(set(merged) - set(rows)), replayed),
+        "README.md": readme(
+            bundle, case, keyed, layout, sorted(set(merged) - set(rows)), replayed, (folder / REPORT).is_file()
+        ),
         "environment/Dockerfile": agent_dockerfile(bundle, shared, found),
         "environment/order.json": json.dumps(order, indent=1) + "\n",
         "environment/collect_report.py": (HERE / "collect_report.py").read_text(),
@@ -1067,6 +1074,8 @@ def generate(args) -> list[Path]:
         elif (folder / REPORT).is_file():
             print(f"{case['slug']}: no oracle; analysis {case['report']} was written by {case.get('report_producer')},"
                   f" not {found.name}@{found.version}, so it is the baseline only")  # fmt: skip
+        elif case.get("report"):
+            print(f"{case['slug']}: no oracle and no baseline; it keeps no report from analysis {case['report']}")
         else:
             print(f"{case['slug']}: no oracle yet; snapshot a recorded analysis with --analysis")
     return tasks

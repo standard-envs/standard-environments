@@ -36,7 +36,14 @@ weight = 1.0
 
 [[criterion]]
 name = "distinct"
-description = "Suggestions are written for their own task: the same change is not pasted across tasks unless the report shows the same cause in each."
+description = "A suggestion that names several tasks shows its cause in each of them; one change is not stretched over tasks whose causes differ."
 type = "rubric"
-levels = ["the same text is pasted across most tasks", "some suggestions repeat without a shared cause", "repeats are each backed by a shared cause"]
+levels = ["one change is stretched over tasks with different causes", "some multi-task suggestions show the cause in each task", "every multi-task suggestion shows its cause in each task"]
 weight = 0.5
+
+[[criterion]]
+name = "shared-cause"
+description = "Where tasks fail for one cause, the report files one issue naming those tasks rather than one per task, and when an earlier issue already covers the cause it adds evidence to that issue instead of filing a new one."
+type = "rubric"
+levels = ["one issue per task for causes shared across tasks", "some shared causes are merged and others repeat", "shared causes are filed once naming their tasks"]
+weight = 1.0

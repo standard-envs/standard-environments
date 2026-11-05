@@ -1,13 +1,13 @@
 # demo-sheet — a known-good ge task
 
 A minimal, end-to-end-validated reference task. It exercises the whole loop:
-`ge task init` scaffolding, ge-criteria against a CSV artifact, the platform
+`se task init` scaffolding, ge-criteria against a CSV artifact, the platform
 verifier image, and both reward bounds of the §3.4 validity gate.
 
 Verified with harbor 0.21.0 and `ge-verifier:0.4.0`:
 
 ```
-$ ge task validate . --skip-quality
+$ se task validate . --skip-quality
 Reward bounds
   PASS  nop scores 0.0: scored 0.0 (a task doing nothing must not pass)
   PASS  oracle scores 1.0: scored 1.0 (the reference solution must pass)

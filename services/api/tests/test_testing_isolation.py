@@ -348,3 +348,27 @@ def test_a_scratch_create_retries_while_a_sibling_copies_template1() -> None:
     testing._create_database(Connection(), "ge_test_x_tpb_1", sleep=lambda _: None)
 
     assert calls == ['CREATE DATABASE "ge_test_x_tpb_1"'] * 3
+
+
+def test_each_lane_recreates_a_database_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lanes `gw0` and `gw1` resolve distinct databases, and each is recreated."""
+    recreated: list[str] = []
+    monkeypatch.setattr(
+        testing, "recreate_worker_database", lambda url, worker: recreated.append(url)
+    )
+    monkeypatch.setattr(testing, "configure_test_database_url", lambda url: None)
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL",
+        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x",
+    )
+    urls = []
+    for lane in ("gw0", "gw1"):
+        monkeypatch.setenv("PYTEST_XDIST_WORKER", lane)
+        urls.append(testing.database_url.__wrapped__())
+    assert urls[0] != urls[1] and recreated == urls
+    assert [sa.engine.make_url(u).database for u in urls] == [
+        "ge_test_x_gw0",
+        "ge_test_x_gw1",
+    ]

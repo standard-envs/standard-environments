@@ -65,6 +65,12 @@ it("owns its scroll container because the app shell clips overflow", /** Verify 
   expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
 });
 
+it("puts its header on the scroll root so the band runs edge to edge", /** Verify the masthead is not nested inside the width-capped content column. */ () => {
+  const { container } = renderLibrary();
+  const header = screen.getByRole("heading", { name: "Harnesses" }).closest("header");
+  expect(header?.parentElement).toBe(container.firstElementChild);
+});
+
 it("searches a compact harness library and links to source files", /** Check catalog filtering retains matching source links. */ async () => {
   renderLibrary();
   expect(screen.getByRole("heading", { name: "Harnesses" })).toBeVisible();

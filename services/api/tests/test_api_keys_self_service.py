@@ -157,7 +157,7 @@ async def test_expiry_must_be_one_to_365_days(client, users, days):
 
 
 async def test_a_lab_account_cannot_make_push_keys(client, users):
-    """`ge push` needs the contributor role, so a lab account gets no key for it."""
+    """`se push` needs the contributor role, so a lab account gets no key for it."""
     response = await create(client, user="dev-lab")
     assert response.status_code == 403
 

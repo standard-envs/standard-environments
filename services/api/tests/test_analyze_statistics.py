@@ -578,6 +578,26 @@ def test_a_tail_of_one_value_is_flagged_flat():
     assert out[GROUPS[0]]["cvar20_flat"] is False
 
 
+def test_length_bias_reads_only_the_trials_a_judge_graded():
+    """A judge's length bias leaves out trials a deterministic grader scored, whose
+    reward rising with length says nothing of the judge; each point names its group."""
+    rows = []
+    for t in range(3):
+        for j in range(4):
+            trial, config = f"{t}-{j}", f"c{j % 2}"
+            judged = j < 2 or t == 0
+            reward = (0.2 * j) if judged else (1 - 0.2 * j)
+            rows += [
+                TrialValue(config, f"dev-admin/t{t}", "reward", reward, trial),
+                TrialValue(config, f"dev-admin/t{t}", "output_tokens", 100 * j, trial),
+            ]
+    judged = {f"0-{j}" for j in range(4)} | {f"{t}-{j}" for t in (1, 2) for j in (0, 1)}
+    bias = length_bias(rows, judged)
+    assert (bias["n"], bias["tasks"]) == (8, 3) and bias["rho"] == pytest.approx(1.0)
+    assert {p[2] for p in bias["points"]} == {"c0", "c1"}
+    assert length_bias(rows)["rho"] < 1
+
+
 def test_length_bias_ranks_tokens_inside_each_task_and_clusters_p_by_task():
     """Harder tasks take more tokens and score lower, so pooled ranks run negative;
     inside each task longer runs score higher, which the board reads, p over tasks."""

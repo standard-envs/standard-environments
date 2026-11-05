@@ -193,7 +193,7 @@ included, so a model the account gained since its last listing appears without w
 for the six-hour relist; the card then re-reads when the sign-in's listing is stored (a
 `listings:` live event) until the catalog's `observed_at` moves or `LISTING_DEADLINE_MS`
 passes (`usePickerRoster.relist`).
-`ge models refresh [--credential <id>]` calls the same route for each of the caller's
+`se models refresh [--credential <id>]` calls the same route for each of the caller's
 sign-ins, or the one named.
 
 From 2026-09-30 the web client reads the two responses as two types. The

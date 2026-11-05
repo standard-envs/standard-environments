@@ -1,4 +1,4 @@
-"""`ge skills push` (2026-10-08): upload edited skill folders as an overlay a run
+"""`se skills push` (2026-10-08): upload edited skill folders as an overlay a run
 injects in place of the task image's own, so prompts run before they are committed."""
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def test_a_folder_holding_a_credential_uploads_nothing(
     monkeypatch,
     login,  # noqa: F811
 ) -> None:
-    """The same scan `ge push` runs: a prompt file is never a place for a key."""
+    """The same scan `se push` runs: a prompt file is never a place for a key."""
     skills = make_skills(tmp_path / "skills")
     (skills / "review-security" / "references" / "notes.md").write_text(
         "token github_pat_" + "A1b2C3d4E5" * 4 + "\n"

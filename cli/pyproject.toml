@@ -1,12 +1,12 @@
 [project]
 name = "ge-cli"
 version = "0.1.0"
-description = "The `ge` CLI: a thin wrapper over `harbor` that adds the ge profile, the validity gate, and platform I/O."
+description = "The `se` CLI: a thin wrapper over `harbor` that adds the ge profile, the validity gate, and platform I/O."
 readme = "README.md"
 requires-python = ">=3.12"
 # Deliberately light. harbor and rewardkit are invoked as subprocesses, not
 # imported, so the CLI does not pin their dependency trees -- which is what
-# lets `ge` wrap whatever harbor the contributor already has installed.
+# lets `se` wrap whatever harbor the contributor already has installed.
 dependencies = [
     "typer==0.27.1",
     "pathspec==1.1.1",
@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
+se = "ge_cli.main:app"
 ge = "ge_cli.main:app"
 
 [build-system]

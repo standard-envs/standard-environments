@@ -1,9 +1,9 @@
-"""The boundary between `ge` and `harbor`.
+"""The boundary between `se` and `harbor`.
 
 Every harbor interaction goes through this module as a subprocess. That is the
-whole architectural commitment of the CLI (SPEC 4): `ge` adds the profile, the
+whole architectural commitment of the CLI (SPEC 4): `se` adds the profile, the
 gate, and platform I/O, and shells out for everything else. Importing harbor
-would make `ge` co-versioned with it and put us one refactor away from
+would make `se` co-versioned with it and put us one refactor away from
 reimplementing the runner.
 
 Keeping it as a subprocess also means a contributor can drop to plain `harbor`
@@ -77,7 +77,7 @@ def harbor(
     Args:
         capture: Capture stdout/stderr instead of streaming them. Streaming is
             the default because harbor's progress output is the useful part of
-            a long run, and swallowing it would make `ge run` feel broken.
+            a long run, and swallowing it would make `se run` feel broken.
         check: Raise :class:`typer.Exit` on a non-zero exit code. Off by
             default so callers such as the validity gate can inspect a failure
             and report it in their own terms.

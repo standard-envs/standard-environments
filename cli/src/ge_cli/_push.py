@@ -1,4 +1,4 @@
-"""Platform I/O for `ge auth` and `ge push`: one stored API key, task uploads, trust.
+"""Platform I/O for `se auth` and `se push`: one stored API key, task uploads, trust.
 
 The key is the platform's own CLI credential (`ge-sk-...`, SPEC 402), sent as a bearer
 token; it is stored once, mode 0600, and never printed back.
@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ge_cli import COMMAND, COMMAND_NAMES
 from ge_core.bundle import (
     MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
@@ -32,7 +33,7 @@ from ge_core.bundle import (
     is_skill_folder,
 )
 
-# `key_prefix` and `refusal_summary` are re-exported for `ge push` and `ge skills push`.
+# `key_prefix` and `refusal_summary` are re-exported for `se push` and `se skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
 from ge_core.secret_scan import (
     AllowWorkSpent,
@@ -47,7 +48,8 @@ from ge_core.secret_scan import (
 from ge_core.secret_scan import key_prefix as key_prefix
 from ge_core.secret_scan import refusal_summary as refusal_summary
 
-#: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
+#: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
+#: `GE_CONFIG_HOME`, moves it (tests, CI).
 CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
@@ -91,10 +93,28 @@ class Login:
         return f"{self.url}/tasks/{task_id}"
 
 
+def _config_homes() -> list[Path]:
+    """The folders a login is read from, newest name first: only the first
+    `<NAME>_CONFIG_HOME` that is set, else `~/.config/<name>` for each name."""
+    for name in COMMAND_NAMES:
+        # Review note (PR 1455): a set home is read alone, with no fallback to
+        # `~/.config/ge`. Tests and CI set it to keep the real login out of reach,
+        # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
+        if home := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
+            return [Path(home)]
+    return [Path.home() / ".config" / name for name in COMMAND_NAMES]
+
+
 def config_path() -> Path:
-    """The stored login's file."""
-    home = os.environ.get("GE_CONFIG_HOME") or Path.home() / ".config" / "ge"
-    return Path(home) / CONFIG_NAME
+    """Where `se auth` writes the login."""
+    return _config_homes()[0] / CONFIG_NAME
+
+
+def login_path() -> Path:
+    """The stored login's file: the newest-named folder holding one, else where
+    `se auth` would write it."""
+    paths = [home / CONFIG_NAME for home in _config_homes()]
+    return next((path for path in paths if path.is_file()), paths[0])
 
 
 def save_login(login: Login) -> Path:
@@ -110,13 +130,13 @@ def save_login(login: Login) -> Path:
 
 
 def load_login() -> Login:
-    """The stored login, or `PushRefused` telling the user to run `ge auth`."""
-    path = config_path()
+    """The stored login, or `PushRefused` telling the user to run `se auth`."""
+    path = login_path()
     try:
         raw = json.loads(path.read_text())
         return Login(url=raw["url"], key=raw["key"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise PushRefused(f"no login at {path}; run `ge auth` first") from exc
+        raise PushRefused(f"no login at {path}; run `{COMMAND} auth` first") from exc
 
 
 def whoami(login: Login, client: httpx.Client) -> str:
@@ -130,7 +150,7 @@ def whoami(login: Login, client: httpx.Client) -> str:
         user = None
     if not isinstance(user, str) or not user:
         raise PushRefused(
-            f"{login.url}/identity/current answered, but not a GE identity"
+            f"{login.url}/identity/current answered, but not an SE identity"
         )
     return user
 

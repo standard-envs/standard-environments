@@ -177,7 +177,7 @@ async def test_private_file_boundaries_and_src_entrypoint(client, users):
     secret = pack(
         {
             "se.toml": b'[harness]\nname="secret"\n',
-            "main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"',
+            "main.py": b'KEY="ge-sk-0123456789ab.' + b"a" * 43 + b'"',
         }
     )
     assert (

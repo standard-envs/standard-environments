@@ -3,8 +3,9 @@
 import json
 
 import pytest
+from secret_scan_support import BLOB_TOKENS
 
-from ge_core.scrubber import Scrubber, scrub_structure
+from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
 
 def _materials():
@@ -55,3 +56,14 @@ def test_combination_keeps_opaque_leaf_and_empty_union_controls():
     assert opaque not in combined("Safe control " + opaque)
     assert "Safe control" in combined("Safe control " + opaque)
     assert Scrubber.combine([])("ordinary safe control") == "ordinary safe control"
+
+
+#: The blob tokens the shared policy names; `github_pat_` is an upload-scan shape only.
+POLICY_TOKENS = [t for t in BLOB_TOKENS if not t.startswith("github_pat_")]
+
+
+@pytest.mark.parametrize("token", POLICY_TOKENS)
+def test_a_key_right_after_a_dash_is_still_masked(token):
+    """Only the upload scan skips a token glued to a `-`; masking keeps the policy's
+    `\\b`, so a key in a hyphenated label never shows where run files are read."""
+    assert token not in scrub(f"label-{token} rest")

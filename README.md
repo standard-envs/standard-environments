@@ -54,12 +54,12 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 ## Architecture
 
 ```
-            browser ─────────────── /sync/* ─────────┐          ge CLI
+            browser ─────────────── /sync/* ─────────┐          se CLI
                │ HTTPS (Cloudflare tunnel)           │            │
       ┌────────▼────────┐                  ┌─────────▼────────┐   ▼
       │ web  (Next.js)  │                  │ Zero (display    │  harbor on this
-      └────────┬────────┘                  │ replica, own VM) │  machine (ge run,
-               │ HTTP + SSE                └─────────┬────────┘  ge grade, ge task)
+      └────────┬────────┘                  │ replica, own VM) │  machine (se run,
+               │ HTTP + SSE                └─────────┬────────┘  se grade, se task)
       ┌────────▼──────────────────────┐              │ logical replication
       │ api  (FastAPI)                │───── Cloud SQL (ge-dev-pg):
       └───────┬───────────────┬───────┘      control-plane state
@@ -99,7 +99,7 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 | Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and for runner images, which the signer builds on Cloud Build and signs (`infra/runner-builder/`). |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
 | Zero | `services/zero/` | Self-hosted Rocicorp Zero on its own VM: a read replica of task, trial, run and leaderboard display rows that keeps open pages current. Cloud SQL stays authoritative and every write goes through the API. |
-| CLI | `cli/` | `ge`: a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`ge task init/validate`, `ge run`, `ge grade`, `ge doctor`, `ge registry …`). It does not call the API. |
+| CLI | `cli/` | `se` (also installed as `ge`): a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`se task init/validate`, `se run`, `se grade`, `se doctor`, `se registry …`). It does not call the API. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions. |
 | APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
@@ -139,7 +139,7 @@ packages/
   ge-okf/            knowledge-base tooling
   ge-cloud-run-identity/
   plugins/           in-app plugins
-cli/                 the `ge` CLI
+cli/                 the `se` CLI
 images/              container images: verifier, batch-runner, egress-sidecar,
                      gateway-runtime, control-plane, web, plugin-run, minimal
 catalog/mcp/         reviewed MCP server catalog

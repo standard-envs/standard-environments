@@ -31114,7 +31114,7 @@
         "type": "object"
       },
       "TrustCreate": {
-        "description": "The local validity gate document (`ge task validate --json`) it rests on.",
+        "description": "The local validity gate document (`se task validate --json`) it rests on.",
         "properties": {
           "evidence": {
             "additionalProperties": true,
@@ -34875,7 +34875,7 @@
         "operationId": "ingest",
         "parameters": [
           {
-            "description": "Repeatable path glob, as ge push --allow",
+            "description": "Repeatable path glob, as se push --allow",
             "in": "query",
             "name": "allow",
             "required": false,
@@ -34891,7 +34891,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Repeatable path glob, as ge push --allow",
+              "description": "Repeatable path glob, as se push --allow",
               "title": "Allow"
             }
           }
@@ -55398,7 +55398,7 @@
     },
     "/uploads/{session_id}": {
       "delete": {
-        "description": "End the caller's open session and delete its staged files, which `ge push`\ndoes when a push fails; a finalized or unknown one reads as not found.",
+        "description": "End the caller's open session and delete its staged files, which `se push`\ndoes when a push fails; a finalized or unknown one reads as not found.",
         "operationId": "cancelUpload",
         "parameters": [
           {

@@ -1,0 +1,79 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T16:22:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because pyproject.toml and uv.lock changed: the change removes coverage==7.10.6 from the dev dependency group, which only the coverage-map recorder used. Searched each note for coverage, dependency-groups and the dev group; the only hits (in skill2env-authoring) are about test coverage of components, not coverage.py or the dev group. The notes were not otherwise re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T18:28:34Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against scripts/lanes/bounded_suite.py (probe, nice 10, thread pools, serial_options) and the Linux timer command; ran the new bounded-suite tests; did not run a scheduled timer."
+  details: "Uncapped-host CPU handling, PYTEST_ADDOPTS worker counts dropped, scheduled recording fetches origin/main first."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T18:54:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against scripts/lanes/rss_budget.py watch/sample and its tests; did not run on macOS."
+  details: "RSS fallback watchdog described."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T19:14:25Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map paragraph against run_touched_tests.touched_surfaces and its tests; ran test_prepush_scope."
+  details: "No-map fallback always keeps the owning suite."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T19:35:30Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map and RSS paragraphs against run_touched_tests.touched_surfaces and bounded_suite.guard; ran their tests."
+  details: "No-map fallback keeps the owning suite; the runner watches lanes mid-test."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T19:35:30Z"
+  kind: reread
+  status: pass
+  method: "Read the no-map and RSS paragraphs against run_touched_tests.touched_surfaces and bounded_suite.guard; ran their tests."
+  details: "No-map fallback keeps the owning suite; the runner watches lanes mid-test."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-04T22:53:59Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-shutdown sentences against bounded_suite.run (start_new_session, end_lanes after each reap, on a fatal chunk and in its finally, the SIGTERM and SIGHUP handlers) and against test_a_stopped_run_ends_its_lanes_and_what_their_tests_started and test_a_fatal_chunk_ends_every_lane_s_children_and_its_own, which failed before the change and pass after; the rest of the note was not re-read."
+  details: "Lanes lead their own sessions; a finished lane's leftovers end with it, and a killed chunk, Ctrl-C, SIGTERM or SIGHUP ends every lane's process group."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/coverage-map-bounded"
+  at: "2026-11-05T01:26:19Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-shutdown sentences against bounded_suite._Stops (take only signals at their default, hold a stop while a lane starts) and run, and against test_a_run_whose_caller_ignores_hangups_keeps_going_through_one (fails on c622adda6's runner) and test_a_stop_while_a_lane_starts_still_ends_that_lane (fails on c25cf9201's), both passing now; the rest of the note was not re-read."
+  details: "A signal the caller ignores stays ignored; a stop landing as a lane starts waits until the lane is recorded."
