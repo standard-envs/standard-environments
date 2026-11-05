@@ -12,8 +12,14 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from ge_api.db.session import get_sessionmaker
-from ge_api.deps import CurrentUser
-from ge_api.services.live_changes import BATCH_SECONDS, live_wakes, readable_subjects
+from ge_api.deps import CurrentUser, get_services
+from ge_api.services.live_changes import (
+    BATCH_SECONDS,
+    live_wakes,
+    readable_subjects,
+    refresh_operator_subjects,
+)
+from ge_core.ports.identity import Principal
 
 router = APIRouter(prefix="/live", tags=["live"])
 
@@ -28,21 +34,45 @@ async def stream_changes(
     # Review note: no per-user stream cap. A tab opens one stream and closes it while
     # hidden, and no socket or task exhaustion was measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-    # Review note: access is checked once, at subscribe, by the approved plan's rule; a
-    # frame carries only a subject name the viewer already held, and every re-read
-    # goes through REST, so a viewer who loses access gets the REST refusal next read.
+    # Resource access is admitted at subscribe; operator subjects also revalidate
+    # before ready or changed frames, and every content re-read goes through REST.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
+
+    async def current_principal(user_id: str) -> Principal | None:
+        """Use the configured provider's account policy, including dev fixtures."""
+        return await get_services(request).identity.principal_for(user_id)
 
     async def frames() -> AsyncIterator[str]:
         """Clear each wake before reading changes, so a notice mid-frame is kept;
         after a frame, hold `BATCH_SECONDS`, so a burst costs one re-read a second."""
         with live_wakes.subscribe(subjects) as live:
-            yield f"event: ready\ndata: {json.dumps(sorted(subjects))}\n\n"
+            async with factory() as db:
+                current = await refresh_operator_subjects(
+                    db, principal, live.subjects, current_principal
+                )
+            revoked = current is None or (bool(subjects) and not current)
+            live_wakes.restrict(live, current or frozenset())
+            yield f"event: ready\ndata: {json.dumps(sorted(live.subjects))}\n\n"
             while not await request.is_disconnected():
                 await live.wake.wait()
                 live.wake.clear()
                 changed, resync = live.take()
+                if changed or resync:
+                    if not revoked:
+                        async with factory() as db:
+                            current = await refresh_operator_subjects(
+                                db, principal, live.subjects, current_principal
+                            )
+                        revoked = current is None or (bool(subjects) and not current)
+                        live_wakes.restrict(live, current or frozenset())
+                    changed = [
+                        subject for subject in changed if subject in live.subjects
+                    ]
+                    # A rejected notice must neither emit nor close the stream: either
+                    # would expose private write timing; the shared heartbeat continues.
+                    if revoked or (not changed and not resync):
+                        continue
                 if resync:
                     yield "event: resync\ndata: {}\n\n"
                 elif changed:

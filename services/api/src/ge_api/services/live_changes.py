@@ -112,6 +112,26 @@ async def readable_subjects(
     return frozenset(allowed)
 
 
+async def refresh_operator_subjects(
+    session: AsyncSession,
+    principal: Principal,
+    subjects: frozenset[str],
+    resolve: Callable[[str], Awaitable[Principal | None]],
+) -> frozenset[str] | None:
+    """Revalidate operator subjects on events; None revokes all subscriptions."""
+    operators = frozenset(
+        subject
+        for subject in subjects
+        if LIVE_KINDS.get(subject.partition(":")[0]) == "operator"
+    )
+    if not operators:
+        return subjects
+    current = await resolve(principal.user_id)
+    if current is None:
+        return None
+    return (subjects - operators) | await readable_subjects(session, current, operators)
+
+
 @dataclass(eq=False)
 class LiveStream:
     """One open stream: its subjects, what changed since its last frame, its wake."""
@@ -150,7 +170,7 @@ class LiveWakes:
             yield stream
         finally:
             self._streams.discard(stream)
-            for subject in subjects:
+            for subject in stream.subjects:
                 listening = self._by_subject[subject]
                 listening.discard(stream)
                 if not listening:
@@ -158,6 +178,16 @@ class LiveWakes:
             if not self._streams and self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
+
+    def restrict(self, stream: LiveStream, subjects: frozenset[str]) -> None:
+        """Remove revoked subjects and pending changes without waking the stream."""
+        for subject in stream.subjects - subjects:
+            listening = self._by_subject[subject]
+            listening.discard(stream)
+            if not listening:
+                del self._by_subject[subject]
+        stream.subjects &= subjects
+        stream.changed.intersection_update(stream.subjects)
 
     def notify(self, subject: str) -> None:
         """Mark the subject changed on every stream that subscribed to it."""

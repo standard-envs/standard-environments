@@ -3,7 +3,7 @@ feedback."""
 
 from alembic import op
 
-revision = "8a63de71c502"
+revision = "09c37f5a812d"
 down_revision = "738f52e4241a"
 branch_labels = None
 depends_on = None
@@ -73,8 +73,9 @@ users (user_id)
     author_id TEXT NOT NULL, 
     author_name TEXT, 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    public BOOLEAN DEFAULT false NOT NULL,
     CONSTRAINT pk_doc_comments PRIMARY KEY (id), 
-    CONSTRAINT uq_doc_comments_thread UNIQUE (page_id, revision_id, id),
+    CONSTRAINT uq_doc_comments_thread UNIQUE (page_id, revision_id, public, id),
     CONSTRAINT fk_doc_comments_page_id FOREIGN KEY(page_id) REFERENCES doc_pages
 (id),
     CONSTRAINT fk_doc_comments_revision_id FOREIGN KEY(revision_id) REFERENCES
@@ -82,7 +83,7 @@ doc_revisions (id),
     CONSTRAINT fk_doc_comments_owned_revision FOREIGN KEY(page_id, revision_id)
 REFERENCES doc_revisions (page_id, id),
     CONSTRAINT fk_doc_comments_parent_thread FOREIGN KEY(page_id, revision_id,
-parent_id) REFERENCES doc_comments (page_id, revision_id, id),
+public, parent_id) REFERENCES doc_comments (page_id, revision_id, public, id),
     CONSTRAINT fk_doc_comments_author_id FOREIGN KEY(author_id) REFERENCES users
 (user_id)
 )"""
@@ -170,21 +171,35 @@ doc_revisions
         CREATE TRIGGER doc_publications_immutable BEFORE UPDATE OR DELETE ON
 doc_publications
             FOR EACH ROW EXECUTE FUNCTION doc_revision_immutable();
+        CREATE FUNCTION doc_comment_audience_immutable() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.public IS DISTINCT FROM OLD.public THEN
+                RAISE EXCEPTION 'documentation comment audience is immutable';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER doc_comment_audience_immutable BEFORE UPDATE ON doc_comments
+            FOR EACH ROW EXECUTE FUNCTION doc_comment_audience_immutable();
         CREATE FUNCTION doc_changes_notify() RETURNS trigger LANGUAGE plpgsql AS
 $$
         DECLARE public_change boolean := false;
+                changed_row record;
         BEGIN
+            IF TG_OP = 'DELETE' THEN changed_row := OLD;
+            ELSE changed_row := NEW; END IF;
             PERFORM pg_notify('ge_live_changes', 'docs_drafts');
             IF TG_TABLE_NAME = 'doc_pages' THEN
-                IF TG_OP = 'UPDATE' THEN
+                IF TG_OP = 'DELETE' THEN
+                    public_change := OLD.published_revision_id IS NOT NULL;
+                ELSIF TG_OP = 'UPDATE' THEN
                     public_change := NEW.published_revision_id IS DISTINCT FROM
 OLD.published_revision_id;
                 END IF;
             ELSIF TG_TABLE_NAME = 'doc_comments' THEN
-                public_change := EXISTS (SELECT 1 FROM doc_publications WHERE
-revision_id = NEW.revision_id);
+                public_change := changed_row.public;
             ELSIF TG_TABLE_NAME = 'doc_proposals' THEN
-                public_change := NEW.public;
+                public_change := changed_row.public;
                 IF TG_OP = 'UPDATE' THEN
                     public_change := public_change OR OLD.public;
                 END IF;
@@ -193,12 +208,12 @@ revision_id = NEW.revision_id);
 END IF;
             RETURN NULL;
         END $$;
-        CREATE TRIGGER doc_pages_notify AFTER INSERT OR UPDATE ON doc_pages
+        CREATE TRIGGER doc_pages_notify AFTER INSERT OR UPDATE OR DELETE ON doc_pages
             FOR EACH ROW EXECUTE FUNCTION doc_changes_notify();
-        CREATE TRIGGER doc_comments_notify AFTER INSERT OR UPDATE ON
+        CREATE TRIGGER doc_comments_notify AFTER INSERT OR UPDATE OR DELETE ON
 doc_comments
             FOR EACH ROW EXECUTE FUNCTION doc_changes_notify();
-        CREATE TRIGGER doc_proposals_notify AFTER INSERT OR UPDATE ON
+        CREATE TRIGGER doc_proposals_notify AFTER INSERT OR UPDATE OR DELETE ON
 doc_proposals
             FOR EACH ROW EXECUTE FUNCTION doc_changes_notify();
     """)
@@ -221,3 +236,4 @@ def downgrade() -> None:
         op.drop_table(table)
     op.execute("DROP FUNCTION doc_changes_notify()")
     op.execute("DROP FUNCTION doc_revision_immutable()")
+    op.execute("DROP FUNCTION doc_comment_audience_immutable()")

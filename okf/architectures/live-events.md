@@ -20,6 +20,7 @@ covers:
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
+  - "services/api/tests/test_live_operator_authorization.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
@@ -47,11 +48,14 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
   heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
   A hidden tab holds no stream; showing it reopens the stream and re-reads once.
-- A stream carries only subject names ("this changed"), never data. Access is checked once,
-  when the tab subscribes, with the read rules Zero and REST use (`sync_reads`). A subject
-  the viewer may not read is dropped from the stream without an error, so that page simply
-  hears nothing for it; every re-read still goes through REST, so a viewer who loses access
-  gets the REST refusal on the next read. A per-user subject is only ever the viewer's own.
+- A stream carries only subject names ("this changed"), never data. Resource access is
+  checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
+  Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
+  demotion removes them from the open stream. An operator-bearing stream whose identity
+  becomes inactive, deleted or tombstoned loses all subscriptions. Revocation discards
+  private notices silently, leaving the existing
+  heartbeat cadence intact so a frame or connection closure cannot reveal private write
+  timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.
 - The run launcher reads lane readiness when it opens, on window focus, and on submit, and
   the API still refuses a launch on a lane that is not ready.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
@@ -107,7 +111,15 @@ listener calls `live_wakes.resync` after a reconnect (notices may have been lost
 down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
-subjects it kept, then one `data:` frame per batch of changed subjects. After a frame it holds
+subjects it kept, then one `data:` frame per batch of changed subjects. Operator membership
+comes from that registry, and `refresh_operator_subjects` resolves the current principal through
+`services.identity.principal_for` before ready and each changed batch or resync. OIDC uses the
+durable account policy; local dev-header simulation uses its effective fixture role, matching
+request authentication. This rechecks account policy, not token expiry or API-key revocation;
+subjects can only be removed, never added to the originally admitted set.
+Revoked subjects and queued changes leave `LiveWakes` together;
+ordinary public-only streams and heartbeats perform no principal lookup. A stream that loses
+all subjects stays open for opaque heartbeats. After a frame it holds
 `BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
 runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
@@ -182,6 +194,7 @@ re-reads trial use every 2 s before applying Studio settings.
 
 Documentation tables notify the shared `docs` reader subject after a publication
 or public contribution commits. Private draft writes notify `docs_drafts`, admitted
-only for Admin and Dev operators. Comment events follow their stored, immutable
+only for Admin and Dev operators, with event-driven revalidation for open subscriptions.
+Comment events follow their stored, immutable
 audience, so publication does not expose a draft-created thread. Both subjects reuse
 the tab's existing SSE stream; this foundation adds no docs reader or API.

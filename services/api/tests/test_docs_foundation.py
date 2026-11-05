@@ -1,7 +1,6 @@
-"""Documentation history, migration backfill, and live subjects."""
+"""Documentation history, stored discussion audiences, and live subjects."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -43,18 +42,18 @@ def _revision(page_id: UUID, revision_id: UUID) -> sa.Insert:
 
 
 def test_docs_migrations_round_trip_from_current_main(database_url: str) -> None:
-    """The two migrations add and remove only the docs foundation after main's head."""
+    """The migration adds and removes only the docs foundation after main's head."""
     with temporary_migrated_database(database_url, purpose="docs-roundtrip") as url:
         config = _alembic_config(url)
         script = ScriptDirectory.from_config(config)
         assert script.get_heads() == [ALEMBIC_HEAD]
-        initial = script.get_revision("8a63de71c502")
-        assert initial is not None and initial.down_revision == "738f52e4241a"
-        visibility = script.get_revision("09c37f5a812d")
-        assert visibility is not None and visibility.down_revision == initial.revision
-        command.downgrade(config, "738f52e4241a")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+            command.downgrade(config, "738f52e4241a")
             with engine.connect() as connection:
                 assert not any(
                     name.startswith("doc_")
@@ -71,6 +70,7 @@ def test_docs_migrations_round_trip_from_current_main(database_url: str) -> None
                     == 0
                 )
                 assert "users" in sa.inspect(connection).get_table_names()
+                assert connection.scalar(sa.select(User.user_id)) == "docs-foundation"
             command.upgrade(config, "head")
             with engine.connect() as connection:
                 assert {
@@ -81,6 +81,7 @@ def test_docs_migrations_round_trip_from_current_main(database_url: str) -> None
                     "doc_proposals",
                     "doc_images",
                 } <= set(sa.inspect(connection).get_table_names())
+                assert connection.scalar(sa.select(User.user_id)) == "docs-foundation"
         finally:
             engine.dispose()
 
@@ -210,137 +211,115 @@ def test_contributions_require_their_own_pages_revision(
             engine.dispose()
 
 
-def test_comment_audience_backfill_preserves_legacy_threads(database_url: str) -> None:
-    """Publication time sets root visibility; replies keep their root's audience."""
+def test_comment_audiences_preserve_nested_threads_after_publication(
+    database_url: str,
+) -> None:
+    """Nested threads keep their audience through publication and permitted edits."""
     with temporary_migrated_database(database_url, purpose="docs-audience") as url:
-        config = _alembic_config(url)
-        command.downgrade(config, "8a63de71c502")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
-        page_id, revision_id, draft_id = uuid4(), uuid4(), uuid4()
-        (
-            private_id,
-            public_id,
-            at_id,
-            private_reply,
-            public_reply,
-            private_nested,
-            public_nested,
-            public_deep,
-            draft_comment,
-        ) = (uuid4() for _ in range(9))
-        published_at = datetime(2026, 11, 5, 12, tzinfo=UTC)
-        before, after = (
-            published_at - timedelta(hours=1),
-            published_at + timedelta(hours=1),
+        page, revision = uuid4(), uuid4()
+        private = [uuid4() for _ in range(3)]
+        public = [uuid4() for _ in range(3)]
+        comment = sa.text(
+            "INSERT INTO doc_comments (id, page_id, revision_id, body, parent_id, "
+            "resolved, author_id) VALUES (:id, :page, :revision, :body, :parent, "
+            "false, 'docs-foundation')"
         )
-        rows = [
-            {
-                "id": comment_id,
-                "page": page_id,
-                "revision": revision,
-                "body": str(comment_id),
-                "parent": parent,
-                "created": created,
-            }
-            for comment_id, revision, parent, created in (
-                (private_id, revision_id, None, before),
-                (public_id, revision_id, None, after),
-                (at_id, revision_id, None, published_at),
-                (private_reply, revision_id, private_id, after),
-                (public_reply, revision_id, public_id, after),
-                (private_nested, revision_id, private_reply, after),
-                (public_nested, revision_id, public_reply, after),
-                (public_deep, revision_id, public_nested, after),
-                (draft_comment, draft_id, None, after),
-            )
-        ]
         try:
             with engine.begin() as connection:
                 connection.execute(
                     sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
                 )
-                connection.execute(sa.insert(DocPage).values(id=page_id))
-                connection.execute(_revision(page_id, revision_id))
-                connection.execute(_revision(page_id, draft_id))
+                connection.execute(sa.insert(DocPage).values(id=page))
+                connection.execute(_revision(page, revision))
+                for index, comment_id in enumerate(private):
+                    connection.execute(
+                        comment,
+                        {
+                            "id": comment_id,
+                            "page": page,
+                            "revision": revision,
+                            "body": str(comment_id),
+                            "parent": private[index - 1] if index else None,
+                        },
+                    )
                 connection.execute(
                     sa.insert(DocPublication).values(
-                        revision_id=revision_id,
-                        created_by="docs-foundation",
-                        created_at=published_at,
+                        revision_id=revision, created_by="docs-foundation"
                     )
                 )
                 connection.execute(
-                    sa.text(
-                        "INSERT INTO doc_comments (id, page_id, revision_id, body, "
-                        "parent_id, resolved, author_id, created_at) VALUES "
-                        "(:id, :page, :revision, :body, :parent, false, "
-                        "'docs-foundation', :created)"
-                    ),
-                    rows,
+                    sa.update(DocPage)
+                    .where(DocPage.id == page)
+                    .values(published_revision_id=revision)
+                )
+                for index, comment_id in enumerate(public):
+                    connection.execute(
+                        sa.insert(DocComment).values(
+                            id=comment_id,
+                            page_id=page,
+                            revision_id=revision,
+                            parent_id=public[index - 1] if index else None,
+                            body=str(comment_id),
+                            public=True,
+                            author_id="docs-foundation",
+                        )
+                    )
+                default_private = uuid4()
+                connection.execute(
+                    comment,
+                    {
+                        "id": default_private,
+                        "page": page,
+                        "revision": revision,
+                        "body": str(default_private),
+                        "parent": None,
+                    },
+                )
+                connection.execute(
+                    sa.update(DocComment)
+                    .where(DocComment.id == private[0])
+                    .values(body="Edited", resolved=True)
                 )
             expected = {
-                private_id: False,
-                public_id: True,
-                at_id: True,
-                private_reply: False,
-                public_reply: True,
-                private_nested: False,
-                public_nested: True,
-                public_deep: True,
-                draft_comment: False,
-            }
-            for _ in range(2):
-                command.upgrade(config, "head")
-                with engine.connect() as connection:
-                    assert {
-                        comment_id: public
-                        for comment_id, public in connection.execute(
-                            sa.select(DocComment.id, DocComment.public)
+                comment_id: False for comment_id in [*private, default_private]
+            } | {comment_id: True for comment_id in public}
+            with engine.connect() as connection:
+                audiences = connection.execute(
+                    sa.select(DocComment.id, DocComment.public)
+                )
+                assert {
+                    comment_id: audience for comment_id, audience in audiences
+                } == expected
+                bodies = connection.execute(sa.select(DocComment.id, DocComment.body))
+                assert {comment_id: body for comment_id, body in bodies} == {
+                    comment_id: "Edited"
+                    if comment_id == private[0]
+                    else str(comment_id)
+                    for comment_id in expected
+                }
+                assert (
+                    connection.scalar(
+                        sa.select(DocComment.resolved).where(
+                            DocComment.id == private[0]
                         )
-                    } == expected
-                    assert {
-                        comment_id: body
-                        for comment_id, body in connection.execute(
-                            sa.select(DocComment.id, DocComment.body)
-                        )
-                    } == {row["id"]: row["body"] for row in rows}
+                    )
+                    is True
+                )
+                assert (
+                    connection.scalar(sa.select(DocPage.published_revision_id))
+                    == revision
+                )
+            for root in (private[0], public[0]):
                 with (
                     pytest.raises(sa.exc.DBAPIError, match="audience is immutable"),
                     engine.begin() as connection,
                 ):
                     connection.execute(
                         sa.update(DocComment)
-                        .where(
-                            DocComment.id == private_id,
-                        )
-                        .values(public=True)
+                        .where(DocComment.id == root)
+                        .values(public=not expected[root])
                     )
-                command.downgrade(config, "8a63de71c502")
-            command.upgrade(config, "head")
-            with engine.begin() as connection:
-                new_id = connection.scalar(
-                    sa.text(
-                        "INSERT INTO doc_comments (id, page_id, revision_id, body, "
-                        "resolved, author_id) VALUES (:id, :page, :revision, "
-                        "'Private', false, 'docs-foundation') RETURNING id"
-                    ),
-                    {"id": uuid4(), "page": page_id, "revision": revision_id},
-                )
-                assert (
-                    connection.scalar(
-                        sa.select(DocComment.public).where(
-                            DocComment.id == new_id,
-                        )
-                    )
-                    is False
-                )
-                connection.execute(
-                    sa.update(DocComment)
-                    .where(
-                        DocComment.id == private_id,
-                    )
-                    .values(resolved=True)
-                )
         finally:
             engine.dispose()
 
@@ -449,6 +428,28 @@ async def test_doc_notifications_wait_for_commit_and_preserve_audience(
             } == expected
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(heard.get(), 0.1)
+
+        async with isolated_engine.begin() as connection:
+            await connection.execute(
+                sa.update(DocPage)
+                .where(DocPage.id == page_id)
+                .values(published_revision_id=None)
+            )
+        assert {await asyncio.wait_for(heard.get(), 5) for _ in range(2)} == {
+            "docs",
+            "docs_drafts",
+        }
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), 0.1)
+        async with isolated_engine.connect() as connection:
+            assert (
+                await connection.scalar(sa.select(DocPage.published_revision_id))
+                is None
+            )
+            assert (
+                await connection.scalar(sa.select(DocPublication.revision_id))
+                == revision_id
+            )
 
 
 @pytest.mark.parametrize("role", list(Role))
@@ -615,14 +616,12 @@ async def test_publication_pointer_allows_publish_autoflush(isolated_engine) -> 
         await session.commit()
 
 
-@pytest.mark.parametrize("schema", ["initial", "head", "downgraded"])
 @pytest.mark.parametrize(
     "old_public,new_public",
     [(False, False), (False, True), (True, True), (True, False)],
 )
 async def test_proposal_visibility_updates_notify_both_audiences(
     database_url: str,
-    schema: str,
     old_public: bool,
     new_public: bool,
 ) -> None:
@@ -630,12 +629,6 @@ async def test_proposal_visibility_updates_notify_both_audiences(
     with temporary_migrated_database(
         database_url, purpose="docs-proposal-notify"
     ) as url:
-        config = _alembic_config(url)
-        if schema == "initial":
-            command.downgrade(config, "738f52e4241a")
-            command.upgrade(config, "8a63de71c502")
-        elif schema == "downgraded":
-            command.downgrade(config, "8a63de71c502")
         engine = create_async_engine(url)
         proposal_id = uuid4()
         try:
@@ -666,6 +659,169 @@ async def test_proposal_visibility_updates_notify_both_audiences(
                     if old_public or new_public
                     else {"docs_drafts"}
                 )
+                assert {
+                    await asyncio.wait_for(heard.get(), 1) for _ in expected
+                } == expected
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(heard.get(), 0.1)
+        finally:
+            await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "kind,public",
+    [
+        ("comment", False),
+        ("comment", True),
+        ("proposal", False),
+        ("proposal", True),
+        ("page", False),
+    ],
+)
+async def test_doc_deletes_notify_committed_audiences(
+    database_url: str, kind: str, public: bool
+) -> None:
+    """Supported deletes wake their former audiences only after commit."""
+    with temporary_migrated_database(database_url, purpose="docs-delete-notify") as url:
+        engine = create_async_engine(url)
+        page, revision, draft, empty_page, comment, proposal = (
+            uuid4() for _ in range(6)
+        )
+        tables: dict[str, type[DocPage] | type[DocComment] | type[DocProposal]] = {
+            "page": DocPage,
+            "comment": DocComment,
+            "proposal": DocProposal,
+        }
+        table = tables[kind]
+        deleted_id = {"page": empty_page, "comment": comment, "proposal": proposal}[
+            kind
+        ]
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+                await connection.execute(
+                    sa.insert(DocPage), [{"id": page}, {"id": empty_page}]
+                )
+                await connection.execute(_revision(page, revision))
+                await connection.execute(_revision(page, draft))
+                comment_statement = sa.text(
+                    "INSERT INTO doc_comments (id, page_id, revision_id, body, "
+                    "resolved, author_id, public) VALUES "
+                    "(:id, :page, :revision, 'Retained thread', false, "
+                    "'docs-foundation', :public)"
+                )
+                comment_values = {
+                    "id": comment,
+                    "page": page,
+                    "revision": revision,
+                    "public": public,
+                }
+                if not public:
+                    await connection.execute(comment_statement, comment_values)
+                await connection.execute(
+                    sa.insert(DocPublication).values(
+                        revision_id=revision, created_by="docs-foundation"
+                    )
+                )
+                await connection.execute(
+                    sa.update(DocPage)
+                    .where(DocPage.id == page)
+                    .values(revision_id=draft, published_revision_id=revision)
+                )
+                if public:
+                    await connection.execute(comment_statement, comment_values)
+                await connection.execute(
+                    sa.insert(DocProposal).values(
+                        id=proposal,
+                        page_id=page,
+                        base_revision_id=revision,
+                        kind="replace",
+                        target_block_id="intro",
+                        blocks="[]",
+                        public=public,
+                        author_id="docs-foundation",
+                    )
+                )
+            if kind == "page":
+                with pytest.raises(sa.exc.IntegrityError, match="fk_doc_revisions"):
+                    async with engine.begin() as connection:
+                        await connection.execute(
+                            sa.delete(DocPage).where(DocPage.id == page)
+                        )
+            records = {
+                "users": "user_id",
+                "doc_pages": "id",
+                "doc_revisions": "id",
+                "doc_publications": "revision_id",
+                "doc_comments": "id",
+                "doc_proposals": "id",
+            }
+            statement = sa.delete(table).where(table.id == deleted_id)
+            existing = sa.select(table.id).where(table.id == deleted_id)
+            expected = {"docs_drafts", "docs"} if public else {"docs_drafts"}
+            async with _heard(engine) as heard:
+                if kind == "comment":
+                    for write, values in (
+                        (
+                            comment_statement,
+                            comment_values
+                            | {
+                                "id": uuid4(),
+                                "revision": revision if public else draft,
+                            },
+                        ),
+                        (
+                            sa.update(DocComment)
+                            .where(DocComment.id == comment)
+                            .values(body="Updated thread"),
+                            {},
+                        ),
+                    ):
+                        async with engine.begin() as connection:
+                            await connection.execute(write, values)
+                        assert {
+                            await asyncio.wait_for(heard.get(), 1) for _ in expected
+                        } == expected
+                        with pytest.raises(TimeoutError):
+                            await asyncio.wait_for(heard.get(), 0.1)
+                async with engine.connect() as connection:
+                    retained = {
+                        name: (
+                            await connection.execute(
+                                sa.text(f"SELECT * FROM {name} ORDER BY {key}")
+                            )
+                        ).all()
+                        for name, key in records.items()
+                    }
+                async with engine.connect() as connection:
+                    transaction = await connection.begin()
+                    await connection.execute(statement)
+                    with pytest.raises(TimeoutError):
+                        await asyncio.wait_for(heard.get(), 0.1)
+                    await transaction.rollback()
+                    assert await connection.scalar(existing) == deleted_id
+                    with pytest.raises(TimeoutError):
+                        await asyncio.wait_for(heard.get(), 0.1)
+                async with engine.connect() as connection:
+                    transaction = await connection.begin()
+                    await connection.execute(statement)
+                    with pytest.raises(TimeoutError):
+                        await asyncio.wait_for(heard.get(), 0.1)
+                    await transaction.commit()
+                    assert await connection.scalar(existing) is None
+                    retained[table.__tablename__] = [
+                        row
+                        for row in retained[table.__tablename__]
+                        if row._mapping["id"] != deleted_id
+                    ]
+                    for name, key in records.items():
+                        assert (
+                            await connection.execute(
+                                sa.text(f"SELECT * FROM {name} ORDER BY {key}")
+                            )
+                        ).all() == retained[name]
                 assert {
                     await asyncio.wait_for(heard.get(), 1) for _ in expected
                 } == expected
