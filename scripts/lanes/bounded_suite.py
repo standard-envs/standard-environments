@@ -322,8 +322,8 @@ def watch_runner(orphaned: Callable[[int, object], None]) -> None:
     """Call *orphaned* once this lane's runner dies, or now if it already has."""
     signal.signal(ORPHANED, orphaned)
     on_parent_death(ORPHANED)
-    # Review (#1465): `systemd-run --scope` execs this process instead of staying as its
-    # parent (test_a_scoped_lane_s_parent_is_its_runner), so the parent is the runner.
+    # `systemd-run --scope` execs this process instead of staying as its parent
+    # (test_a_scoped_lane_s_parent_is_its_runner), so the parent is the runner.
     if (runner := os.environ.get(RUNNER)) and os.getppid() != int(runner):
         orphaned(ORPHANED, None)  # it died before the kernel could be asked to say
 
@@ -449,8 +449,8 @@ def process_table() -> str:
     ).stdout
 
 
-# Review (#1454): this samples only where no scope holds a lane (macOS, systemd before
-# 253), where no per-lane limit or event exists to wait on; one read covers every lane.
+# Samples only where no scope holds a lane (macOS, systemd before 253, no cgroup.kill):
+# no per-lane limit or event exists there to wait on, and one read covers every lane.
 def guard(
     share_mb: int,
     lanes: Callable[[], Collection[int]],
