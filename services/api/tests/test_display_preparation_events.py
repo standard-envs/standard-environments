@@ -397,20 +397,31 @@ async def test_failed_database_operation_retries_without_a_new_notification(
     """A failed query uses bounded backoff while the notification listener stays up."""
     await enqueue(queue)
     original = preparation.prepare_one_display
+    original_wait = preparation._wait_for_display_change
     attempts = 0
+    delays = []
 
     async def transient_failure(*args):
-        """Fail the first database operation before claiming any persisted request."""
+        """Fail seven database operations before claiming the persisted request."""
         nonlocal attempts
         attempts += 1
-        if attempts == 1:
+        if attempts <= 7:
             raise OSError("connection refused")
         return await original(*args)
 
+    async def capture_backoff(event, stop, delay):
+        """Capture failure delays without sleeping; retain the normal idle wait."""
+        if delay is None:
+            await original_wait(event, stop, delay)
+        else:
+            delays.append(delay)
+
     monkeypatch.setattr(preparation, "prepare_one_display", transient_failure)
+    monkeypatch.setattr(preparation, "_wait_for_display_change", capture_backoff)
     start(queue)
     await asyncio.wait_for(queue.worked.wait(), 3)
-    assert attempts >= 2
+    assert attempts >= 8
+    assert delays == [1, 2, 4, 8, 16, 30, 30]
 
 
 async def test_failed_preparation_retries_at_its_persisted_deadline(queue):
