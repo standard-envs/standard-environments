@@ -61,3 +61,10 @@
   status: pass
   method: "Ran uv lock --no-build --dry-run on both projects (also with --upgrade-package certifi): no lockfile changes, exit 0. Ran uv sync --locked --no-build --dry-run: refuses harbor 0.24.0 (git, no wheel). Read both uv.lock files with tomllib: no registry package is sdist-only. The rest of the runbook was not re-read."
   details: "Review round 6 (Codex): the floor sits above the last fixed event on a line, replacing the claim that ranges never reopen; the npm cooldown check covers the skill2env lock; uv lock runs with --no-build and uv sync takes --no-build-package for every added or updated package."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T20:31:50Z"
+  kind: reread
+  status: pass
+  method: "Read services/zero/package.json packageManager (npm@10.9.8); ran npm --version in services/zero (11.20.0); read services/zero/Dockerfile (npm ci from the zero upstream image) and generator.Dockerfile FROM node:24.22.1-bookworm-slim with npm ci. The rest of the runbook was not re-read."
+  details: "Review round 7 (Codex): npm locks are made by the npm that installs them: npx npm@10.9.8 for services/zero (its packageManager field), and generator.Dockerfile's FROM image for the skill2env lock."
