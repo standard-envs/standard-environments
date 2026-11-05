@@ -80,8 +80,7 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 
 - A direct dependency gets an exact pin: `==` in `pyproject.toml`, an exact version in `package.json`.
   `scripts/check_dependency_policy.py` refuses anything looser.
-- A transitive Python copy gets no pin: move it in the lockfile to the chosen release with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock), and the floor row in step 6 keeps it there.
-  A bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
+- A transitive Python copy gets no pin: step 6 moves its lockfile entry to the chosen release, and the floor row from step 5 keeps it there.
   When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
@@ -90,21 +89,24 @@ Count nested copies too, such as a copy inside another package's own `node_modul
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
 - The research note names the parent that pins the vulnerable release. An override stays after that parent moves, because a `pinned` floor row requires it (#1124's `sharp` override is the example).
 
-## 5. Regenerate the lockfiles
+## 5. Raise the floor test
 
-Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npm install --ignore-scripts` in `services/zero`.
-Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
-Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
-
-## 6. Raise the floor test
-
-Add or raise the package's rows in `cli/tests/test_aikido_dependency_floors.py`, so a later lockfile cannot bring the vulnerable release back:
+Before touching the lockfiles, add or raise the package's rows in `cli/tests/test_aikido_dependency_floors.py`, so a later lockfile cannot bring the vulnerable release back:
 
 - Python copies: a `(lockfile, package, floor)` row in `test_aikido_security_floor`.
 - Node copies: a `(lockfile, package, floor, pinned)` row in `test_node_security_floor`; `pinned` says whether the manifest must carry a pin or override.
+  `_node_manifest_pins` reads `dependencies`, `devDependencies` and both override sections; no tracked `package.json` declares `optionalDependencies`.
 - A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum (`UNDICI_FLOORS` and `test_undici_security_floor` are the pattern, with `test_undici_floor_checks_nested_copies` for nested copies).
 
-Run the test against the old lockfiles first and keep the failure, then against the new ones (Tests rule 2).
+Run the test now, against the old lockfiles, and keep the failure (Tests rule 2).
+
+## 6. Regenerate the lockfiles
+
+Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npm install --ignore-scripts` in `services/zero`.
+A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
+Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
+Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
+Run the floor test again; it passes against the new lockfiles.
 
 ## 7. Write the research note
 

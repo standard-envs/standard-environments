@@ -26,3 +26,10 @@
   status: pass
   method: "Read each change against okf/research/aikido-2026-10-05.md (oauthlib 3.3.1 to 4.0.0), aikido-2026-10-20.md (no 16.3.x backport; the @next/* exclusions; solid-js 1.9.15 allows seroval ~1.5.4, 1.9.16 ~1.6.8), ramp-up/pnpm-workspace.yaml, aikido-undici-2026-11-03.md (frozen installs with lifecycle scripts disabled) and okf/attestations/2026-11-03-aikido-52083655-88cf54.yaml (three dependency-only records); ran uv lock --upgrade-package 'certifi==2025.10.5' in a scratch project and the lock moved to exactly that version. The rest of the runbook was not re-read."
   details: "Review round 2 (Codex): moving to the next major when a line has no fix; excluding every young package the fixed release needs; uv upgrade to an exact version; upgrading the parent before an override; lifecycle scripts off; stamping every note ge-okf impact names."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/docs-aikido-findings-runbook"
+  at: "2026-11-05T19:42:04Z"
+  kind: reread
+  status: pass
+  method: "Read steps 4 to 6 in order for when each lockfile changes; read _node_manifest_pins in cli/tests/test_aikido_dependency_floors.py (dependencies, devDependencies, overrides, pnpm.overrides) and searched every tracked package.json for optionalDependencies (none). The rest of the runbook was not re-read."
+  details: "Review round 3 (repository code review): the floor test (now step 5) is added and run red before the lockfiles are regenerated (now step 6), which runs it green; the uv upgrade moved into step 6 so the red run sees the old lock; step 5 notes which manifest sections _node_manifest_pins reads."
