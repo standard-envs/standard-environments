@@ -106,7 +106,9 @@ pins Pillow at the version already resolved in the shared lock for image validat
 ## Discussions
 
 Signed-in viewers can comment on the current published revision, and operators can
-comment on the current draft. Anchors validate selection offsets and retain original
-text when content changes. A thread's audience is fixed at creation and replies inherit
+comment on the current draft. Block anchors tolerate whitespace-only changes; a selection
+anchor stays current only while its stored offsets still identify the quoted text. Changed
+anchors retain their original text. Each response flattens a revision once for its anchored
+comments and skips that work for page-level comments. A thread's audience is fixed at creation and replies inherit
 it; publishing a page does not expose a private thread. Only operators resolve threads
 and read the cross-page queue. Committed events follow the stored audience.
