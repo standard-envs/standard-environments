@@ -9,10 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.6 -- Harbor / RewardKit move to the harbor-patches head that holds a CLI judge to
-#   REWARDKIT_JUDGE_MIN_VERSION (installing only the digest-checked pinned artifact, else
-#   failing with judge_cli_stale). The CLIs baked here are the pinned_clis.toml releases.
-#   0.4.5 stays as published; it is never rebuilt.
+# TAG 0.4.6 -- Harbor / RewardKit at 184debdd, which hold a CLI judge to its pinned release
+#   (digest-checked artifact, else judge_cli_stale); 0.4.5 stays as published.
 # TAG 0.4.5 -- ca-certificates from trixie-security (no emSign G3 root) and uv 0.13.5
 #   for the eMudhra compromise (okf/research/aikido-2026-10-23.md).
 # TAG 0.4.4 -- Node 24.22.1 (npm 11.19.1) and Pillow 13.0.0 for the 2026-10-20 security
