@@ -19,3 +19,17 @@
   status: pass
   method: "Read the complete live-events note, the scheduled sweep registry and dispatcher, identity-sync Compose loop, and Zero lazy rebuild retransform paragraph; source metadata now names the described polling owners. No runtime conversion or deployment is attested."
   details: "Adds scheduled and identity polling to tracked scope, covers their source owners, and requires replacement of lost lazy rebuild starts as well as server-side revocation and expiry before Zero timers are removed."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T18:58:34Z"
+  kind: reread
+  status: pass
+  method: "Read the additional conversion list and Zero removal gate in live-events.md, and implementation item 17 in agent-and-review.md, against the approved polling plan and CLAUDE.md Code rules 10-11; the rest of these notes was not re-read."
+  details: "Carry durable lazy rebuild retries into the canonical Zero removal gate, preserve permitted non-poll waits in the implementation protocol, and remove dated audit narration."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T18:58:34Z"
+  kind: reread
+  status: pass
+  method: "Read the additional conversion list and Zero removal gate in live-events.md, and implementation item 17 in agent-and-review.md, against the approved polling plan and CLAUDE.md Code rules 10-11; the rest of these notes was not re-read."
+  details: "Carry durable lazy rebuild retries into the canonical Zero removal gate, preserve permitted non-poll waits in the implementation protocol, and remove dated audit narration."

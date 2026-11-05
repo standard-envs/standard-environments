@@ -181,7 +181,7 @@ re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
-The 2026-11-05 audit identified these remaining reads; no conversion is claimed here:
+These reads still require conversion; no conversion is claimed here:
 
 - Studio `_follow_loads` reads external progress every 2 s; replace it with a producer
   hook or start/completion events and manual refresh when no hook is available.

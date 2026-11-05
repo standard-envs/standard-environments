@@ -103,7 +103,9 @@ The rules are in `CLAUDE.md`:
 17. Polling is forbidden in every layer, including timers, timed waits and hidden dependency
     behavior that repeatedly reads unchanged state; a page, job, run or row waits for an event,
     and the only recurring state-recovery timer is one bounded batched reconcile (`CLAUDE.md`
-    Code rule 10).
+    Code rules 10 and 11); failure-only backoff, lease and activity keepalives, one-shot
+    deadlines and expiry, event batching, and necessary safety sampling remain permitted
+    when they do not repeatedly read unchanged application state.
 18. Start from what already runs: the first design offered is the smallest change to existing
     code and infrastructure, and a new component (proxy, service, platform, sidecar) is
     proposed only with the reason the existing pieces cannot do the job (`CLAUDE.md` Plans rule 2).
