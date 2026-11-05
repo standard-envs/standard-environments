@@ -13,10 +13,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -310,63 +310,143 @@ def test_the_build_default_tag_is_the_scaffold_default() -> None:
 
 
 def test_the_build_bakes_each_judge_cli_at_its_pinned_minimum() -> None:
-    """The image bakes and asserts codex, claude-code and agy at the `pinned_clis.toml`
-    rows the runner holds graders to, so offline grading installs none."""
-    from ge_core.pinned_clis import judge_minimum_env, pinned_cli
+    """`JUDGE_CLIS` is every offered CLI judge's `pinned_clis.toml` row per image arch,
+    under RewardKit's command name, and `JUDGE_MINIMUMS` is the runner's minimum."""
+    from rewardkit.judge_clis import JUDGE_CLIS
+
+    from ge_core.pinned_clis import judge_minimum_env
 
     args = _build_script().resolve("0.4.0", "ge-verifier", stage=False).build_args()
-    assert args["CODEX_CLI_VERSION"] == pinned_cli("codex").version
-    assert args["CLAUDE_CODE_VERSION"] == pinned_cli("claude-code").version
-    assert args["AGY_CLI_VERSION"] == pinned_cli("agy").version
+    baked = {entry["judge"]: entry for entry in json.loads(args["JUDGE_CLIS"])}
+    assert set(baked) == {j for j in expected_judges() if j in JUDGE_CLIS}
+    for judge, entry in baked.items():
+        row = pinned_cli(judge)
+        assert row is not None
+        assert (entry["binary"], entry["version"]) == (
+            JUDGE_CLIS[judge].binary,
+            row.version,
+        )
+        for arch, target in (("AMD64", "linux-x86_64"), ("ARM64", "linux-arm64")):
+            artifact = row.artifacts[target]
+            spec = entry["artifacts"][arch]
+            assert (spec["url"], spec["digest"], spec["member"]) == (
+                artifact.url,
+                artifact.digest,
+                artifact.member,
+            )
+            assert set(spec["companions"]) == set(artifact.companions)
     minimums = dict(pair.split("=") for pair in args["JUDGE_MINIMUMS"].split(","))
     assert minimums == {
         judge: judge_minimum_env(judge)["REWARDKIT_JUDGE_MIN_VERSION"]
-        for judge in expected_judges()
+        for judge in baked
     }
-    for arch, target in (("AMD64", "linux-x86_64"), ("ARM64", "linux-arm64")):
-        artifact = pinned_cli("agy").artifacts[target]
-        assert args[f"AGY_URL_{arch}"] == artifact.url
-        assert f"sha256:{args[f'AGY_SHA256_{arch}']}" == artifact.digest
 
 
-def test_an_agy_row_without_an_arm64_archive_stops_the_build(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Each image architecture fetches agy from its own pinned archive, so a row that
-    lacks one fails the build instead of baking another architecture's binary."""
+def _fourth_judge(monkeypatch: pytest.MonkeyPatch, targets: tuple[str, ...]):
+    """The build script with a fake fourth CLI judge, `newcli`, offered and registered,
+    pinned for *targets* only."""
     from dataclasses import replace
 
-    from ge_core.pinned_clis import pinned_cli
+    from rewardkit.judge_clis import JUDGE_CLIS
 
     build_script = _build_script()
-    agy = pinned_cli("agy")
-    assert agy is not None
-    amd64_only = replace(agy, artifacts={"linux-x86_64": agy.artifacts["linux-x86_64"]})
+    codex = pinned_cli("codex")
+    assert codex is not None
+    row = replace(
+        codex,
+        name="newcli",
+        version="3.2.1",
+        artifacts={t: codex.artifacts["linux-x86_64"] for t in targets},
+    )
+    monkeypatch.setattr(
+        build_script, "host_judges", lambda: (*expected_judges(), "newcli")
+    )
+    monkeypatch.setitem(
+        build_script.JUDGE_CLIS, "newcli", replace(JUDGE_CLIS["codex"], binary="newcli")
+    )
     monkeypatch.setattr(
         build_script,
         "pinned_cli",
-        lambda name: amd64_only if name == "agy" else pinned_cli(name),
+        lambda name: row if name == "newcli" else pinned_cli(name),
     )
+    return build_script
 
-    with pytest.raises(build_script.PinMismatch, match="artifact for linux-arm64"):
+
+def test_a_fourth_cli_judge_is_baked_from_the_registry_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A judge added to the selector, RewardKit's registry and `pinned_clis.toml` is
+    baked and held to its minimum with no edit to the build or the Dockerfile."""
+    build_script = _fourth_judge(monkeypatch, ("linux-x86_64", "linux-arm64"))
+
+    args = build_script.judge_cli_args()
+
+    newcli = [j for j in json.loads(args["JUDGE_CLIS"]) if j["judge"] == "newcli"]
+    assert [(j["binary"], j["version"], sorted(j["artifacts"])) for j in newcli] == [
+        ("newcli", "3.2.1", ["AMD64", "ARM64"])
+    ]
+    assert "newcli=3.2.1" in args["JUDGE_MINIMUMS"].split(",")
+
+
+@pytest.mark.parametrize("targets", [("linux-x86_64",), ()])
+def test_a_cli_judge_with_no_artifact_for_an_image_arch_stops_the_build(
+    monkeypatch: pytest.MonkeyPatch, targets: tuple[str, ...]
+) -> None:
+    """A CLI judge the image cannot install for every architecture it is built for
+    fails the build by name instead of shipping an image without it."""
+    build_script = _fourth_judge(monkeypatch, targets)
+
+    with pytest.raises(
+        build_script.PinMismatch, match="CLI judge newcli pins no artifact"
+    ):
         build_script.judge_cli_args()
 
 
+@pytest.mark.parametrize(
+    "passthrough",
+    [
+        ["--build-arg", "JUDGE_CLIS=[]"],
+        ["--no-cache", "--build-arg=JUDGE_MINIMUMS=codex=9.9.9"],
+        ["--build-arg", "IMAGE_VERSION"],
+    ],
+)
+def test_a_passthrough_build_arg_cannot_override_a_derived_one(
+    passthrough: list[str],
+) -> None:
+    """Docker keeps the last `--build-arg` of a name, so a passthrough naming one the
+    script derives is refused rather than silently replacing the pin."""
+    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
+
+    with pytest.raises(_build_script().PinMismatch, match="would override"):
+        inputs.docker_command(passthrough)
+
+
+def test_other_passthrough_flags_and_build_args_still_reach_docker() -> None:
+    """Flags and build args the script does not derive pass through unchanged."""
+    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
+
+    command = inputs.docker_command(["--no-cache", "--build-arg", "EXTRA=1"])
+
+    assert command[-4:-1] == ["--no-cache", "--build-arg", "EXTRA=1"]
+
+
 def test_the_dockerfile_takes_the_judge_clis_only_from_the_build() -> None:
-    """No judge CLI version or digest has a default the build could fall back to, and
-    the build asserts each baked CLI meets its minimum."""
+    """The judge CLIs come only from `JUDGE_CLIS` through the digest-checking installer;
+    no npm install or per-judge version argument remains to bypass it."""
     text = VERIFIER_DOCKERFILE.read_text()
-    for name in (
-        "CODEX_CLI_VERSION",
-        "CLAUDE_CODE_VERSION",
-        "AGY_CLI_VERSION",
-        "AGY_URL_AMD64",
-        "AGY_URL_ARM64",
-        "AGY_SHA256_AMD64",
-        "AGY_SHA256_ARM64",
-        "JUDGE_MINIMUMS",
-    ):
+    for name in ("JUDGE_CLIS", "JUDGE_MINIMUMS", "TARGETARCH"):
         assert re.search(rf"^ARG {name}$", text, re.MULTILINE), name
+    assert "RUN python -I /opt/ge/install_judge_clis.py /usr/local/bin" in text
+    body = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    for unpinned in (
+        "npm install",
+        "@openai/codex",
+        "@anthropic-ai/claude-code",
+        "AGY_",
+    ):
+        assert unpinned not in body, unpinned
     assert "judge CLIs below their minimum" in text
 
 
@@ -376,7 +456,7 @@ def _judge_minimum_step() -> str:
     (step,) = [
         line.removeprefix("RUN ")
         for line in joined.splitlines()
-        if line.startswith("RUN ") and "JUDGE_MINIMUMS" in line
+        if line.startswith('RUN test -n "${JUDGE_MINIMUMS}"')
     ]
     return step
 
@@ -418,114 +498,147 @@ def test_the_build_fails_when_a_baked_cli_is_below_its_minimum(
         )
 
 
-def _agy_fetch_step(scratch: Path) -> str:
-    """The Dockerfile's agy fetch, as Python code, writing under *scratch*, not /tmp."""
-    joined = VERIFIER_DOCKERFILE.read_text().replace("\\\n", "")
-    (step,) = [
-        line
-        for line in joined.splitlines()
-        if line.startswith("RUN ") and "AGY_URL_" in line
-    ]
-    code = step.split('python -c "', 1)[1].split('" ', 1)[0]
-    return code.replace("/tmp", str(scratch))
+def _installer():
+    """Load the image's judge installer, `images/verifier/install_judge_clis.py`."""
+    path = REPO_ROOT / "images" / "verifier" / "install_judge_clis.py"
+    spec = importlib.util.spec_from_file_location("ge_install_judge_clis", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _archive(members: dict[str, bytes]) -> bytes:
+    """A gzip tar holding *members*."""
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buffer.getvalue()
 
 
 @pytest.fixture
-def agy_archives(tmp_path: Path) -> Iterator[dict[str, tuple[str, str, bytes]]]:
-    """A distinct agy archive per Docker architecture, served over local HTTP, as
-    (url, sha256, the `antigravity` member's bytes)."""
+def judge_store(monkeypatch: pytest.MonkeyPatch):
+    """The installer with its fetch answered from memory, plus a `newcli` entry whose
+    artifacts differ per architecture and include a companion."""
     import hashlib
-    import http.server
-    import io
-    import tarfile
-    import threading
 
+    installer = _installer()
+    real_fetch = installer.fetch
     served: dict[str, bytes] = {}
-    archives: dict[str, tuple[str, str, bytes]] = {}
+    fetched: list[str] = []
 
-    class Serve(http.server.BaseHTTPRequestHandler):
-        """Answer each archive path with its bytes."""
+    def fetch(url: str) -> bytes:
+        """Serve *url* from memory, recording it; the real fetch judges its scheme."""
+        if not url.startswith("https://"):
+            return real_fetch(url)
+        fetched.append(url)
+        return served[url]
 
-        def do_GET(self) -> None:
-            """Send the archive at this path, or 404."""
-            body = served.get(self.path)
-            self.send_response(200 if body is not None else 404)
-            self.end_headers()
-            self.wfile.write(body or b"")
+    def artifact(name: str, members: dict[str, bytes], member: str) -> dict:
+        """Serve *members* as one archive and describe it as an artifact."""
+        url = f"https://artifacts.test/{name}.tar.gz"
+        served[url] = _archive(members)
+        digest = "sha512:" + hashlib.sha512(served[url]).hexdigest()
+        return {"url": url, "digest": digest, "member": member, "companions": {}}
 
-        def log_message(self, *_args: object) -> None:
-            """Keep the test output quiet."""
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Serve)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    entry: dict = {"judge": "newcli", "binary": "newcli", "version": "3.2.1"}
+    entry["artifacts"] = {}
     for arch in ("AMD64", "ARM64"):
-        member = f"#!/bin/sh\necho agy-{arch}\n".encode()
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-            info = tarfile.TarInfo("antigravity")
-            info.size = len(member)
-            tar.addfile(info, io.BytesIO(member))
-        path = f"/agy_cli_linux_{arch.lower()}.tar.gz"
-        served[path] = buffer.getvalue()
-        url = f"http://127.0.0.1:{server.server_port}{path}"
-        archives[arch] = (url, hashlib.sha256(served[path]).hexdigest(), member)
-    yield archives
-    server.shutdown()
+        body = f"#!/bin/sh\necho 'newcli 3.2.1 ({arch})'\n".encode()
+        spec = artifact(
+            f"newcli-{arch}", {f"bin/newcli-{arch}": body}, f"bin/newcli-{arch}"
+        )
+        host = f"#!/bin/sh\necho host-{arch}\n".encode()
+        spec["companions"] = {"newcli-host": artifact(f"host-{arch}", {"h": host}, "h")}
+        entry["artifacts"][arch] = spec
+    monkeypatch.setattr(installer, "fetch", fetch)
+    return installer, entry, fetched
 
 
 @pytest.mark.parametrize(
-    ("targetarch", "arch"), [("amd64", "AMD64"), ("arm64", "ARM64"), ("", "AMD64")]
+    ("targetarch", "arch"), [("amd64", "AMD64"), ("arm64", "ARM64")]
 )
-def test_the_agy_fetch_takes_the_target_architecture_s_archive(
-    tmp_path: Path,
-    agy_archives: dict[str, tuple[str, str, bytes]],
-    targetarch: str,
-    arch: str,
+def test_the_image_installs_each_judge_from_its_target_architecture_s_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_store, targetarch, arch
 ) -> None:
-    """The Dockerfile's own agy step, for each `TARGETARCH`, fetches and digest-checks
-    that architecture's archive and unpacks its `antigravity`."""
-    env = {"PATH": "/usr/bin:/bin", "TARGETARCH": targetarch}
-    for name, (url, digest, _) in agy_archives.items():
-        env |= {f"AGY_URL_{name}": url, f"AGY_SHA256_{name}": digest}
+    """For each `TARGETARCH` the installer fetches only that architecture's artifacts,
+    writes the binary and its companion as executables, and checks the version."""
+    installer, entry, fetched = judge_store
+    monkeypatch.setenv("TARGETARCH", targetarch)
+    monkeypatch.setenv("JUDGE_CLIS", json.dumps([entry]))
 
-    run = subprocess.run(
-        [sys.executable, "-I", "-c", _agy_fetch_step(tmp_path)],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+    assert installer.main(["install_judge_clis.py", str(tmp_path)]) == 0
 
-    assert run.returncode == 0, run.stderr
-    assert (tmp_path / "antigravity").read_bytes() == agy_archives[arch][2]
-    assert agy_archives[arch][1] in run.stdout
+    spec = entry["artifacts"][arch]
+    assert fetched == [spec["companions"]["newcli-host"]["url"], spec["url"]][::-1]
+    assert f"({arch})" in (tmp_path / "newcli").read_text()
+    assert (tmp_path / "newcli-host").read_text().strip().endswith(f"host-{arch}")
+    assert all(os.access(tmp_path / n, os.X_OK) for n in ("newcli", "newcli-host"))
 
 
-def test_the_agy_fetch_refuses_a_digest_or_architecture_it_does_not_pin(
-    tmp_path: Path, agy_archives: dict[str, tuple[str, str, bytes]]
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"digest": "sha512:" + "0" * 128}, "!= pinned"),
+        ({"digest": "md5:abc"}, "sha256 or sha512"),
+        ({"url": "http://artifacts.test/newcli-ARM64.tar.gz"}, "only https"),
+        ({"member": "bin/missing"}, "has no file bin/missing"),
+    ],
+)
+def test_the_image_refuses_an_artifact_that_is_not_the_pinned_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_store, change, reason
 ) -> None:
-    """An arm64 archive whose bytes miss its pinned digest stops the build before
-    unpacking, and an architecture with no pinned archive is refused by name."""
-    env = {"PATH": "/usr/bin:/bin", "TARGETARCH": "arm64"}
-    for name, (url, digest, _) in agy_archives.items():
-        env |= {f"AGY_URL_{name}": url, f"AGY_SHA256_{name}": digest}
-    env["AGY_SHA256_ARM64"] = agy_archives["AMD64"][1]
-    code = _agy_fetch_step(tmp_path)
+    """A digest that does not match, a non-sha2 digest, a non-https url or a missing
+    member stops the build by name with nothing written."""
+    installer, entry, _ = judge_store
+    entry["artifacts"]["ARM64"].update(change)
+    monkeypatch.setenv("TARGETARCH", "arm64")
+    monkeypatch.setenv("JUDGE_CLIS", json.dumps([entry]))
 
-    mismatch = subprocess.run(
-        [sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True
-    )
-    unknown = subprocess.run(
-        [sys.executable, "-I", "-c", code],
-        env={**env, "TARGETARCH": "riscv64"},
-        capture_output=True,
-        text=True,
-    )
+    with pytest.raises(installer.InstallRefused, match=reason):
+        installer.install(entry, "ARM64", tmp_path)
 
-    assert mismatch.returncode != 0
-    assert "agy agy_cli_linux_arm64.tar.gz: sha256" in mismatch.stderr
-    assert not (tmp_path / "antigravity").exists()
-    assert unknown.returncode != 0
-    assert "unsupported TARGETARCH=RISCV64" in unknown.stderr
+    assert not (tmp_path / "newcli").exists()
+
+
+def test_the_image_refuses_a_binary_that_does_not_report_its_pin(
+    tmp_path: Path, judge_store
+) -> None:
+    """A verified artifact whose binary reports another version stops the build."""
+    installer, entry, _ = judge_store
+    entry["version"] = "3.2.2"
+
+    with pytest.raises(installer.InstallRefused, match="not 3.2.2"):
+        installer.install(entry, "AMD64", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("env", "reason"),
+    [
+        ({"TARGETARCH": "riscv64"}, "unsupported TARGETARCH=riscv64"),
+        ({"JUDGE_CLIS": "not json"}, "JUDGE_CLIS is not JSON"),
+        ({"JUDGE_CLIS": "[]"}, "JUDGE_CLIS names no judge"),
+    ],
+)
+def test_the_image_install_fails_closed_on_what_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, env, reason
+) -> None:
+    """An architecture with no artifacts, or a `JUDGE_CLIS` that is unreadable or
+    empty, fails the build with its reason."""
+    installer = _installer()
+    monkeypatch.setenv("JUDGE_CLIS", json.dumps([{"judge": "x"}]))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(installer, "fetch", pytest.fail)
+
+    assert installer.main(["install_judge_clis.py", str(tmp_path)]) == 1
+    assert reason in capsys.readouterr().err
 
 
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:

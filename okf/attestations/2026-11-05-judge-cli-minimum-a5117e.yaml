@@ -145,3 +145,10 @@
   status: pass
   method: "Read the preview pin sentence against packages/ge-core/pyproject.toml and uv.lock (1d2f441c). The rest of the note was not re-read."
   details: "Pin provenance (2026-11-05): the preview pin is 1d2f441c."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/judge-cli-minimum"
+  at: "2026-11-05T08:20:25Z"
+  kind: reread
+  status: pass
+  method: "Read the tests/ paragraph against images/verifier/Dockerfile (JUDGE_CLIS, install_judge_clis.py, JUDGE_MINIMUMS assertion) and scripts/build_verifier_image.py judge_cli_args; a throwaway build baked agy 1.4.2, claude 2.1.296 and codex 0.159.2 from their pinned artifacts and passed the five docker parity tests. The rest of the note was not re-read."
+  details: "Verifier 0.4.6 judge install (2026-11-05): each CLI judge now comes from its digest-checked pinned_clis.toml artifact per architecture, not npm."

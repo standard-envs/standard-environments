@@ -227,9 +227,9 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
         in platform_dockerfile
     )
     assert 'test "$(node --version)" = "v24.22.1"' in platform_dockerfile
-    # No defaults: scripts/build_verifier_image.py passes the pinned_clis.toml rows.
-    assert "ARG CODEX_CLI_VERSION\n" in platform_dockerfile
-    assert "ARG CLAUDE_CODE_VERSION\n" in platform_dockerfile
+    # Judge CLIs come from pinned_clis.toml through the digest-checking installer.
+    assert "ARG JUDGE_CLIS\n" in platform_dockerfile
+    assert "RUN python -I /opt/ge/install_judge_clis.py" in platform_dockerfile
     assert '"duckdb==1.5.5"' in platform_dockerfile
     assert '"jsonpath-ng==1.8.0"' in platform_dockerfile
     assert '"icalendar==7.2.2"' in platform_dockerfile
@@ -237,16 +237,6 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
     assert '"pydantic-settings==2.15.0"' in platform_dockerfile
     assert '"pyyaml==6.0.3"' in platform_dockerfile
     assert "sensitive-key-policy.json" in platform_dockerfile
-    assert '"@openai/codex@${CODEX_CLI_VERSION}"' in platform_dockerfile
-    assert '"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"' in platform_dockerfile
-    assert (
-        'test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"'
-        in platform_dockerfile
-    )
-    assert (
-        'test "$(claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)"'
-        in platform_dockerfile
-    )
     assert "ge-rewardkit --help > /dev/null" in platform_dockerfile
     verifier_script = (task_dir / "tests" / "test.sh").read_text()
     assert 'ge-rewardkit "$rewardkit_tests_dir"' in verifier_script

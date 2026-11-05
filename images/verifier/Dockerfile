@@ -9,7 +9,7 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.6 -- codex, claude-code and agy at their pinned_clis.toml releases (asserted
+# TAG 0.4.6 -- each CLI judge from its digest-checked pinned_clis.toml artifact (asserted
 #   against JUDGE_MINIMUMS) and RewardKit holding them there; 0.4.5 stays as published.
 # TAG 0.4.5 -- ca-certificates from trixie-security (no emSign G3 root) and uv 0.13.5
 #   for the eMudhra compromise (okf/research/aikido-2026-10-23.md).
@@ -85,58 +85,16 @@ ENV UV_SYSTEM_PYTHON=1 \
 # --- pinned dependency set --------------------------------------------------
 # Every version is exact. A verifier image whose dependency floats is a verifier
 # whose grades are not reproducible, which defeats the point of pinning the
-# image at all. The judge CLIs take theirs from `pinned_clis.toml`, via the build script.
-ARG CODEX_CLI_VERSION
-ARG CLAUDE_CODE_VERSION
+# image at all. Bump these deliberately and ship a new image tag.
+RUN test "$(node --version)" = "v24.22.1" && test "$(npm --version)" = "11.19.1"
 
-# agy has no npm package and no `==` to pin: the vendor's own installer
-# (`curl https://antigravity.google/cli/install.sh | bash`) asks an auto-updater
-# for "latest" and the binary then self-updates in the background, which is a
-# range wearing a pin's clothing twice over. The GitHub release assets under a
-# tag are the one immutable, publicly addressable form of the same build, so
-# that is what is fetched -- and the sha256 below is checked before the archive
-# is unpacked, so the tag alone is not what is trusted. The URLs and digests are
-# the agy row's linux-x86_64 and linux-arm64 artifacts in `pinned_clis.toml`.
-ARG AGY_CLI_VERSION
-ARG AGY_URL_AMD64
-ARG AGY_URL_ARM64
-ARG AGY_SHA256_AMD64
-ARG AGY_SHA256_ARM64
+# --- judge CLIs ----------------------------------------------------------------
+# `JUDGE_CLIS` holds each CLI judge's `pinned_clis.toml` artifact per architecture; each
+# download is digest-checked before it is unpacked, and its binary must report the pin.
+ARG JUDGE_CLIS
 ARG TARGETARCH
-
-# RewardKit's approved judges shell out to their respective CLIs. Keep those
-# executables in the same versioned image as ge-rewardkit so every generated
-# verifier inherits both the resilient dimension boundary and exact judges.
-RUN test -n "${CODEX_CLI_VERSION}" && test -n "${CLAUDE_CODE_VERSION}" \
-    && test "$(node --version)" = "v24.22.1" \
-    && test "$(npm --version)" = "11.19.1" \
-    && npm install --global \
-        "@openai/codex@${CODEX_CLI_VERSION}" \
-        "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-    && test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}" \
-    && test "$(claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)" \
-    && rm -rf /root/.npm
-
-# The archive holds a single executable named `antigravity`; RewardKit invokes
-# it as `agy` (`AntigravityCLI.cli_name`), so it is installed under that name.
-# Downloaded with Python rather than curl so the image gains no new package for
-# a build-time-only fetch, and so the digest check is in the same expression as
-# the download.
-RUN python -c "\
-import hashlib, os, sys, tarfile, urllib.request;\
-arch = (os.environ.get('TARGETARCH') or 'amd64').upper();\
-sys.exit(f'unsupported TARGETARCH={arch}') if arch not in ('AMD64', 'ARM64') else None;\
-url, expected = os.environ['AGY_URL_' + arch], os.environ['AGY_SHA256_' + arch];\
-asset = url.rsplit('/', 1)[-1];\
-payload = urllib.request.urlopen(url, timeout=300).read();\
-actual = hashlib.sha256(payload).hexdigest();\
-sys.exit(f'agy {asset}: sha256 {actual} != pinned {expected}') if actual != expected else None;\
-open('/tmp/agy.tar.gz','wb').write(payload);\
-tarfile.open('/tmp/agy.tar.gz').extract('antigravity', '/tmp', filter='data');\
-print('agy archive verified:', asset, actual)" \
-    && install -m 0755 /tmp/antigravity /usr/local/bin/agy \
-    && rm -f /tmp/agy.tar.gz /tmp/antigravity \
-    && test "$(agy --version)" = "${AGY_CLI_VERSION}"
+COPY images/verifier/install_judge_clis.py /opt/ge/install_judge_clis.py
+RUN python -I /opt/ge/install_judge_clis.py /usr/local/bin && rm -rf /opt/ge
 
 # The RewardKit wheel is built from the commit ge-core declares and staged into
 # the build context by `scripts/build_verifier_image.py`. No version appears
@@ -226,8 +184,9 @@ host = sorted(v for v in os.environ['HOST_JUDGES'].split(',') if v);\
 unoffered = sorted(v for v in os.environ.get('UNOFFERED_JUDGES', '').split(',') if v);\
 assert container == sorted(host + unoffered), \
     f'judge registry parity: container={container} host={host} unoffered={unoffered}';\
-missing = [j for j in host if not __import__('shutil').which(\
-    {'claude-code': 'claude'}.get(j, j))];\
+from rewardkit.judge_clis import JUDGE_CLIS;\
+missing = [j for j in host if j in JUDGE_CLIS and not __import__('shutil').which(\
+    JUDGE_CLIS[j].binary)];\
 assert not missing, f'registered judges with no CLI in the image: {missing}';\
 print('judge parity ok:', container)"
 
@@ -237,8 +196,9 @@ print('judge parity ok:', container)"
 ARG JUDGE_MINIMUMS
 RUN test -n "${JUDGE_MINIMUMS}" && python -c "\
 import os, re, subprocess;\
+from rewardkit.judge_clis import JUDGE_CLIS;\
 key = lambda v: (tuple(int(p) for p in v.partition('-')[0].split('.')), 0 if '-' in v else 1);\
-run = lambda judge: subprocess.run([{'claude-code': 'claude'}.get(judge, judge), '--version'],\
+run = lambda judge: subprocess.run([JUDGE_CLIS[judge].binary, '--version'],\
     capture_output=True, text=True, check=True).stdout;\
 pairs = [pair.split('=') for pair in os.environ['JUDGE_MINIMUMS'].split(',')];\
 found = {j: re.search(r'\b(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\b', run(j)) for j, _ in pairs};\
@@ -269,7 +229,7 @@ open('/etc/ge-verifier.json','w').write(json.dumps({\
 'python': __import__('platform').python_version(),\
 'rewardkit_commit': os.environ['REWARDKIT_COMMIT'].lower(),\
 'judges': sorted(known_agents()),\
-'agy_version': os.environ['AGY_CLI_VERSION'],\
+'judge_clis': dict(p.split('=') for p in os.environ['JUDGE_MINIMUMS'].split(',')),\
 'packages': {p: md.version(p) for p in pkgs}}, indent=2, sort_keys=True))"
 
 # --- self-check --------------------------------------------------------------
@@ -308,7 +268,6 @@ LABEL org.opencontainers.image.title="ge-verifier" \
       com.generalenvironments.verifier.image-version="${IMAGE_VERSION}" \
       com.generalenvironments.verifier.judges="${HOST_JUDGES}" \
       com.generalenvironments.verifier.rewardkit-commit="${REWARDKIT_COMMIT}" \
-      com.generalenvironments.verifier.agy-version="${AGY_CLI_VERSION}" \
       com.generalenvironments.verifier.judge-minimums="${JUDGE_MINIMUMS}"
 
 CMD ["/tests/test.sh"]

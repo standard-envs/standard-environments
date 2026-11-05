@@ -48,8 +48,9 @@ since it is worth knowing what you are paying for:
 | `duckdb` | 50 MB | No — the database criteria |
 | `asyncpg`, `lxml`, `pillow`, `pypdf`, … | ~80 MB | No |
 | python:3.13-slim base + poppler | ~250 MB | No |
-| Node 24 + Codex/Claude judge CLIs at their `pinned_clis.toml` releases (0.4.6+) | build-dependent | No — approved agent judges shell out to them |
-| `agy` at its `pinned_clis.toml` release (Antigravity CLI, 0.4.0+; 1.1.21 until 0.4.5) | 208 MB | No — same reason; `REWARDKIT_JUDGE=agy` is an accepted selector |
+| Node 24 | build-dependent | Kept; since 0.4.6 no judge CLI is installed through npm |
+| codex and claude-code judge CLIs, each from its digest-checked `pinned_clis.toml` artifact (0.4.6+; npm until 0.4.5) | build-dependent | No — approved agent judges shell out to them |
+| `agy` from its digest-checked `pinned_clis.toml` artifact (Antigravity CLI, 0.4.0+; 1.1.21 until 0.4.5) | 208 MB | No — same reason; `REWARDKIT_JUDGE=agy` is an accepted selector |
 
 `markitdown` arrives with `harbor-rewardkit[all]` and is what a **judge** uses
 to read a `.docx`/`.pdf`/`.xlsx` listed in `[judge] files`. Dropping to
@@ -121,7 +122,8 @@ Two layers, both deliberate:
 
 `/etc/ge-verifier.json` inside the image records the image version, the Python
 version, the resolved version of all 21 pinned packages, and — from 0.4.0 — the
-RewardKit commit, the baked `agy` version, and the judge registry, so a stored
+RewardKit commit, the baked `agy` version (from 0.4.6, every baked judge CLI's
+version as `judge_clis`), and the judge registry, so a stored
 grade can be traced to exactly what produced it without the registry still
 holding the tag:
 

@@ -31,8 +31,8 @@ Two other values travel the same way, for the same reason:
   selector the platform accepts fails to build rather than failing a paid run.
 * `IMAGE_VERSION` -- the tag, recorded inside the image so a stored grade can
   be traced without the registry still holding it.
-* The judge CLIs -- codex, claude-code and agy at their `pinned_clis.toml` rows, and
-  `JUDGE_MINIMUMS`, the minimums the build asserts every baked CLI meets.
+* `JUDGE_CLIS` -- each CLI judge's per-architecture `pinned_clis.toml` artifacts, which
+  the image installs digest-checked, and `JUDGE_MINIMUMS`, the versions it asserts.
 
 Usage:
 
@@ -57,10 +57,12 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from rewardkit.judge_clis import JUDGE_CLIS
+
 from ge_core.harbor.pin import HarborPin
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
-from ge_core.pinned_clis import pinned_cli
+from ge_core.pinned_clis import Artifact, pinned_cli
 
 #: This file lives at `<repo>/scripts/`, and the docker build context is the
 #: repo root -- the build copies `packages/ge-core` and `packages/ge-criteria`
@@ -120,6 +122,14 @@ class BuildInputs:
         }
 
     def docker_command(self, passthrough: list[str]) -> list[str]:
+        reserved = sorted(
+            set(passthrough_build_args(passthrough)) & set(self.build_args())
+        )
+        if reserved:
+            raise PinMismatch(
+                f"passthrough --build-arg {', '.join(reserved)} would override what "
+                "this script derives; change its source (a pin, --image-version)"
+            )
         command = ["docker", "build", "-t", self.tag, "-f", str(DOCKERFILE)]
         for name, value in self.build_args().items():
             command += ["--build-arg", f"{name}={value}"]
@@ -236,35 +246,68 @@ def host_judges() -> tuple[str, ...]:
     return tuple(sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]))
 
 
-#: The Docker architecture each agy artifact target is fetched for.
-AGY_TARGETS = {"AMD64": "linux-x86_64", "ARM64": "linux-arm64"}
+def passthrough_build_args(passthrough: list[str]) -> list[str]:
+    """The names every `--build-arg` in *passthrough* sets, in either flag form."""
+    names = []
+    for index, flag in enumerate(passthrough):
+        if flag == "--build-arg" and index + 1 < len(passthrough):
+            names.append(passthrough[index + 1].split("=", 1)[0])
+        elif flag.startswith("--build-arg="):
+            names.append(flag.removeprefix("--build-arg=").split("=", 1)[0])
+    return names
+
+
+#: The Docker architecture each `pinned_clis.toml` Linux target is baked for.
+IMAGE_TARGETS = {"AMD64": "linux-x86_64", "ARM64": "linux-arm64"}
+
+
+def _artifact_spec(artifact: Artifact) -> dict[str, object]:
+    """One artifact as `install_judge_clis.py` reads it."""
+    return {
+        "url": artifact.url,
+        "digest": artifact.digest,
+        "member": artifact.member,
+        "helpers": list(artifact.helpers),
+        "companions": {
+            name: _artifact_spec(companion)
+            for name, companion in sorted(artifact.companions.items())
+        },
+    }
 
 
 def judge_cli_args() -> dict[str, str]:
-    """The baked judge CLIs and every CLI judge's minimum, from `pinned_clis.toml`."""
-    rows = {name: row for name in host_judges() if (row := pinned_cli(name))}
-    missing = {"codex", "claude-code", "agy"} - set(rows)
-    if missing:
-        raise PinMismatch(
-            f"pinned_clis.toml has no row for the judges {sorted(missing)}"
+    """`JUDGE_CLIS` and `JUDGE_MINIMUMS` for every CLI judge the platform offers; one
+    without a pinned row, a command name or an artifact per image arch stops it."""
+    judges = []
+    for name in host_judges():
+        if name not in JUDGE_CLIS:
+            continue
+        row, binary = pinned_cli(name), JUDGE_CLIS[name].binary
+        if row is None or not binary:
+            raise PinMismatch(
+                f"CLI judge {name} has no pinned_clis.toml row or command"
+            )
+        missing = [t for t in IMAGE_TARGETS.values() if t not in row.artifacts]
+        if missing:
+            raise PinMismatch(f"CLI judge {name} pins no artifact for {missing}")
+        artifacts = {
+            arch: _artifact_spec(row.artifacts[target])
+            for arch, target in IMAGE_TARGETS.items()
+        }
+        judges.append(
+            {
+                "judge": name,
+                "binary": binary,
+                "version": row.version,
+                "artifacts": artifacts,
+            }
         )
-    agy = rows["agy"]
-    args = {
-        "CODEX_CLI_VERSION": rows["codex"].version,
-        "CLAUDE_CODE_VERSION": rows["claude-code"].version,
-        "AGY_CLI_VERSION": agy.version,
-        "JUDGE_MINIMUMS": ",".join(
-            f"{n}={row.version}" for n, row in sorted(rows.items())
-        ),
+    if not judges:
+        raise PinMismatch("the platform offers no CLI judge to bake")
+    return {
+        "JUDGE_CLIS": json.dumps(judges, sort_keys=True),
+        "JUDGE_MINIMUMS": ",".join(f"{j['judge']}={j['version']}" for j in judges),
     }
-    for arch, target in AGY_TARGETS.items():
-        artifact = agy.artifacts.get(target)
-        algo, _, digest = artifact.digest.partition(":") if artifact else ("", "", "")
-        if artifact is None or algo != "sha256" or artifact.member != "antigravity":
-            raise PinMismatch(f"agy has no sha256 `antigravity` artifact for {target}")
-        args[f"AGY_URL_{arch}"] = artifact.url
-        args[f"AGY_SHA256_{arch}"] = digest
-    return args
 
 
 def resolve(image_version: str, repository: str, *, stage: bool = True) -> BuildInputs:
