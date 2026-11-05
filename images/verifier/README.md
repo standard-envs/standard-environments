@@ -48,8 +48,8 @@ since it is worth knowing what you are paying for:
 | `duckdb` | 50 MB | No — the database criteria |
 | `asyncpg`, `lxml`, `pillow`, `pypdf`, … | ~80 MB | No |
 | python:3.13-slim base + poppler | ~250 MB | No |
-| Node 24 + pinned Codex/Claude judge CLIs | build-dependent | No — approved agent judges shell out to them |
-| `agy` 1.1.21 (Antigravity CLI, 0.4.0+) | 208 MB | No — same reason; `REWARDKIT_JUDGE=agy` is an accepted selector |
+| Node 24 + Codex/Claude judge CLIs at their `pinned_clis.toml` releases (0.4.6+) | build-dependent | No — approved agent judges shell out to them |
+| `agy` at its `pinned_clis.toml` release (Antigravity CLI, 0.4.0+; 1.1.21 until 0.4.5) | 208 MB | No — same reason; `REWARDKIT_JUDGE=agy` is an accepted selector |
 
 `markitdown` arrives with `harbor-rewardkit[all]` and is what a **judge** uses
 to read a `.docx`/`.pdf`/`.xlsx` listed in `[judge] files`. Dropping to

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -336,26 +337,29 @@ VERIFIER_RUNNER_ENV = frozenset(
     {
         "LITELLM_DROP_PARAMS",
         "REWARDKIT_JUDGE_MIN_VERSION",
-        "REWARDKIT_JUDGE_MIN_ARTIFACT_URL",
-        "REWARDKIT_JUDGE_MIN_DIGEST",
-        "REWARDKIT_JUDGE_MIN_MEMBER",
+        "REWARDKIT_JUDGE_MIN_ARTIFACTS",
     }
 )
 
 
 def judge_minimum_env(judge: str) -> dict[str, str]:
-    """The verifier env holding CLI judge *judge* to its pinned release: the minimum and
-    the one digest-checked artifact a grader may install. Empty for a routed judge."""
+    """The verifier env holding CLI judge *judge* to its pinned release: the minimum
+    and, by `uname -m`, each Linux artifact a grader may install; empty when routed."""
     row = next((row for row in PINNED_CLIS if row.name == judge), None)
     if row is None:
         return {}
     env = {"REWARDKIT_JUDGE_MIN_VERSION": row.version}
-    if (artifact := row.artifacts.get("linux-x86_64")) and artifact.member:
-        env |= {
-            "REWARDKIT_JUDGE_MIN_ARTIFACT_URL": artifact.url,
-            "REWARDKIT_JUDGE_MIN_DIGEST": artifact.digest,
-            "REWARDKIT_JUDGE_MIN_MEMBER": artifact.member,
+    artifacts = {
+        _UNAME_MACHINE.get(arch, arch): {
+            "url": artifact.url,
+            "digest": artifact.digest,
+            "member": artifact.member,
         }
+        for target, artifact in row.artifacts.items()
+        if artifact.member and (arch := target.removeprefix("linux-")) != target
+    }
+    if artifacts:
+        env["REWARDKIT_JUDGE_MIN_ARTIFACTS"] = json.dumps(artifacts, sort_keys=True)
     return env
 
 
@@ -364,6 +368,10 @@ def plugin_harnesses() -> tuple[str, ...]:
     return tuple(
         row.run.harbor_agent or row.name for row in PINNED_CLIS if row.run is not None
     )
+
+
+#: `uname -m` inside a Linux container, by the arch an artifact target names.
+_UNAME_MACHINE = {"arm64": "aarch64"}
 
 
 def current_platform() -> str:

@@ -214,9 +214,9 @@ def test_a_verifier_with_the_runners_litellm_and_minimum_version_env_is_retained
             **judge,
             "LITELLM_DROP_PARAMS": "true",
             "REWARDKIT_JUDGE_MIN_VERSION": "2.1.296",
-            "REWARDKIT_JUDGE_MIN_ARTIFACT_URL": "https://example.test/claude.tgz",
-            "REWARDKIT_JUDGE_MIN_DIGEST": "sha512:abc",
-            "REWARDKIT_JUDGE_MIN_MEMBER": "package/claude",
+            "REWARDKIT_JUDGE_MIN_ARTIFACTS": json.dumps(
+                {"x86_64": {"url": "https://example.test/claude.tgz"}}
+            ),
         }
     }
     options = {

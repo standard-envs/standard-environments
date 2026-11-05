@@ -31,6 +31,8 @@ Two other values travel the same way, for the same reason:
   selector the platform accepts fails to build rather than failing a paid run.
 * `IMAGE_VERSION` -- the tag, recorded inside the image so a stored grade can
   be traced without the registry still holding it.
+* The judge CLIs -- codex, claude-code and agy at their `pinned_clis.toml` rows, and
+  `JUDGE_MINIMUMS`, the minimums the build asserts every baked CLI meets.
 
 Usage:
 
@@ -58,6 +60,7 @@ from pathlib import Path
 from ge_core.harbor.pin import HarborPin
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
+from ge_core.pinned_clis import pinned_cli
 
 #: This file lives at `<repo>/scripts/`, and the docker build context is the
 #: repo root -- the build copies `packages/ge-core` and `packages/ge-criteria`
@@ -100,6 +103,8 @@ class BuildInputs:
     unoffered_judges: str
     #: The LiteLLM version `uv.lock` resolves, so the judges run the platform's pin.
     litellm_version: str
+    #: The judge CLI build arguments, each from its `pinned_clis.toml` row.
+    judge_clis: dict[str, str]
     image_version: str
     tag: str
 
@@ -110,6 +115,7 @@ class BuildInputs:
             "HOST_JUDGES": self.host_judges,
             "UNOFFERED_JUDGES": self.unoffered_judges,
             "LITELLM_VERSION": self.litellm_version,
+            **self.judge_clis,
             "IMAGE_VERSION": self.image_version,
         }
 
@@ -230,6 +236,37 @@ def host_judges() -> tuple[str, ...]:
     return tuple(sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]))
 
 
+#: The Docker architecture each agy artifact target is fetched for.
+AGY_TARGETS = {"AMD64": "linux-x86_64", "ARM64": "linux-arm64"}
+
+
+def judge_cli_args() -> dict[str, str]:
+    """The baked judge CLIs and every CLI judge's minimum, from `pinned_clis.toml`."""
+    rows = {name: row for name in host_judges() if (row := pinned_cli(name))}
+    missing = {"codex", "claude-code", "agy"} - set(rows)
+    if missing:
+        raise PinMismatch(
+            f"pinned_clis.toml has no row for the judges {sorted(missing)}"
+        )
+    agy = rows["agy"]
+    args = {
+        "CODEX_CLI_VERSION": rows["codex"].version,
+        "CLAUDE_CODE_VERSION": rows["claude-code"].version,
+        "AGY_CLI_VERSION": agy.version,
+        "JUDGE_MINIMUMS": ",".join(
+            f"{n}={row.version}" for n, row in sorted(rows.items())
+        ),
+    }
+    for arch, target in AGY_TARGETS.items():
+        artifact = agy.artifacts.get(target)
+        algo, _, digest = artifact.digest.partition(":") if artifact else ("", "", "")
+        if artifact is None or algo != "sha256" or artifact.member != "antigravity":
+            raise PinMismatch(f"agy has no sha256 `antigravity` artifact for {target}")
+        args[f"AGY_URL_{arch}"] = artifact.url
+        args[f"AGY_SHA256_{arch}"] = digest
+    return args
+
+
 def resolve(image_version: str, repository: str, *, stage: bool = True) -> BuildInputs:
     spec = declared_rewardkit_spec()
     pin = HarborPin.parse(spec, distribution=REWARDKIT)
@@ -247,6 +284,7 @@ def resolve(image_version: str, repository: str, *, stage: bool = True) -> Build
         host_judges=",".join(host_judges()),
         unoffered_judges=",".join(sorted(UNOFFERED_REWARDKIT_JUDGES)),
         litellm_version=locked_litellm_version(),
+        judge_clis=judge_cli_args(),
         image_version=image_version,
         tag=f"{repository}:{image_version}",
     )

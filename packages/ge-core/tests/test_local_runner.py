@@ -2270,7 +2270,7 @@ def test_the_pins_reach_harbors_job_verifier_env_the_channel_it_trusts(
     job = JobConfig.model_validate(config)
 
     expected = judge_minimum_env("claude-code")
-    assert expected["REWARDKIT_JUDGE_MIN_ARTIFACT_URL"].startswith("https://")
+    assert "aarch64" in json.loads(expected["REWARDKIT_JUDGE_MIN_ARTIFACTS"])
     for name, value in expected.items():
         assert job.verifier.env[name] == value
     assert job.verifier.env["REWARDKIT_JUDGE"] == "claude-code"

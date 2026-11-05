@@ -307,6 +307,68 @@ def test_the_build_default_tag_is_the_scaffold_default() -> None:
     assert parser_defaults.tag == DEFAULT_VERIFIER_IMAGE
 
 
+def test_the_build_bakes_each_judge_cli_at_its_pinned_minimum() -> None:
+    """The image's codex, claude-code and agy, and the minimums it asserts, are the
+    `pinned_clis.toml` rows the runner holds graders to, so offline grading needs no
+    install."""
+    from ge_core.pinned_clis import judge_minimum_env, pinned_cli
+
+    args = _build_script().resolve("0.4.0", "ge-verifier", stage=False).build_args()
+    assert args["CODEX_CLI_VERSION"] == pinned_cli("codex").version
+    assert args["CLAUDE_CODE_VERSION"] == pinned_cli("claude-code").version
+    assert args["AGY_CLI_VERSION"] == pinned_cli("agy").version
+    minimums = dict(pair.split("=") for pair in args["JUDGE_MINIMUMS"].split(","))
+    assert minimums == {
+        judge: judge_minimum_env(judge)["REWARDKIT_JUDGE_MIN_VERSION"]
+        for judge in expected_judges()
+    }
+    for arch, target in (("AMD64", "linux-x86_64"), ("ARM64", "linux-arm64")):
+        artifact = pinned_cli("agy").artifacts[target]
+        assert args[f"AGY_URL_{arch}"] == artifact.url
+        assert f"sha256:{args[f'AGY_SHA256_{arch}']}" == artifact.digest
+
+
+def test_an_agy_row_without_an_arm64_archive_stops_the_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each image architecture fetches agy from its own pinned archive, so a row that
+    lacks one fails the build instead of baking another architecture's binary."""
+    from dataclasses import replace
+
+    from ge_core.pinned_clis import pinned_cli
+
+    build_script = _build_script()
+    agy = pinned_cli("agy")
+    assert agy is not None
+    amd64_only = replace(agy, artifacts={"linux-x86_64": agy.artifacts["linux-x86_64"]})
+    monkeypatch.setattr(
+        build_script,
+        "pinned_cli",
+        lambda name: amd64_only if name == "agy" else pinned_cli(name),
+    )
+
+    with pytest.raises(build_script.PinMismatch, match="artifact for linux-arm64"):
+        build_script.judge_cli_args()
+
+
+def test_the_dockerfile_takes_the_judge_clis_only_from_the_build() -> None:
+    """No judge CLI version or digest has a default the build could fall back to, and
+    the build asserts each baked CLI meets its minimum."""
+    text = VERIFIER_DOCKERFILE.read_text()
+    for name in (
+        "CODEX_CLI_VERSION",
+        "CLAUDE_CODE_VERSION",
+        "AGY_CLI_VERSION",
+        "AGY_URL_AMD64",
+        "AGY_URL_ARM64",
+        "AGY_SHA256_AMD64",
+        "AGY_SHA256_ARM64",
+        "JUDGE_MINIMUMS",
+    ):
+        assert re.search(rf"^ARG {name}$", text, re.MULTILINE), name
+    assert "judge CLIs below their minimum" in text
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()

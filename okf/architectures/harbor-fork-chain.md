@@ -222,21 +222,24 @@ this fails at the pin move.
 
 ## 2026-11-04 pin move for the judge CLI minimum
 
-The pin moved from `d8fa519c` to `184debdd`, the head of `patched/v0.24.0` after harbor-patches PRs
-71, 72 and 73 merged (the branch also carries `93b63825`, the sldbench scoring change). Before
+The pin moved from `d8fa519c` to `72603e0f`, the head of `patched/v0.24.0` after harbor-patches PRs
+71, 72, 73 and 75 merged (the branch also carries `93b63825`, the sldbench scoring change, and
+PR 74, langgraph's ATIF trajectory with embedded subagent runs). Before
 `test.sh`, Harbor's verifier runs `judge_cli_minimum.py` in the grading container through the same
 exec, user and env as `test.sh`, whatever the image bakes: a judge CLI below
-`REWARDKIT_JUDGE_MIN_VERSION` is replaced by the pinned artifact
-(`REWARDKIT_JUDGE_MIN_ARTIFACT_URL`, `_DIGEST`, `_MEMBER`) once its sha256 or sha512 matches and the
-staged binary reports the minimum, and otherwise the trial fails with `judge_cli_stale: <cli>
-<found> is below the minimum <min>` instead of a missing reward file. Harbor reads the pins only
-from the job's `verifier.env`, where `_credential_channels` puts them from `pinned_clis.toml` for
-every CLI judge; a task's or step's own pins are dropped. rewardkit's `enforce_judge_minimum`
-(`rewardkit/judge_minimum.py`) holds the selected judge the same way inside graders that use it.
-`LITELLM_DROP_PARAMS=true` is injected for every verifier alongside it.
-`test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum` in
-`packages/ge-core/tests/test_harbor_pin.py` runs the installed rewardkit against stale, current and
-absent CLIs, so a later replay that loses this fails at the pin move.
+`REWARDKIT_JUDGE_MIN_VERSION` is replaced by the pinned artifact for the container's `uname -m`
+(`REWARDKIT_JUDGE_MIN_ARTIFACTS`, a JSON object of `url`, `digest` and `member` per architecture)
+once its sha256 or sha512 matches and the staged binary reports the minimum. A machine with no
+pinned artifact, or a failed install, fails the trial with `judge_cli_stale: <cli> <found> is below
+the minimum <min>` instead of a missing reward file. Harbor reads the pins only from the job's
+`verifier.env`, where `_credential_channels` puts them from `pinned_clis.toml` for every CLI judge
+(each `linux-*` artifact); a task's or step's own pins are dropped. rewardkit's
+`enforce_judge_minimum` (`rewardkit/judge_minimum.py`) holds the selected judge the same way inside
+graders that use it. `LITELLM_DROP_PARAMS=true` is injected for every verifier alongside it.
+`test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum` and
+`test_the_pinned_rewardkit_installs_the_digest_checked_artifact` in
+`packages/ge-core/tests/test_harbor_pin.py` run the installed rewardkit, so a later replay that
+loses this fails at the pin move.
 
 ## 2026-11-02 pin move for SRV targets
 

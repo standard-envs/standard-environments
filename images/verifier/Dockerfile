@@ -9,8 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.6 -- Harbor / RewardKit at 184debdd, which hold a CLI judge to its pinned release
-#   (digest-checked artifact, else judge_cli_stale); 0.4.5 stays as published.
+# TAG 0.4.6 -- codex, claude-code and agy at their pinned_clis.toml releases (asserted
+#   against JUDGE_MINIMUMS) and RewardKit holding them there; 0.4.5 stays as published.
 # TAG 0.4.5 -- ca-certificates from trixie-security (no emSign G3 root) and uv 0.13.5
 #   for the eMudhra compromise (okf/research/aikido-2026-10-23.md).
 # TAG 0.4.4 -- Node 24.22.1 (npm 11.19.1) and Pillow 13.0.0 for the 2026-10-20 security
@@ -85,9 +85,9 @@ ENV UV_SYSTEM_PYTHON=1 \
 # --- pinned dependency set --------------------------------------------------
 # Every version is exact. A verifier image whose dependency floats is a verifier
 # whose grades are not reproducible, which defeats the point of pinning the
-# image at all. Bump these deliberately and ship a new image tag.
-ARG CODEX_CLI_VERSION=0.147.0
-ARG CLAUDE_CODE_VERSION=2.1.234
+# image at all. The judge CLIs take theirs from `pinned_clis.toml`, via the build script.
+ARG CODEX_CLI_VERSION
+ARG CLAUDE_CODE_VERSION
 
 # agy has no npm package and no `==` to pin: the vendor's own installer
 # (`curl https://antigravity.google/cli/install.sh | bash`) asks an auto-updater
@@ -95,20 +95,20 @@ ARG CLAUDE_CODE_VERSION=2.1.234
 # range wearing a pin's clothing twice over. The GitHub release assets under a
 # tag are the one immutable, publicly addressable form of the same build, so
 # that is what is fetched -- and the sha256 below is checked before the archive
-# is unpacked, so the tag alone is not what is trusted.
-#
-# 1.1.21 is the version measured on the host that authored the agy backend
-# (`agy --version` -> 1.1.21), which is the CLI surface `AntigravityCLI` in the
-# pinned RewardKit was written against.
-ARG AGY_CLI_VERSION=1.1.21
-ARG AGY_SHA256_AMD64=4806a347119d36be6d8ab5cc3f03319bc6aa8407a8d9203de7976a42954cabde
-ARG AGY_SHA256_ARM64=8626b97aec1ef96abdabd234c0b8259a2fdf2a3f3918c927641f8c821342d5e4
+# is unpacked, so the tag alone is not what is trusted. The URLs and digests are
+# the agy row's linux-x86_64 and linux-arm64 artifacts in `pinned_clis.toml`.
+ARG AGY_CLI_VERSION
+ARG AGY_URL_AMD64
+ARG AGY_URL_ARM64
+ARG AGY_SHA256_AMD64
+ARG AGY_SHA256_ARM64
 ARG TARGETARCH
 
 # RewardKit's approved judges shell out to their respective CLIs. Keep those
 # executables in the same versioned image as ge-rewardkit so every generated
 # verifier inherits both the resilient dimension boundary and exact judges.
-RUN test "$(node --version)" = "v24.22.1" \
+RUN test -n "${CODEX_CLI_VERSION}" && test -n "${CLAUDE_CODE_VERSION}" \
+    && test "$(node --version)" = "v24.22.1" \
     && test "$(npm --version)" = "11.19.1" \
     && npm install --global \
         "@openai/codex@${CODEX_CLI_VERSION}" \
@@ -124,13 +124,10 @@ RUN test "$(node --version)" = "v24.22.1" \
 # the download.
 RUN python -c "\
 import hashlib, os, sys, tarfile, urllib.request;\
-arch = os.environ.get('TARGETARCH') or 'amd64';\
-assets = {'amd64': ('agy_cli_linux_x64.tar.gz', os.environ['AGY_SHA256_AMD64']),\
-          'arm64': ('agy_cli_linux_arm64.tar.gz', os.environ['AGY_SHA256_ARM64'])};\
-sys.exit(f'unsupported TARGETARCH={arch}') if arch not in assets else None;\
-asset, expected = assets[arch];\
-url = 'https://github.com/google-antigravity/antigravity-cli/releases/download/'\
-      + os.environ['AGY_CLI_VERSION'] + '/' + asset;\
+arch = (os.environ.get('TARGETARCH') or 'amd64').upper();\
+sys.exit(f'unsupported TARGETARCH={arch}') if arch not in ('AMD64', 'ARM64') else None;\
+url, expected = os.environ['AGY_URL_' + arch], os.environ['AGY_SHA256_' + arch];\
+asset = url.rsplit('/', 1)[-1];\
 payload = urllib.request.urlopen(url, timeout=300).read();\
 actual = hashlib.sha256(payload).hexdigest();\
 sys.exit(f'agy {asset}: sha256 {actual} != pinned {expected}') if actual != expected else None;\
@@ -234,6 +231,22 @@ missing = [j for j in host if not __import__('shutil').which(\
 assert not missing, f'registered judges with no CLI in the image: {missing}';\
 print('judge parity ok:', container)"
 
+# --- judge minimums ----------------------------------------------------------
+# `JUDGE_MINIMUMS` is each CLI judge's `pinned_clis.toml` release, the minimum the
+# runner holds graders to, so an offline verifier never needs to install one.
+ARG JUDGE_MINIMUMS
+RUN test -n "${JUDGE_MINIMUMS}" && python -c "\
+import os, re, subprocess;\
+key = lambda v: (tuple(int(p) for p in v.partition('-')[0].split('.')), 0 if '-' in v else 1);\
+run = lambda judge: subprocess.run([{'claude-code': 'claude'}.get(judge, judge), '--version'],\
+    capture_output=True, text=True, check=True).stdout;\
+pairs = [pair.split('=') for pair in os.environ['JUDGE_MINIMUMS'].split(',')];\
+found = {j: re.search(r'\b(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\b', run(j)) for j, _ in pairs};\
+low = [f'{j} {found[j] and found[j].group(1)} < {m}' for j, m in pairs\
+    if not (found[j] and key(found[j].group(1)) >= key(m))];\
+assert not low, f'judge CLIs below their minimum: {low}';\
+print('judge minimums ok:', {j: found[j].group(1) for j, _ in pairs})"
+
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
@@ -295,6 +308,7 @@ LABEL org.opencontainers.image.title="ge-verifier" \
       com.generalenvironments.verifier.image-version="${IMAGE_VERSION}" \
       com.generalenvironments.verifier.judges="${HOST_JUDGES}" \
       com.generalenvironments.verifier.rewardkit-commit="${REWARDKIT_COMMIT}" \
-      com.generalenvironments.verifier.agy-version="${AGY_CLI_VERSION}"
+      com.generalenvironments.verifier.agy-version="${AGY_CLI_VERSION}" \
+      com.generalenvironments.verifier.judge-minimums="${JUDGE_MINIMUMS}"
 
 CMD ["/tests/test.sh"]

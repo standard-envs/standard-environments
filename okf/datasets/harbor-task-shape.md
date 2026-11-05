@@ -71,7 +71,7 @@ Harbor requires the directory even when `[environment].docker_image` selects a p
 Holds `solve.sh`, which onboarding runs to prove the task is solvable and that the verifier scores it.
 
 ### 5. `tests/`
-Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.6` from 2026-10-26, which carries RewardKit 0.2.1, pins LiteLLM, runs Node 24.22.1 and Pillow 13.0.0, and adds the security repo's `ca-certificates`; uv 0.13.5 installs its packages at build time and is deleted before the image is finished) and copies `tests/` to `/tests`.
+Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.6` from 2026-11-04, which bakes codex, claude-code and agy at their `pinned_clis.toml` releases, the minimum the runner holds graders to, so an offline verifier needs no install; like 0.4.5 from 2026-10-26 it carries RewardKit 0.2.1, pins LiteLLM, runs Node 24.22.1 and Pillow 13.0.0, and adds the security repo's `ca-certificates`, and uv 0.13.5 installs its packages at build time and is deleted before the image is finished) and copies `tests/` to `/tests`.
 
 ## Artifact Boundary Hand-off
 

@@ -227,8 +227,9 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
         in platform_dockerfile
     )
     assert 'test "$(node --version)" = "v24.22.1"' in platform_dockerfile
-    assert "ARG CODEX_CLI_VERSION=0.147.0" in platform_dockerfile
-    assert "ARG CLAUDE_CODE_VERSION=2.1.234" in platform_dockerfile
+    # No defaults: scripts/build_verifier_image.py passes the pinned_clis.toml rows.
+    assert "ARG CODEX_CLI_VERSION\n" in platform_dockerfile
+    assert "ARG CLAUDE_CODE_VERSION\n" in platform_dockerfile
     assert '"duckdb==1.5.5"' in platform_dockerfile
     assert '"jsonpath-ng==1.8.0"' in platform_dockerfile
     assert '"icalendar==7.2.2"' in platform_dockerfile

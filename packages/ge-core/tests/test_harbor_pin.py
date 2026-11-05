@@ -576,15 +576,16 @@ def test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum(
 ) -> None:
     """With no artifact to install, the installed rewardkit refuses a stale CLI by name,
     leaves a current one alone and an absent one to its backend's installer."""
-    from rewardkit import agents
+    from rewardkit import agents, judge_minimum
 
+    # Each test is its own grading process: no earlier failed install is remembered.
+    monkeypatch.setattr(judge_minimum, "_FAILED", {})
     bin_dir = _codex_cli(tmp_path / "bin", baked) if baked else tmp_path / "empty"
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
     monkeypatch.setenv("REWARDKIT_JUDGE_MIN_VERSION", "0.159.2")
-    for name in ("ARTIFACT_URL", "DIGEST", "MEMBER"):
-        monkeypatch.delenv(f"REWARDKIT_JUDGE_MIN_{name}", raising=False)
+    monkeypatch.delenv("REWARDKIT_JUDGE_MIN_ARTIFACTS", raising=False)
 
     if refused:
         with pytest.raises(
@@ -593,3 +594,51 @@ def test_the_pinned_rewardkit_holds_the_judge_cli_to_the_minimum(
             agents.enforce_judge_minimum("codex")
     else:
         agents.enforce_judge_minimum("codex")
+
+
+def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale CLI is replaced from the runner's artifact for this machine, served from
+    a local archive with a known digest, so the install path runs with no network."""
+    import hashlib
+    import io
+    import platform
+    import tarfile
+
+    from rewardkit import agents, judge_minimum
+
+    body = b"#!/bin/sh\necho 'codex-cli 0.159.2'\n"
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        info = tarfile.TarInfo("codex-bin")
+        info.size = len(body)
+        tar.addfile(info, io.BytesIO(body))
+    payload = archive.getvalue()
+    url = "https://artifacts.test/codex.tar.gz"
+    served: list[str] = []
+
+    def serve(requested: str, *_args: object, **_kwargs: object) -> io.BytesIO:
+        """Answer the one pinned URL from memory, recording that it was asked."""
+        served.append(requested)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(judge_minimum.urllib.request, "urlopen", serve)
+    monkeypatch.setattr(judge_minimum, "_FAILED", {})
+    stale = _codex_cli(tmp_path / "bin", "0.150.1")
+    monkeypatch.setenv("PATH", f"{stale}:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("JUDGE_BIN_DIR", str(tmp_path / "installed"))
+    monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
+    monkeypatch.setenv("REWARDKIT_JUDGE_MIN_VERSION", "0.159.2")
+    digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+    pinned = {"url": url, "digest": digest, "member": "codex-bin"}
+    monkeypatch.setenv(
+        "REWARDKIT_JUDGE_MIN_ARTIFACTS", json.dumps({platform.machine(): pinned})
+    )
+
+    agents.enforce_judge_minimum("codex")
+
+    assert served == [url]
+    assert agents.cli_version("codex") == "0.159.2"
+    assert (tmp_path / "installed" / "codex").read_bytes() == body

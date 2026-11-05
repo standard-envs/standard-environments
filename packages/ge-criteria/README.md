@@ -23,9 +23,9 @@ register into the same global factory registry. They accept the same
 ## What rewardkit already covers (do not reimplement)
 
 Rewardkit ships **23** built-in criteria. It comes from the harbor-patches fork that
-ge-core pins (`harbor-rewardkit` 0.2.1 at `184debdd` in `uv.lock`), not from PyPI. The
+ge-core pins (`harbor-rewardkit` 0.2.1 at `72603e0f` in `uv.lock`), not from PyPI. The
 23 below are the public modules in its `rewardkit/criteria/` (recounted 2026-11-02 at
-`d8fa519c`; that folder is unchanged through `184debdd`). Before adding anything here,
+`d8fa519c`; that folder is unchanged through `72603e0f`). Before adding anything here,
 check this list:
 
 | Family | Built-ins |
