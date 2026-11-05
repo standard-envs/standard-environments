@@ -79,8 +79,8 @@ const patches: Patch[] = [
 \t\t\tkind: Unauthorized, message: "Replicated read token expired.", origin: ZeroCache
 \t\t}, "warn"));
 \t}
-\t// A review classified this as polling; only failed authorization work arms it.
-\t// Quiet and successful views arm none; WAL stays fenced until authorization succeeds.
+\t// Only failed authorization work arms retries; quiet or successful views arm none.
+\t// WAL stays fenced until authorization succeeds.
 \t/** Retry failed authorization without scheduling reads for quiet views. */
 \t#retryAuthorization() {
 \t\tif (this.#geAuthorizationRetry) return;
