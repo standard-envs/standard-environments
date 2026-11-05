@@ -130,7 +130,9 @@ Improvement issues (2026-11-01) are published from `improvement_issues`, named c
 
 The isolated `services/zero/proof/auth-events.ts` experiment (2026-11-05) applies a
 source-hash-checked `proof/auth-events-patch.ts` patch to Zero 1.11.1 in its own
-worktree; the production image copies only `src`. Its access transaction
+worktree; the production image copies only `src`. The patcher rejects roots outside
+`.worktrees` before writing; proof cleanup attempts every owned resource and reports
+close failures. Its access transaction
 bumps a published fixture revision. The cache compares revisions from the old and
 new SQLite snapshots before delivering any data changes, clears cached permission
 filters and runs connection validation plus full retransforms under its existing

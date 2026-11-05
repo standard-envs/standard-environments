@@ -9,9 +9,9 @@ const sourceRoot = resolve(import.meta.dirname, '../node_modules/@rocicorp/zero'
 const files = ['zero-protocol/src/query-server.js', 'zero-cache/src/custom-queries/transform-query.js',
   ...['connection-context-manager', 'snapshotter', 'client-handler', 'view-syncer'].map(name => `zero-cache/src/services/view-syncer/${name}.js`)];
 
-/** Copy only patched package files into a disposable isolated-worktree fixture. */
-async function fixture(): Promise<{root: string; packageRoot: string; remove: () => Promise<void>}> {
-  const directory = join(homedir(), '.cache/ge-zero-events-proof/.worktrees');
+/** Copy patched package files into a disposable fixture. */
+async function fixture(isolated = true): Promise<{root: string; packageRoot: string; remove: () => Promise<void>}> {
+  const directory = join(homedir(), '.cache/ge-zero-events-proof', isolated ? '.worktrees' : 'outside-worktrees');
   await mkdir(directory, {recursive: true});
   const root = await mkdtemp(join(directory, 'patch-'));
   const packageRoot = join(root, 'node_modules/@rocicorp/zero');
@@ -76,5 +76,15 @@ test('a source-file symlink cannot patch another installation', async () => {
     await rm(path);
     await symlink(join(sourceRoot, 'out', files[0]), path);
     await assert.rejects(applyAuthEventsProofPatch(value.root), /refuses shared source files/);
+  } finally {await value.remove();}
+});
+
+test('a service root outside an isolated worktree is rejected before any write', async () => {
+  const value = await fixture(false);
+  try {
+    const paths = [join(value.packageRoot, 'package.json'), ...files.map(file => join(value.packageRoot, 'out', file))];
+    const before = await Promise.all(paths.map(path => readFile(path)));
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /requires an isolated worktree/);
+    assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), before);
   } finally {await value.remove();}
 });
