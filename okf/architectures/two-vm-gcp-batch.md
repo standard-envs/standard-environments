@@ -620,21 +620,31 @@ budget could age it out; the KEEP rule's note in `main.tf` records why that cann
 ## Live publication from the agent VM (414)
 
 The agent-phase VM no longer waits silently for Harbor to exit. `run_phase`
-starts `VmLivePublication` (`ge_core.live.vm`) beside the Harbor process: each
-tick (default one second) runs the docker lane's `TrialWatcher` over the job
-directory, writing every trial's `.ge-live/` exactly as the worker does, then
+starts `VmLivePublication` (`ge_core.live.vm`) beside the Harbor process. It
+subscribes before its startup scan, then Linux inotify or macOS FSEvents wake
+`TrialWatcher` for output and Harbor log changes. Existing ancestors cover output
+created later; parent subscriptions cover atomic replacement and file content.
+Generated `.ge-live` writes are excluded, so idle phases cause no timed scans.
+Each publication writes every trial's `.ge-live/` as the worker does, then
 `LiveRelayPush` mirrors what changed to `jobs/<job>/agent/live/` in the named
 object store: one object per durable step batch, `meta.json` on change and a
 bounded `harbor.log.tail`. The first pushed batch opens on the task instruction
 (`test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction`; the rule
-lives in the publisher, see the worker-loop runbook). A failed tick is logged and
-never ends the phase or the loop
-(`test_a_failing_tick_does_not_end_the_publication_loop`). The
+lives in the publisher, see the worker-loop runbook). Only failed publication
+attempts schedule a retry using the legacy interval argument; phase exit still
+flushes final output (`test_a_failing_tick_does_not_end_the_publication_loop`).
+Unsupported or failed native subscriptions log that live publication is unavailable
+and cannot fail a completed Harbor phase; the final snapshot remains authoritative.
+The pinned `watchfiles==1.2.0` private `RustNotify` guard accepts only `Recommended`
+and immediately closes any fallback ([fallback source](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L205-L225),
+[backend representation](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L330-L332)). The
 scrubber comes from the VM's own secret payload, the VM never seals (the API
 builds the final document when the stream closes, below), and the grader
 phase publishes nothing. Since 2026-09-23 the live modules and projectors reach
 the VM in the ge-core wheel the worker ships with the job, so a VM publishes with
-the launching worker's own live code; no image rebuild is involved.
+the launching worker's own live code. The native watcher dependency is in the
+runner image's frozen ge-core requirements; its first adoption requires that
+rebuilt image, while later code-only changes still travel in per-job wheels.
 
 Nothing on the worker sits between that prefix and the browser (ticket 445). The
 API opens the same named store (`job_logs.phase_named_store`, behind the estate

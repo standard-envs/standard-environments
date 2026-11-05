@@ -671,7 +671,10 @@ trusted broker independently checks the declared tool and active turn. Its stdio
 relay exchanges bounded, link-free files through the sandbox's existing HOME mount,
 without exposing the broker capability or opening another network listener. The broker
 keeps at most eight request tasks active and releases path bookkeeping when each
-task finishes, including failures and cancellation. Syntactically valid AGY events
+task finishes, including failures and cancellation. Removing the AGY mailbox
+polling remains blocked by the sandbox's missing host-write notifications
+([measured limitation](run-submission.md#agy-mailbox-notification-blocker-2026-11-05)).
+Syntactically valid AGY events
 remain in native traces, but non-object events and malformed step/result payloads
 are skipped while awaiting the next valid event; invalid JSON retains the transport
 disconnection behavior. Control

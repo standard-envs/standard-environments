@@ -89,3 +89,115 @@ async def test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction(
     assert (steps[0]["step_id"], steps[0]["source"]) == (1, "user")
     assert steps[0]["message"] == "Fix the failing parser test.\n"
     assert steps[1]["source"] == "agent"
+
+
+class _ObservedPublication(VmLivePublication):
+    """Expose publication attempts without requiring a cloud object store."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        """Retain a queue of snapshots for event synchronization."""
+        super().__init__(*args, **kwargs)
+        self.snapshots: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
+
+    async def tick(self) -> int:
+        """Record the source content visible to each publication attempt."""
+        source = self._output_dir / "trial" / "agent" / "stream"
+        await self.snapshots.put(
+            (
+                source.read_text() if source.exists() else "",
+                self._harbor_log.read_text() if self._harbor_log.exists() else "",
+            )
+        )
+        return 0
+
+
+async def test_native_publication_stays_idle_and_follows_new_output(
+    tmp_path: Path,
+) -> None:
+    """Absent output, atomic replacement and Harbor logs each wake publication."""
+    stop = asyncio.Event()
+    output = tmp_path / "jobs" / "output"
+    publication = _ObservedPublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=output,
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    runner = asyncio.create_task(publication.run(stop))
+    try:
+        assert await asyncio.wait_for(publication.snapshots.get(), 2) == ("", "")
+        async with asyncio.timeout(2):
+            while True:
+                try:
+                    await asyncio.wait_for(publication.snapshots.get(), 0.05)
+                except TimeoutError:
+                    break
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(publication.snapshots.get(), 0.05)
+        source = output / "trial" / "agent" / "stream"
+        source.parent.mkdir(parents=True)
+        source.write_text("first")
+        async with asyncio.timeout(2):
+            while (await publication.snapshots.get())[0] != "first":
+                pass
+        replacement = source.with_suffix(".partial")
+        replacement.write_text("second")
+        replacement.replace(source)
+        async with asyncio.timeout(2):
+            while (await publication.snapshots.get())[0] != "second":
+                pass
+        publication._harbor_log.write_text("harbor")
+        async with asyncio.timeout(2):
+            while (await publication.snapshots.get())[1] != "harbor":
+                pass
+        stop.set()
+        await asyncio.wait_for(runner, 2)
+        source.write_text("final")
+        await publication.finish()
+        async with asyncio.timeout(2):
+            while (await publication.snapshots.get())[0] != "final":
+                pass
+    finally:
+        stop.set()
+        await asyncio.wait_for(runner, 2)
+
+
+async def test_an_unavailable_native_backend_keeps_the_final_snapshot(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """Reject watchfiles polling fallback while allowing final phase publication."""
+    closed = []
+
+    class Fallback:
+        """Represent the pinned library's unsupported native backend fallback."""
+
+        def __init__(self, *args):
+            """Record no filesystem subscriptions in this backend test."""
+
+        def __repr__(self):
+            """Match watchfiles 1.2.0's fallback backend representation."""
+            return "RustNotify(Poll(PollWatcher))"
+
+        def close(self):
+            """Record cleanup of the rejected fallback instance."""
+            closed.append(True)
+
+    monkeypatch.setattr("ge_core.live.vm.RustNotify", Fallback)
+    publication = _ObservedPublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=tmp_path / "output",
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    await publication.run(asyncio.Event())
+    assert closed == [True]
+    assert "native live publication unavailable" in caplog.text
+    assert publication.snapshots.empty()
+    await publication.finish()
+    assert await publication.snapshots.get() == ("", "")
