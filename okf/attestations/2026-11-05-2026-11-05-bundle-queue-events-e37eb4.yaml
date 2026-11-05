@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-api-events"
+  at: "2026-11-05T16:32:41Z"
+  kind: reread
+  status: pass
+  method: "Read only the upload paragraph against stream_into and _QueueReader in bundle_stream.py; ran nine focused backpressure, consumer completion, cancellation and failed-close cases in test_bundle_stream.py. Other run-submission sections were not re-read."
+  details: "Upload backpressure now waits for dequeue or consumer completion notifications instead of a 5ms capacity poll."
