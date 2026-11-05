@@ -93,6 +93,7 @@ def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
         "PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=%h/.gitconfig GIT_NO_REPLACE_OBJECTS=1"
     ]
     # The recording can change nothing a credentialed step later runs or reads.
+    assert _setting(record, "NoNewPrivileges") == ["yes"]
     [readonly] = _setting(record, "ReadOnlyPaths")
     assert set(readonly.split()) == {
         SHARE,
@@ -116,13 +117,14 @@ def test_beast_records_main_s_map_each_night_then_publishes_it() -> None:
 def test_the_nightly_recording_cannot_read_credentials_or_change_what_publishes(
     tmp_path: Path,
 ) -> None:
-    """A user unit given the record unit's sandbox lines over a fake home can neither
-    read gh's config or SSH keys nor write the publisher, units or git config."""
+    """A user unit given the record unit's sandbox lines over a fake home reads no gh
+    config or SSH key, writes no publisher, unit or git config, and never gains root."""
     record = _unit("ge-coverage-map-record.service")
     [hidden] = _setting(record, "InaccessiblePaths")
     wanted = {"-%h/.config/gh", "-%h/.ssh", "-%h/.git-credentials", "-/usr/bin/gh"}
     assert set(hidden.split()) == wanted
     [readonly] = _setting(record, "ReadOnlyPaths")
+    [escalation] = _setting(record, "NoNewPrivileges")
     if platform.system() != "Linux" or shutil.which("systemd-run") is None:
         pytest.skip("needs a Linux user manager")
     home = tmp_path / "home"
@@ -139,7 +141,9 @@ def test_the_nightly_recording_cannot_read_credentials_or_change_what_publishes(
     probe = ["systemd-run", "--user", "--wait", "--pipe", "--quiet"]
     for key, paths in (("InaccessiblePaths", hidden), ("ReadOnlyPaths", readonly)):
         probe += ["-p", f"{key}={paths.replace('%h', str(home))}"]
-    script = 'cat "$1" "$2"; shift 2; for path; do echo changed >>"$path"; done'
+    probe += ["-p", f"NoNewPrivileges={escalation}"]
+    script = 'cat "$1" "$2"; shift 2; for path; do echo changed >>"$path"; done; '
+    script += "sudo -n true 2>/dev/null && echo became root"
     done = subprocess.run(
         [*probe, "--", "sh", "-c", script, "sh", *map(str, [*secrets, *kept])],
         capture_output=True,
@@ -152,6 +156,7 @@ def test_the_nightly_recording_cannot_read_credentials_or_change_what_publishes(
     assert "secret" not in done.stdout
     assert done.stderr.count("Permission denied") == len(secrets)
     assert done.stderr.count("Read-only file system") == len(kept)
+    assert "became root" not in done.stdout
     assert all(path.read_text() == "secret\n" for path in kept)
 
 

@@ -171,3 +171,10 @@
   status: pass
   method: "Read the coverage-map paragraph against infra/beast/ge-coverage-map-record.service and ge-coverage-map-publish.service; the rest of the runbook was not re-read."
   details: "The publish runs main's publisher copied out of git, not the worktree's."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-shared-coverage-map"
+  at: "2026-11-05T14:10:53Z"
+  kind: reread
+  status: pass
+  method: "Read the sandbox and trust sentences against infra/beast/ge-coverage-map-record.service (NoNewPrivileges=yes) and test_the_nightly_recording_cannot_read_credentials_or_change_what_publishes (sudo -n inside the probe no longer becomes root on beast); searched the test tree for sudo, setuid and file-capability tools and found none the recording runs; the rest of the note was not re-read."
+  details: "The recording runs with NoNewPrivileges=yes; the note says plainly the sandbox is no credential boundary on beast (docker, lxd, the user manager) and links issue 1471 for a separate account."

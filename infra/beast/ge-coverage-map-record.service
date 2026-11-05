@@ -26,9 +26,10 @@ ExecStartPre=/usr/bin/env GIT_CONFIG_COUNT=1 \
 # The bounded recording `make coverage-map` runs, skipped when the map covers main;
 # its own sync in a scratch worktree finds the mirrored dependencies in uv's cache.
 ExecStart=%h/.local/bin/uv run --frozen python scripts/coverage_map.py record --if-changed
-# No GitHub or SSH credential in reach, and read-only: what a credentialed step later
-# runs or reads (publisher, mirrors, installed units, git config).
+# No GitHub or SSH credential in reach, no sudo or setuid, and read-only: what a later
+# credentialed step runs or reads (publisher, mirrors, installed units, git config).
 InaccessiblePaths=-%h/.config/gh -%h/.ssh -%h/.git-credentials -/usr/bin/gh
+NoNewPrivileges=yes
 ReadOnlyPaths=%h/.local/share/ge-coverage-map %h/.config/systemd %h/.gitconfig \
   %h/Projects/general-environments/.git/config
 # A full recording takes about 2 hours, and it hands the lock to each queued gate.

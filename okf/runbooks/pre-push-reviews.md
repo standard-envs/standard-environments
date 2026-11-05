@@ -158,7 +158,7 @@ alone, so git removes its ref locks, within 7.5 minutes), copies main's
 clones or updates under `~/.local/share/ge-coverage-map/mirrors/` each GitHub git source
 in main's `uv.lock` (the private Harbor fork). The rest runs sandboxed:
 `InaccessiblePaths=` hides `~/.config/gh`, `~/.ssh`, `~/.git-credentials` and
-`/usr/bin/gh`, and `ReadOnlyPaths=` keeps `~/.local/share/ge-coverage-map`,
+`/usr/bin/gh`, `NoNewPrivileges=yes` stops `sudo` and setuid, and `ReadOnlyPaths=` keeps `~/.local/share/ge-coverage-map`,
 `~/.config/systemd`, `~/.gitconfig` and the clone's `.git/config` as they are. It checks
 out `origin/main` with hooks off, runs `uv sync --frozen` with git's
 `url.<mirrors>.insteadOf` set for `https://github.com/`, so the fork comes from its
@@ -224,12 +224,15 @@ The published map is trusted as main is: only the repository's writers can push 
 it can narrow which of the tree's test files a gate selects but never send it to any
 other file. Nothing signs it, so a writer could publish a map that names fewer readers;
 a GitHub ruleset that lets only the owner update `ge-coverage-map`, the account beast
-publishes as, closes that. The recording's sandbox keeps the credentialed steps from running or reading anything
-main's tests wrote, but it is no credential boundary on beast: the account has
-passwordless `sudo` and is in the `docker` and `lxd` groups, and a test can start an
-unsandboxed unit through the user manager, as the bounded runner does for its scopes;
-each reaches the credentials. main's tests run as beast's account, as every pre-push gate
-runs a PR's code, and a separate account without those for both is out of scope here.
+publishes as, closes that. The recording's sandbox is no credential boundary on beast. The account is in the
+`docker` and `lxd` groups, and a test can start an unsandboxed unit through the user
+manager, as the bounded runner does for its scopes; each reaches gh's token, as `sudo`
+would without `NoNewPrivileges=`. The publisher isolation only stops the recording from
+changing the code and git config the credentialed steps run. main's tests run as beast's
+account, as every pre-push gate runs a PR's unmerged code with every credential in reach;
+running both as a separate account without those is
+[#1471](https://github.com/davidbzyk/general-environments/issues/1471), which needs the
+owner and root.
 
 Install on beast once, after the change merges:
 
