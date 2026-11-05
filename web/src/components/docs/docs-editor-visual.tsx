@@ -10,7 +10,7 @@ import "@blocknote/ariakit/style.css";
 import "./docs-editor.css";
 
 import { ApiRequestError } from "@/data/client";
-import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
+import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { DocsBlocks, docsImageUrl } from "./docs-blocks";
@@ -56,7 +56,7 @@ function useUnsavedDocs(dirty: boolean) {
   }, [dirty]);
 }
 
-/** Create private pages before entering the visual document surface. */
+/** Create or import private pages before entering the visual document surface. */
 function NewPage() {
   const router = useRouter();
   const [title, setTitle] = useState("");
@@ -70,7 +70,17 @@ function NewPage() {
     try { const page = await createDocsPage({ title, slug }); router.replace(`/docs/${page.id}/edit`); }
     catch (error) { setError(errorMessage(error)); setBusy(false); }
   }
-  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} onChange={(event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={() => void create()}>Create private draft</button></div>;
+  /** Open a newly imported or already existing guide by stable ID. */
+  async function seed() {
+    setBusy(true); setError("");
+    try {
+      const result = await seedDocsPages();
+      const id = result.created[0]?.id ?? result.existing[0];
+      if (id) router.replace(`/docs/${id}/edit`);
+      else { setError("No documentation drafts are available to open."); setBusy(false); }
+    } catch (error) { setError(errorMessage(error)); setBusy(false); }
+  }
+  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} onChange={(event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={() => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={() => void seed()}>Import initial guides as drafts</button></div>;
 }
 
 /** Fetch private documentation only after verifying operator capabilities. */

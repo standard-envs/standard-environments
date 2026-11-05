@@ -343,3 +343,11 @@ async def get_image(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/seed")
+async def seed_pages(principal: CurrentUser, session: DbSession) -> dict:
+    """Import checked-in guides as private drafts without replacing existing pages."""
+    from ge_api.services import docs_seed
+
+    return await docs_seed.import_guides(session, principal)

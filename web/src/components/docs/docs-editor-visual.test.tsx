@@ -5,7 +5,7 @@ import type { DocsPage } from "@/data/docs-client";
 import { DocsEditorVisual } from "./docs-editor-visual";
 import { clearDocsRecovery, readDocsRecovery } from "./docs-editor-recovery";
 
-const api = vi.hoisted(() => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), uploadDocsImage: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn() }));
 const editor = vi.hoisted(() => ({ document: [] as unknown[], replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: () => ({ block: { id: "intro" } }) }));
 const auth = vi.hoisted(() => ({ userId: "operator-a" }));
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -204,6 +204,21 @@ describe("documentation editor", () => {
     fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
     fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
+  });
+
+  it("opens the first newly imported draft by stable ID", async () => {
+    api.seedDocsPages.mockResolvedValue({ created: [page], skipped: 2, existing: ["other"] });
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
+  });
+
+  it("opens a matched existing guide when every import is skipped", async () => {
+    api.seedDocsPages.mockResolvedValue({ created: [], skipped: 7, existing: ["matched-guide"] });
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/docs/matched-guide/edit"));
+    expect(api.fetchDocsPages).not.toHaveBeenCalled();
   });
 
   it("saves changed BlockNote content from the editor change callback", async () => {
