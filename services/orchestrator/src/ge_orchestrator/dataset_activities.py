@@ -231,23 +231,23 @@ _RUN_STAGES = (
 _FINISHED_STATUSES = ("succeeded", "failed", "cancelled")
 
 
-def _attempt_fence(values: Mapping[str, object]) -> sa.ColumnElement[bool]:
-    """Let a write land only while the run is unfinished and not past its stage, so a
-    timed-out attempt cannot move it back; a finalizer may repeat its own status."""
-    unfinished: sa.ColumnElement[bool] = DatasetPipelineRun.status.not_in(
-        _FINISHED_STATUSES
-    )
-    status = values.get("status")
-    if isinstance(status, str) and status in _FINISHED_STATUSES:
-        unfinished = sa.or_(unfinished, DatasetPipelineRun.status == status)
-    stage = values.get("stage")
-    if not isinstance(stage, str):
+def _attempt_fence(
+    values: Mapping[str, object], at_stage: str | None
+) -> sa.ColumnElement[bool]:
+    """Let a write land only while the run is unfinished and has not passed the writer's
+    stage, so an attempt that timed out cannot undo what its retry recorded."""
+    unfinished = DatasetPipelineRun.status.not_in(_FINISHED_STATUSES)
+    stages = [
+        stage for stage in (at_stage, values.get("stage")) if isinstance(stage, str)
+    ]
+    if not stages:
         return unfinished
     reached = sa.case(
         {name: rank for rank, name in enumerate(_RUN_STAGES)},
         value=DatasetPipelineRun.stage,
     )
-    return sa.and_(unfinished, reached <= _RUN_STAGES.index(stage))
+    limit = max(_RUN_STAGES.index(stage) for stage in stages)
+    return sa.and_(unfinished, reached <= limit)
 
 
 def _report_body_digest(report_bytes: bytes) -> str:
@@ -572,11 +572,13 @@ class DatasetActivities:
         self,
         run_id: str,
         *,
+        at_stage: str | None,
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
-        """Write the run row, refusing an attempt the run has already moved past."""
-        fence = _attempt_fence(values)
+        """Write the run row as the `at_stage` activity, refusing an attempt the run has
+        moved past; only a finalizer writes with no stage, fenced by status alone."""
+        fence = _attempt_fence(values, at_stage)
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -604,23 +606,29 @@ class DatasetActivities:
         )
         raise ApplicationError(code, type=code, non_retryable=True)
 
-    async def _finalize(self, run_id: str, **values: object) -> None:
-        """Write a finished status; a run already finished another way keeps that one,
-        so the workflow still ends with its own error rather than the fence's."""
+    async def _finalize(
+        self, run_id: str, *, at_stage: str | None, **values: object
+    ) -> None:
+        """Write a finished status unless the run already finished: a finished row, its
+        error code included, is never overwritten, and a retry finds nothing to do."""
         try:
-            await self._update(run_id, preserve_cancel_requested=False, **values)
+            await self._update(
+                run_id, at_stage=at_stage, preserve_cancel_requested=False, **values
+            )
         except ApplicationError as exc:
             if exc.type != "dataset_attempt_superseded":
                 raise
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
         admission_definition = _admission_contract(context.definition)
+        cancelled = _ATTEMPT_CANCELLED.get()
         report = await asyncio.to_thread(
             validate_dataset_admission,
             self._settings.dataset_catalog_root,
             admission_definition,
             mode="full",
             limits=ImportLimits.from_settings(self._settings),
+            should_stop=None if cancelled is None else cancelled.is_set,
         )
         force_add = getattr(getattr(context, "run", None), "force_add", False)
         force_eligible = (
@@ -690,17 +698,19 @@ class DatasetActivities:
         return bool(metadata.title.strip()) and bool(metadata.summary.strip())
 
     async def _persist_admission_report(
-        self, run_id: str, report: AdmissionReport
+        self, run_id: str, report: AdmissionReport, *, at_stage: str
     ) -> None:
+        """Store this run's admission report as the `at_stage` activity."""
         await self._update(
             run_id,
+            at_stage=at_stage,
             admission_report=report.report_bytes.decode("utf-8"),
             admission_report_digest=report.receipt_digest,
             admission_report_body_digest=_report_body_digest(report.report_bytes),
         )
 
     async def _load_admission_report(
-        self, context: _Context, run_id: str
+        self, context: _Context, run_id: str, *, at_stage: str
     ) -> AdmissionReport:
         """This run's persisted report (254-F), reusing `prepare`'s validation.
         Falls back to, and persists, a fresh full validation when needed.
@@ -709,7 +719,7 @@ class DatasetActivities:
         if cached is not None:
             return cached
         report = await self._full_admission_report(context)
-        await self._persist_admission_report(run_id, report)
+        await self._persist_admission_report(run_id, report, at_stage=at_stage)
         return report
 
     async def _require_retained_report(
@@ -740,7 +750,9 @@ class DatasetActivities:
             admission_report = await self._full_admission_report(context)
             # Persist at once: a worker lost between here and the stage update
             # must not cost the retry another full-tree validation.
-            await self._persist_admission_report(request.run_id, admission_report)
+            await self._persist_admission_report(
+                request.run_id, admission_report, at_stage="prepare"
+            )
         manifest = context.source_root / context.source_tasks_path / "dataset.toml"
         total = await asyncio.to_thread(_task_total, manifest)
         if total != context.definition.task_count:
@@ -755,6 +767,7 @@ class DatasetActivities:
         )
         await self._update(
             request.run_id,
+            at_stage="prepare",
             preserve_cancel_requested=True,
             status="running",
             stage="prepare",
@@ -770,7 +783,7 @@ class DatasetActivities:
     async def convert(self, request: DatasetWorkflowInput) -> int:
         """Record the convert stage; the bundle is already Harbor-shaped."""
         context = await self._context(request)
-        await self._update(request.run_id, stage="convert")
+        await self._update(request.run_id, at_stage="convert", stage="convert")
         return context.definition.task_count
 
     @activity.defn(name="dataset_curate")
@@ -778,7 +791,9 @@ class DatasetActivities:
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         """Curate the envelope, or revalidate one a previous attempt finished."""
         context = await self._context(request)
-        admission_report = await self._load_admission_report(context, request.run_id)
+        admission_report = await self._load_admission_report(
+            context, request.run_id, at_stage="curate"
+        )
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         # Looked at before the manifest: an overlapping attempt installing between the
         # two checks then reads as no envelope yet, never as an incomplete one.
@@ -815,6 +830,7 @@ class DatasetActivities:
                 raise ApplicationError(code, type=code, non_retryable=True)
             await self._update(
                 request.run_id,
+                at_stage="curate",
                 stage="curate",
                 manifest_digest=manifest_digest,
                 task_total=len(tasks),
@@ -844,6 +860,7 @@ class DatasetActivities:
         failures = len(envelope.manifest.conversion_failures)
         await self._update(
             request.run_id,
+            at_stage="curate",
             stage="curate",
             manifest_digest=envelope.manifest_digest,
             task_total=len(envelope.manifest.tasks),
@@ -1039,6 +1056,7 @@ class DatasetActivities:
         )
         await self._update(
             request.run_id,
+            at_stage="classify",
             stage="classify",
             taxonomy_report_digest=result.report_digest,
             classification_total=result.task_total,
@@ -1046,7 +1064,9 @@ class DatasetActivities:
         )
         return result
 
-    async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
+    async def _publish_once(
+        self, context: _Context, run_id: str, *, at_stage: str
+    ) -> PublishResult:
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
             raise ApplicationError(
@@ -1054,7 +1074,9 @@ class DatasetActivities:
                 type="pipeline_manifest_missing",
                 non_retryable=True,
             )
-        admission_report = await self._load_admission_report(context, run_id)
+        admission_report = await self._load_admission_report(
+            context, run_id, at_stage=at_stage
+        )
         await self._require_retained_report(context, admission_report)
         taxonomy_report = None
         if getattr(context.run, "taxonomy_report_digest", None) is not None:
@@ -1159,10 +1181,12 @@ class DatasetActivities:
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         """Publish the envelope and record the publication on the run."""
         context = await self._context(request)
-        await self._update(request.run_id, stage="publish")
-        result = await self._publish_once(context, request.run_id)
+        await self._update(request.run_id, at_stage="publish", stage="publish")
+        result = await self._publish_once(context, request.run_id, at_stage="publish")
         await self._update(
-            request.run_id, publication_dataset_id=UUID(result.dataset_id)
+            request.run_id,
+            at_stage="publish",
+            publication_dataset_id=UUID(result.dataset_id),
         )
         return result
 
@@ -1208,14 +1232,14 @@ class DatasetActivities:
                 type="publication_count_mismatch",
                 non_retryable=True,
             )
-        await self._update(request.run_id, stage="verify")
+        await self._update(request.run_id, at_stage="verify", stage="verify")
 
     @activity.defn(name="dataset_replay")
     @_heartbeating
     async def replay(self, request: DatasetWorkflowInput) -> None:
         """Publish again and require the duplicate of the first publication."""
         context = await self._context(request)
-        replay = await self._publish_once(context, request.run_id)
+        replay = await self._publish_once(context, request.run_id, at_stage="replay")
         if replay.status != "duplicate" or replay.dataset_id != str(
             context.run.publication_dataset_id
         ):
@@ -1224,7 +1248,9 @@ class DatasetActivities:
                 type="publication_replay_mismatch",
                 non_retryable=True,
             )
-        await self._update(request.run_id, stage="replay", replay_verified=True)
+        await self._update(
+            request.run_id, at_stage="replay", stage="replay", replay_verified=True
+        )
 
     @activity.defn(name="dataset_cleanup")
     @_heartbeating
@@ -1232,8 +1258,9 @@ class DatasetActivities:
         """Mark the run succeeded; the envelope is kept as evidence."""
         # Ticket 124 owns envelope reclamation. Retaining successful evidence is
         # safer than teaching this worker a recursive delete operation.
-        await self._update(
+        await self._finalize(
             request.run_id,
+            at_stage="cleanup",
             stage="complete",
             status="succeeded",
             finished_at=datetime.now(UTC),
@@ -1245,6 +1272,7 @@ class DatasetActivities:
         """Mark the run failed with the stage's error code and detail."""
         await self._finalize(
             request.run_id,
+            at_stage=None,
             status="failed",
             error_code=request.error_code,
             error_detail=request.error_detail,
@@ -1253,10 +1281,12 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_mark_cancelled")
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
+        """Mark the run cancelled unless it already finished another way."""
         # Ticket 124 owns envelope reclamation. Cancellation retains evidence
         # and only finalizes the durable run projection.
         await self._finalize(
             request.run_id,
+            at_stage=None,
             stage="complete",
             status="cancelled",
             finished_at=datetime.now(UTC),

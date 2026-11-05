@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from ge_api.services import dataset_admission as admission_module
 from ge_api.services.dataset_admission import (
+    AdmissionCancelled,
     AdmissionFinding,
     AdmissionReceipt,
     AdmissionReportCorrupt,
@@ -893,6 +894,34 @@ def test_admission_report_sorts_findings_for_a_stable_result() -> None:
     )
 
     assert report.findings == (findings[2], findings[1], findings[0])
+
+
+def test_a_stop_request_ends_a_full_admission_scan_at_its_next_read(
+    tmp_path: Path,
+) -> None:
+    """A full scan polls its caller per read and stops at the first true answer."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    polls: list[int] = []
+
+    def stop_on_the_third_poll() -> bool:
+        """Answer false twice, then ask the scan to stop."""
+        polls.append(1)
+        return len(polls) >= 3
+
+    with pytest.raises(AdmissionCancelled):
+        validate_dataset_admission(
+            tmp_path, definition, mode="full", should_stop=stop_on_the_third_poll
+        )
+
+    assert len(polls) == 3
+    unstopped: list[int] = []
+    validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        should_stop=lambda: unstopped.append(1) is None and False,
+    )
+    assert len(unstopped) > 3  # the stopped scan was cut short, not just finished
 
 
 def test_full_admission_report_projects_approved_metadata_and_task_trees(

@@ -661,11 +661,13 @@ async def test_prepare_force_add_preserves_findings_and_continues(
     )
     # The fresh report is persisted first, on its own; the stage update follows.
     assert set(updates[0]) == {
+        "at_stage",
         "admission_report",
         "admission_report_digest",
         "admission_report_body_digest",
     }
     assert updates[1] == {
+        "at_stage": "prepare",
         "preserve_cancel_requested": True,
         "status": "running",
         "stage": "prepare",
@@ -1392,7 +1394,7 @@ async def test_curate_persists_a_fallback_validation_for_publish_to_reuse(
 
     # A later stage's own `_load_admission_report` reuses what curate just
     # persisted, instead of validating the tree a second time.
-    await activities._load_admission_report(context, "run")
+    await activities._load_admission_report(context, "run", at_stage="publish")
     assert validations == 1
 
 
@@ -2034,7 +2036,7 @@ async def test_convert_uses_the_validated_definition_inventory(
     )
 
     assert total == 14
-    assert updates == [{"stage": "convert"}]
+    assert updates == [{"at_stage": "convert", "stage": "convert"}]
 
 
 async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
@@ -2109,6 +2111,7 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     assert result.manifest_digest == digest
     assert updates == [
         {
+            "at_stage": "curate",
             "stage": "curate",
             "manifest_digest": digest,
             "task_total": 1,
@@ -2259,7 +2262,7 @@ async def test_publish_refuses_a_run_without_a_curated_manifest() -> None:
     context = SimpleNamespace(run=SimpleNamespace(manifest_digest=None))
 
     with pytest.raises(ApplicationError) as caught:
-        await activities._publish_once(context, "run")  # type: ignore[arg-type]
+        await activities._publish_once(context, "run", at_stage="publish")  # type: ignore[arg-type]
 
     assert caught.value.type == "pipeline_manifest_missing"
 
@@ -2533,6 +2536,7 @@ async def test_prepare_persists_a_fresh_report_before_anything_else(
     await activities.prepare(_workflow_input(run_id="run", definition_id="definition"))
 
     assert set(updates[0]) == {
+        "at_stage",
         "admission_report",
         "admission_report_digest",
         "admission_report_body_digest",

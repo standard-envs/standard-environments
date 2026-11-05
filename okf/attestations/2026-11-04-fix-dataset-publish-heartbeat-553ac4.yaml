@@ -131,3 +131,10 @@
   status: pass
   method: "Read the changed fence sentence against DatasetActivities._finalize (used by mark_failed and mark_cancelled) and dataset_pipelines.create_run's workflow_dispatch_failed write; test_a_finalizer_keeps_the_status_a_run_already_finished_with fails with the previous activities. The rest of the note was not re-read."
   details: "Finalizers keep a different finished status instead of raising the fence's error."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/dataset-publish-heartbeat"
+  at: "2026-11-05T10:24:27Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten fence and admission-scan sentences against _attempt_fence(values, at_stage), DatasetActivities._update/_finalize and every call site's at_stage, cleanup/mark_failed/mark_cancelled, _full_admission_report's should_stop, and dataset_admission.validate_dataset_admission/_stop_if_asked; test_dataset_run_fence.py (stage-less late writes at verify/replay/classify, the finalizer error-code case) and test_a_stop_request_ends_a_full_admission_scan_at_its_next_read fail on the previous code. The rest of the note was not re-read."
+  details: "Fence carries the writer's stage; finalizers never overwrite a finished row; the admission scan stops on cancel."

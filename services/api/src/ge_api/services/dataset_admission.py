@@ -9,7 +9,8 @@ import os
 import re
 import stat
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -922,12 +923,30 @@ def _read_regular_limited(
     return value if value is not None and unchanged else None
 
 
+#: The running scan's stop request, set by `validate_dataset_admission` for one call.
+_SHOULD_STOP: ContextVar[Callable[[], bool] | None] = ContextVar(
+    "admission_should_stop", default=None
+)
+
+
+class AdmissionCancelled(Exception):
+    """A scan stopped because its caller asked it to; it reports nothing."""
+
+
+def _stop_if_asked() -> None:
+    """Raise `AdmissionCancelled` once the running scan's caller asks it to stop."""
+    should_stop = _SHOULD_STOP.get()
+    if should_stop is not None and should_stop():
+        raise AdmissionCancelled
+
+
 def _read_opened(opened: _OpenedRegular) -> bytes | None:
     chunks: list[bytes] = []
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
             chunks.append(chunk)
+            _stop_if_asked()
     except OSError:
         return None
     return b"".join(chunks)
@@ -1860,6 +1879,7 @@ def _directory_resources(
                             digest = hashlib.sha256()
                             bytes_read = 0
                             while chunk := os.read(file_fd, 1024 * 1024):
+                                _stop_if_asked()
                                 digest.update(chunk)
                                 bytes_read += len(chunk)
                             final_fd = os.fstat(file_fd)
@@ -1962,6 +1982,7 @@ def _index_task_tree_manifests(
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
+            _stop_if_asked()
             scanned += len(chunk)
             if scanned > budget:
                 # Aggregate ceiling: millions of short rows must fail fast, not
@@ -2063,6 +2084,7 @@ def _digest_regular_streaming(
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
+            _stop_if_asked()
             hasher.update(chunk)
     except OSError:
         _close_regular(opened)
@@ -3035,7 +3057,27 @@ def validate_dataset_admission(
     *,
     mode: Literal["sync", "full", "calibration"],
     limits: ImportLimits = _DEFAULT_IMPORT_LIMITS,
+    should_stop: Callable[[], bool] | None = None,
 ) -> AdmissionReport:
+    """Validate a catalog dataset against its admission receipt; `should_stop` is polled
+    per 1 MiB read, and true raises `AdmissionCancelled`."""
+    token = _SHOULD_STOP.set(should_stop)
+    try:
+        return _validate_dataset_admission(
+            catalog_root, definition, mode=mode, limits=limits
+        )
+    finally:
+        _SHOULD_STOP.reset(token)
+
+
+def _validate_dataset_admission(
+    catalog_root: Path,
+    definition: DatasetPipelineDefinition,
+    *,
+    mode: Literal["sync", "full", "calibration"],
+    limits: ImportLimits,
+) -> AdmissionReport:
+    """The scan `validate_dataset_admission` runs with its stop request set."""
     receipt_path = definition.admission_path
     if receipt_path is None or not receipt_path.is_relative_to(definition.dataset_root):
         return _blocked_report(
@@ -3232,6 +3274,7 @@ def _validate_receipt_bytes(
 
 
 __all__ = [
+    "AdmissionCancelled",
     "AdmissionFinding",
     "AdmissionIdentity",
     "AdmissionReceipt",

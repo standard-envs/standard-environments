@@ -570,6 +570,7 @@ async def test_activity_persists_and_reuses_the_report(
     assert first.task_total == 2
     assert primary.calls == 2
     assert updates[-1] == {
+        "at_stage": "classify",
         "stage": "classify",
         "taxonomy_report_digest": first.report_digest,
         "classification_total": 2,

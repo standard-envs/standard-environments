@@ -36,7 +36,11 @@ def _digest(text: str) -> str:
 
 
 async def _run_at(
-    session: AsyncSession, users: dict[str, str], status: str, stage: str
+    session: AsyncSession,
+    users: dict[str, str],
+    status: str,
+    stage: str,
+    error_code: str | None = None,
 ) -> UUID:
     """Insert a run that its latest attempt has left at `status` and `stage`."""
     definition = DatasetPipelineDefinition(
@@ -69,6 +73,7 @@ async def _run_at(
             stage=stage,
             requested_by=users["admin"],
             conversion_identity=_digest(str(run_id)),
+            error_code=error_code,
         )
     )
     await session.flush()
@@ -150,19 +155,20 @@ async def test_a_late_write_never_moves_the_run_back_a_stage(
     activities = _activities(session, monkeypatch)
 
     with pytest.raises(ApplicationError) as caught:
-        await activities._update(str(run_id), stage=earlier)
+        await activities._update(str(run_id), at_stage=earlier, stage=earlier)
 
     assert caught.value.type == "dataset_attempt_superseded"
     assert await _status_and_stage(session, run_id) == ("running", later)
 
 
 @pytest.mark.parametrize(
-    ("status", "stage", "late_write"),
+    ("status", "stage", "at_stage", "late_write"),
     [
         # A late prepare must not reopen a run its retry finished.
         (
             "succeeded",
             "complete",
+            "prepare",
             {
                 "preserve_cancel_requested": True,
                 "status": "running",
@@ -170,11 +176,25 @@ async def test_a_late_write_never_moves_the_run_back_a_stage(
             },
         ),
         # A late curate must not move a run back from the stage its retry reached.
-        ("running", "classify", {"stage": "curate", "manifest_digest": _digest("m")}),
+        (
+            "running",
+            "classify",
+            "curate",
+            {"stage": "curate", "manifest_digest": _digest("m")},
+        ),
         # A late write naming no stage still cannot touch a finished run.
-        ("failed", "publish", {"publication_dataset_id": None}),
+        ("failed", "publish", "publish", {"publication_dataset_id": None}),
+        # Nor an unfinished run its retry moved past the writer's stage.
+        ("running", "verify", "publish", {"publication_dataset_id": None}),
+        ("running", "replay", "publish", {"publication_dataset_id": None}),
+        ("running", "classify", "curate", {"admission_report": None}),
         # A late cleanup must not turn a cancelled run into a succeeded one.
-        ("cancelled", "complete", {"stage": "complete", "status": "succeeded"}),
+        (
+            "cancelled",
+            "complete",
+            "cleanup",
+            {"stage": "complete", "status": "succeeded"},
+        ),
     ],
 )
 async def test_a_timed_out_attempts_late_write_is_refused(
@@ -183,6 +203,7 @@ async def test_a_timed_out_attempts_late_write_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     status: str,
     stage: str,
+    at_stage: str,
     late_write: dict[str, object],
 ) -> None:
     """The retry already moved the run on, so the stale attempt's write is refused."""
@@ -190,7 +211,7 @@ async def test_a_timed_out_attempts_late_write_is_refused(
     activities = _activities(session, monkeypatch)
 
     with pytest.raises(ApplicationError) as caught:
-        await activities._update(str(run_id), **late_write)  # type: ignore[arg-type]
+        await activities._update(str(run_id), at_stage=at_stage, **late_write)  # type: ignore[arg-type]
 
     assert caught.value.type == "dataset_attempt_superseded"
     assert caught.value.non_retryable is True
@@ -198,29 +219,43 @@ async def test_a_timed_out_attempts_late_write_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("status", "stage", "write", "after"),
+    ("status", "stage", "at_stage", "write", "after"),
     [
         # A retry of the current stage rewrites it.
-        ("running", "curate", {"stage": "curate"}, ("running", "curate")),
+        ("running", "curate", "curate", {"stage": "curate"}, ("running", "curate")),
         # The next stage moves the run on.
-        ("running", "curate", {"stage": "classify"}, ("running", "classify")),
-        # A finalizer retried after its first attempt landed repeats its status.
-        ("failed", "publish", {"status": "failed"}, ("failed", "publish")),
+        (
+            "running",
+            "curate",
+            "classify",
+            {"stage": "classify"},
+            ("running", "classify"),
+        ),
+        # A stage-less write from the run's own stage lands.
+        (
+            "running",
+            "publish",
+            "publish",
+            {"publication_dataset_id": None},
+            ("running", "publish"),
+        ),
         # A cancel requested mid-publish is still finalized.
         (
             "cancel_requested",
             "publish",
+            None,
             {"stage": "complete", "status": "cancelled"},
             ("cancelled", "complete"),
         ),
     ],
 )
-async def test_the_current_attempt_and_a_repeated_finalizer_still_write(
+async def test_the_current_attempt_still_writes(
     session: AsyncSession,
     users: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     status: str,
     stage: str,
+    at_stage: str | None,
     write: dict[str, object],
     after: tuple[str, str],
 ) -> None:
@@ -228,14 +263,20 @@ async def test_the_current_attempt_and_a_repeated_finalizer_still_write(
     run_id = await _run_at(session, users, status, stage)
     activities = _activities(session, monkeypatch)
 
-    await activities._update(str(run_id), **write)
+    await activities._update(str(run_id), at_stage=at_stage, **write)
 
     assert await _status_and_stage(session, run_id) == after
 
 
 @pytest.mark.parametrize(
     ("status", "finalizer"),
-    [("cancelled", "mark_failed"), ("failed", "mark_cancelled")],
+    [
+        ("cancelled", "mark_failed"),
+        ("failed", "mark_cancelled"),
+        # A retried finalizer whose first attempt landed finds nothing to do.
+        ("failed", "mark_failed"),
+        ("succeeded", "cleanup"),
+    ],
 )
 async def test_a_finalizer_keeps_the_status_a_run_already_finished_with(
     session: AsyncSession,
@@ -254,10 +295,37 @@ async def test_a_finalizer_keeps_the_status_a_run_already_finished_with(
                 run_id=str(run_id), definition_id=str(uuid4()), error_code="late"
             )
         )
+    elif finalizer == "cleanup":
+        await activities.cleanup(SimpleNamespace(run_id=str(run_id)))  # type: ignore[arg-type]
     else:
         await activities.mark_cancelled(DatasetCancellationInput(run_id=str(run_id)))
 
     assert await _status_and_stage(session, run_id) == (status, "complete")
+
+
+async def test_a_finalizer_never_replaces_a_finished_runs_error_code(
+    session: AsyncSession, users: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dispatch failure the API recorded survives the late workflow's own failure."""
+    run_id = await _run_at(
+        session, users, "failed", "queued", error_code="workflow_dispatch_failed"
+    )
+    activities = _activities(session, monkeypatch)
+
+    await activities.mark_failed(
+        DatasetFailureInput(
+            run_id=str(run_id),
+            definition_id=str(uuid4()),
+            error_code="dataset_attempt_superseded",
+        )
+    )
+
+    error_code = await session.scalar(
+        sa.select(DatasetPipelineRun.error_code).where(
+            DatasetPipelineRun.run_id == run_id
+        )
+    )
+    assert error_code == "workflow_dispatch_failed"
 
 
 async def test_a_write_to_a_missing_run_is_still_named_missing(
@@ -267,6 +335,6 @@ async def test_a_write_to_a_missing_run_is_still_named_missing(
     activities = _activities(session, monkeypatch)
 
     with pytest.raises(ApplicationError) as caught:
-        await activities._update(str(uuid4()), stage="curate")
+        await activities._update(str(uuid4()), at_stage="curate", stage="curate")
 
     assert caught.value.type == "pipeline_run_missing"

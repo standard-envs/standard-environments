@@ -408,6 +408,43 @@ async def test_cancelled_attempt_installs_nothing(
     assert not list(final_root.parent.glob(".run-id.curating-*"))
 
 
+async def test_the_admission_scan_is_handed_the_attempts_cancel_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled prepare's full-tree scan polls the same flag curation polls."""
+    activities, context, _ = _heartbeat_context(tmp_path)
+    handed: list[object] = []
+
+    class _Scanned(Exception):
+        """Stop the activity once the scan has been started."""
+
+    def scan(catalog_root, definition, *, mode, limits, should_stop):
+        """Record the stop callback the activity hands the scan."""
+        del catalog_root, definition, mode, limits
+        handed.append(should_stop)
+        raise _Scanned
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission", scan
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._admission_contract", lambda d: d
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.ImportLimits.from_settings",
+        lambda settings: None,
+    )
+    flag = threading.Event()
+    token = _ATTEMPT_CANCELLED.set(flag)
+    try:
+        with pytest.raises(_Scanned):
+            await activities._full_admission_report(context)  # type: ignore[arg-type]
+    finally:
+        _ATTEMPT_CANCELLED.reset(token)
+
+    assert handed == [flag.is_set]
+
+
 async def test_cancelling_the_activity_raises_the_flag_its_thread_work_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
