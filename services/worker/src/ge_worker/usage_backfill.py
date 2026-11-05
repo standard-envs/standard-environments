@@ -211,7 +211,10 @@ async def backfill_task_qa(
         sa.select(TaskQaSession)
         .where(
             TaskQaSession.generation > 0,
-            TaskQaSession.heartbeat_at.is_not(None),
+            sa.or_(
+                TaskQaSession.execution_ended_at.is_not(None),
+                TaskQaSession.heartbeat_at.is_not(None),
+            ),
             # A live generation is closed by its own finish, never at a heartbeat.
             TaskQaSession.status.not_in(("starting", "running")),
             TaskQaSession.created_at >= since,
@@ -219,9 +222,15 @@ async def backfill_task_qa(
         .order_by(TaskQaSession.created_at)
     )
     count = 0
-    flags = ("backfill", "session_start", "heartbeat_close", "current_template_shape")
     for row in rows:
-        assert row.heartbeat_at is not None
+        flags = (
+            "backfill",
+            "session_start",
+            "session_terminal_close" if row.execution_ended_at else "heartbeat_close",
+            "current_template_shape",
+        )
+        ended_at = row.execution_ended_at or row.heartbeat_at
+        assert ended_at is not None
         await _record(
             session,
             Launch(
@@ -241,7 +250,7 @@ async def backfill_task_qa(
                 approximations=flags,
             ),
             running_at=row.created_at,
-            ended_at=row.heartbeat_at,
+            ended_at=ended_at,
             outcome=AttemptOutcome.FAILED
             if row.status == "failed"
             else AttemptOutcome.COMPLETED,

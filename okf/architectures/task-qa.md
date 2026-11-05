@@ -19,6 +19,11 @@ covers:
   - "web/src/components/task-qa/selector-divider.tsx"
   - "web/src/components/task-qa/refinement-dialogue.test.tsx"
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
+  - "services/api/src/ge_api/services/task_qa_commands.py"
+  - "services/api/tests/test_task_qa_commands.py"
+  - "services/api/migrations/versions/20261105_task_qa_commands.py"
+  - "services/worker/src/ge_worker/usage_backfill.py"
+  - "services/worker/tests/test_usage_backfill.py"
   - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
   - "services/api/src/ge_api/services/task_qa_prompt_reads.py"
@@ -94,6 +99,7 @@ covers:
   - "packages/ge-core/tests/test_agy_broker_lifecycle.py"
   - "packages/ge-core/tests/test_agy_event_shapes.py"
   - "packages/ge-core/src/ge_core/plugin_session.py"
+  - "packages/ge-core/tests/test_plugin_session.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "packages/plugins/task-qa/README.md"
   - "packages/plugins/task-qa/ACCEPTANCE.md"
@@ -342,8 +348,37 @@ Between wakes an open stream runs no query: `append_event` runs `pg_notify` on
 streams through the API's one `LISTEN` connection and a rolled-back event wakes nothing.
 One per-process timer wakes every open stream each 15 seconds to read anything a lost
 notice missed and to keep the tunnel from closing a quiet connection.
-An idle runtime poll checks the owner and credential; claiming or returning a turn
-also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
+Runtime commands use capability-authenticated `GET /runtime/{session}/{generation}/events`;
+`POST` on that path still ingests transcript events. The runtime sends `X-QA-Capability`
+and subscribes before the authoritative ready snapshot. A command snapshot checks the
+current generation, owner, role, credential, plugin setting and historical evidence.
+The short idempotent `/next` claim runs only after an actionable command snapshot.
+Active turns accept Stop for their own ID and ignore replayed running-turn commands.
+
+`command_revision` changes in the source transaction for messages, Stop, generation
+and lease changes. PostgreSQL publishes `ge_task_qa_commands` on commit. Authorization
+sources remain durable in their own tables: their writes publish auth hints without
+locking session rows. User, credential and plugin hints target subscribed sessions;
+evidence privacy, source identity and membership hints wake all subscribed sessions.
+Each auth wake rechecks the durable sources even when the command revision is unchanged.
+Transcript text, answer writes and checkpoints do not trigger command reads. A LISTEN
+reconnect wakes subscriptions to reread durable state; a new HTTP connection always
+receives a fresh ready snapshot. A listener disconnect wakes existing streams for one
+fresh authorization read before closing with a reconnect frame. New connections return
+503 before any database read until LISTEN is available again. Wire keepalives every
+15 seconds read no database state.
+Credential expiry is a one-shot authorization deadline. Idle and 6,600-second lifetime
+deadlines remain absolute across keepalives, reconnects and claim retries.
+
+The native turn cancels its interrupt subscription before checkpoint publication.
+A terminal session transition records `execution_ended_at`, and usage backfill prefers
+that timestamp to the last real broker activity. Legacy records retain their heartbeat
+fallback; normal metering still uses Cloud Run's execution timestamps. Deploy the
+migration and API before rebuilding the plugin runtime image. Existing runtimes retain
+their two-second `/next` calls until their current generations drain, within 110 minutes.
+The browser transcript stream's shared recovery timer is unchanged by this slice.
+
+Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
 evidence. A selection naming a run's jobs may include a regrade whose trial outcome roots in a job
 that run holds (`run_group_membership.credited_membership`); the root need not be named.

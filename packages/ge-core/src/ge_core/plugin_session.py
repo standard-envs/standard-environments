@@ -79,8 +79,8 @@ AWAY_STATUSES = frozenset({502, 503, 504})
 
 
 def _api_is_away(exc: httpx.TransportError | httpx.HTTPStatusError) -> bool:
-    """Whether nothing of the API's answered: no connection, or a gateway's error page.
-    The API's own 502, 503 and 504 are JSON, so they fail as fast as any other error."""
+    """Treat transport and non-JSON gateway/listener errors as temporary outages.
+    JSON application errors retain their short retry budget."""
     if isinstance(exc, httpx.TransportError):
         return True
     media_type = exc.response.headers.get("content-type", "")
@@ -128,6 +128,64 @@ class Broker:
                         raise
                 await asyncio.sleep(2 ** min(attempt, 3))
                 attempt += 1
+
+    async def wait_command(
+        self, deadline: float, *, turn_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """Wait through reconnects without extending the caller's absolute deadline."""
+        attempt = server_errors = 0
+        away_since: float | None = None
+        try:
+            async with asyncio.timeout_at(deadline):
+                while True:
+                    try:
+                        async with self.client.stream(
+                            "GET", "events", timeout=httpx.Timeout(120, read=None)
+                        ) as response:
+                            response.raise_for_status()
+                            async for line in response.aiter_lines():
+                                if line == "event: reconnect":
+                                    raise httpx.ReadError(
+                                        "Command listener disconnected"
+                                    )
+                                if line == "event: unavailable":
+                                    raise RuntimeError(
+                                        "Conversation runtime access expired"
+                                    )
+                                if not line.startswith("data: "):
+                                    continue
+                                state = json.loads(line[6:])
+                                away_since = None
+                                if state["command"] == "idle":
+                                    continue
+                                if turn_id is None or (
+                                    state["command"] == "interrupt"
+                                    and state.get("turn_id") == turn_id
+                                ):
+                                    return state
+                            raise httpx.ReadError("Command stream disconnected")
+                    except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                        if (
+                            isinstance(exc, httpx.HTTPStatusError)
+                            and exc.response.status_code < 500
+                        ):
+                            raise
+                        if _api_is_away(exc):
+                            away_since = (
+                                away_since
+                                if away_since is not None
+                                else time.monotonic()
+                            )
+                            if time.monotonic() - away_since >= self.away_seconds:
+                                raise
+                        else:
+                            server_errors += 1
+                            if server_errors == 4:
+                                raise
+                    await asyncio.sleep(2 ** min(attempt, 3))
+                    attempt += 1
+        except TimeoutError:
+            return None
 
     async def tool(self, body: dict[str, Any]) -> Any:
         """Return actionable tool refusals without retrying invalid model arguments."""
@@ -398,14 +456,13 @@ async def _restore_checkpoint(
                     shutil.copyfile(source, target)
 
 
-async def _watch_interrupt(harness: ConversationHarness, broker: Broker) -> None:
-    """Poll the durable cancellation signal while the native turn is active."""
-    while True:
-        await asyncio.sleep(2)
-        state = await broker.post("next")
-        if state["command"] == "interrupt":
-            await asyncio.wait_for(harness.interrupt(), timeout=10)
-            return
+async def _watch_interrupt(
+    harness: ConversationHarness, broker: Broker, turn_id: str
+) -> None:
+    """Deliver Stop only to the active turn named by an authorized command."""
+    state = await broker.wait_command(time.monotonic() + 6600, turn_id=turn_id)
+    if state is not None:
+        await asyncio.wait_for(harness.interrupt(), timeout=10)
 
 
 async def _stream_turn(
@@ -518,8 +575,10 @@ async def _run_turn(
     save_checkpoint: Callable[[bool], Awaitable[None]],
     evidence: bool = True,
 ) -> None:
-    """Retain each turn before publishing its terminal event, then stop its watcher."""
-    watcher = asyncio.create_task(_watch_interrupt(harness, broker))
+    """Stop the native watcher, retain the turn, then publish its terminal event."""
+    watcher = asyncio.create_task(
+        _watch_interrupt(harness, broker, str(next_turn["turn_id"]))
+    )
     try:
         terminal = await _stream_turn(
             harness,
@@ -532,6 +591,8 @@ async def _run_turn(
             refresh_material=refresh_material,
             evidence=evidence,
         )
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
         await publish_rotation()
         await save_checkpoint(terminal["kind"] in ("completed", "interrupted"))
         await broker.event(
@@ -690,11 +751,12 @@ async def run_session(
         harness.usage = dict(order.token_totals)
         idle_since, started = time.monotonic(), time.monotonic()
         while time.monotonic() - started < 6600:
-            next_turn = await broker.post("next")
+            deadline = min(idle_since + order.idle_seconds, started + 6600)
+            if await broker.wait_command(deadline) is None:
+                break
+            async with asyncio.timeout_at(deadline):
+                next_turn = await broker.post("next")
             if next_turn["command"] == "idle":
-                if time.monotonic() - idle_since >= order.idle_seconds:
-                    break
-                await asyncio.sleep(2)
                 continue
             current = str(next_turn["turn_id"])
             if current in seen:

@@ -1,0 +1,172 @@
+"""Capability command snapshots and timerless runtime subscriptions."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractAsyncContextManager, contextmanager
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import UserCredential
+from ge_api.db.tables.task_qa import TaskQaTurn
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    broker_session,
+    runtime_allowed,
+    session_for,
+)
+
+COMMAND_CHANNEL = "ge_task_qa_commands"
+KEEPALIVE_SECONDS = 15
+
+
+class CommandWakes:
+    """Wake runtime subscriptions for committed command and authorization hints."""
+
+    def __init__(self) -> None:
+        """Start without subscriptions or background timers."""
+        self.streams: dict[UUID, set[asyncio.Event]] = {}
+        self.subjects: dict[UUID, set[str]] = {}
+
+    @contextmanager
+    def subscribe(self, session_id: UUID) -> Iterator[asyncio.Event]:
+        """Register before taking the authoritative snapshot."""
+        wake = asyncio.Event()
+        self.streams.setdefault(session_id, set()).add(wake)
+        self.subjects.setdefault(session_id, set())
+        try:
+            yield wake
+        finally:
+            self.streams[session_id].remove(wake)
+            if not self.streams[session_id]:
+                del self.streams[session_id]
+                del self.subjects[session_id]
+
+    def identify(self, session_id: UUID, subjects: set[str]) -> None:
+        """Scope auth hints after a snapshot; unknown subscriptions accept all."""
+        if session_id in self.streams:
+            self.subjects[session_id] = subjects
+
+    def resync(self) -> None:
+        """Wake command subscriptions after LISTEN reconnects."""
+        for streams in self.streams.values():
+            for wake in streams:
+                wake.set()
+
+    def receive(self, _connection: Any, _pid: int, _channel: str, payload: str) -> None:
+        """Route committed command and authorization hints to open subscriptions."""
+        if payload == "auth":
+            self.resync()
+            return
+        if payload.startswith(("user:", "credential:", "plugin:")):
+            for session_id, streams in self.streams.items():
+                subjects = self.subjects[session_id]
+                if not subjects or payload in subjects:
+                    for wake in streams:
+                        wake.set()
+            return
+        try:
+            session_id = UUID(payload)
+        except ValueError:
+            return
+        for wake in self.streams.get(session_id, ()):
+            wake.set()
+
+
+command_wakes = CommandWakes()
+
+
+def command_listener_available(request: Request) -> bool:
+    """Check whether the stream can receive committed-change hints."""
+    listener = getattr(request.app.state, "trial_stream_authorization_listener", None)
+    return listener is None or listener.connected
+
+
+async def command_snapshot(
+    db: AsyncSession, session_id: UUID, generation: int, capability: str
+) -> tuple[dict[str, Any], datetime | None]:
+    """Read commands through the same capability and evidence gates as a claim."""
+    row = await broker_session(db, session_id, generation, capability, lock=False)
+    principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
+    if principal is None:
+        raise HTTPException(403, "Conversation owner is inactive")
+    await runtime_allowed(db, row, principal)
+    await session_for(db, principal, session_id)
+    turn = await db.scalar(
+        sa.select(TaskQaTurn)
+        .where(TaskQaTurn.session_id == session_id, TaskQaTurn.status.in_(ACTIVE_TURNS))
+        .order_by(TaskQaTurn.created_at)
+        .limit(1)
+    )
+    credential = await db.get(UserCredential, row.credential_id)
+    subjects = {
+        f"user:{row.owner_id}",
+        f"credential:{row.credential_id}",
+        f"plugin:{row.plugin}",
+    }
+    if credential:
+        subjects.add(f"user:{credential.user_id}")
+    command_wakes.identify(session_id, subjects)
+    return {
+        "revision": row.command_revision,
+        "command": "idle"
+        if turn is None
+        else "interrupt"
+        if turn.interrupt_requested
+        else "turn",
+        "turn_id": str(turn.turn_id) if turn else None,
+    }, credential.expires_at if credential else None
+
+
+async def command_frames(
+    request: Request,
+    factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+    session_id: UUID,
+    generation: int,
+    capability: str,
+) -> AsyncIterator[str]:
+    """Reauthorize on changes and expiry; wire keepalives never read the database."""
+    with command_wakes.subscribe(session_id) as wake:
+        first = True
+        while True:
+            wake.clear()
+            try:
+                async with factory() as db:
+                    snapshot, expires = await command_snapshot(
+                        db, session_id, generation, capability
+                    )
+            except HTTPException:
+                yield "event: unavailable\ndata: {}\n\n"
+                return
+            if not command_listener_available(request):
+                yield "event: reconnect\ndata: {}\n\n"
+                return
+            event = "ready" if first else "command"
+            payload = json.dumps(snapshot)
+            yield f"event: {event}\nid: {snapshot['revision']}\ndata: {payload}\n\n"
+            first = False
+            while not wake.is_set():
+                if await request.is_disconnected():
+                    return
+                remaining = (
+                    (expires - datetime.now(UTC)).total_seconds() if expires else None
+                )
+                if remaining is not None and remaining <= 0:
+                    break
+                try:
+                    await asyncio.wait_for(
+                        wake.wait(),
+                        min(KEEPALIVE_SECONDS, remaining)
+                        if remaining is not None
+                        else KEEPALIVE_SECONDS,
+                    )
+                except TimeoutError:
+                    yield ": keepalive\n\n"

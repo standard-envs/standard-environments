@@ -1,0 +1,62 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:21:57Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA command/transcript stream, runtime lifecycle and compute metering sections plus main-vm Task QA callback section against broker routes, timerless command registry, PostgreSQL migration, client deadlines and usage backfill. Other sections were not re-read."
+  details: "Capability GET events commands, commit-time command/auth hints, idle keepalives without DB reads, listener availability, terminal timing and producer-first runtime rollout."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:21:57Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA command/transcript stream, runtime lifecycle and compute metering sections plus main-vm Task QA callback section against broker routes, timerless command registry, PostgreSQL migration, client deadlines and usage backfill. Other sections were not re-read."
+  details: "Capability GET events commands, commit-time command/auth hints, idle keepalives without DB reads, listener availability, terminal timing and producer-first runtime rollout."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."

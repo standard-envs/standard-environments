@@ -1,0 +1,489 @@
+"""Command wake durability, authorization and quiet-stream database boundaries."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_task_qa_api import ADMIN, message, runtime
+from test_task_qa_api import qa as qa  # noqa: F401
+
+from ge_api.db.tables import PluginSettings, Task, User, UserCredential
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services import task_qa_commands as commands
+from ge_api.services.task_qa import append_event
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.testing import as_user
+from ge_core.ports.identity import Role
+
+
+@pytest.fixture
+async def session(isolated_engine):
+    """Use real commits so PostgreSQL NOTIFY crosses an actual transaction boundary."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as db:
+        yield db
+
+
+@pytest.fixture
+async def active(client, session, qa, api_app, isolated_engine):  # noqa: F811
+    """A committed active turn and its current generation capability."""
+    api_app.state.sessionmaker = async_sessionmaker(
+        isolated_engine, expire_on_commit=False
+    )
+    row, _ = qa
+    turn, _ = await message(client, row)
+    path, headers = await runtime(session, row)
+    assert (await client.post(path + "/next", headers=headers)).status_code == 200
+    await session.commit()
+    return UUID(row["session_id"]), UUID(turn["turn_id"]), headers
+
+
+@pytest.fixture
+async def frames(session, active, isolated_engine):
+    """Use real authorization snapshots and track open database sessions."""
+    session_id, _, headers = active
+    state = {"opened": 0, "reads": 0}
+    snapshots = async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def factory():
+        """Track whether the generator retains its session across emitted frames."""
+        state["opened"] += 1
+        state["reads"] += 1
+        try:
+            async with snapshots() as db:
+                yield db
+        finally:
+            state["opened"] -= 1
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={commands.COMMAND_CHANNEL: commands.command_wakes.receive},
+    )
+    await listener.start()
+    iterator = commands.command_frames(
+        request, factory, session_id, 1, headers["X-QA-Capability"]
+    )
+    try:
+        yield iterator, state
+    finally:
+        await iterator.aclose()
+        await listener.close()
+
+
+async def test_keepalive_never_reads_or_holds_a_database_session(frames, monkeypatch):
+    """Repeated wire keepalives keep the initial authoritative snapshot unchanged."""
+    monkeypatch.setattr(commands, "KEEPALIVE_SECONDS", 0.001)
+    iterator, state = frames
+    ready = await anext(iterator)
+    assert ready.startswith("event: ready\n") and '"command": "turn"' in ready
+    assert state == {"opened": 0, "reads": 1}
+    for _ in range(3):
+        assert await anext(iterator) == ": keepalive\n\n"
+        assert state == {"opened": 0, "reads": 1}
+
+
+async def test_running_stop_wakes_without_a_transcript_event(
+    client, session, active, frames
+):
+    """Stop changes the command revision even though no transcript event is appended."""
+    session_id, _, _ = active
+    iterator, state = frames
+    initial = await anext(iterator)
+    sequence = await session.scalar(
+        sa.select(TaskQaSession.next_sequence).where(
+            TaskQaSession.session_id == session_id
+        )
+    )
+    response = await client.post(
+        f"/task-qa/sessions/{session_id}/interrupt", headers=as_user(ADMIN)
+    )
+    assert response.status_code == 200
+    await session.commit()
+    update = await asyncio.wait_for(anext(iterator), 1)
+    assert '"command": "interrupt"' in update and initial != update
+    assert (
+        await session.scalar(
+            sa.select(TaskQaSession.next_sequence).where(
+                TaskQaSession.session_id == session_id
+            )
+        )
+        == sequence
+    )
+    assert state["opened"] == 0
+
+
+@pytest.mark.parametrize(
+    "change", ["role", "user", "credential", "settings", "evidence", "generation"]
+)
+async def test_quiet_stream_rechecks_every_revocation_source(
+    session, active, frames, change
+):
+    """A committed authority change closes a quiet stream through existing gates."""
+    session_id, _, _ = active
+    iterator, _ = frames
+    await anext(iterator)
+    row = await session.get(TaskQaSession, session_id)
+    revision = row.command_revision
+    if change == "role":
+        await session.execute(
+            sa.update(User).where(User.user_id == ADMIN).values(role=Role.CONTRIBUTOR)
+        )
+    elif change == "user":
+        await session.execute(
+            sa.update(User).where(User.user_id == ADMIN).values(is_active=False)
+        )
+    elif change == "credential":
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == row.credential_id)
+            .values(revoked_at=datetime.now(UTC))
+        )
+    elif change == "settings":
+        await session.execute(
+            sa.update(PluginSettings)
+            .where(PluginSettings.plugin == row.plugin)
+            .values(launch="off")
+        )
+    elif change == "evidence":
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id == UUID(row.context["task_ids"][0]))
+            .values(digest="sha256:" + "a" * 64)
+        )
+    else:
+        row.generation += 1
+    await session.commit()
+    current_revision = await session.scalar(
+        sa.select(TaskQaSession.command_revision).where(
+            TaskQaSession.session_id == session_id
+        )
+    )
+    assert (
+        (current_revision > revision)
+        if change == "generation"
+        else (current_revision == revision)
+    )
+    assert (
+        await asyncio.wait_for(anext(iterator), 1) == "event: unavailable\ndata: {}\n\n"
+    )
+
+
+async def test_credential_expiry_is_a_deadline_without_a_revision_write(
+    session, active, frames, monkeypatch
+):
+    """Clock expiry reauthorizes once even when no producer writes another row."""
+    session_id, _, _ = active
+    row = await session.get(TaskQaSession, session_id)
+    expiry = datetime.now(UTC) + timedelta(seconds=0.5)
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == row.credential_id)
+        .values(expires_at=expiry)
+    )
+    await session.commit()
+    iterator, _ = frames
+    await anext(iterator)
+    monkeypatch.setattr(commands, "KEEPALIVE_SECONDS", 1)
+    assert await anext(iterator) == ": keepalive\n\n"
+    assert await anext(iterator) == "event: unavailable\ndata: {}\n\n"
+
+
+async def test_reconnect_snapshot_catches_commands_without_relying_on_a_notice(
+    session, active, frames
+):
+    """A new subscription sees durable Stop even when its notification was missed."""
+    _, turn_id, _ = active
+    await session.execute(
+        sa.update(TaskQaTurn)
+        .where(TaskQaTurn.turn_id == turn_id)
+        .values(interrupt_requested=True)
+    )
+    await session.commit()
+    iterator, _ = frames
+    assert '"command": "interrupt"' in await anext(iterator)
+
+
+@pytest.mark.parametrize("commit", [False, True])
+async def test_only_committed_commands_notify_and_text_does_not(
+    session, active, isolated_engine, commit
+):
+    """Postgres publishes Stop at commit; text ingestion never changes command state."""
+    session_id, turn_id, _ = active
+    wakes = commands.CommandWakes()
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={commands.COMMAND_CHANNEL: wakes.receive},
+    )
+    await listener.start()
+    try:
+        with wakes.subscribe(session_id) as wake:
+            row = await session.get(TaskQaSession, session_id, populate_existing=True)
+            revision = row.command_revision
+            await append_event(
+                session, row, "text", {"text": "answer"}, turn_id=turn_id
+            )
+            await session.commit()
+            assert (
+                await session.scalar(
+                    sa.select(TaskQaSession.command_revision).where(
+                        TaskQaSession.session_id == session_id
+                    )
+                )
+                == revision
+            )
+            assert not wake.is_set()
+            await session.execute(
+                sa.update(TaskQaTurn)
+                .where(TaskQaTurn.turn_id == turn_id)
+                .values(interrupt_requested=True)
+            )
+            assert not wake.is_set()
+            await (session.commit() if commit else session.rollback())
+            if commit:
+                await asyncio.wait_for(wake.wait(), 1)
+            else:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), 0.02)
+    finally:
+        await listener.close()
+
+
+async def test_generation_terminal_time_survives_sparse_runtime_activity(
+    session, active
+):
+    """Terminal timing follows state transitions despite sparse broker activity."""
+    session_id, _, _ = active
+    old = datetime.now(UTC) - timedelta(minutes=8)
+    await session.execute(
+        sa.update(TaskQaSession)
+        .where(TaskQaSession.session_id == session_id)
+        .values(heartbeat_at=old, status="failed")
+    )
+    await session.commit()
+    row = await session.get(TaskQaSession, session_id, populate_existing=True)
+    assert row.execution_ended_at > old + timedelta(minutes=7)
+    assert row.heartbeat_at == old
+    row.generation += 1
+    row.status = "starting"
+    await session.commit()
+    await session.refresh(row)
+    assert row.execution_ended_at is None
+
+
+async def test_subscription_precedes_snapshot_and_reconnect_resync(monkeypatch):
+    """A notice arriving during a snapshot survives and reconnect wakes every stream."""
+    session_id = uuid4()
+    reads = []
+
+    @asynccontextmanager
+    async def factory():
+        """No database is needed to exercise the subscribe/read race."""
+        yield None
+
+    async def snapshot(*args):
+        """Simulate a command committing immediately after the first read."""
+        reads.append(True)
+        assert session_id in commands.command_wakes.streams
+        if len(reads) == 1:
+            commands.command_wakes.receive(
+                None, 0, commands.COMMAND_CHANNEL, str(session_id)
+            )
+        return {"revision": len(reads), "command": "idle"}, None
+
+    monkeypatch.setattr(commands, "command_snapshot", snapshot)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    iterator = commands.command_frames(request, factory, session_id, 1, "token")
+    try:
+        assert '"revision": 1' in await anext(iterator)
+        assert '"revision": 2' in await anext(iterator)
+        commands.command_wakes.resync()
+        assert '"revision": 3' in await anext(iterator)
+    finally:
+        await iterator.aclose()
+
+
+def test_auth_hints_scope_known_sessions_and_wake_unidentified_subscribers():
+    """User, credential and plugin changes do not wake identified unrelated chats."""
+    wakes = commands.CommandWakes()
+    owner, other, pending = uuid4(), uuid4(), uuid4()
+    with (
+        wakes.subscribe(owner) as mine,
+        wakes.subscribe(other) as unrelated,
+        wakes.subscribe(pending) as unknown,
+    ):
+        wakes.identify(owner, {"user:owner", "credential:one", "plugin:qa"})
+        wakes.identify(other, {"user:other", "credential:two", "plugin:builder"})
+        for subject in ("user:owner", "credential:one", "plugin:qa"):
+            wakes.receive(None, 0, commands.COMMAND_CHANNEL, subject)
+            assert mine.is_set() and unknown.is_set() and not unrelated.is_set()
+            mine.clear()
+            unknown.clear()
+        wakes.receive(None, 0, commands.COMMAND_CHANNEL, "auth")
+        assert mine.is_set() and unknown.is_set() and unrelated.is_set()
+
+
+@pytest.mark.parametrize("timing", ["snapshot", "reconnect"])
+async def test_revocation_during_subscription_or_listener_gap_is_not_lost(
+    monkeypatch, timing
+):
+    """Auth hints and listener resync reread access even without a command revision."""
+    from fastapi import HTTPException
+
+    session_id = uuid4()
+    reads = []
+
+    @asynccontextmanager
+    async def factory():
+        """Model a fresh authorization transaction per wake."""
+        yield None
+
+    async def snapshot(*args):
+        """Commit revocation just after the first snapshot read the prior authority."""
+        reads.append(True)
+        if len(reads) > 1:
+            raise HTTPException(403, "Owner is inactive")
+        if timing == "snapshot":
+            commands.command_wakes.receive(
+                None, 0, commands.COMMAND_CHANNEL, "user:owner"
+            )
+        commands.command_wakes.identify(session_id, {"user:owner"})
+        return {"revision": 1, "command": "idle"}, None
+
+    monkeypatch.setattr(commands, "command_snapshot", snapshot)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    iterator = commands.command_frames(request, factory, session_id, 1, "capability")
+    try:
+        assert '"revision": 1' in await anext(iterator)
+        if timing == "reconnect":
+            commands.command_wakes.resync()
+        assert await anext(iterator) == "event: unavailable\ndata: {}\n\n"
+        assert len(reads) == 2
+    finally:
+        await iterator.aclose()
+
+
+@pytest.mark.parametrize(
+    "generation,capability", [(1, "wrong"), (2, "private-capability")]
+)
+async def test_get_events_rejects_a_foreign_capability_or_generation(
+    client, active, generation, capability
+):
+    """GET command SSE keeps POST transcript ingestion's capability boundary."""
+    session_id, _, _ = active
+    response = await client.get(
+        f"/task-qa/runtime/{session_id}/{generation}/events",
+        headers={"X-QA-Capability": capability},
+    )
+    assert response.status_code == 401
+
+
+async def test_auth_source_write_does_not_wait_for_a_locked_chat_row(
+    isolated_engine, session, active
+):
+    """Revocation commits while another transaction locks the conversation."""
+    session_id, _, _ = active
+    revision = await session.scalar(
+        sa.select(TaskQaSession.command_revision).where(
+            TaskQaSession.session_id == session_id
+        )
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as locked, locked.begin():
+        await asyncio.wait_for(
+            locked.scalar(
+                sa.select(TaskQaSession)
+                .where(TaskQaSession.session_id == session_id)
+                .with_for_update()
+            ),
+            1,
+        )
+        async with factory() as auth, auth.begin():
+            await asyncio.wait_for(
+                auth.execute(
+                    sa.update(User).where(User.user_id == ADMIN).values(is_active=False)
+                ),
+                1,
+            )
+    assert (
+        await session.scalar(
+            sa.select(TaskQaSession.command_revision).where(
+                TaskQaSession.session_id == session_id
+            )
+        )
+        == revision
+    )
+
+
+async def test_listener_unavailable_refuses_a_new_stream_before_database_access():
+    """Unavailable LISTEN refuses reconnects before any database access."""
+    from ge_api.routers.task_qa import runtime_commands
+
+    def factory():
+        """Fail if the route tries to read before checking listener availability."""
+        raise AssertionError("A reconnect attempted a database read")
+
+    state = SimpleNamespace(
+        sessionmaker=factory,
+        trial_stream_authorization_listener=SimpleNamespace(connected=False),
+    )
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+    response = await runtime_commands(uuid4(), 1, request, "capability")
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("text/plain")
+
+
+async def test_listener_disconnect_reauthorizes_once_then_closes(monkeypatch):
+    """A quiet stream cannot remain open after losing its source of revocation hints."""
+    session_id, reads = uuid4(), []
+    listener = SimpleNamespace(connected=True)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(trial_stream_authorization_listener=listener)
+        ),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+
+    @asynccontextmanager
+    async def factory():
+        """Track each real authorization transaction boundary."""
+        reads.append(True)
+        yield None
+
+    async def snapshot(*args):
+        """The owner remains authorized while the listener connection fails."""
+        return {"revision": 1, "command": "idle"}, None
+
+    monkeypatch.setattr(commands, "command_snapshot", snapshot)
+    iterator = commands.command_frames(request, factory, session_id, 1, "capability")
+    try:
+        assert '"command": "idle"' in await anext(iterator)
+        listener.connected = False
+        commands.command_wakes.resync()
+        assert await anext(iterator) == "event: reconnect\ndata: {}\n\n"
+        with pytest.raises(StopAsyncIteration):
+            await anext(iterator)
+        assert len(reads) == 2
+    finally:
+        await iterator.aclose()

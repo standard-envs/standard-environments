@@ -50753,6 +50753,59 @@
       }
     },
     "/task-qa/runtime/{session_id}/{generation}/events": {
+      "get": {
+        "description": "Stream runtime commands separately from transcript events.",
+        "operationId": "runtimeCommands",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "title": "Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-qa-capability",
+            "required": true,
+            "schema": {
+              "title": "X-Qa-Capability",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Runtime Commands",
+        "tags": [
+          "task-qa"
+        ]
+      },
       "post": {
         "description": "Accept masked events only from the fenced session container.",
         "operationId": "runtimeEvent",

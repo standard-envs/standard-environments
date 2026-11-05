@@ -131,8 +131,11 @@ async def test_a_september_job_gives_one_attempt_per_phase(sessions) -> None:
     )
 
 
-async def test_a_task_qa_session_closes_at_its_last_heartbeat(sessions) -> None:
-    """Covers AE6: only the heartbeat says when it stopped, and the record says so."""
+@pytest.mark.parametrize("terminal", [False, True])
+async def test_a_task_qa_session_closes_at_its_terminal_time_or_legacy_heartbeat(
+    sessions, terminal
+) -> None:
+    """Terminal evidence replaces sparse activity; legacy rows retain their fallback."""
     session_id = uuid4()
     async with sessions() as session, session.begin():
         session.add(
@@ -144,6 +147,7 @@ async def test_a_task_qa_session_closes_at_its_last_heartbeat(sessions) -> None:
                 generation=3,
                 created_at=SEPT,
                 heartbeat_at=SEPT + timedelta(minutes=12),
+                execution_ended_at=SEPT + timedelta(minutes=17) if terminal else None,
             )
         )
 
@@ -158,8 +162,11 @@ async def test_a_task_qa_session_closes_at_its_last_heartbeat(sessions) -> None:
             )
         ).one()
     assert attempt.attempt_key == f"task_qa:{session_id}:3"
-    assert close.ended_at == SEPT + timedelta(minutes=12)
-    assert {"heartbeat_close", "current_template_shape"} <= set(close.approximations)
+    assert close.ended_at == SEPT + timedelta(minutes=17 if terminal else 12)
+    assert {
+        "session_terminal_close" if terminal else "heartbeat_close",
+        "current_template_shape",
+    } <= set(close.approximations)
     assert (attempt.vcpus, attempt.memory_mib) == (Decimal(2), 8192)
 
 
