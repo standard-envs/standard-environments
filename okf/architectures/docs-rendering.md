@@ -21,3 +21,11 @@ must name the authenticated documentation image route.
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
 remain supported. Invalid diagrams retain their source as a readable fallback.
+
+## Reader
+
+The app header opens a resizable documentation pane beside the mounted app.
+Narrow screens use a modal reader. Navigation starts open and its manual collapse
+state is saved locally. Search, hierarchy and section links remain in the pane;
+explicit missing guides show an error and an unspecified entry selects an available
+guide. The reader uses its own paper palette and receives published live updates.

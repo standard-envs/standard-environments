@@ -1,0 +1,57 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+
+type DocsState = {
+  open: boolean; setOpen: (value: boolean) => void;
+  slug: string; selectedSlug: string | undefined; blockId: string | undefined;
+  select: (slug: string, blockId?: string) => void;
+};
+const DocsContext = createContext<DocsState | null>(null);
+export const DOCS_MODAL_QUERY = "(max-width: 1023px)";
+
+/** Supply the reader's persistent visibility and URL-addressable selection. */
+export function DocsProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const query = searchParams.toString();
+  const [open, updateOpen] = useState(false);
+  const [selection, setSelection] = useState<{ slug: string; blockId?: string }>({ slug: "" });
+  const setOpen = useCallback((value: boolean) => {
+    updateOpen(value);
+    if (!value) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("docs"); url.searchParams.delete("docsBlock");
+      window.history.replaceState(null, "", url);
+    }
+    try { localStorage.setItem("ge.docs.open", String(value)); } catch { /* Visibility still works without storage. */ }
+  }, []);
+  const select = useCallback((slug: string, blockId?: string) => {
+    setSelection({ slug, blockId }); setOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.set("docs", slug);
+    if (blockId) url.searchParams.set("docsBlock", blockId); else url.searchParams.delete("docsBlock");
+    window.history.pushState(null, "", url);
+  }, [setOpen]);
+  useEffect(() => {
+    /** Restore a passage or the previously saved dock state. */
+    function restore() {
+      const url = new URL(window.location.href);
+      const slug = url.searchParams.get("docs");
+      if (slug !== null) { setSelection({ slug, blockId: url.searchParams.get("docsBlock") || undefined }); updateOpen(true); }
+      else { try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); } }
+    }
+    restore(); window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [pathname, query]);
+  const value = useMemo(() => ({ open, setOpen, slug: selection.slug || "getting-started", selectedSlug: selection.slug || undefined, blockId: selection.blockId, select }), [open, setOpen, selection, select]);
+  return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
+}
+
+/** Access documentation state shared by the shell and reader. */
+export function useDocs(): DocsState {
+  const value = useContext(DocsContext);
+  if (!value) throw new Error("Docs must render inside DocsProvider");
+  return value;
+}

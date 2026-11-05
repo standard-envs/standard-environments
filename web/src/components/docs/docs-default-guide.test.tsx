@@ -1,0 +1,72 @@
+import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { ApiRequestError } from "@/data/client";
+import { type DocsPage, type DocsPageSummary } from "@/data/docs-client";
+import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { DocsDock } from "./docs-dock";
+
+const requests = vi.hoisted(() => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), push: vi.fn(), pathname: "/benchmarks" }));
+vi.mock("next/navigation", () => ({ usePathname: () => requests.pathname, useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ push: requests.push }) }));
+vi.mock("next/dynamic", async () => {
+  const { DocsReader } = await import("./docs-reader");
+  return { default: () => DocsReader };
+});
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "viewer" }, capabilities: { isAdmin: false } }) }));
+vi.mock("@/lib/live-events", () => ({ useLiveSubjects: vi.fn() }));
+vi.mock("@/data/docs-client", async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: requests.pages, fetchDocsPage: requests.page, docsRequest: requests.request }));
+
+const metadata: DocsPageSummary = { id: "custom", slug: "custom-guide", title: "Custom guide", parent_id: null, position: 0, revision_id: "published", published_revision_id: "published", targets: [], updated_at: "2026-11-05T12:00:00Z" };
+const guide: DocsPage = { ...metadata, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "text", text: "A published custom guide." }] }] };
+const clients: QueryClient[] = [];
+
+/** Expose the normal app trigger and the selection retained while its modal reader is closed. */
+function Application() {
+  const docs = useDocs();
+  return <><p>Working application</p><button onClick={() => docs.setOpen(true)}>Open Docs</button><output data-testid="retained-passage">{docs.slug}:{docs.blockId}</output></>;
+}
+
+/** Exercise the real provider, dock and reader together with only API responses replaced. */
+function openWorkspace() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  return { client, ...render(<QueryClientProvider client={client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>) };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Element.prototype.scrollIntoView = vi.fn();
+  requests.pathname = "/benchmarks";
+  localStorage.clear(); localStorage.setItem("ge.docs.open", "true");
+  window.history.replaceState(null, "", "/benchmarks");
+  requests.pages.mockResolvedValue({ items: [metadata], total: 1, offset: 0, limit: 100 });
+  requests.page.mockImplementation(async (slug: string) => {
+    if (slug !== "custom-guide") throw new ApiRequestError("Documentation not found.", 404);
+    return guide;
+  });
+  requests.request.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 30 });
+});
+afterEach(() => { clients.splice(0).forEach((client) => client.clear()); vi.unstubAllGlobals(); });
+
+it("opens the first published custom guide without requiring imported seed pages", async () => {
+  openWorkspace();
+  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByText("Working application")).toBeVisible();
+  expect(requests.page.mock.calls.map((call) => call[0])).toEqual(["custom-guide"]);
+});
+
+it("opens the default landing selection even when the saved dock preference is closed", async () => {
+  localStorage.removeItem("ge.docs.open");
+  window.history.replaceState(null, "", "/benchmarks?docs=");
+  openWorkspace();
+  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+});
+
+it("keeps an explicitly requested missing guide as a not-found error", async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=missing-guide");
+  openWorkspace();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Documentation not found.");
+  expect(screen.queryByRole("heading", { name: "Custom guide" })).not.toBeInTheDocument();
+});

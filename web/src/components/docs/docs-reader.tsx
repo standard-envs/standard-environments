@@ -1,0 +1,127 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { docsKeys, docsPageSummarySchema, docsRequest, fetchDocsPage, fetchDocsPages, type DocsBlock, type DocsInline, type DocsPageSummary, type DocsView } from "@/data/docs-client";
+import { useDocs } from "@/lib/docs-context";
+import { useIdentity } from "@/lib/identity";
+import { useLiveSubjects } from "@/lib/live-events";
+import { DocsBlocks } from "./docs-blocks";
+import { z } from "zod";
+import styles from "./docs-reader.module.css";
+
+/** Fetch the complete hierarchy through bounded pages rather than truncating the tree. */
+export async function fetchDocsTree(view: DocsView, signal?: AbortSignal): Promise<DocsPageSummary[]> {
+  const pages: DocsPageSummary[] = [];
+  let offset = 0;
+  while (true) {
+    const part = await fetchDocsPages(view, signal, offset);
+    pages.push(...part.items);
+    offset += part.items.length;
+    if (offset >= part.total || !part.items.length) return pages;
+  }
+}
+
+/** Read nested inline text for section names and quote offsets. */
+function inlineText(content: DocsInline[]): string {
+  return content.map((item) => item.text ?? inlineText(item.content ?? [])).join("");
+}
+
+/** Flatten the block hierarchy once for section navigation. */
+export function docsOutline(blocks: DocsBlock[]): DocsBlock[] {
+  return blocks.flatMap((block) => [block, ...docsOutline(block.children ?? [])]);
+}
+
+/** Render hierarchical documentation links within the reader. */
+function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; selected?: string; onSelect: (slug: string) => void }) {
+  const ids = new Set(pages.map((page) => page.id));
+  /** Render one subtree in stored position order. */
+  function subtree(parent: string | null, ancestors: Set<string>): React.ReactNode {
+    return <ul className={parent ? "ml-3 border-l border-border-soft pl-2" : "space-y-0.5"}>
+      {pages.filter((page) => parent ? page.parent_id === parent : !page.parent_id || !ids.has(page.parent_id))
+        .sort((a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter((page) => !ancestors.has(page.id)).map((page) => <li key={page.id}>
+          <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={selected === page.slug ? "page" : undefined}
+            className={`block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
+            onClick={(event) => { event.preventDefault(); onSelect(page.slug); }}>{page.title}</Link>
+          {pages.some((item) => item.parent_id === page.id) && subtree(page.id, new Set([...ancestors, page.id]))}
+        </li>)}
+    </ul>;
+  }
+  return <nav aria-label="Documentation pages">{subtree(null, new Set())}</nav>;
+}
+
+/** Read published guides with direct section links. */
+export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
+  const docs = useDocs();
+  const { identity } = useIdentity();
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [navigationCollapsed, setNavigationCollapsed] = useState(() => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
+  const article = useRef<HTMLDivElement>(null);
+  const treeKey = [...docsKeys.pages(), identity.userId];
+  const tree = useQuery({ queryKey: treeKey, queryFn: ({ signal }) => fetchDocsTree("published", signal) });
+  useLiveSubjects(["docs"], treeKey);
+  const selectedSlug = slug ?? (tree.data ? tree.data.find((item) => item.slug === docs.slug)?.slug ?? tree.data[0]?.slug : undefined);
+  const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
+  const page = useQuery({ queryKey: pageKey, queryFn: ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
+  useLiveSubjects(["docs"], pageKey);
+  const searchKey = ["docs", "search", search, identity.userId];
+  const results = useQuery({
+    queryKey: searchKey, enabled: Boolean(search),
+    queryFn: async ({ signal }) => z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(search)}&limit=100`, { signal })),
+  });
+  useLiveSubjects([Boolean(search) && "docs"], searchKey);
+  /** Navigate within the reader while preserving the app beneath it. */
+  function select(nextSlug: string, blockId?: string) {
+    docs.select(nextSlug, blockId);
+  }
+  /** Scroll only the documentation passage, leaving the app pane in place. */
+  useEffect(() => {
+    const id = docs.slug === selectedSlug ? docs.blockId : undefined;
+    if (id) Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find((node) => node.dataset.docBlockId === id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [docs.blockId, docs.slug, page.data, selectedSlug]);
+  const headings = docsOutline(page.data?.blocks ?? []).filter((block) => block.type === "heading");
+  return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
+    <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
+      <button type="button" className={`${styles.collapseButton} rounded p-1.5 hover:bg-elev`} aria-label={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} title={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} aria-expanded={!navigationCollapsed} aria-controls="docs-guide-navigation" onClick={() => { const next = !navigationCollapsed; setNavigationCollapsed(next); try { localStorage.setItem("ge.docs.navigationCollapsed", String(next)); } catch { /* Navigation still works without storage. */ } }}>
+        {navigationCollapsed ? <ChevronRight aria-hidden="true" size={16} /> : <ChevronLeft aria-hidden="true" size={16} />}
+      </button>
+      <div id="docs-guide-navigation" className={styles.sidebarContent} hidden={navigationCollapsed}>
+      <form className="flex items-center gap-2 rounded-lg border border-border-soft bg-panel px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent" role="search" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); }}>
+        <Search aria-hidden="true" size={15} className="shrink-0 text-muted" />
+        <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search documentation…" value={query} onChange={(event) => { setQuery(event.target.value); if (!event.target.value) setSearch(""); }} />
+        <button type="submit" aria-label="Search" className="rounded px-1 text-xs text-muted hover:text-accent">↵</button>
+      </form>
+      {search ? <div className="space-y-2" aria-label="Documentation search results">
+        {results.isPending && <p className="text-xs text-muted">Searching…</p>}
+        {results.error && <p role="alert" className="text-xs text-err">{results.error.message}</p>}
+        {results.data?.items.map((item) => <button key={item.id} className="block w-full rounded p-2 text-left text-sm hover:bg-elev" onClick={() => select(item.slug)}><span className="text-accent">{item.title}</span>{" "}<span className="mt-1 block text-xs text-muted">{item.excerpt}</span></button>)}
+        {results.data?.total === 0 && <p className="text-xs text-muted">No matching documentation.</p>}
+        {results.data && results.data.total > results.data.items.length && <p className="text-xs text-muted">Showing the first {results.data.items.length} matches. Refine your search.</p>}
+        <Button size="sm" variant="ghost" onClick={() => { setSearch(""); setQuery(""); }}>Clear search</Button>
+      </div> : <div className={styles.navigation}>
+        <div className={styles.tree}>
+        {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
+        {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
+        {tree.data && <DocsTree pages={tree.data} selected={selectedSlug} onSelect={select} />}
+        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map((block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={(event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
+        </div>
+      </div>}
+      </div>
+    </aside>
+    <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-[72ch] space-y-5">
+        {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
+        {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
+        {!selectedSlug && !tree.isPending && <p className="text-sm text-muted">No documentation has been published yet.</p>}
+        {page.data && <div key={page.data.id} className="space-y-4">
+          <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
+          </div></header>
+          <div ref={article}><DocsBlocks blocks={page.data.blocks} /></div>
+        </div>}
+    </div></section>
+  </div></div>;
+}

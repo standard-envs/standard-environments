@@ -9,6 +9,7 @@ import * as identityStore from "@/lib/identity-store";
 import { AppShell } from "./app-shell";
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
   usePathname: () => "/tasks",
   useRouter: () => ({ push: vi.fn() }),
 }));
