@@ -1711,6 +1711,18 @@
             ],
             "title": "Judge Board Id"
           },
+          "judging": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judging"
+          },
           "regrades": {
             "additionalProperties": {
               "type": "integer"
@@ -44281,7 +44293,7 @@
     "/live/stream": {
       "get": {
         "description": "Send each batch of changed subjects, and `resync` after notices may be lost.",
-        "operationId": "stream",
+        "operationId": "streamChanges",
         "parameters": [
           {
             "in": "query",
@@ -44323,7 +44335,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Stream",
+        "summary": "Stream Changes",
         "tags": [
           "live"
         ]

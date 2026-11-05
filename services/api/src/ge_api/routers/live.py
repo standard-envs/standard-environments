@@ -19,7 +19,7 @@ router = APIRouter(prefix="/live", tags=["live"])
 
 
 @router.get("/stream")
-async def stream(
+async def stream_changes(
     request: Request,
     principal: CurrentUser,
     s: Annotated[list[str] | None, Query()] = None,

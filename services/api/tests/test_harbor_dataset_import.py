@@ -2592,42 +2592,27 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
 
     # Publication-created rows outside its downward foreign-key closure.
     created_but_not_owned = {"datasets", "tasks", "validity_gate_results"}
-    # Control-plane consumers point at publications but remain independently owned.
+    # Control-plane consumers point at publications but remain independently owned, and
+    # so does every table under them: a new child of one is not a publication row.
     external_consumers = {
+        "analyze_dataset_judge_stats",
+        "analyze_dataset_model_stats",
+        "analyze_dataset_stats",
+        "campaigns",
         "cli_job_imports",
         "completed_rounds",
-        "analyses",
-        "analysis_files",
-        "analysis_jobs",
-        "analysis_sources",
-        "analysis_trials",
-        "skill_refinements",
-        "skill_activations",
         "dataset_pipeline_runs",
-        "analyze_dataset_judge_stats",
-        "analyze_dataset_stats",
+        "improvement_issues",
         "leaderboard_groups",
+        "leaderboard_model_settings",
         "run_groups",
-        "run_group_additional_grading_requests",
-        "run_group_attempt_current_executions",
-        "run_group_attempt_executions",
-        "run_group_attempt_initial_jobs",
-        "run_group_attempt_retry_requests",
-        "run_group_attempt_slots",
-        "run_group_env",
-        "run_group_jobs",
-        "run_group_operator_retry_reasons",
-        "run_group_operator_retry_requests",
-        "run_group_placement_decisions",
-        "run_group_sample_ordinals",
-        "run_group_targets",
-        "run_group_tasks",
-        "run_group_task_revisions",
     }
+    consumed = set().union(*map(_transitively_under, external_consumers))
     assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (
-        (_transitively_under("canonical_dataset_publications") - external_consumers)
+        (_transitively_under("canonical_dataset_publications") - consumed)
         | created_but_not_owned
     )
+    assert not consumed & {table.__tablename__ for table in _PUBLICATION_ROW_TABLES}
 
     # Every private aggregate row must be included in the publication census.
     assert {table.__tablename__ for table in PRIVATE_AGGREGATE_TABLES} <= (

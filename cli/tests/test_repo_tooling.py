@@ -943,6 +943,12 @@ def _hook_make_calls_for_change(
     return calls, result.stdout + result.stderr
 
 
+def _zero_link(tmp_path: Path) -> str:
+    """The gate's call linking Zero's packages through the hook checkout's Makefile."""
+    makefile = (tmp_path / "repo/Makefile").resolve()
+    return f"make <-f> <{makefile}> <services/zero/node_modules>"
+
+
 def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
     paths = (
         "packages/ge-core/tests/test_models.py",
@@ -998,6 +1004,7 @@ def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
 
     assert calls == [
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        _zero_link(tmp_path),
         "pnpm <--dir> <web> <exec> <eslint> <--> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
         "pnpm <--dir> <web> <exec> <vitest> <run> "
@@ -1301,6 +1308,7 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
     assert calls == [
         "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        _zero_link(tmp_path),
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]
 
@@ -1380,7 +1388,9 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     )
     if path.endswith(".py"):
         expected += " <lint-py> <type-py>"
-    assert calls[0] == expected
+    # The pushed Makefile here is a stand-in with no lint-web, so the hook links Zero.
+    linked = [_zero_link(tmp_path)] if path == "Makefile" else []
+    assert calls[: len(linked) + 1] == [*linked, expected]
     assert calls[-1] == _gate_run(tmp_path, "cli/tests")
 
 
@@ -3194,12 +3204,13 @@ def test_a_server_whose_leader_exits_is_ended_with_its_group(tmp_path: Path) -> 
 
 
 def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> None:
-    """`mise run web` is the one documented way to start the web dev server."""
+    """`mise run web` is the one documented way to start the web dev server, and each
+    start installs web's packages and links Zero's shared sources to them."""
     mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())
 
     assert (
-        '../scripts/web_dev.py --before "pnpm install --frozen-lockfile" pnpm dev'
-        in mise["tasks"]["web"]["run"]
+        '../scripts/web_dev.py --before "make -C .. -B web/node_modules '
+        'services/zero/node_modules" pnpm dev' in mise["tasks"]["web"]["run"]
     )
 
 

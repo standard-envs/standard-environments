@@ -38,7 +38,9 @@ from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_api.testing import as_user, write_bundle
+from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.provider_support import compaction_setting_for
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -1476,6 +1478,10 @@ async def test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade(
         task_digest=await _task_digest(session, ungraded.task_id),
         archive=stored_bundle,
         agent_payload={
+            # A refusal binds to the Harbor that recorded it; ingest stamps its commit.
+            # Review note: never None here, since uv.lock installs Harbor from git and
+            # its PEP 610 record names the commit, as the other regrade tests rely on.
+            HARBOR_COMMIT_KEY: running_harbor_commit(),
             "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
             "exception_info": {
                 "exception_type": "RegradeError",
