@@ -82,3 +82,10 @@
   status: pass
   method: "Read the conversion-scope paragraph and CLAUDE Code10 against the approved plan: one bounded shared reconcile per application deployment, not one cross-deployment coordinator. Existing owner interfaces retain credentials; independent tooling uses completion or explicit checks. No runtime or infrastructure verification."
   details: "Clarify the approved deployment boundary without adding per-service or per-tool polling exceptions."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-policy"
+  at: "2026-11-05T21:41:54Z"
+  kind: reread
+  status: pass
+  method: "Read only the added Original conversion groups, Other tracked owners, and Test polling families sections against the named current source blocks for timer values and removal boundaries; used the task owner's gVisor probe result and checked that metadata source paths are unique and present. The earlier Browser Live Events and Studio load progress sections were not reread; no runtime conversion or deployment is attested."
+  details: "Track the remaining ranked groups and audited helper owners with current waits and explicit replay, sandbox, cancellation, security, and PostgreSQL lock-proof gates. No runtime behavior changed."

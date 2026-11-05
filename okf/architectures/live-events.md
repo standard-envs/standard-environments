@@ -15,6 +15,18 @@ sources:
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "services/worker/src/ge_worker/schedules.py"
+  - resource: "services/worker/src/ge_worker/workflows/dispatcher.py"
+  - resource: "services/api/src/ge_api/services/task_qa.py"
+  - resource: "services/api/src/ge_api/main.py"
+  - resource: "packages/ge-core/src/ge_core/plugin_session.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - resource: "packages/ge-core/src/ge_core/harbor_process.py"
+  - resource: "services/zero/src/launcher.ts"
+  - resource: "web/src/lib/zero-reads.tsx"
+  - resource: "infra/temporal/config.yaml"
+  - resource: "scripts/web_dev.py"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
@@ -56,6 +68,46 @@ covers:
   - "scripts/watch_pr.py"
   - "scripts/watch_pr_hook.py"
   - ".codex/hooks.json"
+  - "services/api/src/ge_api/services/image_compose.py"
+  - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/services/bundle_stream.py"
+  - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/main.py"
+  - "cli/src/ge_cli/_gateway_smoke.py"
+  - "packages/ge-core/src/ge_core/plugin_session.py"
+  - "packages/ge-core/src/ge_core/live/vm.py"
+  - "packages/ge-core/src/ge_core/agy_conversation.py"
+  - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
+  - "packages/ge-core/src/ge_core/harbor_process.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
+  - "packages/ge-core/src/ge_core/harbor/source_network.py"
+  - "packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py"
+  - "packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py"
+  - "packages/ge-core/src/ge_core/runner_bootstrap.py"
+  - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/workflows/job_workflow.py"
+  - "services/worker/src/ge_worker/workflows/task_qa.py"
+  - "services/worker/src/ge_worker/workflows/plugin_run.py"
+  - "services/worker/src/ge_worker/workflows/preparation_awaiter.py"
+  - "web/src/lib/zero-reads.tsx"
+  - "infra/temporal/config.yaml"
+  - "infra/temporal/provision.sh"
+  - "infra/main-vm/env.example"
+  - "scripts/prod_logs.py"
+  - "scripts/web_dev.py"
+  - "scripts/probe_cli_self_update.py"
+  - "mise.toml"
+  - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
+  - "services/api/tests/test_human_review_open_serialization.py"
+  - "services/api/tests/test_harbor_dataset_import.py"
+  - "services/api/tests/test_task_qa_wakes.py"
+  - "services/worker/tests/test_plugin_run_workflow.py"
+  - "services/worker/tests/test_harbor_preactivation_boundary.py"
+  - "packages/ge-core/tests/test_local_runner.py"
+  - "packages/ge-core/tests/test_harbor_shim_boundary.py"
 related:
   - "okf/architectures/zero-display-sync.md"
   - "okf/runbooks/agent-and-review.md"
@@ -202,62 +254,176 @@ re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
-These legacy reads violate the policy and require conversion; this list grants no
-exemption, claims no completed conversion and is not an exhaustive polling audit.
+This is a scoped inventory of source blocks read at this checkout, not an exhaustive
+repository scan. The numbers keep the original group references; the earlier site,
+test-sleep and gate-time estimates were not verified and are omitted. This document
+change does not report a runtime conversion.
 
-One application deployment shares one bounded recovery reconcile; this does not
-require a coordinator across independent deployments or developer machines.
-Consolidation must invoke each authorized owner through its supported event or
-command interface, rather than collecting its credentials into a new global
-service. Independent scripts and local tools use completion events or explicit
-manual checks; each owner does not gain its own recurring recovery timer.
+Code rule 10 permits one bounded, batched recovery reconcile per application
+deployment. Independent scripts and local tools use completion events or explicit
+manual checks. A conversion must preserve the owner's cancellation, completion,
+authorization and durable evidence rules.
 
-- Studio `_follow_loads` reads external progress every 2 s; replace it with a producer
-  hook or start/completion events and manual refresh when no hook is available.
-- Studio `_wait_for_endpoint` reads endpoint use every 2 s; it needs job-change wakes.
-- `routers/trials.py` re-asks the bucket every 1.5 s and periodically rereads local files;
-  object notifications and native filesystem events must also wake on access revocation.
-- Zero checks the publication every 60 s and authorization/retransformation every 5 s.
-- The main and Zero VMs read release objects, and Deploy repeatedly reads their reports;
-  they need generation-bound command and completion notifications.
-- The worker defines 14 unconditional and four optional schedules, including campaign
-  and orphan repair; its dispatcher also runs periodic passes, so these need event
-  producers and one consolidated recovery facility before their timers can be removed.
-- Beast's release-healer timer rereads GitHub release-chain state every five minutes;
-  release/workflow events must own normal checks, with bounded shared repair preserving
-  stalled-release recovery before this separate timer can be removed.
-- The `identity-sync` container invokes WorkOS reconciliation every 300 s; verified
-  provider webhooks must replace normal reads, with ordered catch-up in shared recovery.
-- Task QA's `task_qa_wakes.py` wakes every open conversation every 15 s; the stream
-  router then reads events and periodically authorization even without a change.
-  Separate transport heartbeats from reads, preserve server-side access revocation,
-  and move lost-notice recovery into the shared bounded reconcile.
-- The CLI-run follow-up timer invokes its service and script every five minutes to
-  reread publication candidates and retained runs; publication and evidence-arrival
-  events must start imports, with missed work covered by shared recovery.
-- `runner_build_executor.py` reads managed Cloud Build status every 5 s and repeats
-  tag searches after uncertain submission; build events and durable submission
-  reconciliation must preserve cancellation and duplicate-build prevention.
-- Each Batch VM's `gcp_batch/runner.py` reads local Harbor status every 5 s by default;
-  process completion and native file events must replace the per-phase status loop
-  while preserving cancellation and durable exit evidence.
-- `scripts/bake_batch_boot_image.py` reads its bake VM's status every 20 s until it
-  terminates; a completion event must replace the loop while retaining the one-hour
-  deadline and guest success check.
-- `adapters/billing_export.py` repeats BigQuery result requests while `jobComplete`
-  is false, even when each request waits up to 60 s; query-completion events must
-  trigger result reads, while pagination of completed results remains ordinary reads.
-- `scripts/watch_pr.py` rereads GitHub every 150 s by default, and `watch_pr_hook.py`
-  plus the Codex Stop hook rearm it; authenticated GitHub events must replace this
-  poller before automatic monitoring resumes under the Codex workflow in `CLAUDE.md`.
+### Original conversion groups
 
-The tracked conversion list and removal gates are the repository contract. The
-maintainer's working plan is an optional local reference outside this repository at
-`.notes/plans/2026-11-05-event-driven-polling-removal.md`.
+1. `services/api/src/ge_api/services/image_compose.py` checks its `cancelled` callback
+   every 100 ms while a build child runs. The callback in `services/worker/src/ge_worker/service.py`
+   queries `cancel_requested_at` and owner suspension on each call. A wake must still
+   check both conditions before it signals the child.
+2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
+   `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
+   channel-failure cancellation paths.
+3. `packages/ge-core/src/ge_core/plugin_session.py` posts `/next` every 2 s while a
+   Task QA turn runs and while it waits idle. `services/api/src/ge_api/routers/task_qa.py`
+   reads and returns `idle` immediately when no turn is queued. Current event notifications
+   wake the SSE stream; the `/next` route does not subscribe to them, and a running
+   interrupt only updates its flag. A held request needs a command wake for both cases.
+   This inventory adds no database publication, trigger or permission change.
+4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
+   database every 2 s until endpoint use ends or its 900 s deadline expires.
+5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
+   every request and waits 5 s when it finds no work or a database error. Queue inserts
+   and the shared recovery pass must wake the consumer without a timer per request.
+6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
+   image and image-publication state remains pending; job status and cancellation reads
+   are also repeated by worker activities. CLI model listing has its own 30 s schedule.
+   Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
+   through the durable awaiter; the remaining waiters still need conversion.
+7. `packages/ge-core/src/ge_core/live/vm.py` rescans Harbor output before publishing
+   live deltas. The Batch runner sets this `live_poll_seconds` interval to 1 s.
+8. `packages/ge-core/src/ge_core/agy_conversation.py` and
+   `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
+   Linux Cloud Run gVisor probe showed that host writes do
+   not notify inside the current sandbox boundary; the files became readable after a
+   2 s barrier. The native-watch prototype was reverted. A supported cross-boundary
+   event hook is still needed; no filesystem watcher is proven across this boundary.
+   Keep the current capability boundary.
+9. `packages/ge-core/src/ge_core/adapters/local_runner.py` checks the supervisor exit
+   file every 50 ms for up to 6 s after cancellation. The worker's exit callback wakes
+   active workflows, while `mark_exited_supervisors` finds adopted processes during a
+   batch pass. Keep process-group cleanup, receipt validation and macOS process handling.
+10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
+    `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
+    runtime state every 200 ms; cancellation writes a marker file. The vendored
+    `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py` checks that
+    marker during retry waits in slices of at most 2 s. Preserve the sandbox boundary
+    when replacing these reads with child-exit and cancellation signals.
+11. `services/api/src/ge_api/services/bundle_stream.py` now waits on an
+    `asyncio.Event` that the reader thread sets when queue capacity returns. This group
+    is already event-driven at this checkout and is not a pending poll site.
+12. `packages/ge-core/src/ge_core/plugin_session.py` rehashes the native transcript
+    every 100 ms for up to 2 s after a turn acknowledgement. Replace the repeated digest
+    read only when the CLI exposes a persistence or completion signal.
+13. `packages/ge-core/src/ge_core/harbor_process.py` waits for child exit in 100 ms
+    slices and checks process-group existence during its 5 s grace. The ordering between
+    forwarded signals and child exit is a durable boundary; pidfd alone does not replace
+    full process-group cleanup.
+14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` use timerless patched paths
+    for new histories. Their `_legacy_pause` branches preserve earlier histories, and
+    `services/worker/src/ge_worker/activities.py` retains the corresponding legacy
+    activity loops. Remove those branches only after all active histories predating
+    `timerless-waits-v1`, `task-qa-timerless-v1` and `plugin-run-timerless-v1`, and the
+    supported reset/replay windows, have drained. This is replay debt, not a permanent
+    exemption.
+15. `services/zero/src/launcher.ts` rereads the publication fingerprint every 60 s.
+    The publication owner must wake Zero or restart it after a committed publication
+    change before this check can be removed.
+16. `cli/src/ge_cli/_gateway_smoke.py` checks runner status every 1 s and repeats
+    cancellation every 250 ms inside a bounded smoke run. Preserve its cancellation
+    acknowledgement and timeout result.
+17. `scripts/web_dev.py` checks Git HEAD and child status every 2 s and checks `lsof`
+    while the dev server runs. Its stop path checks the process group every 50 ms for
+    up to 10 s. `mise.toml` starts this wrapper for `mise run web` and forces watchfiles
+    polling for the API dev task. `scripts/probe_cli_self_update.py` checks the binary
+    every 500 ms during its bounded probe, then waits 2 s before comparing it.
 
-Zero's five-second authorization validation and query retransformation remain a security
-exception until a server-side invalidation hook proves that revocation and token expiry
-remove access without client cooperation, and durable demand plus shared recovery retries
-lost lazy Analyze-board rebuild starts currently retried by retransformation. They are
-not a general polling pattern; Code
-rules 10 and 11 in `CLAUDE.md` define the removal gate and permitted non-poll waits.
+### Other tracked owners
+
+- `services/api/src/ge_api/services/task_qa_wakes.py` wakes every open Task QA stream
+  every 15 s, which causes an event-row read; `services/api/src/ge_api/routers/task_qa_sessions.py`
+  also reauthorizes a quiet stream every 60 s. A replacement must preserve server-side
+  access revocation while moving lost-notice recovery into the shared bounded reconcile.
+- `services/api/src/ge_api/services/studio_control.py::_follow_loads` reads Studio's
+  external progress snapshot every 2 s in one follower per process. Studio exposes a
+  snapshot, not a progress push; keep lease cleanup and final progress clear when this
+  read moves to a producer event or explicit refresh.
+- `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
+  GCS Pub/Sub object notifications are the event source to use for those writes.
+  Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
+  watcher timeouts. `mise.toml` forces polling for the development API because its
+  macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
+- `services/worker/src/ge_worker/schedules.py` defines 14 unconditional and up to four
+  optional recurring housekeeping schedules. `JobDispatcherWorkflow` also batches due
+  row looks for its deployment. Campaign, orphan, status, credential and repair reads
+  remain separate owners today; only one bounded shared recovery reconcile is allowed
+  per application deployment.
+- `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
+  `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
+  preserve missed work. The CLI follow-up timer in
+  `infra/systemd/user/ge-cli-run-followup.timer` also reruns
+  `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
+  runs.
+- `infra/beast/ge-release-healer.timer` runs `scripts/release_healer.py` every 5 min to
+  repair a stalled GitHub release chain. Release and workflow events must own normal
+  checks; bounded shared repair must retain recovery for a chain that stops moving.
+- `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` reads Cloud Build
+  status every 5 s and searches tags every 5 s after an uncertain submission. Keep its
+  duplicate-build fence and cancellation behavior; `cloud-builds` Pub/Sub is the build
+  event source. Its `_call` heartbeat wait is not a state reread.
+  `packages/ge-core/src/ge_core/adapters/billing_export.py` repeats
+  BigQuery result requests while `jobComplete` is false; completed-result pagination
+  is ordinary reads and stays separate from the wait.
+- `services/zero/src/launcher.ts` sets Zero's authorization revalidation and query
+  retransformation intervals to 5 s. Keep those checks until a server-side invalidation
+  hook proves revocation and token expiry take effect without client cooperation, and
+  durable Analyze-board demand plus shared recovery retries rebuild starts lost before
+  the hook can observe them.
+  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min and retries failed,
+  skewed or revoked connections after 30 s. Those are credential renewal, failure
+  backoff and recovery waits; classify them by expiry and retry behavior, not as blind
+  reads of unchanged application state.
+- `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
+  `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The
+  Zero release agent reads `zero.json` every 30 s, and
+  `infra/zero/set-zero-release.sh` reads the attempt-bound guest report every 10 s.
+  Deploy's bounded health and listener probes remain tied to the release deadline;
+  replacing the waits must keep report generation and attempt
+  matching.
+- `infra/temporal/config.yaml` sets Temporal's `dynamicConfigClient.pollInterval` to
+  60 s, and `infra/temporal/provision.sh` installs that configuration. The provisioner
+  also retries port and cluster-health checks every 2 s during one startup. Harbor's
+  `packages/ge-core/src/ge_core/harbor/source_network.py` checks proxy ports every
+  100 ms for at most 10 s. These dependency and startup checks remain tracked under
+  rule 10; their separate owner does not exempt them from conversion.
+- The GCE image bake in `scripts/bake_batch_boot_image.py` reads VM status every 20 s
+  before checking its completion attribute. `packages/ge-core/src/ge_core/runner_bootstrap.py`
+  installs checksum-pinned wheels and has no recurring wait loop.
+- `scripts/prod_logs.py` runs `gcloud logging read` every 5 s in the `mise run main-vm:logs` task;
+  Cloud Logging has a tail stream. `scripts/watch_pr.py` polls GitHub every 150 s by
+  default; `scripts/watch_pr_hook.py` and `.codex/hooks.json` can rearm it. Authenticated
+  GitHub events must replace it before automatic PR monitoring resumes.
+- `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` polls pending tmux
+  actions every 100 ms even though the same file uses `tmux wait-for` completion tokens.
+  `packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py` checks response and
+  process files every 10 ms. This task-tools helper is also used by EnterpriseOps,
+  Archipelago and Atlas. The existing tmux signal is a candidate for action completion;
+  the MCP helper still needs a supported signal for its file boundary.
+
+### Test polling families
+
+The local-runner `_await_terminal` helpers in `packages/ge-core/tests/test_local_runner.py`,
+`packages/ge-core/tests/test_harbor_shim_boundary.py` and
+`services/worker/tests/test_harbor_preactivation_boundary.py` read runner status every
+50 ms despite `on_supervisor_exit`. Several concurrency tests also loop over an existing
+event and task state, including `services/api/tests/test_harbor_dataset_import.py`;
+plugin workflow tests inspect a fake's call list in a loop. PostgreSQL lock helpers still
+query `pg_stat_activity` every 10 ms. The `before_cursor_execute` hook in
+`services/api/tests/test_human_review_open_serialization.py` only shows that a statement
+reached the cursor; it does not prove lock contention. Keep
+an actual PostgreSQL lock-wait observation such as `wait_event_type = 'Lock'` as the
+contention proof.
+
+The list records source owners and removal gates, not test or runtime totals. Rule 11 in
+`CLAUDE.md` defines the permitted waits for failure backoff, leases and heartbeats,
+one-shot deadlines and expiry, after-event batching and safety sampling. Inventory taken
+at SE `origin/main` 409cd8376 (2026-11-05). Parked by Dave; no PRs, no code.
