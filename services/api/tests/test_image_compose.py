@@ -328,6 +328,7 @@ async def test_compose_timeout_drains_noisy_stderr_and_reaps_process(
 async def test_compose_cancellation_terminates_process_group(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """Terminate the process group on composition cancellation."""
     pid_file = tmp_path / "pid"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -387,6 +388,7 @@ async def test_compose_cancellation_terminates_process_group(
 async def test_cache_hit_cancellation_terminates_certification_process(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """Terminate certification on cancellation after a cache hit."""
     pid_file = tmp_path / "pid"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -455,6 +457,7 @@ async def test_cache_hit_cancellation_terminates_certification_process(
 async def test_compose_cancellation_terminates_precheck_process(
     tmp_path: Path, monkeypatch, phase: str
 ) -> None:
+    """Terminate the precheck process on composition cancellation."""
     pid_file = tmp_path / "pid"
     count_file = tmp_path / "count"
     fake_bin = tmp_path / "bin"

@@ -1,7 +1,7 @@
 # The run-analysis evals: one Harbor task per folder under cases/. The analyst runs the shipped
 # analyze-runs skill on a frozen GE Analyze input, and judges grade its report against one rubric
 # for any benchmark (rubric/criteria.toml). A new case is a new folder and a version bump.
-version = "0.11.0"
+version = "0.12.0"
 dataset = "run-analysis"
 schema_version = "1.4"
 canary = "66b99505-4d32-48f8-9b93-f512d96bb0fd"
@@ -41,8 +41,8 @@ hazard_samples = 3
 # Beyond the shared build hosts: Reward Kit installs from the platform's git pin.
 extra_build_hosts = ["github.com", "codeload.github.com"]
 
-# The root reward: a weighted sum. The quality dimensions' weights sum to 1, so a report that meets
-# every criterion scores 1.0; each hazard found subtracts its own weight (rubric/criteria.toml).
+# The root reward: the weighted mean of the dimensions, so it stays within 0 to 1. A report that meets
+# every criterion and shows no hazard scores 1.0; each hazard found lowers the hazards dimension by its share.
 [weights.dimensions]
 analysis = 0.35
 evidence = 0.20
