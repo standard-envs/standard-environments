@@ -155,6 +155,16 @@ def test_python_type_gate_covers_every_workspace_source_root():
     assert configured <= set(recipe.split())
 
 
+def test_dispatch_vitest_links_zeros_packages_after_installing_webs():
+    """The web suite imports Zero's sources, whose packages link to web's once those
+    are installed and before Vitest runs."""
+    steps = [step.get("run", "") for step in workflow()["jobs"]["web-tests"]["steps"]]
+    install = steps.index("cd web && pnpm install --frozen-lockfile")
+    link = steps.index("make services/zero/node_modules")
+    vitest = next(index for index, run in enumerate(steps) if "vitest run" in run)
+    assert install < link < vitest
+
+
 @pytest.mark.parametrize(
     ("python_selected", "web_selected", "python_result", "web_result", "passed"),
     [

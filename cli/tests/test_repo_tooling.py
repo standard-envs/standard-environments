@@ -522,32 +522,65 @@ def test_okf_graph_html_snapshot_is_committed_not_ignored() -> None:
     assert 'id="okf-graph-data"' in (repo / snapshot).read_text(encoding="utf-8")
 
 
+def _web_and_zero(tree: Path) -> None:
+    """Installed web packages, and a Zero service needing two of them and one more."""
+    (tree / "web").mkdir()
+    for name in ("package.json", "pnpm-lock.yaml"):
+        (tree / "web" / name).write_text("{}\n")
+    for package in ("zod", "@rocicorp/zero"):
+        (tree / "web/node_modules" / package).mkdir(parents=True)
+        (tree / "web/node_modules" / package / "index.js").write_text("// web's\n")
+    (tree / "services/zero").mkdir(parents=True)
+    dependencies = {"@rocicorp/zero": "1", "postgres": "1", "zod": "1"}
+    (tree / "services/zero/package.json").write_text(
+        json.dumps({"dependencies": dependencies})
+    )
+
+
 @pytest.mark.parametrize("target", ["lint-web", "test-web", "build-web"])
 def test_web_checks_link_the_zero_sources_to_web_packages(
     tmp_path: Path, target: str
 ) -> None:
-    """The Zero sources the web imports find web's packages in a fresh checkout, as in
-    images/web/Dockerfile, and the link stays out of `git status`."""
+    """Each package Zero's sources need that web has links to web's copy before a web
+    check, as images/web/Dockerfile resolves them, and git ignores the links."""
     repo = Path(__file__).parents[2]
     shutil.copy2(repo / "Makefile", tmp_path / "Makefile")
-    (tmp_path / "web").mkdir()
-    for name in ("package.json", "pnpm-lock.yaml"):
-        (tmp_path / "web" / name).write_text("{}\n")
-    (tmp_path / "web/node_modules").mkdir()
-    (tmp_path / "services/zero").mkdir(parents=True)
+    _web_and_zero(tmp_path)
     planned = subprocess.run(
         ["make", "-n", target], cwd=tmp_path, capture_output=True, text=True
     )
     assert planned.returncode == 0, planned.stderr
-    assert "ln -sfn ../../web/node_modules services/zero/node_modules" in planned.stdout
+    assert "services/zero/node_modules" in planned.stdout
     subprocess.run(["make", "services/zero/node_modules"], cwd=tmp_path, check=True)
-    link = tmp_path / "services/zero/node_modules"
-    assert link.is_symlink()
-    assert link.resolve() == (tmp_path / "web/node_modules").resolve()
+    linked = tmp_path / "services/zero/node_modules"
+    assert not linked.is_symlink()
+    for package in ("zod", "@rocicorp/zero"):
+        assert (linked / package).is_symlink()
+        assert (linked / package).resolve() == (
+            tmp_path / "web/node_modules" / package
+        ).resolve()
+    assert not (linked / "postgres").exists()
     ignored = subprocess.run(
-        ["git", "check-ignore", "-q", "--", "services/zero/node_modules"], cwd=repo
+        ["git", "check-ignore", "-q", "--", "services/zero/node_modules/zod"], cwd=repo
     )
     assert ignored.returncode == 0
+
+
+def test_an_npm_ci_in_zero_keeps_webs_packages(tmp_path: Path) -> None:
+    """`npm ci` empties node_modules by removing each entry, which through a link to
+    web's folder would delete web's packages; per-package links only unlink."""
+    shutil.copy2(Path(__file__).parents[2] / "Makefile", tmp_path / "Makefile")
+    _web_and_zero(tmp_path)
+    subprocess.run(["make", "services/zero/node_modules"], cwd=tmp_path, check=True)
+    # npm's own `ci` step (lib/commands/ci.js): rm each entry, recursive and forced.
+    script = (
+        "const fs = require('fs'); const p = 'services/zero/node_modules';"
+        "for (const f of fs.readdirSync(p)) fs.rmSync(`${p}/${f}`, "
+        "{recursive: true, force: true});"
+    )
+    subprocess.run(["node", "-e", script], cwd=tmp_path, check=True)
+    for package in ("zod", "@rocicorp/zero"):
+        assert (tmp_path / "web/node_modules" / package / "index.js").is_file()
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
@@ -955,6 +988,12 @@ def _hook_make_calls_for_change(
     return calls, result.stdout + result.stderr
 
 
+def _zero_link(tmp_path: Path) -> str:
+    """The gate's call linking Zero's packages through the hook checkout's Makefile."""
+    makefile = (tmp_path / "repo/Makefile").resolve()
+    return f"make <-f> <{makefile}> <services/zero/node_modules>"
+
+
 def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
     paths = (
         "packages/ge-core/tests/test_models.py",
@@ -1010,8 +1049,7 @@ def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
 
     assert calls == [
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
-        f"make <-f> <{(tmp_path / 'repo/Makefile').resolve()}> "
-        "<services/zero/node_modules>",
+        _zero_link(tmp_path),
         "pnpm <--dir> <web> <exec> <eslint> <--> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
         "pnpm <--dir> <web> <exec> <vitest> <run> "
@@ -1313,10 +1351,10 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
         tmp_path, "web/src/screen.tsx", capture_all=True
     )
     assert calls == [
+        _zero_link(tmp_path),
         "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
-        f"make <-f> <{(tmp_path / 'repo/Makefile').resolve()}> "
-        "<services/zero/node_modules>",
+        _zero_link(tmp_path),
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]
 
@@ -1349,8 +1387,9 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
         ),
         capture_all=True,
     )
+    assert calls[0] == _zero_link(tmp_path)
     assert (
-        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        calls[1] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py> <lint-web>"
     )
     assert len([call for call in calls if "bounded_suite.py>" in call]) == 1
@@ -1396,7 +1435,8 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     )
     if path.endswith(".py"):
         expected += " <lint-py> <type-py>"
-    assert calls[0] == expected
+    linked = [_zero_link(tmp_path)] if "<lint-web>" in expected else []
+    assert calls[: len(linked) + 1] == [*linked, expected]
     assert calls[-1] == _gate_run(tmp_path, "cli/tests")
 
 
@@ -1429,7 +1469,10 @@ def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
         append_paths=("scripts/run_touched_tests.py",),
         capture_all=True,
     )
-    assert calls[0] == "make <contracts> <lint-py> <type-py> <lint-web>"
+    assert calls[:2] == [
+        _zero_link(tmp_path),
+        "make <contracts> <lint-py> <type-py> <lint-web>",
+    ]
     assert "<cli/tests>" in calls[-1]
 
 
@@ -1809,7 +1852,8 @@ def test_pre_push_validates_okf_notes_without_the_test_suites(
 ):
     calls, output = _hook_make_calls_for_change(tmp_path, paths, capture_all=True)
 
-    assert calls[0] == first_call
+    linked = [_zero_link(tmp_path)] if "<lint-web>" in first_call else []
+    assert calls[: len(linked) + 1] == [*linked, first_call]
     assert "no application test surface" not in output
     assert not any("ge-okf/tests" in call or "cli/tests" in call for call in calls)
 

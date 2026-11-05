@@ -609,17 +609,28 @@ def test_web_tests_link_the_zero_sources_before_vitest(
     ]
 
 
+def _installed_web(tree: Path) -> None:
+    """A web folder whose packages (zod alone) are installed after its manifests."""
+    (tree / "web").mkdir()
+    for name in ("package.json", "pnpm-lock.yaml"):
+        (tree / "web" / name).write_text("{}\n")
+    (tree / "web/node_modules/zod").mkdir(parents=True)
+
+
 def test_a_pushed_tree_whose_makefile_predates_the_zero_link_still_gets_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An older branch's own Makefile has no link target, so the hook's makes it."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "Makefile").write_text("lint-web:\n\ttrue\n")
-    (tmp_path / "web/node_modules").mkdir(parents=True)
+    _installed_web(tmp_path)
     (tmp_path / "services/zero").mkdir(parents=True)
+    (tmp_path / "services/zero/package.json").write_text(
+        '{"dependencies": {"zod": "4.6.7"}}'
+    )
     gate.ensure_web_dependencies()
-    link = tmp_path / "services/zero/node_modules"
-    assert link.resolve() == (tmp_path / "web/node_modules").resolve()
+    link = tmp_path / "services/zero/node_modules/zod"
+    assert link.resolve() == (tmp_path / "web/node_modules/zod").resolve()
 
 
 def test_a_pushed_tree_without_zero_needs_no_link(
@@ -627,9 +638,23 @@ def test_a_pushed_tree_without_zero_needs_no_link(
 ) -> None:
     """A tree from before Zero has no services/zero to link into, and is not refused."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "web/node_modules").mkdir(parents=True)
+    _installed_web(tmp_path)
     gate.ensure_web_dependencies()
     assert not (tmp_path / "services").exists()
+
+
+def test_an_older_trees_web_lint_runs_after_the_zero_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`tsc` reads Zero's sources, and an older tree's lint-web does not link them."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(gate, "production_gate", lambda _: ("lint-web", "static"))
+    gate.execute_gate([])
+    assert commands[:2] == [
+        ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"],
+        ["make", "lint-web"],
+    ]
 
 
 def test_full_cli_option_cannot_select_repository_wide_tests(

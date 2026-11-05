@@ -924,6 +924,7 @@ def _release_zero_first(
     reported: str | None = None,
     later: str | None = None,
     poll_seconds: str | None = "0.1",
+    timeout_seconds: str = "1",
 ) -> tuple[int, str, str, str]:
     """Run deploy.yml's forward Zero step on a stub reading *reported*, then *later*
     plus the attempt; returns status, output, gcloud args and `storage cp -` bytes."""
@@ -974,7 +975,7 @@ def _release_zero_first(
             "MAIN_VM_INSTANCE": "ge-dev-main",
             "MAIN_VM_ZONE": "us-east1-b",
             "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
-            "GE_ZERO_RELEASE_TIMEOUT_SECONDS": "1",
+            "GE_ZERO_RELEASE_TIMEOUT_SECONDS": timeout_seconds,
             **poll,
         },
         capture_output=True,
@@ -1017,6 +1018,8 @@ def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
         tmp_path,
         {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": image},
         later=f"running {image}",
+        # Bash counts whole seconds, so a 1 s wait can end after the first read.
+        timeout_seconds="30",
     )
 
     assert status == 0, out

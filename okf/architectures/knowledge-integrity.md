@@ -222,7 +222,7 @@ pytest command. This retains at least sixty seconds for shard preparation plus
 the ten-second termination grace, and two minutes of job-level setup and cleanup
 headroom. Individual tests retain their 60-second hang limit. Web tests retain
 their nine-minute job, seven-minute step, and 390-second command limits. The
-Vitest job links `services/zero/node_modules` to web's packages after installing
+Vitest job links the packages Zero's sources need to web's copies after installing
 them, as `make lint-web` does, since the web imports Zero's sources. Logs and
 JUnit reports are retained for fourteen days; timeouts remain failures, never
 successful truncation.

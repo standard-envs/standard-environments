@@ -1479,6 +1479,8 @@ async def test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade(
         archive=stored_bundle,
         agent_payload={
             # A refusal binds to the Harbor that recorded it; ingest stamps its commit.
+            # Review note: never None here, since uv.lock installs Harbor from git and
+            # its PEP 610 record names the commit, as the other regrade tests rely on.
             HARBOR_COMMIT_KEY: running_harbor_commit(),
             "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
             "exception_info": {

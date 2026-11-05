@@ -176,10 +176,14 @@ web/node_modules: web/package.json web/pnpm-lock.yaml
 	cd web && pnpm install --frozen-lockfile
 	@touch web/node_modules
 
-# The web imports services/zero's sources, which find their packages through this
-# link to web's, as images/web/Dockerfile links them; an installed folder stays.
-services/zero/node_modules:
-	test ! -d services/zero || ln -sfn ../../web/node_modules $@
+# The web imports services/zero's sources: each package they depend on links to web's copy,
+# so `npm ci` there unlinks them and leaves web's alone; an installed folder stays.
+services/zero/node_modules: | web/node_modules
+	test ! -d services/zero || for package in $$(node -p "Object.keys(require('./services/zero/package.json').dependencies).join(' ')"); do \
+		if test -e "web/node_modules/$$package"; then \
+			mkdir -p "$$(dirname "$@/$$package")" && ln -sfn "$(CURDIR)/web/node_modules/$$package" "$@/$$package"; \
+		fi; \
+	done
 
 fmt:
 	uv run ruff format .

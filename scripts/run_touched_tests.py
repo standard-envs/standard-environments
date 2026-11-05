@@ -1044,12 +1044,17 @@ def use_gate_temp_dir() -> Path:
     return scratch
 
 
+def link_zero_packages() -> None:
+    """Link the packages the Zero sources the web imports need to web's copies, through
+    this hook's Makefile, which an older pushed tree's may lack."""
+    run(["make", "-f", str(SHARED_MAKEFILE), "services/zero/node_modules"])
+
+
 def ensure_web_dependencies() -> None:
-    """Install web's packages when missing, and link the Zero sources the web imports
-    to them through this hook's Makefile, which an older pushed tree's may lack."""
+    """Install web's packages when missing, and link Zero's to them."""
     if not Path("web/node_modules").is_dir():
         run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
-    run(["make", "-f", str(SHARED_MAKEFILE), "services/zero/node_modules"])
+    link_zero_packages()
 
 
 def _tree_is_represented(sha: str) -> bool:
@@ -1190,6 +1195,9 @@ def execute_gate(paths: list[str]) -> None:
         )
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
+        if {"lint", "lint-web"}.intersection(targets.split()):
+            # `tsc` reads Zero's sources, and an older tree's lint-web makes no link.
+            link_zero_packages()
         run(["make", *targets.split()])
         if any(target.startswith("contracts") for target in targets.split()):
             _run_shared_contracts()
