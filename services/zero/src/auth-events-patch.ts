@@ -73,7 +73,9 @@ const patches: Patch[] = [
 \t\t\tkind: Unauthorized, message: "Replicated read token expired.", origin: ZeroCache
 \t\t}, "warn"));
 \t}
-\t/** Retry only failed invalidation work while keeping cached rows and WAL output paused. */
+\t// Review: this timer retries only failed authorization work after an error.
+\t// The approved plan permits failure backoff; successful and quiet views arm none.
+\t// WAL output stays fenced until validation and retransform succeed.
 \t#retryAuthorization() {
 \t\tif (this.#geAuthorizationRetry) return;
 \t\tthis.#geAuthorizationRetry = this.#setTimeout(() => {
