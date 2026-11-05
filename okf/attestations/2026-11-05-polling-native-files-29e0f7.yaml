@@ -26,3 +26,59 @@
   status: pass
   method: "Read the VM publication paragraph against vm.py, TrialWatcher.watch_job, NativeTailResult and LiveTrialPublisher.drain; the remainder of the note was not re-read. Reviewed native race, raw/Codex burst, unfinished-turn and runtime-failure regression output."
   details: "Current input drains before the next native wait; fully read unfinished turns stop projecting until another event. Native parent-stat/subscription races retry safely. Ninety-three directly affected tests and four-source mypy plus scoped Ruff passed; no new hosted or deployed evidence."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
