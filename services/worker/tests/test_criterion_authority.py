@@ -28,6 +28,7 @@ from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.evidence import UNPROVEN_EVIDENCE_REASONS, EvidenceInvalidReason
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -410,7 +411,8 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
         "raw_ge_projection": {
             key: value
             for key, value in trial.harbor_payload.items()
-            if key.startswith("_ge_")
+            # Ingest stamps each record's Harbor commit; the rest is authority.
+            if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
         },
     }
     assert observed == {

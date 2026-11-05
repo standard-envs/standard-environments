@@ -29,6 +29,7 @@ from ge_api.services.results import (
     ingest_job_result,
     ingest_trial_result,
 )
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_worker import store
 
 FIXTURE_TRIAL = (
@@ -355,7 +356,8 @@ async def test_r9_cancellation_wins_at_every_sidecar_phase(
             {
                 key: value
                 for key, value in cancelled_trial.harbor_payload.items()
-                if key.startswith("_ge_")
+                # Ingest stamps each record's Harbor commit; the rest is authority.
+                if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
             }
             if cancelled_trial is not None
             else None
@@ -369,7 +371,8 @@ async def test_r9_cancellation_wins_at_every_sidecar_phase(
             {
                 key: value
                 for key, value in earlier_trial.harbor_payload.items()
-                if key.startswith("_ge_")
+                # Ingest stamps each record's Harbor commit; the rest is authority.
+                if key.startswith("_ge_") and key != HARBOR_COMMIT_KEY
             }
             if earlier_trial is not None
             else None

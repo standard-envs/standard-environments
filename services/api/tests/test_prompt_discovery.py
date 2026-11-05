@@ -39,6 +39,7 @@ from ge_api.db.tables import (
 from ge_api.services.prompt_workspaces import WorkspaceRefused
 from ge_api.services.score_projection import projection_differences
 from ge_api.services.task_tree import ManifestReadBudget
+from ge_api.testing import drain_score_queue
 from ge_core.bundle import bundle_entries
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.task import TaskVisibility
@@ -102,6 +103,8 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
     )
     tasks = list(await session.scalars(sa.select(Task).order_by(Task.name)))
     tasks[-1].archive_digest = tasks[-2].archive_digest
+    # The next request first rebuilds the boards the link marked; count only the route.
+    await drain_score_queue(session)
     await session.commit()
     digests = {task.archive_digest for task in tasks}
     configs = await _task_configs(bundle_storage, digests)

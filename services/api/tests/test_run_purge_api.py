@@ -935,7 +935,8 @@ async def test_the_job_row_is_locked_before_its_files_go(
     events: list[str] = []
 
     def _record(conn, cursor, statement, parameters, context, executemany) -> None:
-        if "FOR UPDATE" in statement and "job_submissions" in statement:
+        # The job lock is `FOR NO KEY UPDATE`, so the projection's key checks pass.
+        if "FOR NO KEY UPDATE" in statement and "job_submissions" in statement:
             events.append("lock")
         elif "trial_rewards" in statement:
             events.append("eligibility")
