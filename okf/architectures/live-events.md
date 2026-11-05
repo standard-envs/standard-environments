@@ -141,6 +141,10 @@ The browser listener does not subscribe to this channel. Only an enabled control
 worker runs listings; its original writer still checks the credential and secret
 before saving. Empty queues wait for a notice, reconnect or shutdown; pending
 leases retain their actual expiry deadline, and failed database operations back off.
+The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
+ready request into bounded failure recovery. A plain read would repeatedly schedule
+zero delay; skipping the row would wait indefinitely after an unchanged unlock,
+which emits no notice.
 
 ## Browser: one EventSource, many queries
 

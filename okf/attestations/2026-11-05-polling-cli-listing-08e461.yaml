@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, CLI listing, Schedules and Temporal references. These notes were named by the runtime schema-head or Temporal-note dependency; their remaining bodies were not read. The CLI queue migration changes no job admission, Skill2Env, Task QA or identity behavior."
   details: "Dependency-only coverage for the runtime schema head and CLI consumer documentation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-listing-review"
+  at: "2026-11-05T19:57:54Z"
+  kind: reread
+  status: pass
+  method: "Read only the CLI listing paragraph against next_listing_delay, run_listing_consumer and test_locked_ready_request_uses_failure_backoff_then_recovers. The consumer closes the helper session before waiting; the existing exact real-PostgreSQL lock regression passed again. Display counterfactuals separately confirmed the same plain-read and SKIP LOCKED deadline failure modes. Credential writers, browser paths, schedules and remaining note bodies were not re-verified."
+  details: "Retained NOWAIT because the real row-lock test verifies bounded failure recovery after an unchanged unlock; a read without that failure can spin at zero delay or sleep without a future notice. Added only an evidence comment and scoped note text."
