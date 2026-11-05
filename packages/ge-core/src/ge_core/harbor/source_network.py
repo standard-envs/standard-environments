@@ -187,9 +187,8 @@ class BuildNetwork:
             listeners = [("build", _PORT, self.policy)]
             if self.run_policy is not None:
                 listeners.append(("run", _RUN_PORT, self.run_policy))
-            # Review (#1264): fetch-only registry hosts get companions too, but no
-            # catalog image names a registry with a companion row (0 refs on astral.sh,
-            # 2026-10-28), so no registry gains a redirect target.
+            # Fetch-only registry hosts get companions too: a registry's row names
+            # the token and layer hosts its pulls are sent to (ghcr.io, quay.io, ...).
             config = {
                 "services": [
                     {

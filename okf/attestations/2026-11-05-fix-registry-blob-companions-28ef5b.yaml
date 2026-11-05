@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/registry-blob-companions"
+  at: "2026-11-05T17:49:08Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph and the offline-daemon paragraph against host_companions.COMPANIONS, registry_fetch_policy and BuildNetwork.start (both listeners run with_companions or with_platform_hosts over their policy, the daemon policy includes registry_fetch_policy's hosts); test_build_daemon_reaches_its_registrys_token_and_blob_hosts fails before the rows and passes after. The rest of the note was not re-read."
+  details: "Registry companion rows (2026-11-05): the companion paragraph names the registry rows (ghcr.io to pkg-containers.githubusercontent.com, plus quay.io, public.ecr.aws, nvcr.io, mcr.microsoft.com, registry.k8s.io, registry.gitlab.com) and says the region-routed three hold what a us-east1 GCP build and an East-coast Mac were sent to; the offline paragraph now says a non-Hub registry gets its row's token and layer hosts instead of no redirect permissions."

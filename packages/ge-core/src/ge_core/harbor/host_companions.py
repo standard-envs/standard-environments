@@ -23,6 +23,19 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
         # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.
         "deb.nodesource.com": ("nodejs.org",),
+        # Registry token and layer hosts: a ghcr.io base was 403 in job fe298acf. MCR,
+        # k8s and GitLab route by caller; rows hold what us-east1 GCP and Macs got.
+        "ghcr.io": ("pkg-containers.githubusercontent.com",),
+        "quay.io": ("cdn01.quay.io",),
+        "public.ecr.aws": ("d2glxqk2uabbnd.cloudfront.net",),
+        "nvcr.io": ("layers.nvcr.io",),
+        "mcr.microsoft.com": ("eastus.data.mcr.microsoft.com",),
+        "registry.k8s.io": ("us-east1-docker.pkg.dev", "cdn.registry.k8s.io"),
+        "registry.gitlab.com": (
+            "gitlab.com",
+            "storage.googleapis.com",
+            "cdn.registry.gitlab-static.net",
+        ),
     }
 )
 #: Reached by source builds whatever the task lists, never by agent setup: 403 in job
