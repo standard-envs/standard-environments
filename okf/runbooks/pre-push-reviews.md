@@ -133,9 +133,13 @@ chunk, or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every 
 process group and ends each lane's scope the same way, so no test or child it started
 outlives the run. A runner killed outright cannot, so each lane's main process has the
 kernel send it `SIGUSR1` when its runner dies, and then ends its own scope, itself
-last. A signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no
-scope holds (the probe checks a probe scope's own `memory.max`, `memory.swap.max` and
-`cpu.max`), or no `busctl` can ask for the slice, the lane count is the CPU bound: the
+last. A lane with no scope, as where systemd refuses the policy, runs under
+`bounded_suite.py lane-group`, which does the same for the lane's process group (a
+child that left the lane's session escapes it), on Linux, where the kernel says when a
+parent dies. A signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored.
+Where no scope holds (the probe checks a probe scope's own `memory.max`,
+`memory.swap.max` and `cpu.max`), or no `busctl` can ask for the slice, the lane count
+is the CPU bound: the
 gate runs at
 `nice 10`, thread pools are held to a lane's share of the cores, and an xdist worker
 count in `PYTEST_ADDOPTS` is dropped from every lane.

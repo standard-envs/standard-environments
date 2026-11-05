@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import platform
 import signal
 import subprocess
 import sys
@@ -403,6 +404,24 @@ def test_a_runner_killed_outright_takes_its_lanes_with_it(tmp_path: Path) -> Non
         runner.wait()
         assert ends_within(lane, seconds=10), "the lane outlived its killed runner"
         assert ends_within(child, seconds=10), "the detached child outlived its runner"
+    finally:
+        for pid in (lane, child):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="the kernel says on Linux")
+def test_a_runner_killed_outright_takes_its_unscoped_lanes_with_it(
+    tmp_path: Path,
+) -> None:
+    """Where lanes get no scope (systemd before 253), each lane's main process still has
+    the kernel say when its runner dies, and ends its process group: lane and child."""
+    runner, lane, child = stoppable_runner(tmp_path, scoped=False)
+    try:
+        runner.kill()
+        runner.wait()
+        assert ends_within(lane, seconds=10), "the lane outlived its killed runner"
+        assert ends_within(child, seconds=10), "its child outlived the runner"
     finally:
         for pid in (lane, child):
             with contextlib.suppress(OSError):

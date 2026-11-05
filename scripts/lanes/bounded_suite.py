@@ -228,6 +228,14 @@ def lane_scope(budget: Budget, record: Path) -> list[str]:
     ]
 
 
+def lane_guard() -> list[str]:
+    """The prefix running a lane with no scope under `guard_group`, which ends the
+    lane's process group if the runner dies; nothing where no kernel says so (macOS)."""
+    if platform.system() != "Linux":
+        return []
+    return [sys.executable, str(Path(__file__).resolve()), "lane-group", "--"]
+
+
 def own_cgroup(cgroup: tuple[str, str] = CGROUP) -> Path:
     """The cgroup v2 folder of this process, from the name `/proc/self/cgroup` gives."""
     names, mount = cgroup
@@ -267,12 +275,7 @@ def supervise(record: Path, command: list[str]) -> int:
         end_cgroup(scope)
         os.kill(os.getpid(), signal.SIGKILL)
 
-    signal.signal(ORPHANED, orphaned)
-    on_parent_death(ORPHANED)
-    # Review (#1465): `systemd-run --scope` execs this process instead of staying as its
-    # parent (test_a_scoped_lane_s_parent_is_its_runner), so the parent is the runner.
-    if (runner := os.environ.get(RUNNER)) and os.getppid() != int(runner):
-        orphaned(ORPHANED, None)  # it died before the kernel could be asked to say
+    watch_runner(orphaned)
     code = subprocess.call(command)
     try:
         events = memory_events(scope)
@@ -299,6 +302,34 @@ def supervise(record: Path, command: list[str]) -> int:
             file=sys.stderr,
             flush=True,
         )
+    return exit_as(code)
+
+
+def guard_group(command: list[str]) -> int:
+    """Run *command* as a lane with no scope, ending the lane's process group, this
+    process included, once the runner dies; exit as *command* did."""
+
+    def orphaned(_signum: int, _frame: object) -> None:
+        """End the lane's process group, which leads its own session: no runner is
+        left to."""
+        os.killpg(0, signal.SIGKILL)
+
+    watch_runner(orphaned)
+    return exit_as(subprocess.call(command))
+
+
+def watch_runner(orphaned: Callable[[int, object], None]) -> None:
+    """Call *orphaned* once this lane's runner dies, or now if it already has."""
+    signal.signal(ORPHANED, orphaned)
+    on_parent_death(ORPHANED)
+    # Review (#1465): `systemd-run --scope` execs this process instead of staying as its
+    # parent (test_a_scoped_lane_s_parent_is_its_runner), so the parent is the runner.
+    if (runner := os.environ.get(RUNNER)) and os.getppid() != int(runner):
+        orphaned(ORPHANED, None)  # it died before the kernel could be asked to say
+
+
+def exit_as(code: int) -> int:
+    """*code*, or, for a command a signal ended, that signal raised on this process."""
     if code < 0:
         if -code != signal.SIGKILL:
             signal.signal(-code, signal.SIG_DFL)
@@ -646,7 +677,8 @@ def run(
                     record = Path(logs, f"ge-lane-{run_id}-{started}.scope")
                     scope = lane_scope(budget, record)
                     command = [
-                        *(*scope, python, "-m", "pytest", "-c", "pyproject.toml"),
+                        *(scope or lane_guard()),
+                        *(python, "-m", "pytest", "-c", "pyproject.toml"),
                         *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
                     ]
                     named = record if scope else None
@@ -706,10 +738,12 @@ def run(
 
 def main() -> int:
     """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget; the
-    runner starts each lane as `lane RECORD -- COMMAND`."""
+    runner starts each lane as `lane RECORD -- COMMAND`, or `lane-group -- COMMAND`."""
     argv = sys.argv[1:]
     if argv[:1] == ["lane"] and argv[2:3] == ["--"]:
         return supervise(Path(argv[1]), argv[3:])
+    if argv[:2] == ["lane-group", "--"]:
+        return guard_group(argv[2:])
     if not argv or argv[0] not in BUDGETS:
         print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
         return 2

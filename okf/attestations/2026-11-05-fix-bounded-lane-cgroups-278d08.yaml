@@ -54,3 +54,10 @@
   status: pass
   method: "Read the cleanup sentences against bounded_suite.end_cgroup (one cgroup.kill write, a failure said), _kills and lane_scopes, and against test_a_scope_that_cannot_be_ended_says_so_once and test_a_kernel_without_cgroup_kill_gets_no_lane_scopes, both failing on 800c0b71f's runner; the rest of the note was not re-read."
   details: "No loop rereads cgroup.procs: lane scopes need cgroup.kill (Linux 5.14), an older kernel keeps the slice and samples each lane, and a failed write is said once."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-bounded-lane-cgroups"
+  at: "2026-11-05T13:06:03Z"
+  kind: reread
+  status: pass
+  method: "Read the runner-killed sentences against bounded_suite.lane_guard, guard_group, watch_runner and run, and test_a_runner_killed_outright_takes_its_unscoped_lanes_with_it, which fails on 08b1946eb's runner; the rest of the note was not re-read."
+  details: "A scope-less lane on Linux runs under lane-group, which ends its process group when the runner dies."

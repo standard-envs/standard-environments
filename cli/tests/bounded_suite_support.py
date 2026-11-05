@@ -61,8 +61,10 @@ def child_test(
 #: Runs `HUP RUN_DIR TEST_FILE` on one lane as a process a terminal started: SIGINT
 #: and SIGTERM at their defaults, SIGHUP at `signal.HUP`, whatever this run inherited.
 STOPPABLE = (
-    "import signal, sys\n"
+    "import os, signal, sys\n"
     "from scripts.lanes import bounded_suite\n"
+    "if os.environ.get('GE_TEST_UNSCOPED'):  # as where systemd refuses the policy\n"
+    "    bounded_suite.lane_scopes = lambda: False\n"
     "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
     "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
     "signal.signal(signal.SIGHUP, getattr(signal, sys.argv[1]))\n"
@@ -72,7 +74,7 @@ STOPPABLE = (
 
 
 def stoppable_runner(
-    tmp_path: Path, hup: str = "SIG_DFL", detached: bool = False
+    tmp_path: Path, hup: str = "SIG_DFL", detached: bool = False, scoped: bool = True
 ) -> tuple[subprocess.Popen[bytes], int, int]:
     """A runner with SIGHUP at *hup* whose one test started a child (in a session of
     its own when *detached*), and the lane's and the child's ids once recorded."""
@@ -96,6 +98,7 @@ def stoppable_runner(
         cwd=REPO,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=os.environ | ({} if scoped else {"GE_TEST_UNSCOPED": "1"}),
     )
     try:
         lane, child = recorded_pids(record)
