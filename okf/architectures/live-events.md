@@ -428,5 +428,4 @@ contention proof.
 
 The list records source owners and removal gates, not test or runtime totals. Rule 11 in
 `CLAUDE.md` defines the permitted waits for failure backoff, leases and heartbeats,
-one-shot deadlines and expiry, after-event batching and safety sampling. Inventory taken
-at SE `origin/main` 409cd8376 (2026-11-05). Parked by Dave; no PRs, no code.
+one-shot deadlines and expiry, after-event batching and safety sampling.
