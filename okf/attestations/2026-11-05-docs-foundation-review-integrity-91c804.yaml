@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-review-integrity"
+  at: "2026-11-05T20:57:09Z"
+  kind: reread
+  status: pass
+  method: "Read architecture against docs table models, both unmerged migrations, all regression tests, and source publish/proposal transactions; checked deferred publication ordering, thread ownership, proposal kind/base and accepted-result ownership, recursive backfill, and all audience transitions at initial/head/downgraded schemas. No docs API or UI is present in this foundation."

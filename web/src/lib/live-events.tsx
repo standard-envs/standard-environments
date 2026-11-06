@@ -338,4 +338,6 @@ export const liveSubject = {
   pipelines: "pipelines",
   /** Any change to a published benchmark, or its unpublish. */
   community: "community",
+  /** The owner's Settings > Activity counts: work starting or ending, and plugin launches. */
+  activity: "activity",
 } as const;

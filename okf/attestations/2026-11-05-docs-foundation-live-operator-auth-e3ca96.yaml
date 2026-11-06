@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-foundation-subscription-auth"
+  at: "2026-11-05T21:31:51Z"
+  kind: reread
+  status: pass
+  method: "Read the live-events note against the subject registry, mutable hub subscriptions and stream generator; traced request authentication and principal_for through dev-header, OIDC, API-key and database lifecycle implementations. Read all new operator authorization tests and the existing live-change suite. Confirmed event-driven operator revalidation, silent account revocation and unchanged heartbeat scheduling; credential reauthentication and resource-subject admission remain outside this change."
+  details: "Operator subjects revalidate through the configured identity provider before ready, changes and resync; revocation removes registry-derived subjects and queued notices without a timing frame. Added committed-policy streaming regressions, future-kind parity, dev-header compatibility and deadline coverage."

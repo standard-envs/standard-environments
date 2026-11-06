@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyses_api import OWNER, STRANGER, _custom_run_group
 from test_analysis_deletion_api import _analysis
@@ -23,6 +25,7 @@ import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import CustomBenchmark, JobSubmission, User
 from ge_api.routers import live as live_router
 from ge_api.services import live_changes
+from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
@@ -208,8 +211,50 @@ async def test_every_table_row_names_real_columns_and_has_its_triggers(
     assert all(f"new.{column}" in watched.lower() for column in columns), watched
 
 
+async def test_activity_hears_every_table_it_counts(session: AsyncSession) -> None:
+    """The installed `activity` triggers match what Settings > Activity reads: a write
+    trigger on each counted table, and an update trigger on each in-flight status."""
+    counted: dict[str, str | None] = {
+        JobSubmission.__tablename__: JobSubmission.status.key
+    }
+    for source in PLUGIN_USE_SOURCES:
+        [read] = sa.select(source.created).get_final_froms()
+        counted[read.description] = None if source.status is None else source.status.key
+    rows = await session.execute(
+        sa.text(
+            "SELECT tgrelid::regclass::text, tgname, pg_get_triggerdef(oid) "
+            "FROM pg_trigger WHERE tgname LIKE 'live_activity_%'"
+        )
+    )
+    written: set[str] = set()
+    watched: dict[str, str] = {}
+    for table, name, definition in rows:
+        if name == "live_activity_write":
+            assert "insert or delete" in definition.lower(), definition
+            written.add(table)
+        else:
+            [column] = re.findall(r"old\.(\w+) is distinct from", definition.lower())
+            watched[table] = column
+    assert written == set(counted)
+    assert watched == {table: column for table, column in counted.items() if column}
+
+
+async def test_only_the_owner_hears_activity(session, users) -> None:
+    """`activity` names no row, so the owner check REST makes is made at subscribe."""
+    for who, expected in (
+        ("dev-admin", {"activity"}),
+        ("dev-dev", set()),
+        ("dev-contributor", set()),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        heard = await readable_subjects(session, viewer, ["activity", "activity:x"])
+        assert heard == expected, who
+
+
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
-    """A watched column notifies each subject once at commit; an unwatched one, none."""
+    """A watched column notifies each subject once at commit; an unwatched one, none.
+    A status change also wakes the owner's Settings > Activity (`activity`)."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -226,8 +271,8 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
-        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
+        assert subjects == {f"job:{job.job_id}", "user:owner", "activity"}
         async with factory() as writer:
             await writer.execute(
                 sa.update(JobSubmission)
@@ -435,10 +480,13 @@ async def test_the_hub_wakes_only_subscribers_and_resyncs_everyone() -> None:
         wakes.receive(None, 0, LIVE_CHANNEL, "job:a")
         wakes.notify("job:a")
         assert a.wake.is_set() and not b.wake.is_set()
-        assert a.take() == (["job:a"], False)
-        assert a.take() == ([], False)
+        assert a.take() == (["job:a"], False, False)
+        assert a.take() == ([], False, False)
         wakes.resync()
-        assert a.take() == ([], True) and b.take() == ([], True)
+        assert a.take() == ([], True, False) and b.take() == ([], True, False)
+        wakes.wake_all()
+        assert a.take() == ([], False, True) and b.take() == ([], False, True)
+        assert a.take() == ([], False, False)
     assert wakes._by_subject == {} and wakes._timer is None
 
 
@@ -471,17 +519,25 @@ async def test_the_stream_sends_ready_changes_resync_and_heartbeats(
         """Share the fixture transaction with the stream."""
         yield session
 
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
-        is_disconnected=AsyncMock(return_value=False),
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/live/stream",
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        },
+        receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
     )
     viewer = await DatabasePrincipalRepository.read_principal(
         session, users["contributor"]
     )
+    assert viewer is not None
     response = await live_router.stream_changes(
         request, viewer, s=[f"job:{mine.job_id}", f"job:{theirs.job_id}"]
     )
-    frames = response.body_iterator
+    frames = aiter(response.body_iterator)
+    assert isinstance(frames, AsyncGenerator)
     assert await anext(frames) == f'event: ready\ndata: ["job:{mine.job_id}"]\n\n'
     wakes.notify(f"job:{theirs.job_id}")
     wakes.notify(f"job:{mine.job_id}")
