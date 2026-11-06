@@ -56,6 +56,7 @@ from ge_api.schemas import (
     SandboxSelection,
 )
 from ge_api.services.agents import gateway_selection_id
+from ge_api.services.campaigns import CampaignSource
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
@@ -195,9 +196,7 @@ class TaskSource:
 
     def campaigns(self) -> sa.ColumnElement[bool]:
         """The campaigns run on this source."""
-        if self.custom_benchmark_id is not None:
-            return Campaign.custom_benchmark_id == self.custom_benchmark_id
-        return Campaign.dataset_id == self.dataset_id
+        return CampaignSource(self.dataset_id, self.custom_benchmark_id).matches()
 
 
 @dataclass(frozen=True, slots=True)

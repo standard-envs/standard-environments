@@ -3,7 +3,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
-import { runBody, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
+import { runBody, sourceField, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
 
 /** The most tasks one launch takes; a longer range goes up in pieces. */
 export const CAMPAIGN_LAUNCH_TASKS = 500;
@@ -369,11 +369,6 @@ async function launchPiece(url: string, body: Record<string, unknown>) {
   return joinWireSchema.parse(await campaignReply(response));
 }
 
-/** The start body's one benchmark field for *source*. */
-function startSource(source: BenchmarkSource) {
-  return source.kind === "dataset" ? { dataset_id: source.id } : { custom_benchmark_id: source.id };
-}
-
 /** What a whole range took across its pieces. */
 export interface CampaignRangeResult {
   readonly campaignId: string;
@@ -406,7 +401,7 @@ export async function launchCampaignRange(input: {
         campaignId === null
           ? await launchPiece(`${API_BASE_URL}/campaigns`, {
               ...range,
-              ...("source" in input.target ? startSource(input.target.source) : {}),
+              ...("source" in input.target ? sourceField(input.target.source) : {}),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,

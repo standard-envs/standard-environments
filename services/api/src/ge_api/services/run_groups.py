@@ -109,6 +109,7 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
+from ge_api.services.task_access import is_published
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import (
     complete_grade,
@@ -702,6 +703,10 @@ async def _select_custom_tasks(
             session, principal, benchmark_id, for_share=True, launch=True
         )
         require_live(benchmark)
+        # A campaign launches only on a published benchmark. An admin may run a private
+        # one, so this check under the lock is what refuses a start after an unpublish.
+        if pinned_to is not None and not is_published(benchmark):
+            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
     except CustomBenchmarkConflict as exc:

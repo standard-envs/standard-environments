@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_campaign_cells import _land
 from test_campaigns_api import ADMIN, _bench, _cells, _other_run, _range
-from test_round_completion_api import OTHER
+from test_round_completion_api import OTHER, _own_api_key
 
 from ge_api.db.tables import (
     Campaign,
@@ -121,14 +121,17 @@ async def test_a_published_benchmark_with_private_members_starts_and_pins_them(
     )
 
 
+@pytest.mark.parametrize("starter", [USER, ADMIN], ids=["user", "admin-owner"])
 async def test_an_unpublish_during_a_start_leaves_no_live_campaign(
-    client, session, users, fake_catalogs, monkeypatch
+    client, session, users, fake_catalogs, monkeypatch, starter
 ) -> None:
     """The start's reservation commits before its launch; an unpublish landing between
-    them refuses the launch, so no filling campaign outlives the close."""
+    them refuses the launch, even for an admin who may run a private benchmark."""
     from ge_api.services import campaigns
 
     benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    if starter != USER:
+        run = {**run, "credential_id": await _own_api_key(client, session, starter)}
     reserve = campaigns._reserve
 
     async def reserve_then_unpublish(*args: object, **kwargs: object) -> UUID:
@@ -142,7 +145,7 @@ async def test_an_unpublish_during_a_start_leaves_no_live_campaign(
     refused = await client.post(
         "/campaigns",
         json=_range(run, 0, 1, "start", custom_benchmark_id=benchmark_id),
-        headers=as_user(USER),
+        headers=as_user(starter),
     )
 
     assert refused.status_code == 404, refused.text
@@ -153,6 +156,36 @@ async def test_an_unpublish_during_a_start_leaves_no_live_campaign(
         )
     )
     assert list(left) == []
+
+
+async def test_a_second_start_on_the_same_setup_lands_on_the_live_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """One live campaign per Community benchmark, harness version and model: another
+    user's start on that setup is told which campaign holds it, and none is added."""
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+
+    duplicate = await client.post(
+        "/campaigns",
+        json=_range(
+            await _other_run(client, session, run),
+            2,
+            3,
+            "second",
+            custom_benchmark_id=benchmark_id,
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["detail"]["campaign_id"] == started["campaign_id"]
+    live = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Campaign)
+        .where(Campaign.custom_benchmark_id == UUID(benchmark_id))
+    )
+    assert live == 1
 
 
 @pytest.mark.parametrize("which", ["private", "unknown"])
