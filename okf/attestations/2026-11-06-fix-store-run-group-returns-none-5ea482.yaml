@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-store-run-group-returns-none"
+  at: "2026-11-06T13:07:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored run group row section (lines 2955-2995): it says a pass writes only when the digest moved and computed_at moves only with the numbers, which store_run_group still does; nothing in the note states its return value. Did not re-read the rest of the note."
+  details: "store_run_group returns None; its unchanged-row skip is unchanged, so the note needs no edit."
