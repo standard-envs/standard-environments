@@ -118,6 +118,144 @@ def test_reassignment_replaces_a_module_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+@pytest.mark.parametrize("target", ["callbacks[pause]", "callbacks.attribute"])
+def test_assignment_target_reads_do_not_rebind_timing_alias(target):
+    """Subscript and attribute targets do not bind names used to address them."""
+    source = (
+        "from time import sleep as pause\n"
+        f"{target} = handler\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_assignment_value_runs_before_timing_alias_is_rebound():
+    """A recurring right-hand side uses the alias before assignment."""
+    source = (
+        "from time import sleep as pause\nwhile True:\n"
+        " pause = (pause(1) or time.sleep)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("name", ["pause", "sleep"])
+def test_loop_target_shadows_timing_import_in_body(name):
+    """For targets replace timing aliases inside the repeated body."""
+    source = f"from time import sleep as {name}\nfor {name} in callbacks:\n {name}(1)\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("environment", ["os.environ", "env"])
+def test_environ_setdefault_detects_enabled_configuration(environment):
+    """Environment setdefault writes are configuration candidates."""
+    source = (
+        "from os import environ as env\n"
+        f'{environment}.setdefault("WATCHFILES_FORCE_POLLING", "true")\n'
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_nested_function_sees_later_enclosing_import():
+    """A deferred closure resolves its enclosing import when called."""
+    source = (
+        "def outer():\n"
+        " def poll():\n  while True:\n   pause(1)\n"
+        " from time import sleep as pause\n return poll\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "if enabled:\n from time import sleep as pause\nelse:\n pause = print\n",
+        "try:\n from time import sleep as pause\nexcept ImportError:\n pause = print\n",
+    ],
+)
+def test_deferred_function_keeps_possible_timing_import_across_branches(branch):
+    """A non-timing fallback does not erase an alternate timing import."""
+    source = branch + "def poll():\n while True:\n  pause(1)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "branch,count",
+    [
+        (
+            "if enabled:\n  from time import sleep as pause\n"
+            " else:\n  from builtins import print as pause\n",
+            1,
+        ),
+        (
+            "try:\n  from time import sleep as pause\n"
+            " except ImportError:\n  from builtins import print as pause\n",
+            1,
+        ),
+        (
+            "if enabled:\n  from builtins import print as pause\n"
+            " else:\n  pause = print\n",
+            0,
+        ),
+    ],
+)
+def test_function_scan_retains_possible_timing_import_across_branches(branch, count):
+    """An alternative fallback cannot erase a possible in-function timer."""
+    source = "def poll():\n " + branch + " while True:\n  pause(1)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
+def test_nested_class_method_ignores_all_class_aliases():
+    """Methods do not capture names from either enclosing class body."""
+    source = (
+        "from time import sleep as pause\n"
+        "class Outer:\n from builtins import print as pause\n"
+        " class Inner:\n  def poll(self):\n   while True:\n    pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "args,count", [("pending", 0), ("pending, 5", 1), ("pending, timeout=5", 1)]
+)
+def test_futures_wait_timeout_position(args, count):
+    """The futures collection is not itself a timeout."""
+    source = (
+        "from concurrent.futures import wait as until\n"
+        f"def poll():\n while True:\n  until({args})\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["import concurrent.futures\n", "def outer():\n import concurrent.futures\n"],
+)
+def test_unaliased_dotted_import_resolves_top_level_binding(prefix):
+    """Unaliased dotted imports bind their top-level package only."""
+    indent = " " if prefix.startswith("def outer") else ""
+    source = prefix + (
+        f"{indent}def poll():\n{indent} while True:\n"
+        f"{indent}  concurrent.futures.wait(pending)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize(
+    "args,count",
+    [
+        ("signal.ITIMER_REAL, 5", 0),
+        ("signal.ITIMER_REAL, 5, 2", 1),
+        ("signal.ITIMER_REAL, 5, 0", 0),
+        ("signal.ITIMER_REAL, 0, 2", 0),
+        ("signal.ITIMER_REAL, 5, interval=delay", 1),
+    ],
+)
+def test_setitimer_only_counts_recurring_armed_timers(args, count):
+    """A nonzero recurring interval matters only for an armed timer."""
+    source = f"import signal\nsignal.setitimer({args})\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
 def test_python_docstrings_are_not_embedded_commands():
     """Usage text in module, class and function docstrings is not shell execution."""
     source = (
@@ -257,6 +395,16 @@ def test_python_class_evaluation_inherits_loop_scope():
     assert all(site.kind == "loop-sleep" for site in sites)
 
 
+def test_class_decorator_uses_enclosing_scope_before_class_body():
+    """Class decorators execute before the class body rebinds its aliases."""
+    source = (
+        "from time import sleep as pause\n"
+        "for item in items:\n @decorate(pause(1))\n"
+        " class C:\n  pause = print\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
 def test_class_import_does_not_override_enclosing_timing_alias():
     """Class-local imports do not change later module or function lookups."""
     source = (
@@ -309,11 +457,24 @@ def test_configuration_keywords_are_inventory_candidates():
     assert all(site.kind == "polling-config" for site in sites)
 
 
-@pytest.mark.parametrize("value", ["False", "0", '"no"'])
+@pytest.mark.parametrize("value", ["False", '"disable"', '"disabled"'])
 def test_watchfiles_false_values_do_not_enable_polling(value):
-    """The environment flag is disabled by false, zero and no."""
+    """Watchfiles disables forced polling for false, disable and disabled."""
     assert not policy.scan_source(
         "scripts/example.py", f"WATCHFILES_FORCE_POLLING = {value}\n"
+    )
+
+
+@pytest.mark.parametrize("value", ['"0"', '"no"'])
+def test_watchfiles_other_nonempty_values_enable_polling(value):
+    """Watchfiles treats zero and no as nonempty enabling values."""
+    assert (
+        sum(
+            policy.scan_source(
+                "scripts/example.py", f"WATCHFILES_FORCE_POLLING = {value}\n"
+            ).values()
+        )
+        == 1
     )
 
 
@@ -323,6 +484,18 @@ def test_zero_auth_interval_is_due_now():
         "scripts/example.py", "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS = 0\n"
     )
     assert sum(sites.values()) == 1
+
+
+@pytest.mark.parametrize("value", ["false", "disable", "disabled", "0", "no", "true"])
+def test_watchfiles_values_match_installed_dependency(value, monkeypatch):
+    """The inventory agrees with installed watchfiles environment handling."""
+    from watchfiles.main import _default_force_polling
+
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", value)
+    source = f"WATCHFILES_FORCE_POLLING = {value!r}\n"
+    assert bool(
+        policy.scan_source("scripts/example.py", source)
+    ) is _default_force_polling(None)
 
 
 @pytest.mark.parametrize(
@@ -340,6 +513,19 @@ def test_zero_auth_interval_is_due_now():
         ),
         ("class Watch:\n def tick(self):\n  loop.call_later(5, self.tick)\n", 1),
         ("class Watch:\n def tick(self):\n  loop.call_later(5, other.tick)\n", 0),
+        (
+            "class Watch:\n @staticmethod\n def tick():\n"
+            "  loop.call_later(5, Watch.tick)\n",
+            1,
+        ),
+        ("class Watch:\n def tick(this):\n  loop.call_later(5, this.tick)\n", 1),
+        ("def poll(poll):\n time.sleep(1)\n poll()\n", 0),
+        ("def poll():\n time.sleep(1)\n poll()\n", 1),
+        (
+            "class Watch:\n @staticmethod\n def tick():\n"
+            "  time.sleep(1)\n  Watch.tick()\n",
+            1,
+        ),
     ],
 )
 def test_direct_rescheduling_matches_the_current_owner(source, count):

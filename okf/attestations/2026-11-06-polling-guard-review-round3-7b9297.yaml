@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round3"
+  at: "2026-11-06T10:14:46Z"
+  kind: reread
+  status: pass
+  method: "Reviewed lexical closure aliases, futures and interval timer detection, and explicit Python check controls; dynamic aliases and indirect callback cycles remain outside this syntax scan."
