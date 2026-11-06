@@ -2228,7 +2228,10 @@ async def marked_owners(
     anywhere when none are named."""
     marked = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part == MARK)
     if board_ids is not None:
-        marked = marked.where(AnalyzeBoardPart.board_id.in_(list(board_ids)))
+        named = list(board_ids)
+        if not named:
+            return set()
+        marked = marked.where(AnalyzeBoardPart.board_id.in_(named))
     owners: set[tuple[str, UUID]] = set()
     for kind in BOARD_OWNERS:
         for table in kind.tables:
@@ -2250,17 +2253,26 @@ async def start_marked(session: AsyncSession, board_ids: Iterable[UUID]) -> None
 
 
 async def start_marked_pages(session: AsyncSession, page_ids: Iterable[UUID]) -> None:
-    """As `start_marked`, for the boards of these stored leaderboard pages."""
+    """As `start_marked`, for the boards of these stored leaderboard pages; one read
+    finds the marked ones, so an unmarked page costs no owner scan."""
     ids = list(page_ids)
-    tables = (AnalyzeGroupStats, *(setup.table for setup in SETUP_KINDS.values()))
-    boards = [
-        board
-        for table in tables
-        for board in await session.scalars(
-            sa.select(table.board_id).where(table.page_id.in_(ids))
+    if not ids:
+        return
+    tables = (
+        AnalyzeGroupStats,
+        AnalyzeDatasetStats,
+        *(setup.table for setup in SETUP_KINDS.values()),
+    )
+    boards = sa.union_all(
+        *(sa.select(table.board_id).where(table.page_id.in_(ids)) for table in tables)
+    ).subquery()
+    marked = await session.scalars(
+        sa.select(AnalyzeBoardPart.board_id).where(
+            AnalyzeBoardPart.part == MARK,
+            AnalyzeBoardPart.board_id.in_(sa.select(boards.c.board_id)),
         )
-    ]
-    await start_marked(session, boards)
+    )
+    await start_marked(session, list(marked))
 
 
 def owner_of(row: StoredBoard) -> tuple[str, UUID]:

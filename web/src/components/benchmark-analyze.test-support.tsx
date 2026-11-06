@@ -18,7 +18,7 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: 
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
 vi.mock("@/lib/zero-reads", async () => {
   const { useSyncExternalStore } = await import("react");
-  return { useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroImprovementIssues: () => [], useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
+  return { useZeroRunGroupList: () => undefined, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroImprovementIssues: () => [], useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
       () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
 });
