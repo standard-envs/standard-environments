@@ -152,6 +152,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   useEffect(/** Remember the last focused contextual control. */ () => {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
+      if (revealingFocus.current) return;
       const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node?.dataset.docsTarget);
       if (node && target && "contextNotice" in target) { lastContext.current = target.key; contextVersion.current += 1; }

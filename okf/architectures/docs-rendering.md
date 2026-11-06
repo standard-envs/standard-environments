@@ -12,6 +12,7 @@ covers:
   - "web/src/components/docs/docs-blocks.tsx"
   - "web/src/components/docs/docs-diagram.tsx"
   - "web/src/components/docs/docs-editor-image.ts"
+  - "web/src/components/account-scoped-shell.tsx"
 ---
 
 # Documentation rendering
@@ -48,6 +49,7 @@ The app header opens a resizable documentation pane beside the mounted app.
 Initial benchmark-cache setup keeps the shell and documentation mounted while
 routed app content waits. A cross-tab account change removes the private reader,
 editor, recovery state and command palette, leaving role-neutral navigation and Reload.
+It also unmounts Zero and live-event providers so their old-account connections close.
 Narrow screens use a modal reader, make the app header and workspace inert,
 and suspend the command palette. Focus wraps among visible modal controls,
 including disclosure summaries.
@@ -83,7 +85,8 @@ passages in both directions. On opening, a visible contextual control takes prec
 over its generic route, using the last focused or clicked control when available.
 With Follow enabled, reopening after focusing a different contextual control selects
 its bound guide. Follow disabled preserves the selected guide; explicit guide links
-and manual selections take precedence over captured context.
+and manual selections take precedence over captured context. Programmatic reveal
+focus does not count as a new user context when the dock is reopened.
 Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. A renamed guide can resolve
 its target after the page loads, and Task QA reveals are offered only to admins.

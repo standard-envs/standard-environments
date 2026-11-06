@@ -442,3 +442,21 @@ it.each([
   expect(result.searchParams.has("docs")).toBe(false);
   expect(result.searchParams.has("docsBlock")).toBe(false);
 });
+
+it("keeps the chosen passage when reopening after a mobile app reveal", /** Do not treat reveal-driven focus as a new user-selected context. */ async () => {
+  navigation.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example?docs=results&docsBlock=score");
+  localStorage.setItem("ge.docs.follow", "true");
+  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen breakpoint. */ () => ({ matches: true })));
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  try {
+    render(<DocsProvider><Workspace runOpen /></DocsProvider>);
+    fireEvent.click(screen.getByText("Show setup"));
+    await waitFor(/** Wait for the requested control to receive programmatic focus. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent("closed");
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByRole("status")).toHaveTextContent("results");
+    expect(screen.getByTestId("passage")).toHaveTextContent("score");
+    expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+  } finally { rects.mockRestore(); }
+});

@@ -1930,7 +1930,8 @@ changes and logout clear stored results; cached data never authorizes an API cal
 The authenticated shell stays available while the benchmark cache opens; routed
 benchmark content waits for initialization. The account-change listener is active
 during cache opening. A tab receiving another account's identity change removes
-private route content, documentation and operator controls, and requires Reload
+private route content, documentation and operator controls, closes its Zero replica
+and live-event connection, and requires Reload
 to resolve the current authenticated identity. Its static navigation remains visible.
 A late cache-open completion cannot reopen private content for that tab.
 Logout also clears storage when worker setup is pending or unavailable. Successful

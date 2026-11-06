@@ -26,3 +26,24 @@
   status: unknown
   method: "Dependency-only: Searched for Docs, docs, shell, cache, layout, capabilities and IdentityProvider. Inspected the request-flow and Profiles and names passages for the existing IdentityProvider/ProfileGate and profile-banner contract; no WorkOS SDK, cookie, PKCE, provider refresh or other runbook behavior was reverified."
   details: "Layout opts into cache-status shell composition; verified identity and profile gating still wrap the same authenticated tree."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-final-ui-recovery"
+  at: "2026-11-06T06:59:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cache and following-context paragraphs against AccountScopedShell, layout, AppShell and docs-context. Inspected four failing lifecycle regressions becoming38 passing checks with the actual Zero/live providers and mocked transports, plus the mobile reveal/reopen failure becoming68 context/reader passes. Outcome calculation and other unrelated sections were not reverified."
+  details: "Unmount both identity-scoped providers on blocked identity, retain them during ordinary cache loading, and ignore programmatic reveal focus when capturing reopening context."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/docs-final-ui-recovery"
+  at: "2026-11-06T06:59:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cache and following-context paragraphs against AccountScopedShell, layout, AppShell and docs-context. Inspected four failing lifecycle regressions becoming38 passing checks with the actual Zero/live providers and mocked transports, plus the mobile reveal/reopen failure becoming68 context/reader passes. Outcome calculation and other unrelated sections were not reverified."
+  details: "Unmount both identity-scoped providers on blocked identity, retain them during ordinary cache loading, and ignore programmatic reveal focus when capturing reopening context."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-final-ui-recovery"
+  at: "2026-11-06T06:59:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched request flow, IdentityProvider, ProfileGate and layout references; inspected the existing authenticated wrapper ordering against layout and the new AccountScopedShell. Provider lifetime changes close old connections; WorkOS SDK, cookie, PKCE, profile persistence and provider refresh flows were not reverified."
+  details: "The identity/profile boundary still wraps the same route tree; blocked cache identities now also unmount Zero and live-event providers."
