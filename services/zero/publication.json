@@ -88,6 +88,7 @@
         "completed_at",
         "contributor_count",
         "created_at",
+        "custom_benchmark_id",
         "dataset_id",
         "ended_at",
         "finished_count",

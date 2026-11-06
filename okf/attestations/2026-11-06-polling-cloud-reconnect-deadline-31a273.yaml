@@ -1,0 +1,6 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T08:39:01Z"
+  kind: reread
+  status: pass
+  method: "Read the runner-build recovery and deadline paragraphs against the provider and recovery reconnect handling, bounded final snapshot and cancellation paths. Other note sections were not re-read; no deployment or provider activation is attested."

@@ -10,6 +10,7 @@ from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER, _children, _versioned_codex_launch
 from test_round_completion_api import (  # noqa: F401 (stored_bundle is a fixture)
     ROUND_DIGEST,
+    _held_by_campaign,
     _score,
     _ungraded_trial,
     stored_bundle,
@@ -143,6 +144,23 @@ async def _standard_page(client, benchmark) -> dict:
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def test_a_task_a_community_campaign_holds_is_not_planned(
+    client, session, users, fake_catalogs
+) -> None:
+    """A live campaign on the benchmark holds the task it claimed out of the round's
+    completion plan, so nobody pays for that task twice."""
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    await _held_by_campaign(
+        session, None, tasks[1].task_id, custom_benchmark_id=benchmark.benchmark_id
+    )
+    url, params = _standard_url(benchmark)
+
+    plan = await client.get(url, params=params, headers=as_user(USER))
+
+    assert plan.status_code == 409, plan.text
+    assert "a campaign holds these tasks" in plan.text
 
 
 async def test_a_running_completion_holds_its_tasks_only_for_the_model_it_runs(

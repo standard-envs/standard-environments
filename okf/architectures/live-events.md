@@ -78,6 +78,8 @@ covers:
   - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
   - "packages/ge-core/src/ge_core/filesystem_events.py"
+  - "services/orchestrator/tests/test_runner_build_executor.py"
+  - "services/orchestrator/tests/test_runner_build_executor_events.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "scripts/bake_batch_boot_image.py"
@@ -187,9 +189,10 @@ cancel, pause, resume or reopen writes a watched `run_groups` column (`cancel_re
 (`selected_task_count`, `planned_trial_count`), so the group's list row, detail, lineage and
 retry state re-read on it; a paused group writes nothing while held, so nothing re-reads it. A
 placement decision wakes its group, and a zone stockout wakes each group whose decision is in
-that zone's region for that machine shape. A stockout ages out with no write, so the run
-group read carries `stockout.expires_in_seconds` (the oldest mark's remaining life on the
-database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up. `dataset_pipeline_runs.publication_dataset_id` is
+that zone's region for that machine shape. A stockout ages out with no write, so a run
+group read derives `stockout.zones` and `expires_in_seconds` (the oldest mark's remaining
+life on the database clock) from the stored marks, and `useRunGroups` and `useRunGroup`
+re-read once when it is up. `dataset_pipeline_runs.publication_dataset_id` is
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
@@ -198,6 +201,15 @@ sends `community` from `custom_benchmarks` only for a row that is or was public
 (an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
 migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
 worker's `users` function and update trigger described below.
+
+A stored run group row (`okf/architectures/run-submission.md`) has its own asks, since what
+a group's numbers are built from is wider than what a page waits on: a cost, a reward or a
+regrade outside the group moves the row with no page notice. Each table in `ASK_TABLES`
+(migration `e7a2c4b8d15f`) appends to `run_group_summary_asks` in the writer's commit, and
+that insert sends `queue:run-group-summaries` to the worker's consumer. A page still
+re-reads on the job's commit, which comes before the pass, so the row's own write sends
+`run_group:<id>` and `user_runs:<submitter>` when its digest moves. A pass that changes
+nothing sends nothing.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -510,10 +522,11 @@ authorization and durable evidence rules.
 - `infra/beast/ge-release-healer.timer` runs `scripts/release_healer.py` every 5 min to
   repair a stalled GitHub release chain. Release and workflow events must own normal
   checks; bounded shared repair must retain recovery for a chain that stops moving.
-- `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` reads Cloud Build
-  status every 5 s and searches tags every 5 s after an uncertain submission. Keep its
-  duplicate-build fence and cancellation behavior; `cloud-builds` Pub/Sub is the build
-  event source. Its `_call` heartbeat wait is not a state reread.
+- `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` subscribes before
+  its authoritative Cloud Build snapshot, then waits for provider events for completion
+  and uncertain-submit adoption. Durable GCS intents retain the duplicate-build fence.
+  Reconnects and coalesced hints on a separate worker recovery subscription resnapshot
+  active owners. Its `_call` heartbeat wait reads no application state.
   `packages/ge-core/src/ge_core/adapters/billing_export.py` repeats
   BigQuery result requests while `jobComplete` is false; completed-result pagination
   is ordinary reads and stays separate from the wait.

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ge_api.services import score_drain
 from ge_api.temporal_client import WORKFLOW_RUNNER
 from ge_core.config import (
     RunnerCloudBuildSettings,
@@ -31,6 +32,17 @@ def install_worker(monkeypatch, module, settings):
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "connect_temporal", connection)
     monkeypatch.setattr(module, "Worker", worker)
+    if hasattr(module, "build_events"):
+        consumer = MagicMock()
+
+        async def enter_events():
+            """Preflight must run before any Temporal connection or worker starts."""
+            connection.assert_not_awaited()
+            worker.assert_not_called()
+
+        consumer.return_value.__aenter__ = AsyncMock(side_effect=enter_events)
+        consumer.return_value.__aexit__ = AsyncMock(return_value=False)
+        monkeypatch.setattr(module.build_events, "consume", consumer)
     monkeypatch.setattr(module.asyncio, "Event", lambda: stop)
     monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", MagicMock())
     return connection, worker
@@ -39,7 +51,9 @@ def install_worker(monkeypatch, module, settings):
 async def test_catalog_worker_registers_storage_but_no_signing_activity(monkeypatch):
     """Catalog workers retain publication storage without executing trusted builds."""
     settings = SimpleNamespace(
-        temporal=TemporalSettings(), runner_publication=RunnerPublicationSettings()
+        temporal=TemporalSettings(),
+        job_temporal=TemporalSettings(),
+        runner_publication=RunnerPublicationSettings(),
     )
     _, worker = install_worker(monkeypatch, dataset_main, settings)
     monkeypatch.setattr(
@@ -58,6 +72,33 @@ async def test_catalog_worker_registers_storage_but_no_signing_activity(monkeypa
     assert RunnerPublicationWorkflow in registered["workflows"]
     assert registered["activities"] == ["dataset", "catalog"]
     assert registered["workflow_runner"] is WORKFLOW_RUNNER
+
+
+async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
+    monkeypatch,
+):
+    """A publish's commit leaves a bulk score change to the drain, which only a
+    process with a drain starter can ask for; stopping clears the starters."""
+    settings = SimpleNamespace(
+        temporal=TemporalSettings(),
+        job_temporal=TemporalSettings(),
+        runner_publication=RunnerPublicationSettings(),
+    )
+    install_worker(monkeypatch, dataset_main, settings)
+    monkeypatch.setattr(
+        dataset_main, "DatasetActivities", lambda: SimpleNamespace(all=list)
+    )
+    monkeypatch.setattr(
+        dataset_main, "ImageActivities", lambda: SimpleNamespace(all=list)
+    )
+    serving: list[bool] = []
+    stop = dataset_main.asyncio.Event()
+    stop.wait.side_effect = lambda: serving.append(score_drain.can_drain())
+
+    await dataset_main.run()
+
+    assert serving == [True]
+    assert not score_drain.can_drain()
 
 
 @pytest.mark.parametrize(
@@ -113,6 +154,7 @@ def signing_settings(tmp_path, monkeypatch):
         )
     )
     settings = SimpleNamespace(
+        deployment="prod",
         temporal=TemporalSettings(),
         runner_publication=RunnerPublicationSettings(
             public_key_file=public,
@@ -140,6 +182,8 @@ async def test_runner_worker_registers_only_trusted_build_execution(
 
     settings = signing_settings(tmp_path, monkeypatch)
     _, worker = install_worker(monkeypatch, runner_main, settings)
+    state_directory = tmp_path / "state"
+    monkeypatch.setenv("STATE_DIRECTORY", str(state_directory))
     monkeypatch.setattr(
         "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
     )
@@ -147,6 +191,10 @@ async def test_runner_worker_registers_only_trusted_build_execution(
         runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
     )
     await runner_main.run()
+    runner_main.build_events.consume.assert_called_once_with(
+        settings.runner_publication.cloud_build, state_directory, "prod"
+    )
+    runner_main.build_events.consume.return_value.__aenter__.assert_awaited_once()
     registered = worker.call_args.kwargs
     assert registered["task_queue"] == settings.temporal.runner_image_task_queue
     assert registered["workflows"] == [RunnerImageWorkflow]
@@ -276,8 +324,7 @@ async def test_signing_worker_refuses_missing_managed_executor(monkeypatch, tmp_
 async def test_template_requires_operator_pinned_managed_toolchain(
     monkeypatch, tmp_path
 ):
-    """The template supplies required settings and polls only after a real
-    digest is set."""
+    """The template supplies required settings; a pinned digest enables startup."""
     from pathlib import Path
 
     from dotenv import dotenv_values

@@ -853,7 +853,7 @@ async def build_setup(session: AsyncSession, settings: Any) -> None:
 
 
 async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
-    """Build every saved group's board of a benchmark as the lazy rebuild does: mark
+    """Build every saved group's board of a benchmark as the rebuild does: mark
     them all, then rebuild; for tests that need a board without a scored change."""
     from ge_api.services.analyze_stats import mark_saved_groups, rebuild_benchmark
     from ge_api.services.group_owners import benchmark_owner
@@ -869,7 +869,7 @@ async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
 
 async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> None:
     """Project every queued change as a commit does, then rebuild the boards it marked
-    as the lazy rebuild would; for tests whose session never commits."""
+    as the rebuild would; for tests whose session never commits."""
     from ge_api.services.analyze_rebuild import rebuild_all_marked
     from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 
@@ -878,6 +878,18 @@ async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> N
     if rebuild:
         await session.flush()
         await rebuild_all_marked(worker_sessions(session))
+
+
+async def drain_group_asks(session: AsyncSession) -> None:
+    """Answer every run group ask as the worker consumer would, for tests whose session
+    never commits."""
+    from ge_api.db.tables import RunGroupSummaryAsk
+    from ge_api.services.run_group_summaries import refresh_group
+
+    await session.flush()
+    groups = await session.scalars(sa.select(RunGroupSummaryAsk.group_id).distinct())
+    for group_id in list(groups):
+        await refresh_group(session, group_id)
 
 
 @pytest.fixture
@@ -917,6 +929,7 @@ def api_app(
         if session.info.get("score_projector", True):
             fresh = not session.in_transaction()
             await drain_score_queue(session)
+            await drain_group_asks(session)
             # Close the transaction the drain opened, so the route starts without one.
             if fresh:
                 await session.commit()

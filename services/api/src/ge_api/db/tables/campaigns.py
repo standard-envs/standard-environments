@@ -13,8 +13,8 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class Campaign(Base):
-    """One locked setup on one benchmark; each join is an ordinary run group pointing
-    here, and the counts are recounted rows, kept so a list card needs no task rows."""
+    """One locked setup on a dataset or a published custom benchmark; each join is an
+    ordinary run group pointing here, with counts kept so a card needs no tiles."""
 
     __tablename__ = "campaigns"
     __table_args__ = (
@@ -23,10 +23,24 @@ class Campaign(Base):
             name="status",
         ),
         sa.CheckConstraint("task_total > 0", name="task_total_positive"),
+        sa.CheckConstraint(
+            "(dataset_id IS NULL) <> (custom_benchmark_id IS NULL)",
+            name="one_task_source",
+        ),
         digest_check("config_digest"),
         sa.Index(
             "uq_campaigns_open_setup",
             "dataset_id",
+            "harness",
+            "harness_version",
+            "provider",
+            "model",
+            unique=True,
+            postgresql_where=sa.text("status IN ('starting', 'filling', 'open')"),
+        ),
+        sa.Index(
+            "uq_campaigns_open_custom_setup",
+            "custom_benchmark_id",
             "harness",
             "harness_version",
             "provider",
@@ -39,9 +53,13 @@ class Campaign(Base):
     campaign_id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
     )
-    dataset_id: Mapped[UUID] = mapped_column(
+    #: Exactly one task source: a canonical publication or a published custom benchmark.
+    dataset_id: Mapped[UUID | None] = mapped_column(
         sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
-        nullable=False,
+        index=True,
+    )
+    custom_benchmark_id: Mapped[UUID | None] = mapped_column(
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
         index=True,
     )
     started_by: Mapped[str] = mapped_column(
@@ -77,7 +95,7 @@ class Campaign(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
     )
-    #: When the last pledge filled it and its held jobs were let through.
+    #: When its pledges began running: at the last pledge, or a Run immediately start.
     fired_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
@@ -85,8 +103,8 @@ class Campaign(Base):
 
 
 class CampaignTask(Base):
-    """A task someone has claimed: the claim and the live cell in one row. An open task
-    has no row, or state `open`; keys to a run are nullable so a purge can pass."""
+    """A task's claim and live cell in one row; an open task has state `open`, or no row
+    on a dataset. Keys to a run are nullable so a purge can pass."""
 
     __tablename__ = "campaign_tasks"
     __table_args__ = (

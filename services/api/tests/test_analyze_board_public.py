@@ -2,6 +2,7 @@
 public round of the community pool, refreshed whenever a trial enters or leaves it."""
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
@@ -10,6 +11,10 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy.orm import undefer
+from test_custom_benchmark_rounds_api import STRANGER
 from test_dataset_reads_api import (
     READER,
     _digest,
@@ -18,6 +23,8 @@ from test_dataset_reads_api import (
     _run,
     _score,
 )
+from test_score_projection import _sessions
+from test_stored_leaderboard_page import EVIDENCE
 from test_sync_reads import _token, sync_enabled  # noqa: F401  (the fixture)
 
 from ge_api.db.tables import (
@@ -34,8 +41,15 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services import analyze_parts, analyze_stats
+from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.dataset_groups import score_saved_group
 from ge_api.services.group_owners import dataset_owner
-from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.plugins.skill2env.contracts import (
@@ -69,6 +83,11 @@ BOARD_PARTS = run_path(
     )
 )
 FIRST, SECOND = _digest("evaluation-1.0.0"), _digest("evaluation-2.0.0")
+#: The stored page flag triggers fire at commit; a test's open transaction asks now.
+FLAG_TRIGGERS_NOW = (
+    "SET CONSTRAINTS stored_page_flags, stored_page_mark_flag_insert, "
+    "stored_page_mark_flag_delete IMMEDIATE"
+)
 
 
 async def _dataset(session, tasks=2):
@@ -125,7 +144,13 @@ async def _board(session, dataset, group):
     """The group's stored board row as it is now, with its document assembled from its
     parts; a refresh keeps the row, so a copy."""
     row = await session.get(
-        AnalyzeDatasetStats, (dataset, group, ""), populate_existing=True
+        AnalyzeDatasetStats,
+        (dataset, group, ""),
+        populate_existing=True,
+        options=[
+            undefer(AnalyzeDatasetStats.page),
+            undefer(AnalyzeDatasetStats.page_orders),
+        ],
     )
     if row is None:
         return None
@@ -646,6 +671,275 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     assert ("third", owner) in owners and marked == [board]
     await rebuild_owner(_sessions(session), "third", owner)
     assert rebuilt == [owner]
+
+
+async def _page(client, dataset, group, user):
+    """A group's ranked page as *user* reads it."""
+    return await client.get(
+        f"/datasets/{dataset}/leaderboard/groups/{group}/leaderboard",
+        headers=as_user(user),
+    )
+
+
+async def _live_page(session, dataset, group, viewer):
+    """The page the live computation gives *viewer*, as a read's JSON without its
+    stored stamp."""
+    row = await session.scalar(
+        sa.select(LeaderboardGroup).where(LeaderboardGroup.group_id == group)
+    )
+    page = await score_saved_group(
+        session, dataset, row, viewer, partition_id=None, limit=50, offset=0
+    )
+    return page.model_dump(mode="json", exclude={"computed_at"})
+
+
+@pytest.mark.parametrize("kind, creator", [("public", None), ("custom", READER)])
+async def test_a_dataset_rebuild_stores_the_page_the_live_read_gives(
+    client, session, users, kind, creator
+):
+    """The stored page equals the live one to the field, usage included, and a read
+    serves it with its stamp and no evidence query."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members, kind=kind, creator=creator)
+    await _round(session, members)
+    await _round(session, members, rewards=(0.25, 0.75), start=10)
+    await drain_score_queue(session)
+    live = await _live_page(
+        session, dataset, group, Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    )
+    with statement_log(session) as statements:
+        response = await _page(client, dataset, group, READER)
+    assert response.status_code == 200, response.text
+    assert not [s for s in statements if EVIDENCE in s]
+    stored = response.json()
+    assert stored.pop("computed_at") is not None
+    assert stored == live
+    assert stored["items"]
+
+
+async def test_a_stored_dataset_page_covers_what_its_viewers_are_checked_against(
+    session, users
+):
+    """The row names every trial and task the page carries, with a sort order per
+    column, and the same coverage gives the same page id on the next pass."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    trials = [trial for trial, _ in await _round(session, members)]
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    assert set(trials) <= set(stored.page_trial_ids)
+    assert {task.task_id for task in members} <= set(stored.task_ids)
+    assert stored.page_orders["mean_score:desc"] == [0]
+    assert stored.page_id is not None and stored.named_run_group_ids is not None
+    await analyze_parts.mark_boards(session, [stored.board_id], analyze_parts.DATA)
+    await session.flush()
+    await rebuild_all_marked(worker_sessions(session))
+    assert (await _board(session, dataset, group)).page_id == stored.page_id
+
+
+async def test_a_private_member_task_withholds_a_stored_page_before_rebuild(
+    client, session, users
+):
+    """A visibility change takes effect before the queued board rebuild runs."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    (private_trial, _), _ = await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    assert private_trial in stored.page_trial_ids
+    before = await _page(client, dataset, group, READER)
+    assert before.status_code == 200, before.text
+    assert before.json()["computed_at"] is not None and before.json()["items"]
+    session.info["score_projector"] = False
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == members[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    response = await _page(client, dataset, group, READER)
+    assert (await _board(session, dataset, group)).page_id == stored.page_id
+    assert response.status_code == 404, response.text
+    assert str(members[0].task_id) not in response.text
+    assert str(private_trial) not in response.text
+
+
+async def test_a_viewer_who_cannot_read_a_covered_trial_reads_live_and_is_logged(
+    client, session, users, caplog
+):
+    """A trial the viewer may not read keeps them on the live read, whose log line says
+    why, until the pass that takes it off the page."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    (first, _), _ = await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == first).values(owner_only=True)
+    )
+    # The flip is queued, not yet projected: the window this rule covers.
+    session.info["score_projector"] = False
+    with (
+        caplog.at_level(logging.INFO, logger="ge_api.services.stored_leaderboard"),
+        statement_log(session) as statements,
+    ):
+        response = await _page(client, dataset, group, STRANGER)
+    assert response.status_code == 200, response.text
+    assert response.json()["computed_at"] is None
+    assert [s for s in statements if EVIDENCE in s]
+    [line] = [r.getMessage() for r in caplog.records if "live_read" in r.getMessage()]
+    assert line == f"leaderboard_live_read kind=dataset owner={dataset} reason=viewer"
+
+
+async def test_a_new_data_mark_keeps_the_page_and_a_definition_mark_reads_live(
+    client, session, users, monkeypatch
+):
+    """A data mark serves the kept page as updating and asks for the rebuild once; a
+    changed definition makes the kept page the wrong selection, so it reads live."""
+    asked = []
+    monkeypatch.setattr(
+        "ge_api.services.stored_leaderboard.start_rebuilds", asked.append
+    )
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    await analyze_parts.mark_boards(session, [stored.board_id], analyze_parts.DATA)
+    await session.flush()
+    session.info["score_projector"] = False
+    page = (await _page(client, dataset, group, READER)).json()
+    assert page["scores_updating"] is True and page["computed_at"] is not None
+    assert asked == [[("dataset", dataset)]]
+    await analyze_parts.mark_boards(
+        session, [stored.board_id], analyze_parts.DEFINITION
+    )
+    await session.flush()
+    assert (await _page(client, dataset, group, READER)).json()["computed_at"] is None
+
+
+async def test_a_dataset_rows_flags_follow_the_queue_and_the_mark(session, users):
+    """The triggers keep a dataset row's flags as they keep a benchmark row's."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(sa.text(FLAG_TRIGGERS_NOW))
+    stored = await _board(session, dataset, group)
+    assert (stored.scores_updating, stored.scores_stale) == (False, False)
+    await analyze_parts.mark_boards(session, [stored.board_id], analyze_parts.DATA)
+    await session.flush()
+    assert (await _board(session, dataset, group)).scores_updating is True
+    task = members[0]
+    session.add(
+        ScoreRefreshQueue(
+            task_org=task.org, task_name=task.name, failed_at=sa.func.now()
+        )
+    )
+    await session.flush()
+    assert (await _board(session, dataset, group)).scores_stale is True
+
+
+async def test_a_pass_over_an_unchanged_dataset_board_moves_no_stamp(session, users):
+    """A pass that changes nothing leaves `computed_at`, so "Calculated" tells the
+    truth for a dataset's page as it does for a benchmark's."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    await analyze_parts.mark_boards(session, [stored.board_id], analyze_parts.DATA)
+    await session.flush()
+    await rebuild_all_marked(worker_sessions(session))
+    assert (await _board(session, dataset, group)).computed_at == stored.computed_at
+
+
+async def test_start_up_pass_stores_a_dataset_boards_page_once(client, session, users):
+    """A dataset board built before pages is marked by the start-up pass and reads from
+    the store after its rebuild, which leaves the pass nothing to do."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(
+        sa.update(AnalyzeDatasetStats).values(
+            page=sa.null(),
+            task_ids=None,
+            named_run_group_ids=None,
+            page_trial_ids=None,
+            page_id=None,
+            page_orders=sa.null(),
+        )
+    )
+    assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 1
+    await rebuild_all_marked(worker_sessions(session))
+    assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 0
+    assert (await _page(client, dataset, group, READER)).json()["computed_at"]
+
+
+async def test_a_page_of_an_older_shape_is_marked_on_a_dataset_too(session, users):
+    """The start-up checks that find an outdated stored page read a dataset's rows, and
+    ask for that dataset's rebuild."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    roundless = {
+        "items": [
+            {"completed_rounds": 0, "evidence": [{}], "usage": {"scored_attempts": 0}}
+        ],
+        "incomplete": [],
+    }
+    await session.execute(sa.update(AnalyzeDatasetStats).values(page=roundless))
+    assert await analyze_stats.mark_roundless_pages(_sessions(session)) == 1
+    stored = await _board(session, dataset, group)
+    assert await analyze_parts.marks_of(session, [stored.board_id])
+
+
+async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
+    session, users
+):
+    """Down drops only the page columns and up brings them back empty: the row and its
+    board keep their ids, and the triggers follow a mark on the row again."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(sa.text(FLAG_TRIGGERS_NOW))
+    stored = await _board(session, dataset, group)
+    migration = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261106_dataset_stored_pages.py"
+        )
+    )
+    columns = sa.text(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = 'analyze_dataset_stats'"
+    )
+    kept = sa.text("SELECT board_id, trial_ids FROM analyze_dataset_stats")
+
+    def apply(connection, step):
+        """Run one direction of the migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            step()
+
+    async def run(step):
+        """Run *step*; the session's rows are stale after it."""
+        await session.run_sync(lambda sync: apply(sync.connection(), step))
+        session.expire_all()
+
+    await run(migration["downgrade"])
+    assert "page" not in set((await session.execute(columns)).scalars())
+    assert (await session.execute(kept)).one() == (stored.board_id, stored.trial_ids)
+    await run(migration["upgrade"])
+    assert {"page", "page_id", "scores_updating"} <= set(
+        (await session.execute(columns)).scalars()
+    )
+    assert (await session.execute(kept)).one() == (stored.board_id, stored.trial_ids)
+    restored = await _board(session, dataset, group)
+    assert restored.page is None and restored.scores_updating is False
+    await analyze_parts.mark_boards(session, [stored.board_id], analyze_parts.DATA)
+    await session.flush()
+    assert (await _board(session, dataset, group)).scores_updating is True
 
 
 async def test_a_dataset_partition_no_rebuild_stored_yet_reads_as_building(

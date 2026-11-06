@@ -2633,6 +2633,10 @@ async def _ingest_criterion_results(
         )
 
 
+#: Reward rows per insert: at seven columns each, under asyncpg's 32,767 binds.
+REWARD_ROWS_PER_INSERT = 4000
+
+
 async def _ingest_rewards(
     session: AsyncSession,
     trial_id: UUID,
@@ -2746,8 +2750,12 @@ async def _ingest_rewards(
     await session.execute(
         sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
     )
-    if rewards:
-        await session.execute(sa.insert(TrialReward), list(rewards.values()))
+    # One multi-row insert per chunk, not asyncpg's statement per row, so statement
+    # triggers (score queue, run group asks) fire once per chunk, not per dimension.
+    rows = list(rewards.values())
+    for start in range(0, len(rows), REWARD_ROWS_PER_INSERT):
+        chunk = rows[start : start + REWARD_ROWS_PER_INSERT]
+        await session.execute(sa.insert(TrialReward).values(chunk))
     return len(rewards)
 
 

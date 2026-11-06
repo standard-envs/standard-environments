@@ -1,0 +1,6 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T00:42:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for build, runner, recovery and event; the matching passages describe lane gateway delivery and per-task source builds, not runner-image publication ingress. Compared the RunnerCloudBuildSettings/config diff, which adds event delivery and recovery settings without changing gateway addresses, credentials, budgets or inference routing. The rest of the note was not re-read."

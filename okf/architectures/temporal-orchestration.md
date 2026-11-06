@@ -255,8 +255,10 @@ source finishes. A failed or cancelled source fails the comparison with a retry 
 Cancelling the comparison leaves its source analyses running. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
-on the dataset task queue, shared by every deployment on the namespace. A
-dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
+on the dataset task queue, shared by every deployment on the namespace. Like the
+API and the job worker, it names the Analyze rebuild, follow and score drain starters on
+its deployment's queues, so a publish's commit asks for those workflows instead of
+running their work inside it. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
 runner-image task queue. Production installs that worker as `ge-runner-image-builder`
 on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
 from the VM's metadata identity. Macs serve local development only; production
@@ -611,7 +613,25 @@ must not overlap the GCP runner repository. Missing keys fail as
 configuration refusals before evaluation launch attempts. The repeatable
 [runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
 step; subsequent contract changes still trigger automatic builds. An explicitly configured controller account must differ from the managed-build
-account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before polling.
+account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before taking work.
+The existing signer preflights its per-host provider and recovery subscriptions
+before starting the Temporal worker. Each submitted build routes provider events
+to its host's topic; the configured build identity can also publish there, so
+notices wake only registered owners, which read authoritative provider state.
+The worker publishes lower-trust hints on `ge-runner-build-recovery`. Recovery
+hints wake only active owners, never write sidecars and coalesce into one wake
+per 300 seconds per signer. Each ingress has its own flow control; recovery
+permits one outstanding message. An early hint waits on one one-shot deadline;
+idle recovery creates no timer or reads. Provider hints create no sidecars and
+coalesce into one active-owner wake per 300 seconds.
+Generation-fenced GCS intents survive subscriber loss and activity retries; registered owners snapshot after notifications,
+reconnect and the existing estate reconcile's shared recovery hint. This adds no
+signer database access. The [worker runbook](../runbooks/worker-loop.md) records
+the recovery budget, deadlines and producer-first rollout.
+Cancellation of an uncertain create first looks for the exact accepted build
+without depending on subscriber availability, then keeps its existing uncertainty
+wait if still absent. Signer Cloud Build settings, the recovery topic and the event
+stack's `project_id` must name the same project.
 Contract changes fetch reviewed source into build scratch without updating the
 signer application. Rare signer updates use an attended installer with readiness
 and checkout/unit rollback; the earlier application release timer is removed.
@@ -698,6 +718,6 @@ heartbeat, not by this timeout.
 
 ## Analyze board rebuild
 
-`AnalyzeBoardRebuildWorkflow` (id `analyze-rebuild-{kind}-{owner}`, control queue, started with `USE_EXISTING` and an `ask` signal) rebuilds one benchmark's or dataset's stale Analyze boards. Its activity `analyze_rebuild_pass` runs `rebuild_benchmark` or `rebuild_dataset`, each board in its own commit, and returns whether a mark arrived during the pass; the workflow runs another pass if so or if an ask arrived, and continues as new after 100. A pass with no new mark ends on `launch_watched_groups`, which starts any analysis a watched group is owed and raises if a group could not be checked, so Temporal retries the pass (three tries, and a group that launched holds its digest). It sets no timer: a REST read, the Zero permission pass, a removal's commit or a watched group's finished run starts it (`start_analyze_rebuild`). `okf/architectures/analyze-board.md` has the rules.
+`AnalyzeBoardRebuildWorkflow` (id `analyze-rebuild-{kind}-{owner}`, control queue, started with `USE_EXISTING` and an `ask` signal) rebuilds one benchmark's or dataset's stale Analyze boards. Its activity `analyze_rebuild_pass` runs `rebuild_benchmark` or `rebuild_dataset`, each board in its own commit, and returns whether a mark arrived during the pass; the workflow stays open for a 30 s gap (`REBUILD_GAP`, behind the `analyze-rebuild-gap` patch), runs another pass if a mark or an ask arrived, and continues as new after 100. An ask that says a run finished ends the gap at once. A pass with no new mark ends on `launch_watched_groups`, which starts any analysis a watched group is owed and raises if a group could not be checked, so Temporal retries the pass (three tries, and a group that launched holds its digest). The gap is its only timer, a batching wait after an event: a job end that marked a board, a REST read, the Zero permission pass, a removal's commit or a watched group's finished run starts it (`start_analyze_rebuild`). `okf/architectures/analyze-board.md` has the rules.
 
 `AnalyzeBoardFollowWorkflow` (id `analyze-follow-{kind}-{owner}`, control queue, started with `USE_EXISTING` and a `changed` signal carrying (task org, name, digests)) keeps the stored configurations, trials and cells of an owner's boards level with new scores. The scoring commit signals it after it commits; signals merge into what waits, one `analyze_follow_pass` takes it all, and the workflow ends when nothing waits (continue as new after 100 passes). A pass that fails after three tries is dropped, since the board's next change or rebuild brings its rows level; it sets no timer. `okf/architectures/analyze-board.md` has the rules.

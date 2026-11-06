@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process';
 import {chmod, mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {AUTH_RECHECK_SECONDS} from './auth-recheck.ts';
 import {cloudSqlEnvironment, queryServerPort, replicaDirectory, storageEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
 import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
@@ -19,7 +20,7 @@ async function main(): Promise<void> {
   const operatorDirectory = await mkdtemp(join(dataDirectory, 'operators-'));
   const env = {...process.env, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
-    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '5', ZERO_NUM_SYNC_WORKERS: '1',
+    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
   let upstream: Parameters<typeof readPublication>[1];
   if (process.env.GE_API_CLOUD_SQL_INSTANCE) {

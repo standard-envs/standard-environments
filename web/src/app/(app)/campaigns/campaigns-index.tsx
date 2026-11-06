@@ -9,7 +9,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { useCampaigns } from "@/data/campaigns-hooks";
-import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import { sourceHref } from "@/data/run-groups-client";
+import { campaignBenchmarkName, campaignLeaderboardHref, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerTimestamp } from "@/lib/utils";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
@@ -44,15 +45,16 @@ function AddedAt({ createdAt }: { createdAt: number }) {
 
 /** What a finished campaign's tile says beneath its figures. */
 function HistoryLine({ campaign }: { campaign: Campaign }) {
-  const { status, datasetId, firedAt, publishedAt } = campaign;
+  const { status, firedAt, publishedAt } = campaign;
+  const href = sourceHref(campaignSource(campaign));
   if (status === "ended") {
     return <p className="mt-3 font-mono text-[11px] text-muted">{firedAt === null ? "Cancelled before it filled; nothing ran." : "Ended without publishing."}</p>;
   }
   if (publishedAt === null) return null;
   return (
     <p className="relative z-10 mt-3 flex flex-wrap gap-4 font-mono text-[11px]">
-      <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
-      <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
+      <Link href={campaignLeaderboardHref(campaign)} className="text-accent hover:underline">Leaderboard</Link>
+      <Link href={`${href}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
     </p>
   );
 }
@@ -60,7 +62,7 @@ function HistoryLine({ campaign }: { campaign: Campaign }) {
 /** A campaign's tile: a filling one shows what is left to pledge, a running one how far it has come. */
 function CampaignTile({ campaign }: { campaign: Campaign }) {
   const { campaignId, status, taskTotal, finishedCount, runningCount, claimedCount, scoreSoFar } = campaign;
-  const name = prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg });
+  const name = campaignBenchmarkName(campaign);
   const pledged = finishedCount + runningCount + claimedCount;
   const filling = status === "filling";
   // One cancelled while it filled ran nothing, so it has no progress or score to show.

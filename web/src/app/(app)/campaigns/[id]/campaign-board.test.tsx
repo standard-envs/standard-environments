@@ -51,6 +51,7 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
   return {
     campaignId: ID,
     datasetId: "22222222-2222-4222-8222-222222222222",
+    customBenchmarkId: null,
     benchmark: "apex-agents/apex-agents",
     benchmarkOrg: "mercor",
     status: "open",
@@ -483,6 +484,21 @@ describe("the finish", () => {
     const board = await screen.findByRole("region", { name: "Scoreboard" });
     expect(board).toHaveTextContent("provisional");
     expect(screen.queryByRole("region", { name: "Final standing" })).not.toBeInTheDocument();
+  });
+
+  it("links a published Community campaign out to its custom benchmark", async () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    renderBoard(
+      campaign({ status: "complete", publishedAt: 5, datasetId: null, customBenchmarkId: id, benchmarkOrg: null, benchmark: "RandomBench" }),
+      [finished(0, 1), finished(1, 1)],
+      [run("other", 2, 0.5)],
+    );
+
+    const banner = await screen.findByRole("region", { name: "Final standing" });
+    expect(within(banner).getByRole("link", { name: "Leaderboard and Analyze" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${id}?view=analyze`,
+    );
   });
 
   it("links a published campaign out, with its final standing", async () => {

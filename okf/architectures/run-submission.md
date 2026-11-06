@@ -2143,16 +2143,16 @@ runs once however many of its versions were asked for, then pages them per asked
 
 ## Campaign contributions (2026-10-31)
 
-`POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. Since 2026-11-01 a campaign starts `filling`: the launch happens as above, but `claim_readiness_conditions` in the worker holds the group's jobs at admission until the commit that pledges the last open task fires the campaign, on every lane (`okf/architectures/campaigns.md`). A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
+`POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. Since 2026-11-01 a campaign starts `filling`: the launch happens as above, but `claim_readiness_conditions` in the worker holds the group's jobs at admission until the commit that pledges the last open task fires the campaign, on every lane (`okf/architectures/campaigns.md`). A start that sets `run_immediately` (2026-11-06) is written `open` with `fired_at` in the launch's own commit instead, so nothing is held. A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
 
-- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model or judge, a CLI judge with no named model (`judge_model_unnamed`, the check `evaluation_config` applies), a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
-- **A public benchmark.** Every member must be public (`public_task_clause`); `campaign_readable()` hides the campaign from every read if that stops being true.
+- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model or judge, a CLI judge with no named model (`campaign_judge_refusal` in `evaluation_config`, over `judge_model_unnamed`), a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
+- **A public benchmark.** On a Library benchmark every member must be public (`public_task_clause`); on a Community benchmark the benchmark must be published and live, and its members are pinned at start, so a join runs the pinned task versions whatever an admin changed since. `campaign_readable()` hides the campaign from every read if that stops being true, and unpublishing, archiving or deleting a Community benchmark ends its live campaigns.
 - **One campaign per setup.** A start matching a live (filling or open) campaign's setup is a 409 naming that campaign and what the pick changes; one meeting a campaign still starting is a 409 asking it to try again, because that board reads as 404 until it opens.
-- **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. An API key and a sign-in of one setup fill one round, so they may join one campaign.
+- **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. The judge is not compared (`_PLEDGE_OWN`, 2026-11-06): each pledge picks its own named judge, because the round's identity leaves out the judge. An API key and a sign-in of one setup fill one round, so they may join one campaign.
 - **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain. A join's `max_tasks` is the count its form showed, and the claim stops there.
 - **A live campaign only.** A join lands only on a filling or open campaign. `_hold_open` takes `FOR KEY SHARE` on the campaign at the claim and again before the bind, so an end either sees the join's group and cancels it, or the join is refused and rolled back.
 
-`retry_grading_job` refuses a counted regrade whose effective judge or lane leaves the lock of a campaign that can still publish (`campaign_regrade_refusal`). It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
+`retry_grading_job` refuses a counted regrade whose effective lane leaves the lock of a campaign that can still publish, or whose judge is self-hosted or names no model (`campaign_regrade_refusal`); since 2026-11-06 any named judge may regrade. It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
 
 An admin, or the starter while it fills or while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. A launch's own `continue_until_budget` override is locked with the rest of the setup, so that allowance never admits a choice.
 
@@ -2953,7 +2953,49 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 
 `gcp_zone_stockouts` (`db/tables/run_groups.py` `GcpZoneStockout`, revision `183b1c2d3e4f`) holds one row per `(zone, machine_type)`: the newest failed reservation insert's `observed_at` (database clock), `reason_code` and `observed_by_job_id` (set null when the job is deleted). The worker writes and clears it (`ge_worker/store.py` `record_zone_stockout`, `clear_zone_stockout`); how placement ranks on it is in the worker runbook's run-group placement section. It is shared by every job, so it is keyed on the zone, not on a run group, and stays bounded at one row per zone and shape.
 
-`RunGroupRead.stockout` (`RunGroupStockoutRead`: `machine_type`, `region`, `zones`, `last_seen_at`) is built in `services/run_groups.py` `_stockouts_by_group` from marks younger than `STOCKOUT_TTL_SECONDS` whose shape is the decision's and whose zone is in the decision's region. It is null otherwise. The API holds no placement settings, so it reports the marked zones as observed and never judges the region full. The runs table (`run-groups-table.tsx` `stockoutLabel`) renders it as `no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen 14:39 EDT); placing elsewhere when a region has room`, with the clock in the viewer's own time zone (`formatViewerTime` in `web/src/lib/utils.ts`). The quota-paced badge and its console link render beside it, since the API cannot tell a partial stock-out from a full one and both can be true (PR 526 review).
+`RunGroupRead.stockout` (`RunGroupStockoutRead`: `machine_type`, `region`, `zones`, `marks`, `last_seen_at`, `expires_in_seconds`) is built in `services/run_groups.py` `stockout_read` from marks younger than `STOCKOUT_TTL_SECONDS` whose shape is the decision's and whose zone is in the decision's region. It is null otherwise, and null once the group has no queued or running child: a finished group has nothing left to place, so the runs page stops showing the warning for it (GCP Batch, the one lane that writes marks; 2026-11-06). The API holds no placement settings, so it reports the marked zones as observed and never judges the region full. The runs table (`run-groups-table.tsx` `stockoutLabel`) renders it as `no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen 14:39 EDT); placing elsewhere when a region has room`, with the clock in the viewer's own time zone (`formatViewerTime` in `web/src/lib/utils.ts`). The quota-paced badge and its console link render beside it, since the API cannot tell a partial stock-out from a full one and both can be true (PR 526 review).
+
+## Stored run group rows (2026-11-06)
+
+`run_group_summaries` (`db/tables/run_groups.py` `RunGroupSummary`, revision `e7a2c4b8d15f`)
+holds one row per group: `summary` (what a list row shows, with the two facts a collapsed row
+derives from `children`), `detail` (`children` and `harbor_aggregates`, up to 170 KB), a
+`digest` of both, the read model's `shape`, and `computed_at`, which moves only when the
+numbers do. `_run_group_reads` stays the only calculator, and `services/run_group_summaries.py`
+stores what it returns. `GET /run-groups` reads rows and the total in one statement;
+`GET /run-groups/{id}` reads one row. Either calculates, and logs `run_group_live_read` with
+`reason=missing` or `reason=schema`, for a group with no usable row. Other services (skill
+refinement, task QA, observability) still call the calculator.
+
+Launch and comparison write the first row in their own request. Cancel, pause and resume store
+what they answer (`store_answer`), so the actor's next read shows their own change; that write
+leaves an ask, which settles a pass that finished while the route calculated. Everything else
+arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
+writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
+other. An insert or delete asks once per group per statement (a transition table), and an
+update per row whose read columns moved. `results._ingest_rewards` replaces a trial's map as
+one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
+statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
+`retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
+production's worst zone reaches 154 groups, and 3 have open work. `run_group_task_revisions`
+asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
+the group stays, and the stored child drops its draft revision label.
+
+One consumer under the worker's control queue reads asks, recalculates each group in its own
+commit, writes only when the digest moved, and deletes only the asks it read. It leaves one
+5-second gap after a pass that did work, so a group recalculates at most that often and the
+first ask after a quiet spell is served at once. A failed group keeps its asks and backs off
+1 to 30 s, through any new asks; the others still clear. A row's shape is a digest of the read model's schema, without its prose, and
+`CALCULATION_VERSION`, which a change to what the calculator computes bumps. A reader
+calculates a row of another shape and logs `reason=shape`, and at worker start one
+statement asks for every group with no row or a row of an older shape; there is no other
+backfill. A row keeps each zone's stockout
+mark and a reader drops lapsed ones on the database clock, because a clock-derived field would
+rewrite the row forever.
+
+Measured read-only on production, 2026-11-06: the stockout ask took 47 ms on its worst row, and
+one group's calculation took a median 263 ms and at most 1.17 s, so filling all 383 groups takes
+about 100 s.
 
 ## Custom benchmark source (2026-09-30)
 

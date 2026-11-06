@@ -1,0 +1,7 @@
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/fix-backup-mirror-errors"
+  at: "2026-11-06T11:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against infra/db-dumps/nightly.sh on this branch (watched_copy, mirror_copy, the CAS copy and the mirror loop) and packages/ge-core/src/ge_core/live_relay.py _sync_log for the harbor.log.tail rewrite; dump.sh, install-backup-agent.sh and restore.sh were not re-read (unchanged). Cause checked live on 2026-11-06: a hand rsync of jobs/ printed a 404 for harbor.log.tail generation 1793962107042153 while objects describe showed 1793962570684496."
+  details: "Mirrors item, When a night fails and History now say a failed copy prints gcloud's ERROR lines, and a mirror whose only errors are 404s for a listed version (a running job rewrote the file) passes; any other error still fails."

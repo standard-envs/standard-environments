@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T23:18:54Z"
+  kind: reread
+  status: pass
+  method: "Read only the runner_build_executor owner entry against BuildEvents.wait_until, provider and recovery ingress, remote_build and recover. The rest of the inventory was not re-verified."
+  details: "The inventory now describes provider events, authoritative initial and deadline snapshots, durable adoption fencing, and separately coalesced worker recovery hints. Billing-export polling remains tracked. No infrastructure apply or hosted acceptance is claimed."

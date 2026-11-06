@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { groupChangedAt, pageForRead, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
+import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
@@ -26,7 +26,7 @@ function Probe({ input }: { input: ZeroPageInput }) {
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
 
 beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); });
-afterEach(() => { cleanup(); vi.unstubAllEnvs(); synced.zero = undefined; });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); synced.zero = undefined; });
 
 it("draws a ready row on first open, in rank order, with the time it was calculated", () => {
   synced.zero = pageReplica((args) => pageRow(args));
@@ -88,6 +88,60 @@ it.each([
   expect(invalidate.mock.calls).toEqual(reads ? [[{ queryKey: ["rest", "page"], exact: true }]] : []);
 });
 
+it("re-reads a page Zero cannot cut once when a pass that changed no number clears its flag", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  expect(invalidate).not.toHaveBeenCalled();
+  act(() => replica.publish((args) => pageRow(args)));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
+it.each([["updating", { scoresUpdating: true }], ["quiet", {}]])(
+  "re-reads a page Zero cannot cut once when a failed pass turns a %s page stale", /** The stamp stays, so only the flag can carry the warning. */ (_name, before) => {
+    const replica = pageReplica((args) => pageRow(args, before));
+    synced.zero = replica;
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    /** Wire the follower as the leaderboard panels do. */
+    function Follower() {
+      useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+      return null;
+    }
+    render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => replica.publish((args) => pageRow(args, { scoresStale: true })));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+it("re-reads when stale clears while updating remains set, then ignores an updating-only change", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true, scoresStale: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, scoresStale: true })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  act(() => replica.publish((args) => pageRow(args, { scoresStale: true })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+});
+
 it("re-reads REST once when the first stored row arrives after REST answered a page Zero cannot cut", () => {
   const replica = pageReplica(() => undefined);
   synced.zero = replica;
@@ -128,18 +182,62 @@ it.each([
   expect(invalidate).toHaveBeenCalledTimes(rereads);
 });
 
-it("removes the page when its row leaves, reads fresh REST and never shows the old page again", () => {
+it("removes the page when its row stays gone past the hold, reads fresh REST and never shows the old page again", () => {
+  vi.useFakeTimers();
   const replica = pageReplica((args) => pageRow(args));
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
   expect(out().ids).toBeDefined();
   act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
   expect(out().ids).toBeUndefined();
   expect(out().freshAfter).toBe(true);
   expect(out().fallback).toBe(true);
   act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
   expect(out().ids).toBeDefined();
   expect(out().computed).toBe(new Date(2000).toISOString());
+});
+
+it("keeps the page through one re-check while a rebuild moves its id: no blank, no REST", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
+  expect(out().ids).toBeDefined();
+  expect(out().freshAfter).toBe(false);
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  expect(out().computed).toBe(new Date(2000).toISOString());
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
+  expect(out().ids).toBeDefined();
+  expect(out().freshAfter).toBe(false);
+});
+
+it("starts a fresh hold each time a row leaves, as one rebuild follows another", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
+  expect(out().computed).toBe(new Date(2000).toISOString());
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(out().ids).toBeUndefined();
+});
+
+it("ends the hold at once when the connection drops: a held row is still a revocable one", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => replica.publish(() => undefined));
+  act(() => replica.disconnect());
+  expect(out().ids).toBeUndefined();
+  expect(out().freshAfter).toBe(true);
 });
 
 it("treats a lost connection as a revocation: no old page, fresh REST", () => {

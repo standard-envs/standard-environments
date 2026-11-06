@@ -28,6 +28,59 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
 
 ## Install on the existing VM
 
+Before activating the event-driven signer, plan `infra/gcpbatch` with
+`runner_build_event_instances` naming each existing hostname, its controller and
+build service accounts, and deployment. The build account must match the signer's
+Cloud Build settings. The current production hostname is
+`ge-dev-temporal`. This opt-in creates a provider topic per host and
+`ge-runner-build-recovery` for lower-trust worker hints, with one seven-day
+subscription per topic per host. Controllers receive subscription-scoped
+consume/get grants; each build account receives a host-topic publisher grant, while
+the existing worker can publish only to the recovery topic.
+Drain builds without host-specific topics before activating the updated signer.
+The event stack uses `infra/gcpbatch`'s `project_id`; configure the signer's
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__PROJECT` and the worker's recovery topic in
+that same project. The example names `poc.auto.tfvars`' project. Changing the
+project requires updating these activation settings together; this stack does
+not provision events in a separate Cloud Build project.
+
+Deploy the existing control worker with
+`GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC=projects/PROJECT/topics/ge-runner-build-recovery` and
+keep its estate reconcile enabled (300 seconds by default). Verify that it
+publishes a `ge.runner-build.reconcile` hint for the signer's deployment, then set
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__EVENTS_SUBSCRIPTION_PREFIX` to the Terraform
+prefix and activate the signer. Its provider subscription suffix comes from the
+hostname; the recovery subscription appends `-recovery`. Its existing systemd
+`StateDirectory` holds the process lock. Startup verifies both subscription topics
+and consume permissions before taking Temporal work.
+Neither setting is enabled by a missing value. Builds submitted before this
+upgrade lack host routing and must finish before activation. Cross-host retries
+with the same trusted build configuration retain the original host topic and rely
+on shared recovery or the final snapshot.
+
+Provider notices are wake hints for locally registered owners. They cause no GCS
+sidecar writes and coalesce to at most one owner wake per 300 seconds. Reconnect
+and newly registered owners fetch an authoritative snapshot when provider
+delivery is available; recovery or the deadline also triggers a read. ACK
+followed by a crash cannot lose the generation-fenced intent. Shared repair
+wakes only active owners, with at most one recovery wake per signer every 300
+seconds regardless of publisher-provided identities. Recovery callbacks neither
+parse build status nor write GCS sidecars. Each stream has separate flow control;
+each permits one outstanding message. The build account can flood its host topic,
+delaying notices and incurring Pub/Sub costs; separate recovery still serves active
+owners. An early hint remains pending until
+the next admission deadline; its one-shot timer ends after that received batch.
+Idle recovery creates no timer or reads. With the default worker schedule,
+a missed notice is repaired within 300 seconds plus delivery/provider latency
+when the worker and signer are healthy. A full subscriber outage retains activity
+heartbeats until reconnect or the existing deadline; it does not resubmit builds.
+The final provider read is bounded to ten seconds and begins 210 seconds before
+the activity deadline, leaving time to cancel and clean up unfinished work.
+Cancellation with an uncertain create acknowledgement first checks Cloud Build
+directly, even while the subscriber is down. If the build is still absent, the
+existing uncertainty wait and deadline lookup remain; it never authorizes a
+second create. Duplicate hints cannot authorize or identify a build.
+
 1. Apply the existing `infra/temporal/provision.sh` before granting controller
    impersonation. It creates the separate proxy user and installs the metadata
    firewall. Check that Temporal token requests fail, proxy token requests work,
