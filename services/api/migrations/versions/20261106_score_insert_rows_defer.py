@@ -4,7 +4,7 @@ A dataset publish adds one task row per family. Each queued a family-wide row wi
 job, which the commit read as a removal and projected inline, one family at a time.
 
 Revision ID: 9c4e7b2a6d18
-Revises: d4f7a1c93e2b
+Revises: e7a2c4b8d15f
 Create Date: 2026-11-06
 """
 
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "9c4e7b2a6d18"
-down_revision = "d4f7a1c93e2b"
+down_revision = "e7a2c4b8d15f"
 branch_labels = None
 depends_on = None
 
