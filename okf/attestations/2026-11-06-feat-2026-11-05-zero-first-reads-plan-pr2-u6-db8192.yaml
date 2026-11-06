@@ -62,3 +62,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:28:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the asks paragraph of the stored run group section against migration e7a2c4b8d15f's _function, _update_function and its insert, delete and update triggers, and results._store_rewards' single executemany; test_a_reward_map_in_one_insert_asks_once failed with 200 asks before and passes after. Other sections not re-read."
+  details: "Inserts and deletes ask once per group per statement through a transition table; updates still ask per row whose read columns moved."
