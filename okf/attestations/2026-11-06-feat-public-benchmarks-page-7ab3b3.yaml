@@ -142,3 +142,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Those edits add the public listing and signed-out reads; searched both notes for public_benchmark and signed-out and found neither. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
