@@ -118,6 +118,17 @@ def test_reassignment_replaces_a_module_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+@pytest.mark.parametrize("target", ["callbacks[pause]", "callbacks.attribute"])
+def test_assignment_target_reads_do_not_rebind_timing_alias(target):
+    """Subscript and attribute targets do not bind names used to address them."""
+    source = (
+        "from time import sleep as pause\n"
+        f"{target} = handler\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
 def test_nested_function_sees_later_enclosing_import():
     """A deferred closure resolves its enclosing import when called."""
     source = (
@@ -388,6 +399,13 @@ def test_zero_auth_interval_is_due_now():
         ),
         ("class Watch:\n def tick(self):\n  loop.call_later(5, self.tick)\n", 1),
         ("class Watch:\n def tick(self):\n  loop.call_later(5, other.tick)\n", 0),
+        (
+            "class Watch:\n @staticmethod\n def tick():\n"
+            "  loop.call_later(5, Watch.tick)\n",
+            1,
+        ),
+        ("class Watch:\n def tick(this):\n  loop.call_later(5, this.tick)\n", 1),
+        ("def poll(poll):\n time.sleep(1)\n poll()\n", 0),
     ],
 )
 def test_direct_rescheduling_matches_the_current_owner(source, count):

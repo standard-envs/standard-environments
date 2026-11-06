@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round4"
+  at: "2026-11-06T10:22:13Z"
+  kind: reread
+  status: pass
+  method: "Reviewed assignment targets and direct recursion receiver identity against scoped red and green controls."
