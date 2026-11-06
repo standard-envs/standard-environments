@@ -2995,7 +2995,8 @@ calculates a row of another shape and logs `reason=shape`, and at worker start o
 statement asks for every group with no row or a row of an older shape; there is no other
 backfill. A row keeps each zone's stockout
 mark and a reader drops lapsed ones on the database clock, because a clock-derived field would
-rewrite the row forever.
+rewrite the row forever. The row also keeps the marks' life (`ttl_seconds`), so a Zero reader,
+which has no server constant, ages them on its own clock; version 3 refilled the rows to add it.
 
 Measured read-only on production, 2026-11-06: the stockout ask took 47 ms on its worst row, and
 one group's calculation took a median 263 ms and at most 1.17 s, so filling all 383 groups takes

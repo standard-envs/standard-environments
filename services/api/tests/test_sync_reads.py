@@ -14,18 +14,21 @@ from pydantic import SecretStr
 from run_groups_api_support import USER, _benchmark, _request
 from test_campaign_cells import _campaign
 
-from ge_api.db.tables import Campaign, RunGroup, Task, User
+from ge_api.db.tables import AnalyzeDatasetStats, Campaign, RunGroup, Task, User
+from ge_api.services import analyze_stats
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import (
     READ_KINDS,
     TOKEN_AUDIENCE,
     TOKEN_ISSUER,
+    DatasetPageSelection,
     ReadKind,
     SyncResource,
+    readable_pages,
     readable_resources,
 )
 from ge_api.settings import ApiSettings
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue, worker_sessions
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -327,8 +330,8 @@ async def test_a_campaign_that_is_not_public_is_refused(
 async def test_a_group_list_answers_the_ids_the_rest_list_returns(
     client, session, users, sync_enabled
 ) -> None:
-    """A source's list grant is `group_list_filters` itself: each viewer gets exactly the
-    groups `GET /run-groups` lists them, an owner-only one only for its submitter."""
+    """A source's list grant is `group_list_filters` itself: each viewer gets exactly
+    the groups `GET /run-groups` lists them, an owner-only one for its submitter."""
     dataset_id, tasks = await _benchmark(session, count=1)
     launched = []
     for key in ("list-a", "list-b", "list-c"):
@@ -361,7 +364,7 @@ async def test_a_group_list_answers_the_ids_the_rest_list_returns(
         assert {a["kind"] for a in allowed} <= {"run_group_list"}
         expected = {g["group_id"] for g in listed.json()["items"]}
         assert {a["id"] for a in allowed} == expected, viewer
-    # The last viewer is the admin, whose list keeps another user's owner-only group out.
+    # The admin, the last viewer, does not list another user's owner-only group.
     assert str(launched[1]) not in {a["id"] for a in allowed}
 
 
@@ -380,3 +383,42 @@ async def test_a_group_list_names_exactly_one_source(
             json={"group_lists": [selection]},
         )
         assert answer.status_code == 422, answer.text
+
+
+async def test_a_custom_dataset_groups_page_goes_to_its_creator_alone(
+    client, session, users
+) -> None:
+    """A dataset page is granted as its REST read answers: the creator's custom group
+    gets its stored page, and another viewer, to whom it is not found, gets none."""
+    # These modules import this one's token helper, so they load here, not at the top.
+    from test_analyze_board_public import _dataset, _round
+    from test_dataset_groups import _create, _definition, _own_round
+    from test_dataset_reads_api import CURATOR, READER
+
+    dataset, members, _ = await _dataset(session)
+    await _round(session, members)
+    await _own_round(session, dataset, members, CURATOR)
+    await drain_score_queue(session)
+    definition = _definition(members)
+    created = await _create(client, dataset, CURATOR, definition)
+    assert created.status_code == 201, created.text
+    # A save stores the board; the rebuild that follows a scored trial stores its page.
+    await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
+    group_id = UUID(definition["group_id"])
+    page_id = await session.scalar(
+        sa.select(AnalyzeDatasetStats.page_id).where(
+            AnalyzeDatasetStats.dataset_id == dataset,
+            AnalyzeDatasetStats.group_id == group_id,
+        )
+    )
+    assert page_id is not None
+    selection = DatasetPageSelection(dataset_id=dataset, group_id=group_id)
+
+    for viewer, role, expected in (
+        (CURATOR, Role.ADMIN, [str(page_id)]),
+        (READER, Role.CONTRIBUTOR, []),
+    ):
+        pages = await readable_pages(
+            session, Principal(user_id=viewer, role=role), [selection]
+        )
+        assert [page["page_id"] for page in pages] == expected, viewer

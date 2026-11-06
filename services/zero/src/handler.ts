@@ -1,7 +1,7 @@
 import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
-import {LIST_QUERIES, PAGE_QUERIES, groupListArgs, leaderboardPageArgs, modelPageArgs, pageKey, pageSelection, queries} from './queries.ts';
+import {LIST_QUERIES, PAGE_QUERIES, groupListArgs, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -17,6 +17,7 @@ const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.arra
 })).max(100)]);
 const allowedPage = z.union([
   z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),
+  z.object({datasetId: z.uuid(), groupId: z.uuid(), partitionId: z.string().nullable(), page_id: z.uuid()}),
   z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid()}),
 ]);
 const authorization = z.object({user_id: z.string().min(1),
@@ -57,10 +58,10 @@ export async function handleRequest(request: Request, authorizationURL: string, 
       continue;
     }
     if (query.name in PAGE_QUERIES) {
-      const owner = PAGE_QUERIES[query.name];
-      const selection = owner === null ? leaderboardPageArgs.safeParse(query.args[0]) : modelPageArgs.safeParse(query.args[0]);
+      const row = PAGE_QUERIES[query.name];
+      const selection = row.args.safeParse(query.args[0]);
       if (!selection.success) return Response.json({error: 'Invalid leaderboard page arguments'}, {status: 400});
-      const page = owner === null ? selection.data : {...selection.data, owner};
+      const page = row.owner ? {...selection.data, owner: row.owner} : selection.data;
       pages.set(pageKey(page as z.output<typeof pageSelection>), page as z.output<typeof pageSelection>);
       continue;
     }

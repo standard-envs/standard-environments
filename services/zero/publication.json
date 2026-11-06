@@ -34,6 +34,20 @@
       ]
     },
     {
+      "table": "analyze_dataset_stats",
+      "columns": [
+        "computed_at",
+        "dataset_id",
+        "group_id",
+        "page",
+        "page_id",
+        "page_orders",
+        "partition_id",
+        "scores_stale",
+        "scores_updating"
+      ]
+    },
+    {
       "table": "analyze_group_stats",
       "columns": [
         "benchmark_id",

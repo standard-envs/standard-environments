@@ -25,7 +25,6 @@ import {
   type RunGroupChild,
   type RunGroupProgress,
 } from "./run-groups-client";
-import { GROUP_ID, groupWire } from "@/app/(app)/runs/run-groups.test-support";
 import { apiUrl } from "./test-support";
 
 const GROUP_ID = "63e9790c-66c5-489b-90de-09fe18ed07fa";

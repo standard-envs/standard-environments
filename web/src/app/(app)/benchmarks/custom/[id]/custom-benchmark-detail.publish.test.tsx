@@ -10,7 +10,7 @@ import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
-vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),

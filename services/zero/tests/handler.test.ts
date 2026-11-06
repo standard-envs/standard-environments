@@ -397,6 +397,26 @@ test('a source list forwards its selection and filters to the endpoint\'s list g
   requireAuthorization(ast, 'group_id', 'run_group_list', listed);
 });
 
+test('a dataset page is the one row the endpoint allowed, named by its dataset and group', async () => {
+  const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId, groupId: deniedId}), 'https://api.example.test', async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)).pages, [{datasetId: taskId, groupId: deniedId, partitionId: null}]);
+    return Response.json({user_id: 'verified-account', allowed: [],
+      pages: [{datasetId: taskId, groupId: deniedId, partitionId: null, page_id: pageId}]});
+  });
+  assert.equal(response.status, 200);
+  const ast = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'analyze_dataset_stats');
+  requireScalar(ast, 'dataset_id', '=', taskId);
+  requireScalar(ast, 'group_id', '=', deniedId);
+  requireScalar(ast, 'page_id', 'IN', [pageId]);
+});
+
+test('a dataset page without its group is refused before authorization', async () => {
+  const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId}), 'https://api.example.test',
+    async () => assert.fail('authorization must not be called'));
+  assert.equal(response.status, 400);
+});
+
 test('a source list naming both sources, or neither, is refused before authorization', async () => {
   for (const args of [{}, {datasetId: taskId, customBenchmarkId: taskId}]) {
     const response = await handleRequest(request('runGroups.forSource', args), 'https://api.example.test',

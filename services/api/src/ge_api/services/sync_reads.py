@@ -36,11 +36,16 @@ from ge_api.services.analyze_stats import (
     zero_readable_boards,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.dataset_groups import readable_group
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
 from ge_api.services.run_groups import evidence_readable_group_ids, group_list_filters
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
+from ge_api.services.stored_leaderboard import (
+    PageRequest,
+    allowed_dataset_page_ids,
+    allowed_page_ids,
+)
 from ge_api.services.task_access import visible_to
 from ge_api.services.visibility import campaign_readable, trial_readable_to
 from ge_api.settings import ApiSettings
@@ -90,6 +95,26 @@ class PageSelection(BaseModel):
         }
 
 
+class DatasetPageSelection(BaseModel):
+    """A dataset group's stored page a viewer asks to read; a dataset page always names
+    its group, as its REST read does."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+    dataset_id: UUID
+    group_id: UUID
+    partition_id: str | None = Field(default=None, max_length=256)
+
+    def key(self) -> dict[str, str | None]:
+        """The selection as the endpoint answers it, so Zero can match it back."""
+        return {
+            "datasetId": str(self.dataset_id),
+            "groupId": str(self.group_id),
+            "partitionId": self.partition_id,
+        }
+
+
 class ModelPageSelection(BaseModel):
     """A model setup's stored page a viewer asks to read, with the owner kind whose
     table stores it."""
@@ -126,7 +151,7 @@ class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
     resources: list[SyncResource] = Field(default_factory=list, max_length=100)
-    pages: list[PageSelection | ModelPageSelection] = Field(
+    pages: list[PageSelection | DatasetPageSelection | ModelPageSelection] = Field(
         default_factory=list, max_length=8
     )
     group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=8)
@@ -322,7 +347,7 @@ async def readable_group_lists(
 async def readable_pages(
     session: AsyncSession,
     principal: Principal,
-    pages: list[PageSelection | ModelPageSelection],
+    pages: list[PageSelection | DatasetPageSelection | ModelPageSelection],
 ) -> list[dict[str, str | None]]:
     """The stored leaderboard pages the viewer may read: the id of each requested page
     when the viewer sees everything it covers, else nothing."""
@@ -335,6 +360,20 @@ async def readable_pages(
                 session, principal, selection.settings_id, selection.owner
             )
             allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+            continue
+        if isinstance(selection, DatasetPageSelection):
+            # Another user's custom group is not found, as `dataset_group_page` answers.
+            if await readable_group(
+                session, selection.dataset_id, principal, selection.group_id
+            ):
+                ids = await allowed_dataset_page_ids(
+                    session,
+                    principal,
+                    selection.dataset_id,
+                    selection.group_id,
+                    selection.partition_id,
+                )
+                allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
             continue
         try:
             benchmark = await load_owned(
