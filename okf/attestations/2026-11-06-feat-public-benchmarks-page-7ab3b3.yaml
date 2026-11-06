@@ -170,3 +170,31 @@
   status: pass
   method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
   details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
