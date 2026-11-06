@@ -4,6 +4,13 @@ import { forwardApiKeyRequest, forwardAuthenticatedRequest, forwardDevHeaderRequ
 
 const configuration = { origin: "https://ge.test", upstream: "https://api.internal.test" };
 
+/** Make the payload shape AuthKit has already verified before the bridge receives it. */
+function tokenExpiringAt(seconds: number) {
+  const header = { alg: "RS256", kid: "operator_key" };
+  const claims = { iss: "https://api.workos.com/", sub: "user_operator", sid: "session_operator", iat: seconds - 300, exp: seconds };
+  return `${Buffer.from(JSON.stringify(header)).toString("base64url")}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
+}
+
 describe("authenticated API bridge", () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -35,6 +42,94 @@ describe("authenticated API bridge", () => {
     const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
     client.abort();
     await disconnected;
+  });
+
+  it("closes an idle authenticated live stream at its token expiry", /** Check expiry closes an idle stream. */ async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const expiry = Math.floor(Date.now() / 1000) + 60;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Provide an abortable event stream. */ async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({ /** Retain the upstream stream controller. */ start(controller) { stream = controller; } });
+      init!.signal!.addEventListener("abort", /** Propagate abort into the stream. */ () => stream.error(init!.signal!.reason), { once: true });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, tokenExpiringAt(expiry), fetcher);
+    const reader = response.body!.getReader();
+    stream.enqueue(new TextEncoder().encode("event: ready\ndata: []\n\n"));
+    expect((await reader.read()).done).toBe(false);
+    const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(true);
+    await disconnected;
+  });
+
+  it("releases the live deadline on disconnect, body cancellation, and normal EOF", /** Check each stream termination clears its deadline. */ async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const token = tokenExpiringAt(Math.floor(Date.now() / 1000) + 60);
+    const client = new AbortController();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Provide an abortable event stream. */ async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({ /** Retain the upstream stream controller. */ start(controller) { stream = controller; } });
+      init!.signal!.addEventListener("abort", /** Propagate abort into the stream. */ () => stream.error(init!.signal!.reason), { once: true });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    /** Open an authenticated live stream with an optional client signal. */
+    const open = (signal?: AbortSignal) => forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream", { signal }), ["live", "stream"], configuration, token, fetcher);
+    let response = await open(client.signal);
+    expect(vi.getTimerCount()).toBe(1);
+    client.abort();
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(response.body!.cancel()).rejects.toMatchObject({ name: "AbortError" });
+    response = await open();
+    const reader = response.body!.getReader();
+    await reader.cancel();
+    expect(vi.getTimerCount()).toBe(0);
+    response = await open();
+    const last = response.body!.getReader();
+    stream.close();
+    expect((await last.read()).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clears the live deadline when headers fail or the client leaves before them", /** Check failed or cancelled headers clear the deadline. */ async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const token = tokenExpiringAt(Math.floor(Date.now() / 1000) + 60);
+    const refused = vi.fn<typeof fetch>().mockResolvedValue(new Response("no", { status: 401 }));
+    expect((await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, token, refused)).status).toBe(401);
+    expect(vi.getTimerCount()).toBe(0);
+    const client = new AbortController();
+    const waiting = vi.fn<typeof fetch>().mockImplementation(/** Hold headers until the upstream aborts. */ (_url, init) => new Promise(/** Reject the waiting request on abort. */ (_resolve, reject) => {
+      init!.signal!.addEventListener("abort", /** Forward the abort reason. */ () => reject(init!.signal!.reason), { once: true });
+    }));
+    const pending = forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream", { signal: client.signal }), ["live", "stream"], configuration, token, waiting);
+    client.abort();
+    expect((await pending).status).toBe(502);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("limits the expiry deadline to authenticated live streams", /** Check other request types do not gain this deadline. */ async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const token = tokenExpiringAt(Math.floor(Date.now() / 1000) + 60);
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Return an ordinary upstream response. */ async () => new Response("ok"));
+    await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/tasks"), ["tasks"], configuration, token, fetcher);
+    await forwardApiKeyRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, token, fetcher);
+    await forwardDevHeaderRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, "dev-admin", fetcher);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetcher.mock.calls.every(/** Check that each upstream signal stays live. */ (call) => !call[1]!.signal!.aborted)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rejects a live session without a usable bounded expiry before forwarding", /** Check invalid expiry never reaches the upstream. */ async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
+    const fetcher = vi.fn<typeof fetch>();
+    for (const token of ["invalid", tokenExpiringAt(Math.floor(Date.now() / 1000)), tokenExpiringAt(Math.floor(Date.now() / 1000) + 3_000_000)]) {
+      const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/live/stream"), ["live", "stream"], configuration, token, fetcher);
+      expect(response.status).toBe(401);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("times out an upstream that never returns response headers", async () => {

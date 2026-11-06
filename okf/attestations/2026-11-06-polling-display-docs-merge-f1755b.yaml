@@ -1,0 +1,7 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/polling-display-docs-merge"
+  at: "2026-11-06T01:28:29Z"
+  kind: reread
+  status: pass
+  method: "Read the display consumer and notification paragraphs against the queue service, worker listener and display migration. Checked the docs to worker to display revision chain; other sections and deployment were not reverified."
+  details: "Display revision 5dc8b3a74e90 remains after worker revision 6b8e2a41c9f0, now after docs revision 09c37f5a812d."
