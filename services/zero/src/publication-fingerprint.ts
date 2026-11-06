@@ -33,7 +33,19 @@ export async function readPublication(name: string, options: PublicationOptions)
 /** Read the same durable table/column snapshot for startup and committed changes. */
 async function publicationRows(name: string, sql: postgres.Sql): Promise<PublicationRow[]> {
   const rows = await sql<PublicationRow[]>`SELECT tablename, attnames FROM pg_publication_tables WHERE pubname = ${name} AND schemaname = 'public'`;
-  return rows.map(row => ({tablename: row.tablename, attnames: [...row.attnames]}));
+  return rows.map(/** Copy the publication table and column names. */ row => ({tablename: row.tablename, attnames: [...row.attnames]}));
+}
+
+/** Read publication content and its durable generation in one database snapshot. */
+async function publicationState(name: string, sql: postgres.Sql): Promise<string> {
+  const rows = await sql<{generation: string; tablename: string | null; attnames: string[] | null}[]>`
+    SELECT r.generation::text AS generation, p.tablename, p.attnames
+    FROM public.zero_publication_revisions r
+    LEFT JOIN pg_publication_tables p ON p.pubname = r.name AND p.schemaname = 'public'
+    WHERE r.name = ${name}`;
+  if (!rows.length) throw new Error(`missing publication generation: ${name}`);
+  const tables = rows.flatMap(/** Exclude an empty publication row or copy its table. */ row => row.tablename === null ? [] : [{tablename: row.tablename, attnames: [...row.attnames!]}]);
+  return `${fingerprint(tables)}:${rows[0].generation}`;
 }
 
 /** Subscribe before reading; reconnects and commits coalesce into serialized snapshots. */
@@ -52,7 +64,7 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
     try {
       while (dirty && !closed) {
         dirty = false;
-        const next = fingerprint(await publicationRows(name, sql));
+        const next = await publicationState(name, sql);
         if (closed) return;
         if (ready && next !== current) changed();
         current = next;
@@ -67,7 +79,7 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
   function wake(): void {
     if (closed || failure) return;
     dirty = true;
-    running ??= drain().finally(() => {
+    running ??= drain().finally(/** Clear the completed drain and schedule any remaining wake. */ () => {
       running = undefined;
       if (dirty && !closed && !failure) wake();
     });
@@ -76,7 +88,7 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
   return {
     /** Finish LISTEN and every startup wake before choosing the replica fingerprint. */
     async start(): Promise<string> {
-      await sql.listen(PUBLICATION_CHANNEL, payload => { if (payload === name) wake(); }, wake);
+      await sql.listen(PUBLICATION_CHANNEL, /** Wake only for the watched publication. */ payload => { if (payload === name) wake(); }, wake);
       while (running) await running;
       if (failure) throw failure;
       ready = true;

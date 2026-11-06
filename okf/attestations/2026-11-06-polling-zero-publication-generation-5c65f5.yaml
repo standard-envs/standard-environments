@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T03:31:43Z"
+  kind: reread
+  status: pass
+  method: "Read only the publication fingerprint and notification paragraphs against zero_publication.py, publication-fingerprint.ts, bootstrap.py, the generation migration and model. Nineteen focused Python tests, fourteen Node/Postgres tests, both TypeScript projects, Ruff and focused mypy passed; generation-ignored and missing-hook controls failed as intended. The later callback documentation emits identical comment-stripped JavaScript. No other section, hosted deployment or live acceptance is attested."
+  details: "Track publication generations across coalescing, disconnect and offline restart."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T03:31:44Z"
+  kind: reread
+  status: pass
+  method: "Read only inventory item 15 against the publication watcher, transactional generation updates and administrative DDL contract. Other inventory items were not reread."
+  details: "Require durable generation and notification for external publication DDL."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T03:31:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the Zero publication migration-hook and out-of-band SQL paragraphs against env.py, zero_publication.py, bootstrap.py and the generation migration. Other runbook sections were not reread."
+  details: "Record transactional publication generations and the out-of-band DDL contract."

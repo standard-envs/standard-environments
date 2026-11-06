@@ -29,6 +29,11 @@ def bootstrap_sql(runtime_user: str, database: str) -> str:
                 for s in zero_publication.grant_statements(document, runtime_user)
             ],
             f"{zero_publication.set_table_statement(document)};",
+            "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
+            f"TO {zero_publication.quote(runtime_user)};",
+            "INSERT INTO public.zero_publication_revisions (name, generation) "
+            f"VALUES ('{publication}', 1) ON CONFLICT (name) DO UPDATE "
+            "SET generation = zero_publication_revisions.generation + 1;",
             f"SELECT pg_notify('{zero_publication.PUBLICATION_CHANNEL}', "
             f"'{publication}');",
         ]

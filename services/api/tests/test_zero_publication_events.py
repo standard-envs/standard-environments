@@ -1,12 +1,15 @@
 """Publication DDL wakes listeners only with the transaction that makes it durable."""
 
 import runpy
+from argparse import Namespace
 from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 import pytest
 import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 
 from ge_api.db.migration_retry import (
@@ -17,6 +20,7 @@ from ge_api.db.migration_retry import (
 from ge_api.db.zero_publication import (
     PUBLICATION_CHANNEL,
     converge,
+    notify,
     publication_notifications,
     published,
 )
@@ -31,6 +35,14 @@ def publication_database(database_url: str):
     table = f"ge_zero_rows_{uuid4().hex}"
     engine = sa.create_engine(url)
     with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS public.zero_publication_revisions "
+            "(name text PRIMARY KEY, generation bigint NOT NULL)"
+        )
+        connection.execute(
+            sa.text("INSERT INTO public.zero_publication_revisions VALUES (:name, 0)"),
+            {"name": name},
+        )
         connection.exec_driver_sql(f"CREATE TABLE {table} (a int primary key, b int)")
         connection.exec_driver_sql(f"CREATE PUBLICATION {name} FOR TABLE {table}")
     listener = psycopg.connect(
@@ -45,12 +57,41 @@ def publication_database(database_url: str):
         with engine.begin() as connection:
             connection.exec_driver_sql(f"DROP PUBLICATION {name}")
             connection.exec_driver_sql(f"DROP TABLE {table} CASCADE")
+            connection.execute(
+                sa.text(
+                    "DELETE FROM public.zero_publication_revisions WHERE name = :name"
+                ),
+                {"name": name},
+            )
         engine.dispose()
 
 
 def notifications(listener) -> list[str]:
     """Collect committed events until the listener's bounded quiet test deadline."""
     return [notice.payload for notice in listener.notifies(timeout=0.05)]
+
+
+def generation(engine, name: str) -> int:
+    """Read a committed revision through a separate connection."""
+    with engine.connect() as connection:
+        return connection.scalar(
+            sa.text(
+                "SELECT generation FROM public.zero_publication_revisions "
+                "WHERE name = :name"
+            ),
+            {"name": name},
+        )
+
+
+def test_wake_before_revision_migration_rolls_back(publication_database) -> None:
+    """Older migration commits can reach the wake before the new table exists."""
+    engine, listener, name, _ = publication_database
+    with engine.connect() as connection:
+        connection.exec_driver_sql("DROP TABLE public.zero_publication_revisions")
+        notify(connection, name)
+        connection.rollback()
+    assert notifications(listener) == []
+    assert generation(engine, name) == 0
 
 
 def test_converge_notifies_on_commit_only_and_noop_stays_quiet(
@@ -66,14 +107,24 @@ def test_converge_notifies_on_commit_only_and_noop_stays_quiet(
     with engine.connect() as connection:
         converge(connection, document)
         assert notifications(listener) == []
+        assert generation(engine, name) == 0
         connection.rollback()
         assert notifications(listener) == []
+        assert generation(engine, name) == 0
         converge(connection, document)
         connection.commit()
         assert notifications(listener) == [name]
+        assert generation(engine, name) == 1
+        assert connection.scalar(
+            sa.text(
+                "SELECT has_column_privilege('pg_signal_backend', "
+                "'public.zero_publication_revisions', 'generation', 'SELECT')"
+            )
+        )
         assert "already lists" in converge(connection, document)
         connection.commit()
         assert notifications(listener) == []
+        assert generation(engine, name) == 1
 
 
 def test_migration_notifies_when_converge_would_already_match(
@@ -100,6 +151,90 @@ def test_migration_notifies_when_converge_would_already_match(
         connection.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN c")
         connection.rollback()
         assert notifications(listener) == []
+
+
+def test_alembic_runner_notifies_after_lock_and_commit(
+    publication_database, monkeypatch, tmp_path
+) -> None:
+    """The configured runner arms under its advisory lock and wakes on commit."""
+    from ge_api.db import zero_publication
+
+    engine, listener, name, table = publication_database
+
+    def publication_document() -> dict[str, str]:
+        """Select the fixture publication for the migration runner."""
+        return {"publication": name}
+
+    monkeypatch.setattr(zero_publication, "load_document", publication_document)
+    original_published = zero_publication.published
+
+    def locked_published(connection, publication):
+        """Require the runner's session lock before taking its first snapshot."""
+        assert connection.scalar(
+            sa.text(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
+                "AND locktype = 'advisory' AND granted "
+                "AND (classid::bigint << 32 | objid::bigint) = 20046916911228754)"
+            )
+        )
+        return original_published(connection, publication)
+
+    monkeypatch.setattr(zero_publication, "published", locked_published)
+    api_root = Path(__file__).resolve().parents[1]
+    (tmp_path / "versions").mkdir()
+    (tmp_path / "env.py").write_text((api_root / "migrations/env.py").read_text())
+    (tmp_path / "versions/change.py").write_text(
+        '"""Change a published table."""\n'
+        "from alembic import op\n"
+        'revision = "test_publication"\n'
+        "down_revision = None\n"
+        "branch_labels = None\n"
+        "depends_on = None\n"
+        'def upgrade():\n    """Change the table."""\n'
+        f'    op.execute("ALTER TABLE {table} ADD COLUMN c int")\n'
+        'def downgrade():\n    """No downgrade needed."""\n    pass\n'
+    )
+    (tmp_path / "versions/unrelated.py").write_text(
+        '"""Change a table outside the publication."""\n'
+        "from alembic import op\n"
+        'revision = "test_unrelated"\n'
+        'down_revision = "test_publication"\n'
+        "branch_labels = None\n"
+        "depends_on = None\n"
+        'def upgrade():\n    """Create an unrelated table."""\n'
+        '    op.execute("CREATE TABLE unrelated (id int)")\n'
+        'def downgrade():\n    """No downgrade needed."""\n    pass\n'
+    )
+    config = Config(str(api_root / "alembic.ini"))
+    config.set_main_option("script_location", str(tmp_path))
+    schema = f"ge_alembic_{uuid4().hex}"
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"CREATE SCHEMA {schema}")
+        connection.exec_driver_sql(
+            f"CREATE TABLE {schema}.alembic_version "
+            "(version_num varchar(32) PRIMARY KEY)"
+        )
+    try:
+        url = engine.url.update_query_dict(
+            {"options": f"-csearch_path={schema},public"}
+        )
+        config.cmd_opts = Namespace(
+            x=[f"url={url.render_as_string(hide_password=False)}"]
+        )
+        command.upgrade(config, "test_publication")
+        assert notifications(listener) == [name]
+        assert generation(engine, name) == 1
+        command.upgrade(config, "head")
+        assert notifications(listener) == []
+        assert generation(engine, name) == 1
+        command.upgrade(config, "head")
+        assert notifications(listener) == []
+        assert generation(engine, name) == 1
+        with engine.connect() as connection:
+            assert published(connection, name)[table] == ["a", "b", "c"]
+    finally:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
 
 
 def test_autocommit_entry_commits_publication_wake_before_later_failure(
@@ -161,7 +296,10 @@ def test_failed_commit_remains_retryable_and_delivers_no_notification(
                     connection.exec_driver_sql(f"INSERT INTO {table} (a) VALUES (1)")
                 connection.commit()
 
-        upgrade_until_applied(upgrade, sleep=lambda _: None)
+        def skip_retry_delay(_: float) -> None:
+            """Keep the isolated retry test free of waiting."""
+
+        upgrade_until_applied(upgrade, sleep=skip_retry_delay)
         assert attempts == 2
         assert notifications(listener) == [name]
     finally:
@@ -177,18 +315,20 @@ def test_bootstrap_queues_its_publication_wake_before_commit(
 
     engine, listener, name, table = publication_database
     name += "_boot"
-    monkeypatch.setattr(
-        zero_publication,
-        "load_document",
-        lambda: {
+
+    def publication_document() -> dict:
+        """Select the fixture publication and its granted column."""
+        return {
             "publication": name,
             "tables": [{"table": table, "columns": ["a"]}],
-        },
-    )
+        }
+
+    monkeypatch.setattr(zero_publication, "load_document", publication_document)
     script = Path(__file__).resolve().parents[3] / "infra/zero/bootstrap.py"
     sql = runpy.run_path(str(script))["bootstrap_sql"]("pg_signal_backend", "ge_test")
     ddl = sql[sql.index("CREATE PUBLICATION") : sql.index("COMMIT;")]
     assert ddl.index("ALTER PUBLICATION") < ddl.index("SELECT pg_notify")
+    assert ddl.index("zero_publication_revisions") < ddl.index("SELECT pg_notify")
     try:
         with engine.begin() as connection:
             connection.exec_driver_sql(ddl)
@@ -197,3 +337,9 @@ def test_bootstrap_queues_its_publication_wake_before_commit(
     finally:
         with engine.begin() as connection:
             connection.exec_driver_sql(f"DROP PUBLICATION IF EXISTS {name}")
+            connection.execute(
+                sa.text(
+                    "DELETE FROM public.zero_publication_revisions WHERE name = :name"
+                ),
+                {"name": name},
+            )

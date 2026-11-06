@@ -59,7 +59,19 @@ def published(connection: sa.Connection, publication: str) -> dict[str, list[str
 
 
 def notify(connection: sa.Connection, publication: str) -> None:
-    """Queue a publication wake in its caller's DDL transaction, delivered on commit."""
+    """Advance durable history and queue a wake in the caller's DDL transaction."""
+    # Earlier migration transactions can commit before the revision table exists.
+    if connection.scalar(
+        sa.text("SELECT to_regclass('public.zero_publication_revisions')")
+    ):
+        connection.execute(
+            sa.text(
+                "INSERT INTO public.zero_publication_revisions (name, generation) "
+                "VALUES (:publication, 1) ON CONFLICT (name) DO UPDATE "
+                "SET generation = zero_publication_revisions.generation + 1"
+            ),
+            {"publication": publication},
+        )
     connection.execute(
         sa.text("SELECT pg_notify(:channel, :publication)"),
         {"channel": PUBLICATION_CHANNEL, "publication": publication},
@@ -176,6 +188,12 @@ def converge(
     revokes = revoke_statements(connection, document, login)
     for statement in [*revokes, *grant_statements(document, login)]:
         connection.execute(sa.text(statement))
+    connection.execute(
+        sa.text(
+            "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
+            f"TO {quote(login)}"
+        )
+    )
     if published(connection, name) == wanted:
         return f"publication {name} already lists {len(wanted)} tables"
     connection.execute(sa.text(set_table_statement(document)))

@@ -50,10 +50,10 @@ async function main(): Promise<void> {
     await rm(operatorDirectory, {recursive: true, force: true});
     process.exitCode = code;
   }
-  const publication = watchPublication(PUBLICATION_NAME, publicationConnection(upstream), () => {
+  const publication = watchPublication(PUBLICATION_NAME, publicationConnection(upstream), /** Stop Zero after a committed publication change. */ () => {
     console.log('published tables changed: restarting to resync');
     void stop(1);
-  }, error => {
+  }, /** Stop Zero after a failed publication read. */ error => {
     console.error('publication read failed: restarting', error);
     void stop(1);
   });
