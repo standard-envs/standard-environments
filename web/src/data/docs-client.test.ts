@@ -64,3 +64,8 @@ it("sends the editor mutations and history through the documented routes", /** V
   expect(fetcher.mock.calls[5][1]?.method).toBe("POST");
   expect((fetcher.mock.calls[5][1]?.body as FormData).get("file")).toBe(file);
 });
+
+it("shows FastAPI validation messages from documentation requests", /** Preserve validation details through the shared API error policy. */ async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: [{ msg: "Invalid guide", loc: ["body"] }] }), { status: 422 }));
+  await expect(fetchDocsPage("guide")).rejects.toThrow("Invalid guide");
+});

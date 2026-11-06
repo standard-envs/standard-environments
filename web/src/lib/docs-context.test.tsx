@@ -9,7 +9,7 @@ vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ use
 /** Expose the context and an ordinary stateful app action. */
 function Workspace({ qaOpen = false, runOpen = false }: { qaOpen?: boolean; runOpen?: boolean }) {
   const docs = useDocs();
-  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={/** Toggle the documentation dock. */ () => docs.setOpen(!docs.open)}>Docs</button><button onClick={/** Update the follow setting. */ () => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={/** Record the ordinary app action. */ () => push("normal-action")}>Settings action</button><button onClick={/** Select this documentation passage. */ () => docs.select("results", "score")}>Read score</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("run-agent")}>Show setup</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("settings")}>Reveal settings</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}{runOpen && <><fieldset data-docs-target="run-agent"><legend>Agent</legend></fieldset><fieldset data-docs-target="run-grading"><legend>Grading</legend><button>Judge setting</button></fieldset></>}</>;
+  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={/** Toggle the documentation dock. */ () => docs.setOpen(!docs.open)}>Docs</button><button onClick={/** Update the follow setting. */ () => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={/** Record the ordinary app action. */ () => push("normal-action")}>Settings action</button><button onClick={/** Select this documentation passage. */ () => docs.select("results", "score")}>Read score</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("run-agent")}>Show setup</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("settings")}>Reveal settings</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}{runOpen && <><fieldset data-docs-target="run-agent" tabIndex={-1}><legend>Agent</legend></fieldset><fieldset data-docs-target="run-grading" tabIndex={-1}><legend>Grading</legend><button>Judge setting</button></fieldset></>}</>;
 }
 
 beforeEach(/** Reset context fixtures before each test. */ () => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
@@ -112,22 +112,21 @@ it("preserves a reader-selected passage during reveal focus and still follows la
 });
 
 it("keeps a contextual QA reveal pending until the actual conversation control mounts", /** Keeps a contextual QA reveal pending until the actual conversation control mounts. */ async () => {
-  navigation.pathname = "/tasks";
-  window.history.replaceState(null, "", "/tasks?docs=task-qa");
+  navigation.pathname = "/benchmarks";
+  window.history.replaceState(null, "", "/benchmarks?docs=task-qa");
   const view = render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show QA"));
-  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task and open its Task QA conversation");
-  expect(screen.getByText("Task list")).not.toHaveFocus();
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a custom benchmark and open its Task QA conversation");
   view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   await waitFor(/** Wait for the QA conversation to receive focus. */ () => expect(screen.getByText("QA conversation")).toHaveFocus());
   expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
 });
 
 it("cancels a pending reveal when another guide is chosen", /** Cancels a pending reveal when another guide is chosen. */ async () => {
-  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks");
+  navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks");
   const view = render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show QA"));
-  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task");
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a custom benchmark");
   fireEvent.click(screen.getByText("Read score"));
   view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   await act(/** Flush queued React effects. */ async () => { await Promise.resolve(); });
@@ -136,10 +135,10 @@ it("cancels a pending reveal when another guide is chosen", /** Cancels a pendin
 });
 
 it("cancels a pending reveal after navigation to an unrelated route", /** Cancels a pending reveal after navigation to an unrelated route. */ async () => {
-  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks");
+  navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks");
   const view = render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show QA"));
-  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task");
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a custom benchmark");
   navigation.pathname = "/settings"; window.history.pushState(null, "", "/settings");
   view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   await act(/** Flush queued React effects. */ async () => { await Promise.resolve(); });
@@ -148,19 +147,19 @@ it("cancels a pending reveal after navigation to an unrelated route", /** Cancel
 });
 
 it("keeps a pending reveal through the requested route and its task detail", /** Keeps a pending reveal through the requested route and its task detail. */ async () => {
-  navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks");
+  navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings");
   const view = render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show QA"));
-  navigation.pathname = "/tasks"; window.history.pushState(null, "", "/tasks");
+  navigation.pathname = "/benchmarks"; window.history.pushState(null, "", "/benchmarks");
   view.rerender(<DocsProvider><Workspace /></DocsProvider>);
-  navigation.pathname = "/tasks/detail"; window.history.pushState(null, "", "/tasks/detail");
+  navigation.pathname = "/benchmarks/custom/detail"; window.history.pushState(null, "", "/benchmarks/custom/detail");
   view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   await waitFor(/** Wait for the QA conversation to receive focus. */ () => expect(screen.getByText("QA conversation")).toHaveFocus());
   expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
 });
 
 it("prefers a mounted QA conversation over its generic task route on a fresh open", /** Prefers a mounted QA conversation over its generic task route on a fresh open. */ () => {
-  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example");
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", "/benchmarks/custom/example");
   const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
   render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   fireEvent.click(screen.getByText("Docs"));
@@ -179,7 +178,7 @@ it("uses the last focused run control when opening Docs from run setup", /** Use
 });
 
 it("restores an open dock with the mounted QA context", /** Restores an open dock with the mounted QA context. */ () => {
-  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example");
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", "/benchmarks/custom/example");
   localStorage.setItem("ge.docs.open", "true");
   const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
   render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
@@ -188,16 +187,16 @@ it("restores an open dock with the mounted QA context", /** Restores an open doc
 });
 
 it("ignores a hidden contextual control and preserves an explicit guide", /** Ignores a hidden contextual control and preserves an explicit guide. */ () => {
-  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example?docs=results");
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", "/benchmarks/custom/example?docs=results");
   const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
   const view = render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   expect(screen.getByRole("status")).toHaveTextContent("results");
   expect(screen.getByTestId("context-target")).toHaveTextContent("none");
-  view.unmount(); window.history.replaceState(null, "", "/tasks/example");
+  view.unmount(); window.history.replaceState(null, "", "/benchmarks/custom/example");
   render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
   screen.getByText("QA conversation").setAttribute("hidden", "");
   fireEvent.click(screen.getByText("Docs"));
-  expect(screen.getByTestId("context-target")).toHaveTextContent("tasks");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("benchmarks");
   rects.mockRestore();
 });
 
@@ -234,7 +233,7 @@ it("keeps a hidden QA reveal pending until its tab becomes visible", /** Do not 
   const view = render(<DocsProvider><Workspace /><div hidden><div data-docs-target="task-qa" tabIndex={-1}>Hidden QA</div></div></DocsProvider>);
   fireEvent.click(screen.getByText("Show QA"));
   expect(screen.getByText("Hidden QA")).not.toHaveFocus();
-  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task");
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a custom benchmark");
   view.rerender(<DocsProvider><Workspace /><div><div data-docs-target="task-qa" tabIndex={-1}>Hidden QA</div></div></DocsProvider>);
   await waitFor(/** Wait until the visible conversation receives focus. */ () => expect(screen.getByText("Hidden QA")).toHaveFocus());
 });
@@ -257,4 +256,56 @@ it("reveals a mounted control under the temporarily inert mobile workspace", /**
   fireEvent.click(screen.getByText("Reveal"));
   expect(push).not.toHaveBeenCalled();
   await waitFor(/** Wait for focus after the workspace leaves inert mode. */ () => expect(screen.getByText("Settings target")).toHaveFocus());
+});
+
+it("cancels a pending reveal when Back selects another guide", /** Do not focus controls belonging to an abandoned guide. */ async () => {
+  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks?docs=first");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(screen.getByTestId("app-notice")).not.toBeEmptyDOMElement();
+  window.history.replaceState(null, "", "/tasks?docs=other"); fireEvent.popState(window);
+  view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  await act(/** Flush reveal effects after history navigation. */ async () => { await Promise.resolve(); });
+  expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
+  expect(screen.getByText("Agent").parentElement).not.toHaveFocus();
+});
+
+it("keeps the selected guide while its pending reveal reaches task details", /** Preserve a user's chosen passage throughout the reveal path. */ async () => {
+  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks?docs=results&docsBlock=score");
+  localStorage.setItem("ge.docs.follow", "true");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  navigation.pathname = "/tasks/example"; window.history.pushState(null, "", "/tasks/example");
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("passage")).toHaveTextContent("score");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+  view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  await waitFor(/** Wait until the real target is focused. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
+  expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+  expect(screen.getByTestId("passage")).toHaveTextContent("score");
+});
+
+it("routes unavailable Task QA to a benchmark entry", /** Use a route leading to the real QA host. */ () => {
+  navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings");
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show QA"));
+  expect(push).toHaveBeenCalledWith("/benchmarks");
+});
+
+it("follows a tab that activates a contextual control", /** Allow a tab to announce context without becoming a reveal target. */ () => {
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", navigation.pathname + "?docs=results");
+  localStorage.setItem("ge.docs.follow", "true");
+  render(<DocsProvider><Workspace /><button data-docs-follow-target="task-qa">Open QA tab</button></DocsProvider>);
+  fireEvent.click(screen.getByText("Open QA tab"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("task-qa");
+});
+
+it("keeps a pending reveal when Back only changes app filters", /** Preserve reveal intent when the documentation selection is unchanged. */ async () => {
+  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks?docs=results&docsBlock=score&view=one");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  window.history.replaceState(null, "", "/tasks?docs=results&docsBlock=score&view=two"); fireEvent.popState(window);
+  view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  await waitFor(/** Wait for the still-requested control. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
 });

@@ -189,3 +189,14 @@ it("renders an ordinary code block as text rather than a diagram", /** Keep norm
   expect(view.container.querySelector("pre code")).toHaveTextContent("print('hello')");
   expect(screen.queryByRole("figure", { name: "Rendered diagram" })).not.toBeInTheDocument();
 });
+
+it("keeps a parent's block styles off independently styled children", /** Avoid inheriting parent color and alignment into nested blocks. */ () => {
+  const view = render(<DocsBlocks blocks={[{ id: "parent", type: "paragraph", props: { textColor: "red", backgroundColor: "yellow", textAlignment: "right" }, content: [{ type: "text", text: "Parent" }], children: [{ id: "child", type: "paragraph", props: { textColor: "default", backgroundColor: "default", textAlignment: "left" }, content: [{ type: "text", text: "Child" }] }] }]} />);
+  const parent = view.container.querySelector<HTMLElement>('[data-doc-block-id="parent"]')!;
+  const content = parent.querySelector<HTMLElement>(':scope > [data-doc-block-content="parent"]')!;
+  expect(parent.style.color).toBe("");
+  expect(parent.style.textAlign).toBe("");
+  expect(parent.style.backgroundColor).toBe("");
+  expect(content.style.color).toBeTruthy();
+  expect(content.style.textAlign).toBe("right");
+});
