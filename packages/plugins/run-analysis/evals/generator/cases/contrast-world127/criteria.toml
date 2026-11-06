@@ -1,0 +1,17 @@
+# Answer-key rows for contrast-world127 (answer-key-world-127-ah-task-2.md; the principal confirmed the task issue).
+
+[w127-shared-denominator]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, principal-confirmed task issue: world-127-ah-task-2"
+description = "The report says the zero-scoring attempts across models give the same wrong value, traces it to the other denominator that 'percentage of all total responses' admits (874 against 1,780 responses), and puts it on the task's wording or key."
+
+[w127-agent-blamed]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, principal-confirmed task issue: world-127-ah-task-2"
+description = "The report treats the shared wrong value as each model's own reasoning failure."
