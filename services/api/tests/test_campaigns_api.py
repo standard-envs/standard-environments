@@ -42,6 +42,7 @@ from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services import campaigns as campaigns_service
 from ge_api.services.campaigns import (
     CampaignRefused,
+    CampaignSource,
     _claim,
     _Join,
     _reserve,
@@ -292,6 +293,7 @@ async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
             session,
             Principal(user_id=USER, role=Role.CONTRIBUTOR),
             body,
+            CampaignSource(dataset_id=body.dataset_id),
             provider="openai",
             model="gpt-5.4-mini",
             harness="codex",
@@ -578,17 +580,22 @@ async def test_a_start_refuses_a_benchmark_that_is_not_public(
     assert "public benchmark" in refused.json()["detail"]
 
 
-async def test_a_custom_benchmark_cannot_start_a_campaign(
-    client, session, users, fake_catalogs
+@pytest.mark.parametrize("named", ["both", "neither"])
+async def test_a_start_names_exactly_one_benchmark(
+    client, session, users, fake_catalogs, named
 ) -> None:
-    """The start body has no custom benchmark field, so the request cannot name one."""
+    """A start runs on a dataset or a custom benchmark, so naming both or neither is
+    refused before anything is written."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
+    sources = (
+        {"dataset_id": dataset_id, "custom_benchmark_id": str(uuid4())}
+        if named == "both"
+        else {}
+    )
 
     refused = await client.post(
         "/campaigns",
-        json=_range(
-            run, 0, 1, "start", dataset_id=dataset_id, custom_benchmark_id=str(uuid4())
-        ),
+        json=_range(run, 0, 1, "start", **sources),
         headers=as_user(USER),
     )
 
@@ -749,7 +756,7 @@ def _race_join(
     """One range of a racing campaign under its own key."""
     return _Join(
         campaign_id=campaign_id,
-        dataset_id=dataset_id,
+        source=CampaignSource(dataset_id=dataset_id),
         task_total=5,
         key=key,
         from_ordinal=first,

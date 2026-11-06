@@ -4262,8 +4262,15 @@
             "type": "string"
           },
           "benchmark_org": {
-            "title": "Benchmark Org",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Org"
           },
           "campaign_id": {
             "format": "uuid",
@@ -4306,10 +4313,29 @@
             "title": "Created At",
             "type": "string"
           },
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "ended_at": {
             "anyOf": [
@@ -4484,12 +4510,31 @@
       },
       "CampaignStartRequest": {
         "additionalProperties": false,
-        "description": "Start a campaign on a benchmark and launch the starter's own range.",
+        "description": "Start a campaign on a dataset or a published custom benchmark, exactly one, and\nlaunch the starter's own range.",
         "properties": {
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "from_ordinal": {
             "minimum": 0.0,
@@ -4520,8 +4565,7 @@
           "from_ordinal",
           "to_ordinal",
           "idempotency_key",
-          "run",
-          "dataset_id"
+          "run"
         ],
         "title": "CampaignStartRequest",
         "type": "object"

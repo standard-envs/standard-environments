@@ -20,6 +20,7 @@ from ge_core.gcp_batch.handle import BatchPhase
 from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
 
 DEPLOYMENT = "sweep-test"
 RUN = "run-1"
@@ -43,7 +44,8 @@ def _service(
         expire_on_commit=False,
         join_transaction_mode="create_savepoint",
     )
-    service._settings = SimpleNamespace(
+    service._settings = WorkerSettings(
+        _env_file=None,
         poll_interval_seconds=10.0,
         reconcile_interval_seconds=300,
         batch_events_subscription=subscription,

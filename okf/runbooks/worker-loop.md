@@ -16,6 +16,13 @@ sources:
   - ".notes/running/note.md"
   - "okf/architectures/run-submission.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
+  - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
+  - resource: "services/worker/src/ge_worker/runner_build_events.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_build_events.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_cloud_build.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/runner_main.py"
+  - resource: "infra/gcpbatch/runner_build_events.tf"
 verified:
   - by: "codex/harbor-analyze-cancellation"
     at: "2026-10-12T15:57:10.439231+00:00"
@@ -927,7 +934,47 @@ remain registry faults.
 
 When publication is absent, the controller stages generation-pinned GE and Harbor Git bundles and generates the Cloud Build configuration from deployed code. The fresh worker has an immutable toolchain, fresh HOME, TMPDIR, uv cache and Docker daemon. A trusted bootstrap obtains a short-lived token for the dedicated build service account before selected source executes. The worker checks out the exact revision, verifies its contract and runs `build_batch_runner_image.py --no-push`.
 
-Cloud Build pushes the configured contract tag and returns its immutable digest. The signer independently inspects that digest before signing; source stdout cannot select the result. A durable, generation-fenced submission intent lets retries rejoin an accepted build after a lost acknowledgement. Queueing is capped at two minutes and execution at 25 minutes, clipped to the remaining activity deadline. Each activity attempt has a 30-minute limit; three attempts with five-minute backoff must fit inside 45 minutes. Polling heartbeats and cancellation targets the exact accepted build ID. Managed teardown removes worker state; source-object cleanup names only the accepted storage generation.
+Cloud Build pushes the configured contract tag and returns its immutable digest. The signer independently inspects that digest before signing; source stdout cannot select the result. A durable, generation-fenced submission intent lets retries rejoin an accepted build after a lost acknowledgement. Queueing is capped at two minutes and execution at 25 minutes, clipped to the remaining activity deadline. Each activity attempt has a 30-minute limit; three attempts with five-minute backoff must fit inside 45 minutes. Heartbeats retain that intent; cancellation targets its exact accepted build ID. Managed teardown removes worker state; source-object cleanup names only the accepted storage generation.
+
+Each signer submits builds with its host-specific Cloud Build topic and consumes
+only that topic's subscription. Notices for locally registered owners are hints;
+the owner reads authoritative provider state. A notice arriving before the build
+ID is persisted may be acknowledged: the post-accept, recovery or deadline
+snapshot covers it, and a restart reloads the durable intent.
+Registration precedes the first snapshot; restart, activity retry and subscriber
+reconnect snapshot again without creating another accepted build. Subscriber
+outages keep the activity heartbeating while Pub/Sub retains notices for seven
+days. The existing estate reconcile publishes one deployment-scoped recovery hint
+every 300 seconds by default on the separate `ge-runner-build-recovery` topic.
+The worker can publish only to recovery. Cloud Build and the configured build
+service account can publish to that host's topic. Provider hints coalesce into
+at most one active-owner wake per 300 seconds, with no idle reads or sidecars.
+The same signer preflights both subscriptions and permits one outstanding message
+per stream. The build account can flood its host topic and delay provider notices;
+the separate recovery stream still serves active owners. Recovery never parses
+build status or writes sidecars;
+one fixed window coalesces all publisher tuples into at most one active-owner
+wake every 300 seconds. An early hint stays pending on one one-shot deadline;
+that callback never reschedules itself. Idle recovery creates no timer or reads.
+A missed notice is repaired within 300 seconds plus delivery and provider latency
+at the default worker schedule while both processes are healthy. A retry on a
+different host with the same build settings keeps the original topic and relies on recovery or its deadline
+snapshot; it does not receive the first host's provider notices. Historical intents
+are not scanned. The 60-second
+uncertain-submit deadline and activity deadline each make one final snapshot
+before refusal or cancellation. The activity reserves 210 seconds for its bounded
+ten-second final read and cleanup. No step or log stream is added: runner signing
+retains its existing start/completion contract, and failure reads final step facts.
+Cancel cleanup of an uncertain create first reads Cloud Build directly, including
+while its subscriber is unavailable; an absent build keeps the existing uncertainty
+wait. Duplicate hints cannot authorize a create or replace the durable intent.
+Deploy both topics, subscriptions, scoped IAM and worker recovery producer before
+activating the signer; missing subscription settings or readiness fails startup
+before it accepts Temporal activities.
+Drain builds submitted without a host topic before upgrading the signer. Host
+topics isolate notifications when a controller lacks project-wide build access.
+The event stack's `project_id`, signer's Cloud Build project and worker recovery
+topic must name the same project; the stack provisions no cross-project event bus.
 
 Uncommitted toolchain changes cannot be published under a commit's identity. The contract-specific tag does not overwrite another branch's toolchain.
 

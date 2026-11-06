@@ -15,6 +15,7 @@ from ge_api.db.tables import (
     Campaign,
     CampaignTask,
     CanonicalDatasetTask,
+    CustomBenchmark,
     DraftRevisionRun,
     JobSubmission,
     RunGroup,
@@ -25,10 +26,11 @@ from ge_api.db.tables import (
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
-    runnable_to as runnable_to,
+    public_benchmark,
+    shared_task,
 )
 from ge_api.services.task_access import (
-    shared_task,
+    runnable_to as runnable_to,
 )
 from ge_api.services.task_access import (
     visible_to as visible_to,
@@ -197,14 +199,22 @@ def public_task_clause() -> sa.ColumnElement[bool]:
 
 def campaign_readable() -> sa.ColumnElement[bool]:
     """What any signed-in viewer reads, by REST or the replica: a started campaign on a
-    benchmark whose members are all still public."""
+    dataset whose members are all still public, or on a published, live custom one."""
     hidden_member = sa.exists().where(
         CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
         Task.task_id == CanonicalDatasetTask.task_id,
         Task.digest == CanonicalDatasetTask.task_digest,
         ~public_task_clause(),
     )
-    return sa.and_(Campaign.status != "starting", ~hidden_member.correlate(Campaign))
+    published = sa.exists().where(
+        CustomBenchmark.benchmark_id == Campaign.custom_benchmark_id,
+        public_benchmark(),
+    )
+    return sa.and_(
+        Campaign.status != "starting",
+        ~hidden_member.correlate(Campaign),
+        sa.or_(Campaign.custom_benchmark_id.is_(None), published.correlate(Campaign)),
+    )
 
 
 def campaign_job(
