@@ -1249,6 +1249,40 @@ def test_a_legacy_grok_month_is_used_over_the_limit() -> None:
     assert read.windows[0].resets_at == datetime(2026, 12, 1, tzinfo=UTC)
 
 
+def test_a_later_status_without_a_fraction_drops_the_old_percent() -> None:
+    """An allowed update that omits utilization does not keep the exhausted chip."""
+    read = parse_anthropic_rate_limits(
+        [
+            {"rate_limit_type": "five_hour", "utilization": 1, "status": "rejected"},
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": None,
+                "status": "allowed",
+            },
+        ]
+    )
+    assert read.windows == ()
+    assert read.detail == "This plan did not report a usage window."
+
+
+def test_a_status_only_update_does_not_drop_a_different_window() -> None:
+    """A fraction-less update withdraws only the window it names."""
+    read = parse_anthropic_rate_limits(
+        [
+            {"rate_limit_type": "five_hour", "utilization": 1, "status": "rejected"},
+            {"rate_limit_type": "seven_day", "utilization": 0.2, "status": "allowed"},
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": None,
+                "status": "allowed",
+            },
+        ]
+    )
+    assert [window.label for window in read.windows] == ["week"]
+    assert read.windows[0].remaining_percent == 80
+    assert read.detail == ""
+
+
 def test_a_later_allowed_window_clears_an_earlier_rejection() -> None:
     """A window that resets during the turn is not still reported as hit."""
     read = parse_anthropic_rate_limits(

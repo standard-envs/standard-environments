@@ -301,6 +301,8 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
         latest_status[label] = event.get("status")
         percents = _percent(_fraction_percent(event.get("utilization")))
         if percents is None:
+            # A later status with no fraction withdraws the earlier percent.
+            by_label.pop(label, None)
             continue
         used, remaining = percents
         by_label[label] = UsageWindow(
