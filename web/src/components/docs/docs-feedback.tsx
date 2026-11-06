@@ -8,6 +8,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Button } from "@/components/ui/button";
 import { docsPageSchema, fetchDocsPageById, type DocsBlock, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
 import { useIdentity } from "@/lib/identity";
+import { docsEditorHref } from "@/lib/docs-editor-return";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks } from "./docs-blocks";
 import { DocsCommentCard } from "./docs-discussion";
@@ -73,7 +74,7 @@ function suggestionSource(blocks: DocsBlock[]): DocsBlock[] {
 }
 
 /** Compare a proposal with its current draft before applying a guarded acceptance. */
-function ProposalCard({ proposal, page, pages, expanded, onToggle }: { proposal: DocsProposal; page?: DocsPageSummary; pages?: DocsPageSummary[]; expanded: boolean; onToggle: () => void }) {
+function ProposalCard({ proposal, page, pages, expanded, onToggle, returnTo }: { proposal: DocsProposal; page?: DocsPageSummary; pages?: DocsPageSummary[]; expanded: boolean; onToggle: () => void; returnTo: string }) {
   const { capabilities } = useIdentity();
   const router = useRouter();
   const client = useQueryClient();
@@ -93,7 +94,7 @@ function ProposalCard({ proposal, page, pages, expanded, onToggle }: { proposal:
     },
     onSuccess: /** Update feedback after the request succeeds. */ async (acceptedDraft) => {
       await client.invalidateQueries({ queryKey: ["docs"] });
-      if (acceptedDraft) router.push(`/docs/${encodeURIComponent(acceptedDraft.id)}/edit`);
+      if (acceptedDraft) router.push(docsEditorHref(`/docs/${encodeURIComponent(acceptedDraft.id)}/edit`, returnTo));
     },
   });
   const stale = Boolean(draft.data && draft.data.revision_id !== proposal.base_revision_id);
@@ -123,7 +124,7 @@ function ProposalCard({ proposal, page, pages, expanded, onToggle }: { proposal:
         <div className="flex flex-wrap gap-2">
           <Button disabled={decision.isPending || (proposal.kind !== "new_page" && (!draft.data || stale))} onClick={/** Accept the suggestion into a draft. */ () => decision.mutate(true)}>Accept into draft</Button>
           <Button variant="ghost" disabled={decision.isPending || !reason.trim()} onClick={/** Reject the suggestion with the entered reason. */ () => decision.mutate(false)}>Reject</Button>
-          {(draft.data || page) && <Link className="self-center text-accent" href={`/docs/${encodeURIComponent(draft.data?.id ?? page!.id)}/edit`}>Open editor</Link>}
+          {(draft.data || page) && <Link className="self-center text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(draft.data?.id ?? page!.id)}/edit`, returnTo)}>Open editor</Link>}
         </div>
       </div>}
     </>}
@@ -131,7 +132,7 @@ function ProposalCard({ proposal, page, pages, expanded, onToggle }: { proposal:
 }
 
 /** Show proposals with explicit status filtering and bounded pagination. */
-export function DocsProposals({ page, pages, visible = true }: { page?: DocsPageSummary; pages?: DocsPageSummary[]; visible?: boolean }) {
+export function DocsProposals({ page, pages, visible = true, returnTo = "/docs" }: { page?: DocsPageSummary; pages?: DocsPageSummary[]; visible?: boolean; returnTo?: string }) {
   const [status, setStatus] = useState("pending");
   const [expandedProposal, setExpandedProposal] = useState<string>();
   const { identity, capabilities } = useIdentity();
@@ -149,14 +150,14 @@ export function DocsProposals({ page, pages, visible = true }: { page?: DocsPage
     </div>
     {proposals.isPending && <p className="text-sm text-muted">Loading suggestions…</p>}
     {proposals.error && <p role="alert" className="text-sm text-err">{proposals.error.message}</p>}
-    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} pages={pages} expanded={expandedProposal === proposal.id} onToggle={/** Show at most one suggestion at a time. */ () => setExpandedProposal(expandedProposal === proposal.id ? undefined : proposal.id)} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
+    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} pages={pages} returnTo={returnTo} expanded={expandedProposal === proposal.id} onToggle={/** Show at most one suggestion at a time. */ () => setExpandedProposal(expandedProposal === proposal.id ? undefined : proposal.id)} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
     {proposals.data?.pages[0].total === 0 && <p className="text-sm text-muted">No {status} suggestions.</p>}
     {proposals.hasNextPage && <Button disabled={proposals.isFetchingNextPage} onClick={/** Load more suggestions. */ () => proposals.fetchNextPage()}>Load more suggestions</Button>}
   </section>;
 }
 
 /** Collect unresolved discussions and suggestions for documentation operators. */
-export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsPageSummary[]; publishedPages?: DocsPageSummary[] }) {
+export function DocsFeedbackQueue({ pages, publishedPages = [], returnTo = "/docs" }: { pages: DocsPageSummary[]; publishedPages?: DocsPageSummary[]; returnTo?: string }) {
   const { identity, capabilities } = useIdentity();
   const queryKey = ["docs", "comments", "queue", identity.userId, capabilities.isAdmin ? "operator" : "reader"];
   const comments = useInfiniteQuery({
@@ -171,11 +172,11 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
       <h3 className="font-semibold">Drafts</h3>
       {pages.length === 0 && <p className="text-sm text-muted">No draft pages yet.</p>}
       {pages.map(/** Show an editable draft in the queue. */ (page) => <div key={page.id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <Link className="text-accent" href={`/docs/${encodeURIComponent(page.id)}/edit`}>Edit {page.title}</Link>
+        <Link className="text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(page.id)}/edit`, returnTo)}>Edit {page.title}</Link>
         <span className="text-xs text-muted">{page.published_revision_id === null ? "Never published" : page.revision_id === page.published_revision_id ? "Published" : "Unpublished changes"}</span>
       </div>)}
     </nav>
-    <DocsProposals pages={pages} />
+    <DocsProposals pages={pages} returnTo={returnTo} />
     <h3 className="font-semibold">Unresolved comments</h3>
     {comments.error && <p role="alert" className="text-err">{comments.error.message}</p>}
     {comments.isPending && <p className="text-sm text-muted">Loading comments…</p>}
@@ -183,7 +184,7 @@ export function DocsFeedbackQueue({ pages, publishedPages = [] }: { pages: DocsP
       const page = pages.find(/** Find the page associated with this comment. */ (item) => item.id === comment.page_id);
       const published = publishedPages.find(/** Find the page associated with this comment. */ (item) => item.id === comment.page_id);
       return <div key={comment.id} className="space-y-1">
-        {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={`/docs/${encodeURIComponent(published.slug)}${comment.block_id ? `#${encodeURIComponent(comment.block_id)}` : ""}`}>Read published</Link>}<Link className="text-accent" href={`/docs/${encodeURIComponent(page.id)}/edit`}>Edit draft</Link></div>}
+        {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={`/docs/${encodeURIComponent(published.slug)}${comment.block_id ? `#${encodeURIComponent(comment.block_id)}` : ""}`}>Read published</Link>}<Link className="text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(page.id)}/edit`, returnTo)}>Edit draft</Link></div>}
         <DocsCommentCard comment={comment} />
       </div>;
     })}
