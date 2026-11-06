@@ -21,6 +21,9 @@ covers:
   - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
+  - "services/api/src/ge_api/services/docs_comments.py"
+  - "services/api/src/ge_api/services/docs_collections.py"
+  - "services/api/tests/test_docs_comments.py"
   - "services/api/tests/test_docs_image_candidates.py"
   - "services/api/tests/test_docs_image_admission.py"
   - "web/src/proxy.test.ts"
@@ -153,3 +156,31 @@ for a published image block. One-page warm medians were 4.75 and 5.16 ms. The cu
 closes on completion or cancellation and yields between decoded candidates. These are
 synthetic local ASGI/PostgreSQL reads, not production or operating-system cold reads;
 the sparse process RSS samples did not establish a reliable memory comparison.
+
+## Discussions
+
+Signed-in viewers can comment on the current published revision, and operators can
+comment on the current draft. Block anchors tolerate whitespace-only changes; a selection
+anchor stays current only while its stored offsets still identify the quoted text. Changed
+anchors retain their original text. An image anchor also compares the original and current
+image URLs, so replacing an image cannot leave the anchor current just because the caption
+is unchanged. Each response loads each needed revision once, flattens it once for anchored
+comments and skips that work for page-level comments. In a local ASGI/PostgreSQL case with
+100 comments on a 239,893-byte revision, six-read warm medians were 13.30 ms before and
+5.77 ms after batching revision reads; responses matched. This is not a production measure.
+A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
+operators resolve threads and read the cross-page queue. Committed events follow the stored
+audience. Reply and resolution responses preserve the thread's original revision while comparing anchors
+with the current published revision for public threads, or the draft for private threads
+and pages no longer published.
+Replies to a resolved thread remain resolved in the API; the reader hides its reply form.
+
+Discussion pages use a 2 MiB encoded-content budget before full comment rows are loaded.
+The item schema, order, total and original anchors stay intact; clients advance offsets by
+the number of returned items. At least one whole item is returned for progress, with the
+existing per-item admission bounds still applying. PostgreSQL measures escaped text bytes,
+and a per-item allowance covers fixed fields. A local ASGI/PostgreSQL experiment with
+100 comments on one published 240,000-byte paragraph reduced the limit100 response from
+24,040,936 to 1,923,317 bytes and traced peak from 48,970,770 to 4,622,123 bytes. Warm
+medians fell from 32.27 to 13.82 ms. The fixture database was warm from setup; these are
+synthetic local reads, not production or operating-system cold measurements.

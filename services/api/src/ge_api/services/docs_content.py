@@ -467,7 +467,7 @@ class RestoreIn(Expected):
     revision_id: UUID
 
 
-class CommentIn(Input):
+class DocsCommentIn(Input):
     """A page thread, block anchor, or reply pinned to exactly one revision."""
 
     revision_id: UUID
@@ -487,7 +487,7 @@ class CommentIn(Input):
         return value
 
     @model_validator(mode="after")
-    def ordered_offsets(self) -> CommentIn:
+    def ordered_offsets(self) -> DocsCommentIn:
         """Require both offsets and a nonempty forward selection."""
         if (
             (self.quote is None) != (self.start is None)
@@ -509,7 +509,7 @@ class CommentIn(Input):
         return self
 
 
-class ResolveIn(Input):
+class DocsResolveIn(Input):
     """Explicitly set a root thread's resolution."""
 
     resolved: bool
@@ -580,3 +580,7 @@ class AcceptIn(Input):
     """A block proposal requires the current draft; new-page proposals have no base."""
 
     expected_revision_id: UUID | None = None
+
+
+CommentIn = DocsCommentIn
+ResolveIn = DocsResolveIn

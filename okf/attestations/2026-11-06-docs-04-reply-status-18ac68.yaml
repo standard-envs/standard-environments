@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-reply-status"
+  at: "2026-11-06T02:11:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read audience-specific reply serialization, reproduced the stale-status response, and ran all 12 focused discussion tests plus scoped Ruff/mypy."
+  details: "Replies retain their original revision while reporting anchor status against the applicable current revision."

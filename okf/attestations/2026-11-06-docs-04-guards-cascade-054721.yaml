@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-guards-cascade"
+  at: "2026-11-06T01:42:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tightened content and image response integration, ran 109 focused contract/page/discussion tests, scoped Ruff/mypy, and regenerated OpenAPI."
+  details: "Carried the published contract and streaming image fixes without changing discussion behavior."
