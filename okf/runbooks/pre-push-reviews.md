@@ -119,8 +119,8 @@ Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
 Both names keep their normal readers, and every reader supporting rename admission
 is included in the selected execution. Python tooling includes named, child-Python
-and recorded/import readers; the CLI suite is its fallback when none are found. Zero changes run its npm lockfile install, type check and
-serial tests. The tests use a disposable migrated local `ge_test` database under
+and recorded/import readers; the CLI suite is its fallback when none are found. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
+and serial tests. The tests use a disposable migrated local `ge_test` database under
 the shared suite lock; the helper must come from the pushed checkout.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,

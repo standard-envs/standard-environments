@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T14:03:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero package-check sentence against the command registry and focused lifecycle-script and package controls; the rest was not reread."
+  details: "Zero installs its lockfile without executing npm lifecycle scripts before its explicit checks."

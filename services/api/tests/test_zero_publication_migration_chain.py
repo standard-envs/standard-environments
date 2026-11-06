@@ -150,16 +150,28 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 }
                 campaign_checks = {
                     check["name"]
-                    for check in sa.inspect(connection).get_check_constraints("campaigns")
+                    for check in sa.inspect(connection).get_check_constraints(
+                        "campaigns"
+                    )
                 }
                 campaign_foreign_keys = {
                     key["name"]
                     for key in sa.inspect(connection).get_foreign_keys("campaigns")
                 }
                 return (
-                    columns, triggers, dataset_columns, indexes, functions,
-                    summary_columns, ask_columns, ask_indexes, score_columns,
-                    campaign_columns, campaign_indexes, campaign_checks, campaign_foreign_keys,
+                    columns,
+                    triggers,
+                    dataset_columns,
+                    indexes,
+                    functions,
+                    summary_columns,
+                    ask_columns,
+                    ask_indexes,
+                    score_columns,
+                    campaign_columns,
+                    campaign_indexes,
+                    campaign_checks,
+                    campaign_foreign_keys,
                 )
 
         before = snapshot()
@@ -181,7 +193,10 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         assert "ix_run_group_summary_asks_group_id" in before[7]
         assert "queued_by_insert" in before[8]
         assert before[9]["dataset_id"] and before[9]["custom_benchmark_id"]
-        assert {"ix_campaigns_custom_benchmark_id", "uq_campaigns_open_custom_setup"} <= before[10]
+        assert {
+            "ix_campaigns_custom_benchmark_id",
+            "uq_campaigns_open_custom_setup",
+        } <= before[10]
         assert "ck_campaigns_one_task_source" in before[11]
         assert "fk_campaigns_custom_benchmark_id" in before[12]
         assert ("run_group_summary_asks", "run_group_summary_asks_wake") in before[1]

@@ -1011,7 +1011,7 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("pnpm", "--dir", "landing", "test"),
     ),
     "services/zero/": (
-        ("npm", "--prefix", "services/zero", "ci"),
+        ("npm", "--prefix", "services/zero", "ci", "--ignore-scripts"),
         ("npm", "--prefix", "services/zero", "run", "type-check"),
         (
             "uv",

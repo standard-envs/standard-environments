@@ -329,11 +329,49 @@ def test_bootstrap_queues_its_publication_wake_before_commit(
     ddl = sql[sql.index("CREATE PUBLICATION") : sql.index("COMMIT;")]
     assert ddl.index("ALTER PUBLICATION") < ddl.index("SELECT pg_notify")
     assert ddl.index("zero_publication_revisions") < ddl.index("SELECT pg_notify")
+    columns = ("name", "generation")
+    privilege = sa.text(
+        "SELECT has_column_privilege('pg_signal_backend', "
+        "'public.zero_publication_revisions', :column, 'SELECT')"
+    )
+    with engine.begin() as connection:
+        assert not connection.scalar(
+            sa.text(
+                "SELECT has_table_privilege('pg_signal_backend', "
+                "'public.zero_publication_revisions', 'SELECT')"
+            )
+        )
+        original = {
+            column: connection.scalar(privilege, {"column": column})
+            for column in columns
+        }
+        connection.exec_driver_sql(
+            "REVOKE SELECT (name, generation) ON public.zero_publication_revisions "
+            "FROM pg_signal_backend"
+        )
+        assert not any(
+            connection.scalar(privilege, {"column": column}) for column in columns
+        )
+        assert (
+            connection.scalar(
+                sa.text(
+                    "SELECT generation FROM public.zero_publication_revisions "
+                    "WHERE name = :name"
+                ),
+                {"name": name},
+            )
+            is None
+        )
     try:
         with engine.begin() as connection:
             connection.exec_driver_sql(ddl)
             assert notifications(listener) == []
         assert notifications(listener) == [name]
+        assert generation(engine, name) == 1
+        with engine.connect() as connection:
+            assert all(
+                connection.scalar(privilege, {"column": column}) for column in columns
+            )
     finally:
         with engine.begin() as connection:
             connection.exec_driver_sql(f"DROP PUBLICATION IF EXISTS {name}")
@@ -343,3 +381,13 @@ def test_bootstrap_queues_its_publication_wake_before_commit(
                 ),
                 {"name": name},
             )
+            connection.exec_driver_sql(
+                "REVOKE SELECT (name, generation) ON public.zero_publication_revisions "
+                "FROM pg_signal_backend"
+            )
+            for column in columns:
+                if original[column]:
+                    connection.exec_driver_sql(
+                        f"GRANT SELECT ({column}) ON public.zero_publication_revisions "
+                        "TO pg_signal_backend"
+                    )

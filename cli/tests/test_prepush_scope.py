@@ -2244,12 +2244,12 @@ def test_zero_sources_are_owned_by_the_npm_package() -> None:
 def test_zero_runs_its_lockfile_types_and_isolated_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Zero uses npm and runs its database fixture under the shared suite lock."""
+    """Zero skips install scripts and runs database tests under the shared lock."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
     gate.run_node_packages(["services/zero/src/launcher.ts"])
     assert commands == [
-        ["npm", "--prefix", "services/zero", "ci"],
+        ["npm", "--prefix", "services/zero", "ci", "--ignore-scripts"],
         ["npm", "--prefix", "services/zero", "run", "type-check"],
         [
             "uv",
