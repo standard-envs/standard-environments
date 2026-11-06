@@ -124,6 +124,12 @@ async def test_a_session_offers_its_plugins_operations_and_no_others(
             """Provide the same closeable client as the HTTP broker."""
             self.client = httpx.AsyncClient()
 
+        async def wait_command(self, deadline, *, turn_id=None):
+            """Expose queued work and wait for Stop during an active turn."""
+            if turn_id is not None:
+                await asyncio.Future()
+            return {"command": "turn"} if turns else None
+
         async def post(self, path):
             """Issue the turn once, then idle."""
             return turns.pop() if turns else {"command": "idle"}
@@ -365,8 +371,17 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
             """Provide the same closeable client as the HTTP broker."""
             self.client = httpx.AsyncClient()
 
+        async def wait_command(self, deadline, *, turn_id=None):
+            """Expose queued turns and the rotation retained during the idle exit."""
+            if turn_id is not None:
+                await asyncio.Future()
+            if state["asked"] < (2 if session == "warm" else 1):
+                return {"command": "turn"}
+            state["rotated"] = True
+            return None
+
         async def post(self, path):
-            """Issue one turn, then refresh the credential during idle polling."""
+            """Issue the turn selected by the preceding command snapshot."""
             if state["asked"] < (2 if session == "warm" else 1):
                 state["asked"] += 1
                 return {
@@ -482,6 +497,12 @@ async def test_real_stdout_disconnect_records_failed_turn_and_checkpoint(
             """Keep a closeable client so runtime cleanup remains observable."""
             self.client = httpx.AsyncClient()
             clients.append(self.client)
+
+        async def wait_command(self, deadline, *, turn_id=None):
+            """Keep the active interrupt subscription alive until failure cleanup."""
+            if turn_id is not None:
+                await asyncio.Future()
+            return {"command": "turn"}
 
         async def post(self, path):
             """Issue the interrupted-by-EOF turn to the native app server."""
@@ -738,3 +759,190 @@ async def test_recovery_checkpoint_failure_still_terminates_turn(fails):
     if fails:
         expected += " Evidence recovery failed."
     assert events[0][1]["error"] == expected
+
+
+async def test_command_wait_ignores_idle_and_keepalive_until_actionable():
+    """A quiet connection makes one authenticated GET and no claim requests."""
+    opened, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    class Commands(httpx.AsyncByteStream):
+        """Send idle readiness, stay quiet, then deliver the committed command."""
+
+        async def __aiter__(self):
+            """Expose an explicit barrier while the stream has no state changes."""
+            yield (
+                b'event: ready\ndata: {"revision": 1, "command": "idle"}\n\n'
+                b": keepalive\n\n"
+            )
+            opened.set()
+            await release.wait()
+            yield (
+                b'event: command\ndata: {"revision": 2, "command": "turn", '
+                b'"turn_id": "one"}\n\n'
+            )
+
+    def respond(request):
+        """Record actual HTTP methods, paths and capability headers."""
+        calls.append(request)
+        return httpx.Response(200, stream=Commands())
+
+    broker = runtime.Broker(order(), "private-capability")
+    await broker.client.aclose()
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/",
+        headers={"X-QA-Capability": "private-capability"},
+        transport=httpx.MockTransport(respond),
+    )
+    try:
+        pending = asyncio.create_task(
+            broker.wait_command(asyncio.get_running_loop().time() + 1)
+        )
+        await asyncio.wait_for(opened.wait(), 1)
+        assert not pending.done()
+        assert [(r.method, r.url.path) for r in calls] == [("GET", "/events")]
+        assert calls[0].headers["X-QA-Capability"] == "private-capability"
+        release.set()
+        assert (await pending)["turn_id"] == "one"
+        assert len(calls) == 1
+    finally:
+        await broker.client.aclose()
+
+
+async def test_interrupt_subscription_ignores_running_replays_and_foreign_turns():
+    """Reconnect readiness cannot interrupt or execute the active turn twice."""
+    interrupted = []
+
+    def respond(request):
+        """Replay running state and a stale Stop before the active turn's Stop."""
+        frames = [
+            {"command": "turn", "turn_id": "active"},
+            {"command": "interrupt", "turn_id": "old"},
+            {"command": "interrupt", "turn_id": "active"},
+        ]
+        return httpx.Response(
+            200, text="".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+        )
+
+    async def interrupt():
+        """Record the single native cancellation."""
+        interrupted.append(True)
+
+    broker = runtime.Broker(order(), "capability")
+    await broker.client.aclose()
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
+    )
+    try:
+        ready = asyncio.Event()
+        ready.set()
+        await runtime._watch_interrupt(
+            SimpleNamespace(interrupt=interrupt, turn_ready=ready), broker, "active"
+        )
+        assert interrupted == [True]
+    finally:
+        await broker.client.aclose()
+
+
+async def test_command_reconnect_keeps_the_original_idle_deadline(monkeypatch):
+    """Repeated readiness and transport retries cannot renew the caller's idle lease."""
+    calls = []
+    retrying = asyncio.Event()
+    timeouts = []
+    timeout_at = asyncio.timeout_at
+
+    def capture_timeout(deadline):
+        """Capture the original timeout so the test can expire it after reconnect."""
+        scope = timeout_at(deadline)
+        timeouts.append((deadline, scope))
+        return scope
+
+    def respond(request):
+        """End one connection after authoritative idle readiness."""
+        calls.append(request)
+        return httpx.Response(200, text='event: ready\ndata: {"command": "idle"}\n\n')
+
+    async def backoff(delay):
+        """Hold the reconnect backoff until the absolute deadline cancels it."""
+        retrying.set()
+        await asyncio.Future()
+
+    broker = runtime.Broker(order(), "capability")
+    await broker.client.aclose()
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(runtime.asyncio, "sleep", backoff)
+    monkeypatch.setattr(runtime.asyncio, "timeout_at", capture_timeout)
+    try:
+        deadline = asyncio.get_running_loop().time() + 60
+        pending = asyncio.create_task(broker.wait_command(deadline))
+        await asyncio.wait_for(retrying.wait(), 1)
+        assert len(timeouts) == 1 and timeouts[0][0] == deadline
+        timeouts[0][1].reschedule(asyncio.get_running_loop().time())
+        assert await asyncio.wait_for(pending, 1) is None
+        assert len(calls) == 1 and calls[0].method == "GET"
+    finally:
+        await broker.client.aclose()
+
+
+@pytest.mark.parametrize("status,requests", [(401, 1), (403, 1), (409, 1), (500, 4)])
+async def test_command_stream_preserves_auth_refusal_and_server_retry_limits(
+    monkeypatch, status, requests
+):
+    """Streaming refuses expired access immediately and bounds application failures."""
+    calls = []
+
+    def respond(request):
+        """Use the API's JSON failure envelope rather than a gateway outage page."""
+        calls.append(request)
+        return httpx.Response(status, json={"detail": "refused"})
+
+    async def backoff(delay):
+        """Skip failed-operation backoff without changing the absolute deadline."""
+
+    broker = runtime.Broker(order(), "capability")
+    await broker.client.aclose()
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(runtime.asyncio, "sleep", backoff)
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await broker.wait_command(asyncio.get_running_loop().time() + 1)
+        assert len(calls) == requests
+    finally:
+        await broker.client.aclose()
+
+
+async def test_listener_disconnect_retries_without_claiming_a_running_turn(monkeypatch):
+    """Listener reconnect frames and availability 503s retain failure-only backoff."""
+    responses = [
+        httpx.Response(200, text="event: reconnect\ndata: {}\n\n"),
+        httpx.Response(503, text="Command listener reconnecting"),
+        httpx.Response(
+            200, text='event: ready\ndata: {"command":"turn","turn_id":"one"}\n\n'
+        ),
+    ]
+    calls = []
+
+    def respond(request):
+        """Restore the listener after its explicitly unavailable reconnect interval."""
+        calls.append(request)
+        return responses.pop(0)
+
+    async def backoff(delay):
+        """Skip failed-operation delays without changing the caller's deadline."""
+
+    broker = runtime.Broker(order(), "capability")
+    await broker.client.aclose()
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(runtime.asyncio, "sleep", backoff)
+    try:
+        command = await broker.wait_command(asyncio.get_running_loop().time() + 1)
+        assert command["turn_id"] == "one"
+        assert [request.method for request in calls] == ["GET", "GET", "GET"]
+    finally:
+        await broker.client.aclose()

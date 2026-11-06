@@ -389,17 +389,17 @@ authorization and durable evidence rules.
 2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
    `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
    channel-failure cancellation paths.
-3. `packages/ge-core/src/ge_core/plugin_session.py` posts `/next` every 2 s while a
-   Task QA turn runs and while it waits idle. `services/api/src/ge_api/routers/task_qa.py`
-   returns `idle` immediately when no turn is queued. The browser event stream does
-   not carry runtime commands. An authenticated command stream must wake idle work
-   and running Stop requests; `/next` stays a short claim/replay after an actionable
-   event, preserving generation, credential, lifetime and usage fences.
+3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
+   Stop requests through the authenticated runtime command stream; `/next` is a short
+   claim/replay after an actionable event. Generation, credential, lifetime and usage
+   fences apply across Claude, Codex and Antigravity. Command wire keepalives read no
+   database state. Already-running older runtimes retain their two-second calls until
+   their current execution ends; browser stream reads remain a separate owner below.
 4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
    database every 2 s until endpoint use ends or its 900 s deadline expires.
-5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
-   every request and waits 5 s when it finds no work or a database error. Queue inserts
-   and the shared recovery pass must wake the consumer without a timer per request.
+5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
+   on startup and reconnect, then waits for committed queue changes or the earliest
+   retry or lease deadline. Database failures use bounded backoff.
 6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
    image and image-publication state remains pending; job status and cancellation reads
    are also repeated by other worker activities. Image-build cancellation now waits on

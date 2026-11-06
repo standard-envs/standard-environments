@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python-display-qa"
+  at: "2026-11-06T09:10:01Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the Python inventory and ledger against merged Display and Task QA changes; other syntax and automatic gate integration were not reviewed."
+  details: "Four retired sites were removed; failure-only reconnect and wire-heartbeat waits were classified. The Python inventory has 102 identities and 111 occurrences."

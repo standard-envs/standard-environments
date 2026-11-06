@@ -385,3 +385,121 @@ async def test_cancelled_detached_tool_does_not_publish_transport_error(tmp_path
         events.append(harness.events.get_nowait())
     assert all(event["method"] != "transport/error" for event in events)
     assert not harness.tool_tasks
+
+
+@pytest.mark.parametrize(
+    "first_outcome", ["interrupted", "completed", "failed", "cancelled"]
+)
+async def test_stop_during_start_waits_for_matching_id_without_leaking(
+    tmp_path, monkeypatch, first_outcome
+):
+    """A pending start keeps Stop for its ID without carrying it to another turn."""
+    from types import SimpleNamespace
+
+    starts, requests, tasks = [], [], []
+    first_start, second_start = asyncio.Event(), asyncio.Event()
+    first_active, second_active = asyncio.Event(), asyncio.Event()
+    output = asyncio.StreamReader()
+
+    def feed(message):
+        """Deliver actual App Server JSON-RPC frames through the production reader."""
+        output.feed_data((json.dumps(message) + "\n").encode())
+
+    def completed(turn_id, status):
+        """Construct the terminal notification the native server writes."""
+        return {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "native-thread",
+                "turn": {"id": turn_id, "status": status},
+            },
+        }
+
+    def acknowledge(start, native_id):
+        """Release a blocked turn/start response and a visible native activity."""
+        feed({"id": start["id"], "result": {"turn": {"id": native_id}}})
+        feed(
+            {
+                "method": "item/started",
+                "params": {
+                    "threadId": "native-thread",
+                    "turnId": native_id,
+                    "item": {"id": "activity", "type": "commandExecution"},
+                },
+            }
+        )
+
+    async def tool(*args):
+        """No dynamic tool is needed for the native turn-start boundary."""
+        return {}
+
+    async def write(message):
+        """Hold start acknowledgements and respond to native interrupts."""
+        requests.append(message)
+        if message["method"] == "turn/start":
+            starts.append(message)
+            (first_start if len(starts) == 1 else second_start).set()
+        elif message["method"] == "turn/interrupt":
+            feed({"id": message["id"], "result": {}})
+            feed(completed(message["params"]["turnId"], "interrupted"))
+
+    harness = CodexConversation([], tool, cwd=str(tmp_path))
+    harness.thread_id = "native-thread"
+    monkeypatch.setattr(
+        harness, "process", SimpleNamespace(stdout=output, returncode=0)
+    )
+    monkeypatch.setattr(harness, "_write", write)
+    harness.reader = asyncio.create_task(harness._read())
+
+    async def consume(message, active):
+        """Signal only when native activity has crossed the adapter's start boundary."""
+        events = []
+        async for event in harness.turn(message):
+            events.append(event)
+            if event["kind"] == "activity":
+                active.set()
+        return events
+
+    try:
+        await harness.interrupt()
+        first = asyncio.create_task(consume("first", first_active))
+        tasks.append(first)
+        await asyncio.wait_for(first_start.wait(), 1)
+        await harness.interrupt()
+        await harness.interrupt()
+        assert [request["method"] for request in requests] == ["turn/start"]
+        if first_outcome == "failed":
+            feed({"id": starts[0]["id"], "error": {"message": "start failed"}})
+            with pytest.raises(RuntimeError, match="start failed"):
+                await first
+        elif first_outcome == "cancelled":
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        else:
+            if first_outcome == "completed":
+                feed(completed("native-1", "completed"))
+            acknowledge(starts[0], "native-1")
+            if first_outcome == "interrupted":
+                await asyncio.wait_for(first_active.wait(), 1)
+                assert [
+                    r["params"] for r in requests if r["method"] == "turn/interrupt"
+                ] == [{"threadId": "native-thread", "turnId": "native-1"}]
+            result = await asyncio.wait_for(first, 1)
+            assert result[-1]["kind"] == first_outcome
+        expected = 1 if first_outcome == "interrupted" else 0
+        assert sum(r["method"] == "turn/interrupt" for r in requests) == expected
+        await harness.interrupt()
+        second = asyncio.create_task(consume("second", second_active))
+        tasks.append(second)
+        await asyncio.wait_for(second_start.wait(), 1)
+        acknowledge(starts[1], "native-2")
+        await asyncio.wait_for(second_active.wait(), 1)
+        assert sum(r["method"] == "turn/interrupt" for r in requests) == expected
+        feed(completed("native-2", "completed"))
+        assert (await asyncio.wait_for(second, 1))[-1]["kind"] == "completed"
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await harness.close()

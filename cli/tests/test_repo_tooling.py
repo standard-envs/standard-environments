@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -735,6 +736,8 @@ def _hook_make_calls_for_change(
     fix_after_review: bool = False,
     base_file_text: dict[str, str] | None = None,
     empty_input: bool = False,
+    hook_runner: Callable[[Path, dict[str, str], str], subprocess.CompletedProcess[str]]
+    | None = None,
 ) -> tuple[list[str], str]:
     """Build a pushed repository with the real hook's tooling dependencies."""
     repo = tmp_path / "repo"
@@ -829,8 +832,6 @@ def _hook_make_calls_for_change(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     command_log = tmp_path / "commands.log"
-    gate_ready = tmp_path / "gate-ready"
-    gate_release = tmp_path / "gate-release"
     for command in ("make", "uv", "pnpm"):
         fake_command = bin_dir / command
         fake_command.write_text(
@@ -838,15 +839,7 @@ def _hook_make_calls_for_change(
             "import json, sys\n"
             f"with open({str(command_log)!r}, 'a') as stream:\n"
             f"    stream.write(json.dumps([{command!r}, *sys.argv[1:]]) + '\\n')\n"
-            + ("raise SystemExit(7)\n" if fail_command == command else "")
-            + (
-                "import pathlib, time\n"
-                f"pathlib.Path({str(gate_ready)!r}).touch()\n"
-                f"while not pathlib.Path({str(gate_release)!r}).exists():\n"
-                "    time.sleep(0.02)\n"
-                if overlap_during == command
-                else ""
-            ),
+            + ("raise SystemExit(7)\n" if fail_command == command else ""),
             encoding="utf-8",
         )
         fake_command.chmod(0o755)
@@ -880,45 +873,12 @@ def _hook_make_calls_for_change(
         | (environment or {})
     )
     hook_input = "" if empty_input else update * (2 if repeat_update else 1)
-    if overlap_during:
-        owner = subprocess.Popen(
-            [str(hook), "origin", "unused"],
-            cwd=repo,
-            env=hook_env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        try:
-            assert owner.stdin is not None
-            owner.stdin.write(hook_input)
-            owner.stdin.close()
-            owner.stdin = None
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and not gate_ready.exists():
-                time.sleep(0.02)
-            assert gate_ready.exists(), "selected gate stage never started"
-            if crash_hook:
-                owner.kill()
-                owner.wait(timeout=5)
-            overlapping = subprocess.run(
-                [str(hook), "origin", "unused"],
-                cwd=repo,
-                env=hook_env,
-                input=hook_input,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            assert overlapping.returncode == 1
-            assert "another verification gate is already running" in overlapping.stderr
-        finally:
-            gate_release.touch()
-            stdout, stderr = owner.communicate(timeout=5)
-        result = subprocess.CompletedProcess(
-            owner.args, owner.returncode, stdout, stderr
-        )
+    if hook_runner is not None:
+        result = hook_runner(repo, hook_env, hook_input)
+    elif overlap_during:
+        from cli.tests.test_prepush_queue import _run_overlap
+
+        result = _run_overlap(repo, hook_env, hook_input, overlap_during, crash_hook)
     else:
         result = subprocess.run(
             [str(hook), "origin", "unused"],
@@ -1607,7 +1567,7 @@ def test_pre_push_clone_lock_covers_static_and_selected_test_stages(
         calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py>"
     )
-    assert len(calls) == 2
+    assert len(calls) == 4
 
 
 def test_pre_push_clone_lock_survives_hook_crash_during_selected_tests(tmp_path: Path):
@@ -1619,7 +1579,7 @@ def test_pre_push_clone_lock_survives_hook_crash_during_selected_tests(tmp_path:
         crash_hook=True,
         expect_success=False,
     )
-    assert len(calls) == 2
+    assert len(calls) == 4
 
 
 def test_pre_push_scopes_first_push_against_remote_main(tmp_path: Path):
@@ -2461,6 +2421,7 @@ def _write_lock_test_classifier(repo: Path) -> None:
     """Keep lock fixtures on one fake contract without needing a committed tree."""
     scripts = repo / "scripts"
     scripts.mkdir()
+    shutil.copy2(Path(__file__).parents[2] / "scripts/suite_lock.py", scripts)
     (scripts / "run_touched_tests.py").write_text(
         "import os, pathlib, sys\n"
         "if '--collect' in sys.argv:\n"
@@ -2468,71 +2429,6 @@ def _write_lock_test_classifier(repo: Path) -> None:
         "elif '--run-gate' in sys.argv:\n"
         "    os.execvp('make', ['make', 'contracts-temp'])\n"
     )
-
-
-def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
-    """The OS-backed clone lock must not strand future pushes after a crash."""
-    source = Path(__file__).parents[2] / ".githooks" / "pre-push"
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    hook_dir = repo / ".githooks"
-    hook_dir.mkdir()
-    hook = hook_dir / "pre-push"
-    shutil.copy2(source, hook)
-    _write_lock_test_classifier(repo)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_make = bin_dir / "make"
-    fake_make.write_text(
-        '#!/bin/sh\n[ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}" ] || exit 99\nexit 0\n',
-        encoding="utf-8",
-    )
-    fake_make.chmod(0o755)
-    env = os.environ | {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "GE_PRE_PUSH_FULL": "0",
-        "GIT_DIR": str(repo / ".git"),
-        "GIT_WORK_TREE": str(repo),
-    }
-    lock_file = repo / ".git" / "ge-prepush.lock"
-
-    if shutil.which("flock"):
-        import fcntl
-
-        with lock_file.open("w") as owner:
-            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            overlapping = subprocess.run(
-                [str(hook)], cwd=repo, env=env, capture_output=True, text=True
-            )
-    else:
-        subprocess.run(
-            ["shlock", "-p", str(os.getpid()), "-f", str(lock_file)], check=True
-        )
-        overlapping = subprocess.run(
-            [str(hook)], cwd=repo, env=env, capture_output=True, text=True
-        )
-        lock_file.unlink()
-
-    assert overlapping.returncode == 1
-    assert "another verification gate is already running" in (overlapping.stderr)
-    assert list((repo / ".git").glob("ge-prepush-updates.*")) == []
-    assert list((repo / ".git").glob("ge-prepush-paths.*")) == []
-
-    # flock ignores stale file contents and the kernel releases the lock when
-    # its owner closes. shlock detects that this impossible PID is no longer
-    # alive and atomically replaces the stale record.
-    lock_file.write_text("999999999\n", encoding="ascii")
-    if not shutil.which("flock"):
-        # shlock intentionally gives a newly-created lock one second to finish
-        # publishing its PID before it will classify that PID as stale.
-        time.sleep(1.1)
-
-    recovered = subprocess.run(
-        [str(hook)], cwd=repo, env=env, capture_output=True, text=True, timeout=5
-    )
-    assert recovered.returncode == 0, recovered.stderr
 
 
 def test_pre_push_cleans_first_manifest_when_second_mktemp_fails(tmp_path: Path):
@@ -2576,99 +2472,6 @@ def test_pre_push_cleans_first_manifest_when_second_mktemp_fails(tmp_path: Path)
     assert result.returncode != 0
     assert list((repo / ".git").glob("ge-prepush-updates.*")) == []
     assert list((repo / ".git").glob("ge-prepush-paths.*")) == []
-
-
-@pytest.mark.skipif(
-    shutil.which("shlock") is None or shutil.which("flock") is not None,
-    reason="exercises the BSD/macOS shlock backend",
-)
-def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Path):
-    """A killed hook shell must not make its surviving gate look stale."""
-    source = Path(__file__).parents[2] / ".githooks" / "pre-push"
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    hook_dir = repo / ".githooks"
-    hook_dir.mkdir()
-    hook = hook_dir / "pre-push"
-    shutil.copy2(source, hook)
-    _write_lock_test_classifier(repo)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_make = bin_dir / "make"
-    fake_make.write_text(
-        "#!/bin/sh\n"
-        '[ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}" ] || exit 99\n'
-        'if [ -n "${GE_GATE_PID_FILE:-}" ]; then\n'
-        '  printf \'%s\\n\' "$$" >"$GE_GATE_PID_FILE"\n'
-        '  while [ ! -e "$GE_GATE_STOP_FILE" ]; do sleep 0.05; done\n'
-        "fi\n",
-        encoding="utf-8",
-    )
-    fake_make.chmod(0o755)
-    pid_file = tmp_path / "gate.pid"
-    stop_file = tmp_path / "gate.stop"
-    env = os.environ | {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "GE_PRE_PUSH_FULL": "0",
-        "GE_GATE_PID_FILE": str(pid_file),
-        "GE_GATE_STOP_FILE": str(stop_file),
-        "GIT_DIR": str(repo / ".git"),
-        "GIT_WORK_TREE": str(repo),
-    }
-    lock_file = repo / ".git" / "ge-prepush.lock"
-
-    owner = subprocess.Popen(
-        [str(hook)], cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    gate_pid = None
-    try:
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not pid_file.exists():
-            time.sleep(0.02)
-        assert pid_file.exists(), "fake gate did not start"
-        gate_pid = int(pid_file.read_text(encoding="ascii").strip())
-        assert int(lock_file.read_text(encoding="ascii").strip()) == gate_pid
-
-        owner.send_signal(signal.SIGKILL)
-        owner.wait(timeout=5)
-        overlapping = subprocess.run(
-            [str(hook)], cwd=repo, env=env, capture_output=True, text=True, timeout=5
-        )
-        assert overlapping.returncode == 1
-        assert "another verification gate is already running" in overlapping.stderr
-
-        stop_file.touch()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                os.kill(gate_pid, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.02)
-        else:
-            raise AssertionError("fake gate did not stop")
-
-        time.sleep(1.1)
-        recovered = subprocess.run(
-            [str(hook)],
-            cwd=repo,
-            env=os.environ
-            | {
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "GE_PRE_PUSH_FULL": "0",
-            },
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        assert recovered.returncode == 0, recovered.stderr
-    finally:
-        stop_file.touch(exist_ok=True)
-        if owner.poll() is None:
-            owner.kill()
-            owner.wait(timeout=5)
 
 
 def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
@@ -2842,6 +2645,7 @@ def test_review_receipt_refuses_a_later_fallback_report_without_status(
 def _run_graph_hook(
     tmp_path: Path, hook: str, *args: str, okf: bool = True, okf_link: bool = False
 ) -> str:
+    """Run a graph hook and wait for its inherited background job to exit."""
     repo = tmp_path / "repo"
     repo.mkdir(parents=True)
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -2856,17 +2660,39 @@ def _run_graph_hook(
     (bin_dir / "uv").write_text(f'#!/bin/sh\necho "$PWD $*" >> {log}\n')
     (bin_dir / "uv").chmod(0o755)
     hooks = Path(__file__).parents[2] / ".githooks"
-    subprocess.run(
-        [str(hooks / hook), *args],
-        cwd=repo,
-        check=True,
-        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    read_fd, write_fd = os.pipe()
+    try:
+        try:
+            subprocess.run(
+                [str(hooks / hook), *args],
+                cwd=repo,
+                check=True,
+                env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+                pass_fds=(write_fd,),
+            )
+        finally:
+            os.close(write_fd)
+        ready, _, _ = select.select([read_fd], [], [], 10)
+        if not ready:
+            raise TimeoutError("graph hook background job did not finish in 10s")
+        if os.read(read_fd, 1):
+            raise RuntimeError("graph hook completion pipe unexpectedly received data")
+        return log.read_text() if log.exists() else ""
+    finally:
+        os.close(read_fd)
+
+
+def test_a_repo_without_okf_skips_the_graph_wait_without_polling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A skipped hook returns on pipe EOF instead of polling for a log file."""
+    monkeypatch.setattr(
+        time,
+        "sleep",
+        lambda _seconds: pytest.fail("graph hook wait must not poll"),
     )
-    for _ in range(50):  # the rebuild runs in the background
-        if log.exists():
-            return log.read_text()
-        time.sleep(0.1)
-    return ""
+
+    assert _run_graph_hook(tmp_path, "post-merge", "0", okf=False) == ""
 
 
 @pytest.mark.parametrize(
