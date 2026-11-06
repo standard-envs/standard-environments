@@ -107,3 +107,15 @@ it("marks the canonical tree entry when a historical slug resolves", /** Keep th
   expect(await screen.findByRole("heading", { name: "Guide" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("aria-current", "page");
 });
+
+it("resets the reader scroll when a historical slug resolves to a current guide", /** Reveal the title even when the API canonicalizes an old slug. */ async () => {
+  let finish!: (page: unknown) => void;
+  state.page.mockImplementation(/** Hold the response until the reader is scrolled. */ () => new Promise(/** Capture the response resolver. */ (resolve) => { finish = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="old-guide" /></div></QueryClientProvider>);
+  const scroll = view.container.querySelector<HTMLElement>("[data-docs-scroll]")!; scroll.scrollTop = 240;
+  await waitFor(/** Wait for the page request to start. */ () => expect(state.page).toHaveBeenCalled());
+  finish({ ...summary, blocks: [] });
+  await screen.findByRole("heading", { name: "Guide" });
+  await waitFor(/** Wait for the canonical guide to reset its scroll. */ () => expect(scroll.scrollTop).toBe(0));
+});

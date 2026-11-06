@@ -99,7 +99,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     select(match[1]!, blockId);
   }
   useEffect(/** Reveal the selected passage or reset a newly selected guide. */ () => {
-    if (!page.data || page.data.slug !== selectedSlug) return;
+    if (!page.data) return;
     const id = docs.slug === selectedSlug ? docs.blockId : undefined;
     if (id) scrollToBlock(id);
     else if (scrolledSlug.current !== selectedSlug) {

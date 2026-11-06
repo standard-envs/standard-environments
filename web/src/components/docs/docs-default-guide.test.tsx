@@ -99,3 +99,11 @@ it("restores passage selections through browser history", /** Check Back restore
   expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("first");
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 });
+
+it("restores a shared guide fragment as its selected passage", /** Keep the inherited browser fragment after a guide redirect. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide#intro");
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:intro");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});

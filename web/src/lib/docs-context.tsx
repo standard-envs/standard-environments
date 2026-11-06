@@ -40,7 +40,11 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href);
       const slug = url.searchParams.get("docs");
-      if (slug !== null) { setSelection({ slug, blockId: url.searchParams.get("docsBlock") || undefined }); updateOpen(true); }
+      if (slug !== null) {
+        let hash = "";
+        try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
+        setSelection({ slug, blockId: url.searchParams.get("docsBlock") || hash || undefined }); updateOpen(true);
+      }
       else if (event?.type === "popstate") {
         setSelection({ slug: "" });
         try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); }
