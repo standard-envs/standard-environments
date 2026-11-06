@@ -37,7 +37,8 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
       blocks: proposalBlocks(submitted.body, submitted.kind === "replace" ? submitted.blockId : undefined),
     }),
     onSuccess: /** Clear only fields unchanged since submission. */ async (_, submitted) => {
-      if (editVersion.current === submitted.version) { setBody(""); setTitle(""); setSlug(""); setDraftRevision(undefined); setSubmitted(true); }
+      const sameTarget = page?.id === submitted.page?.id && (submitted.kind === "new_page" || (page?.revision_id === submitted.page?.revision_id && blockId === submitted.blockId));
+      if (editVersion.current === submitted.version && sameTarget) { setBody(""); setTitle(""); setSlug(""); setDraftRevision(undefined); setSubmitted(true); }
       else setSubmitted(false);
       await client.invalidateQueries({ queryKey: ["docs", "proposals"] });
     },

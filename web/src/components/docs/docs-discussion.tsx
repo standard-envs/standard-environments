@@ -12,6 +12,11 @@ import { docsDiscussionMutation, fetchDocsComments, type DocsAnchor, type DocsCo
 
 const field = "w-full rounded border border-border-soft bg-panel px-3 py-2 text-sm";
 
+/** Compare passage fields without depending on object identity. */
+function sameAnchor(left?: DocsAnchor, right?: DocsAnchor): boolean {
+  return left?.block_id === right?.block_id && left?.quote === right?.quote && left?.start === right?.start && left?.end === right?.end;
+}
+
 /** Preserve the selected revision and range when starting a comment or reply. */
 function CommentForm({ page, anchor, anchorStale = false, parentId, revisionId, onDone }: {
   page: DocsPage; anchor?: DocsAnchor; anchorStale?: boolean; parentId?: string; revisionId?: string; onDone?: () => void;
@@ -24,7 +29,7 @@ function CommentForm({ page, anchor, anchorStale = false, parentId, revisionId, 
       revision_id: submitted.revision, ...submitted.anchor, body: submitted.body.trim(), ...(parentId ? { parent_id: parentId } : {}),
     }),
     onSuccess: /** Clear only the text actually submitted, retaining newer edits. */ async (_, submitted) => {
-      if (editVersion.current === submitted.version) { setBody(""); onDone?.(); }
+      if (editVersion.current === submitted.version && !anchorStale && (revisionId ?? page.revision_id) === submitted.revision && sameAnchor(anchor, submitted.anchor)) { setBody(""); onDone?.(); }
       await client.invalidateQueries({ queryKey: ["docs", "comments"] });
     },
   });
