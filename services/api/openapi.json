@@ -4178,6 +4178,35 @@
         "title": "CampaignComparisonRow",
         "type": "object"
       },
+      "CampaignDatasetRound": {
+        "additionalProperties": false,
+        "description": "A Library round to convert, named as its leaderboard panel names it.",
+        "properties": {
+          "config_digest": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "incomplete_offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Incomplete Offset",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "dataset",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "config_digest"
+        ],
+        "title": "CampaignDatasetRound",
+        "type": "object"
+      },
       "CampaignJoinRead": {
         "description": "What a start or join took: a range bigger than one launch continues past\n`last_ordinal` with a new key.",
         "properties": {
@@ -4508,6 +4537,59 @@
         "title": "CampaignRead",
         "type": "object"
       },
+      "CampaignStandardRound": {
+        "additionalProperties": false,
+        "description": "A Community benchmark Standard row's round to convert, as its panel names it.",
+        "properties": {
+          "configuration_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Configuration Id",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "kind": {
+            "const": "standard",
+            "title": "Kind",
+            "type": "string"
+          },
+          "partition_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Id"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "configuration_id",
+          "round_number"
+        ],
+        "title": "CampaignStandardRound",
+        "type": "object"
+      },
       "CampaignStartRequest": {
         "additionalProperties": false,
         "description": "Start a campaign on a dataset or a published custom benchmark, exactly one, and\nlaunch the starter's own range.",
@@ -4546,6 +4628,43 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "max_tasks": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tasks"
+          },
+          "round": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "dataset": "#/components/schemas/CampaignDatasetRound",
+                    "standard": "#/components/schemas/CampaignStandardRound"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CampaignDatasetRound"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CampaignStandardRound"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round"
           },
           "run": {
             "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
@@ -22928,6 +23047,19 @@
       "RoundCompletionRead": {
         "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
+          "campaign_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A live campaign holding some of the round's missing tasks, which these requests leave out.",
+            "title": "Campaign Id"
+          },
           "harness_version": {
             "anyOf": [
               {
@@ -36243,7 +36375,7 @@
         ]
       },
       "post": {
-        "description": "A duplicate answers with the campaign to land on and how its setup differs.",
+        "description": "A duplicate answers with the campaign to land on and how its setup differs; a\nround to convert is read first, and a round no longer offered answers 409.",
         "operationId": "startCampaignRoute",
         "requestBody": {
           "content": {

@@ -20,6 +20,7 @@ from ge_api.deps import (
     ImagePublisher,
     ModelCatalogs,
 )
+from ge_api.routers.round_completion_http import admitted_round_read
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
     CampaignComparisonRead,
@@ -42,6 +43,11 @@ from ge_api.services.campaigns import (
     list_campaigns,
     read_campaign,
     start_campaign,
+)
+from ge_api.services.round_completion import (
+    RoundGap,
+    TaskSource,
+    convertible_round,
 )
 from ge_core.ports.identity import Principal
 
@@ -106,7 +112,17 @@ async def start_campaign_route(
     image_liveness: ImageLivenessDep,
     body: CampaignStartRequest,
 ) -> CampaignJoinRead:
-    """A duplicate answers with the campaign to land on and how its setup differs."""
+    """A duplicate answers with the campaign to land on and how its setup differs; a
+    round to convert is read first, and a round no longer offered answers 409."""
+    converting: RoundGap | None = None
+    if (round_ref := body.round) is not None:
+        source = TaskSource(body.dataset_id, body.custom_benchmark_id)
+        converting = await admitted_round_read(
+            principal,
+            lambda: convertible_round(
+                session, principal, source, round_ref, page_size=settings.max_page_size
+            ),
+        )
     launch = _launcher(
         principal,
         session,
@@ -125,6 +141,7 @@ async def start_campaign_route(
                 body,
                 harness_versions_enabled=services.settings.harness_versions_enabled,
                 launch=launch,
+                converting=converting,
             )
     except CampaignDuplicate as exc:
         raise HTTPException(

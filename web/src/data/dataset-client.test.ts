@@ -531,7 +531,7 @@ describe("fetchRoundCompletion", () => {
   it("returns the server-built requests for the round at this panel position", async () => {
     const request = { idempotency_key: "complete-round:abc", run: { n_attempts: 1 } };
     const fetch = vi.fn().mockResolvedValue(json({
-      progress: { missing_task_total: 4 },
+      progress: { missing_task_total: 4, task_count: 10 },
       requests: [request],
     }));
     vi.stubGlobal("fetch", fetch);
@@ -543,6 +543,7 @@ describe("fetchRoundCompletion", () => {
       regrades: [],
       harnessVersions: [],
       harnessVersion: null,
+      taskCount: 10,
     });
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining("/datasets/ds-1/leaderboard/completion?config_digest=sha256%3Aabc&incomplete_offset=2"),
@@ -555,7 +556,7 @@ describe("fetchRoundCompletion", () => {
     const trial = "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
     const task = "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f";
     const fetch = vi.fn().mockResolvedValue(json({
-      progress: { missing_task_total: 1 },
+      progress: { missing_task_total: 1, task_count: 10 },
       requests: [],
       regrades: [{ task_id: task, trial_id: trial }],
     }));
@@ -571,6 +572,7 @@ describe("fetchRoundCompletion", () => {
       regrades: [{ taskId: task, trialId: trial }],
       harnessVersions: [],
       harnessVersion: null,
+      taskCount: 10,
     });
     expect(fetch.mock.calls[0]?.[0]).toContain(
       "&judge=REWARDKIT_JUDGE%3Dclaude-code&judge=REWARDKIT_MODEL%3Dclaude-x-1m&judge_credential_id=cred-1",
@@ -586,6 +588,30 @@ describe("fetchRoundCompletion", () => {
       kind: "refused",
       reason: "codex 0.159.2 can no longer be launched: retired",
       judgeReplaceable: false,
+    });
+  });
+
+  it("names a live campaign holding some of the tasks a plan skips", async () => {
+    const campaign = "6c5d4e3f-2a1b-4c9d-8e7f-0a1b2c3d4e5f";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      progress: { missing_task_total: 2, task_count: 10 },
+      requests: [{}],
+      campaign_id: campaign,
+    })));
+
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toMatchObject({ kind: "ready", campaignId: campaign });
+  });
+
+  it("names the live campaign that already holds the round's tasks", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      detail: { reason: "a campaign holds these tasks; it fills the round when it ends", campaign_id: "camp-1" },
+    }, 409)));
+
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toEqual({
+      kind: "refused",
+      reason: "a campaign holds these tasks; it fills the round when it ends",
+      judgeReplaceable: false,
+      campaignId: "camp-1",
     });
   });
 
@@ -605,7 +631,7 @@ describe("fetchRoundCompletion", () => {
 describe("round completion targets", /** Each round target's routes and how a refusal reads. */ () => {
   it("names a private Standard row's round, its saved group and the picked CLI version", /** The private route carries the row, its comparison group and the version pick. */ async () => {
     const fetch = vi.fn().mockResolvedValue(json({
-      progress: { missing_task_total: 1 },
+      progress: { missing_task_total: 1, task_count: 10 },
       requests: [{ idempotency_key: "complete-round:private" }],
       harness_versions: ["0.156.1", "0.155.0"],
       harness_version: "0.156.1",
@@ -624,7 +650,7 @@ describe("round completion targets", /** Each round target's routes and how a re
   });
 
   it("names a dataset model group by its audience", /** A dataset model group's route names its audience as `kind`. */ async () => {
-    const fetch = vi.fn().mockResolvedValue(json({ progress: { missing_task_total: 3 }, requests: [{}] }));
+    const fetch = vi.fn().mockResolvedValue(json({ progress: { missing_task_total: 3, task_count: 10 }, requests: [{}] }));
     vi.stubGlobal("fetch", fetch);
 
     await fetchRoundCompletion({

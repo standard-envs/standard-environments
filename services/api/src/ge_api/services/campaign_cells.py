@@ -159,6 +159,12 @@ async def _attempts(
     return seen
 
 
+def carried_tile() -> sa.ColumnElement[bool]:
+    """A tile a converted round carried in: finished on the round's trial and never
+    claimed, so no pledge or run group of the campaign holds it."""
+    return sa.and_(CampaignTask.state == "finished", CampaignTask.claimed_at.is_(None))
+
+
 def open_cell(now: datetime) -> dict[str, Any]:
     """The columns that put a task back in the pool with nothing of its last holder."""
     return {

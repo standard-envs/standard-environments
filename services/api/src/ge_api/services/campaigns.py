@@ -4,10 +4,10 @@ with a server-set `campaign_id`, so every launch rule comes along unchanged."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, get_args
+from typing import TYPE_CHECKING, Any, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -27,6 +28,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupJob,
     Task,
+    TrialOutcome,
     User,
 )
 from ge_api.schemas import (
@@ -43,7 +45,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
-from ge_api.services.campaign_cells import open_cell, recount_campaigns
+from ge_api.services.campaign_cells import carried_tile, open_cell, recount_campaigns
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import campaign_judge_refusal
@@ -65,6 +67,9 @@ from ge_core.models.model_shapes import (
     is_self_hosted_model,
 )
 from ge_core.ports.identity import Principal
+
+if TYPE_CHECKING:
+    from ge_api.services.round_completion import RoundGap
 
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
@@ -159,7 +164,7 @@ class _Join:
     provider: str
     model: str
     run: RunGroupLaunchRequest
-    #: The count a join's form showed; a start has no form to bound it.
+    #: The count a join's form showed, or the tasks a start asks for at most.
     max_tasks: int | None = None
 
 
@@ -695,6 +700,89 @@ async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Jo
     return replace(join, task_total=total)
 
 
+async def _carry(
+    session: AsyncSession,
+    join: _Join,
+    covered: Sequence[tuple[UUID, UUID, UUID | None]],
+) -> None:
+    """Write each scored task as a finished tile on its trial, credited to the trial's
+    submitter; a pinned open tile is filled, a task the campaign lacks is skipped."""
+    tasks: dict[UUID, UUID] = {}
+    for task_id, trial_id, _ in covered:
+        tasks.setdefault(task_id, trial_id)
+    if not tasks:
+        return
+    members = join.source.members(join.campaign_id)
+    listed = {
+        task_id: (ordinal, name)
+        for task_id, ordinal, name in await session.execute(
+            sa.select(members.c.task_id, members.c.ordinal, members.c.task_name).where(
+                members.c.task_id == sa.any_(uuid_array(tasks))
+            )
+        )
+    }
+    trial_tasks = {trial_id: task_id for task_id, trial_id in tasks.items()}
+    outcomes = await session.execute(
+        sa.select(
+            TrialOutcome.trial_id,
+            TrialOutcome.job_id,
+            TrialOutcome.score_reward,
+            TrialOutcome.finished_at,
+            TrialOutcome.contributor_user_id,
+            User.display_name,
+        )
+        .join(User, User.user_id == TrialOutcome.contributor_user_id)
+        .where(
+            TrialOutcome.trial_id == sa.any_(uuid_array(trial_tasks)),
+            TrialOutcome.score_reward.is_not(None),
+        )
+    )
+    tiles = []
+    for trial_id, job_id, reward, finished_at, user_id, display_name in outcomes:
+        task_id = trial_tasks[trial_id]
+        if task_id not in listed:
+            continue
+        ordinal, name = listed[task_id]
+        tiles.append(
+            {
+                "campaign_id": join.campaign_id,
+                "task_id": task_id,
+                "ordinal": ordinal,
+                "task_name": name,
+                "state": "finished",
+                "contributor_user_id": user_id,
+                "contributor_ref": contributor_ref(join.campaign_id, user_id),
+                "contributor_label": contributor_label(display_name, attributed=True),
+                "trial_id": trial_id,
+                "job_id": job_id,
+                "reward": reward,
+                "finished_at": finished_at,
+            }
+        )
+    if not tiles:
+        return
+    statement = insert(CampaignTask).values(tiles)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+            set_={
+                name: statement.excluded[name]
+                for name in (
+                    "state",
+                    "contributor_user_id",
+                    "contributor_ref",
+                    "contributor_label",
+                    "trial_id",
+                    "job_id",
+                    "reward",
+                    "finished_at",
+                )
+            },
+            where=CampaignTask.state == "open",
+        )
+    )
+
+
 async def start_campaign(
     session: AsyncSession,
     principal: Principal,
@@ -702,9 +790,11 @@ async def start_campaign(
     *,
     harness_versions_enabled: bool,
     launch: Launch,
+    converting: RoundGap | None = None,
 ) -> CampaignJoinRead:
     """Create the campaign and pledge the starter's range as one action: the setup is
-    locked from what resolved, and a refused launch leaves no campaign behind."""
+    locked from what resolved, and a refused launch leaves no campaign behind. A round
+    it is `converting` must be this setup's, and its scored tasks start finished."""
     harness, target = _launch_target(body.run)
     await _refuse_unsupported(session, principal, body.run, target)
     source = CampaignSource.of(body)
@@ -721,6 +811,21 @@ async def start_campaign(
     version = frozen.get(harness)
     if version is None:
         raise CampaignRefused(f"{harness} has no versioned release to lock")
+    effort = _picked_setup(body.run)["reasoning_effort"]
+    if converting is not None and not converting.fills(
+        converting.progress.configuration,
+        harness=harness,
+        version=version,
+        provider=provider,
+        model=model,
+        effort=effort,
+    ):
+        shown = converting.progress.configuration
+        raise CampaignRefused(
+            f"this round ran {shown.model_name} on {shown.harness}"
+            f" {shown.harness_version} at {shown.reasoning_effort}; its campaign runs"
+            " the same setup"
+        )
     campaign_id = await _reserve(
         session,
         principal,
@@ -730,7 +835,7 @@ async def start_campaign(
         model=model,
         harness=harness,
         version=version,
-        effort=_picked_setup(body.run)["reasoning_effort"],
+        effort=effort,
         task_total=task_total,
     )
     join = _Join(
@@ -745,12 +850,15 @@ async def start_campaign(
         provider=provider,
         model=model,
         run=body.run,
+        max_tasks=body.max_tasks,
     )
     try:
         # The launch locks the published benchmark FOR SHARE, so an unpublish either
         # waits and then ends this campaign, or commits first and the launch fails.
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
+        if converting is not None:
+            await _carry(session, join, converting.covered)
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
         now = datetime.now(UTC)
         await session.execute(
@@ -896,7 +1004,8 @@ async def _alone_in(
     session: AsyncSession, campaign: Campaign, principal: Principal
 ) -> bool:
     """Whether the caller started this campaign and nobody else ever joined it; a group
-    outlives its cells, so a finished or returned contributor still counts."""
+    outlives its cells, so a finished or returned contributor still counts, and whoever
+    ran a converted round's tasks never joined."""
     if campaign.started_by != principal.user_id:
         return False
     other_group = sa.exists().where(
@@ -906,6 +1015,7 @@ async def _alone_in(
     other_claim = sa.exists().where(
         CampaignTask.campaign_id == campaign.campaign_id,
         CampaignTask.contributor_user_id != principal.user_id,
+        ~carried_tile(),
     )
     return not await session.scalar(sa.select(sa.or_(other_group, other_claim)))
 

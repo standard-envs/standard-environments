@@ -143,6 +143,53 @@ describe("launchCampaignRange", () => {
     expect(join).not.toHaveProperty("run_immediately");
   });
 
+  it("converts a round on the start piece, posting the round's own run unchanged", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+    const wire = { agents: ["codex"], gateway: "litellm", credential_id: "cred-1", max_concurrency: 4 };
+
+    await launchCampaignRange({
+      target: { source: { kind: "dataset", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 599,
+      maxTasks: 600,
+      idempotencyKey: "key",
+      run: { wire },
+      round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 1 },
+    });
+
+    const [start, join] = bodies(fetcher);
+    expect(start).toMatchObject({
+      dataset_id: DATASET,
+      max_tasks: 600,
+      run: wire,
+      round: { kind: "dataset", config_digest: "sha256:abc", incomplete_offset: 1 },
+    });
+    expect(join).toMatchObject({ run: wire, max_tasks: 100 });
+    expect(join).not.toHaveProperty("round");
+  });
+
+  it("names a Standard row's round by its row, group and partition", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { source: { kind: "custom", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: { wire: {} },
+      round: {
+        kind: "standard", benchmarkId: DATASET, configurationId: "sha256:abc", roundNumber: 2,
+        groupId: GROUP, partitionId: null,
+      },
+    });
+
+    expect(bodies(fetcher)[0]?.round).toEqual({
+      kind: "standard", configuration_id: "sha256:abc", round_number: 2, group_id: GROUP, partition_id: null,
+    });
+  });
+
   it("reports how far a range got when the next piece is refused", async () => {
     const claims = claimingFetch();
     const fetcher = vi.fn(async (url: string, init: RequestInit) =>

@@ -780,11 +780,21 @@ export type RoundCompletion =
       /** CLI versions that fill the round, newest first, and the one planned. */
       readonly harnessVersions?: readonly string[];
       readonly harnessVersion?: string | null;
+      /** The round's whole task count, which a campaign's range runs over. */
+      readonly taskCount?: number;
+      /** A live campaign holding some of the missing tasks, which these requests skip. */
+      readonly campaignId?: string;
       /** The planned configuration and missing tasks, when the server sent them. */
       readonly configuration?: DatasetLeaderboardProgressConfiguration;
       readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
     }
-  | { readonly kind: "refused"; readonly reason: string; readonly judgeReplaceable: boolean };
+  | {
+      readonly kind: "refused";
+      readonly reason: string;
+      readonly judgeReplaceable: boolean;
+      /** The live campaign that already holds the round's remaining tasks. */
+      readonly campaignId?: string;
+    };
 
 /** A missing task whose agent finished in the round's configuration. */
 export interface RoundRegrade {
@@ -842,6 +852,7 @@ function roundRoute(target: RoundTarget, leaf: "completion" | "round-gap"): { pa
 const roundCompletionWireSchema = z.object({
   progress: z.object({
     missing_task_total: z.number().int().positive(),
+    task_count: z.number().int().positive(),
     configuration: datasetLeaderboardProgressConfigurationWireSchema.optional(),
     missing_tasks: datasetLeaderboardProgressWireSchema.shape.missing_tasks.optional(),
   }),
@@ -851,6 +862,7 @@ const roundCompletionWireSchema = z.object({
     .default([]),
   harness_versions: z.array(z.string()).default([]),
   harness_version: z.string().nullable().default(null),
+  campaign_id: z.string().uuid().nullable().default(null),
 });
 
 /** The work that completes `target`'s round, under the round's own judge or `judge`
@@ -878,6 +890,9 @@ export async function fetchRoundCompletion(
         kind: "refused",
         reason: detail.reason,
         judgeReplaceable: "judge_replaceable" in detail && detail.judge_replaceable === true,
+        ...("campaign_id" in detail && typeof detail.campaign_id === "string"
+          ? { campaignId: detail.campaign_id }
+          : {}),
       };
     }
     return {
@@ -903,6 +918,8 @@ export async function fetchRoundCompletion(
     })),
     harnessVersions: wire.harness_versions,
     harnessVersion: wire.harness_version,
+    taskCount: wire.progress.task_count,
+    ...(wire.campaign_id ? { campaignId: wire.campaign_id } : {}),
     ...(wire.progress.configuration
       ? { configuration: leaderboardProgressConfigurationFromWire(wire.progress.configuration) }
       : {}),

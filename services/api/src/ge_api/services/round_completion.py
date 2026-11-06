@@ -7,7 +7,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -42,6 +42,8 @@ from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
+    CampaignDatasetRound,
+    CampaignStandardRound,
     DatasetLeaderboardContributorRead,
     DatasetLeaderboardMissingTaskRead,
     DatasetLeaderboardProgressConfigurationRead,
@@ -56,12 +58,15 @@ from ge_api.schemas import (
     SandboxSelection,
 )
 from ge_api.services.agents import gateway_selection_id
+from ge_api.services.benchmark_access import private_group
 from ge_api.services.campaigns import CampaignSource
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
+    community_scope,
     contributor_label,
     dataset_leaderboard,
+    eligible_round_trials,
     progress_configuration,
     shown_judge,
 )
@@ -94,7 +99,7 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
-from ge_api.services.task_access import visible_to
+from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
@@ -124,6 +129,12 @@ _KIND_LABELS = {
 }
 
 
+#: The refusal when a panel's round identity no longer names the round it showed.
+ROUNDS_CHANGED = (
+    "the incomplete rounds changed since this page loaded; refresh and retry"
+)
+
+
 class RoundCompletionRefused(Exception):
     """A round this caller cannot complete exactly; the message says why."""
 
@@ -140,6 +151,14 @@ def require_launchable(benchmark: CustomBenchmark, *, can_launch: bool) -> None:
         require_live(benchmark)
     except CustomBenchmarkConflict as exc:
         raise RoundCompletionRefused(str(exc)) from exc
+
+
+class CampaignHoldsRound(RoundCompletionRefused):
+    """A live campaign holds the round's remaining tasks; the panel links to it."""
+
+    def __init__(self, campaign_id: UUID, reason: str) -> None:
+        super().__init__(reason)
+        self.campaign_id = campaign_id
 
 
 class JudgeRouteRefused(RoundCompletionRefused):
@@ -175,6 +194,8 @@ class RoundCompletion:
     #: The CLI versions this round admits, newest first, and the one planned.
     harness_versions: list[str] = field(default_factory=list)
     harness_version: str | None = None
+    #: A live campaign holding some of the round's missing tasks, which this plan skips.
+    campaign_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,6 +240,40 @@ class RoundGap:
     admitted_models: HarnessModels = field(default_factory=dict)
     #: A group's task-version range, so a hold counts only members it could score.
     task_range: tuple[int, int] | None = None
+    #: The round's scored tasks as (current task id, trial id, run group id); the
+    #: task id is the version a launch would run now.
+    covered: tuple[tuple[UUID, UUID, UUID | None], ...] = ()
+
+    def fills(
+        self,
+        configuration: DatasetLeaderboardProgressConfigurationRead,
+        *,
+        harness: str,
+        version: str,
+        provider: str,
+        model: str,
+        effort: str | None,
+    ) -> bool:
+        """Whether a campaign locked to this setup fills round `configuration`: an
+        admitted CLI release and the round's effort, provider and model."""
+        # A campaign stores the identity's provider (`anthropic` in every production
+        # row, 2026-11-03), and one model runs under two providers on antigravity-cli.
+        if self.admitted is None:
+            admitted = (harness, version) == (
+                configuration.harness,
+                configuration.harness_version,
+            )
+        else:
+            round_model = (configuration.model_provider, configuration.model_name)
+            admitted = _admits_version(
+                self.admitted, self.admitted_models, harness, version, round_model
+            )
+        return (
+            admitted
+            and (effort or PROVIDER_DEFAULT) == configuration.reasoning_effort
+            and provider == configuration.model_provider
+            and _is_round_model(f"{provider}/{model}", configuration.model_name)
+        )
 
 
 async def round_completion(
@@ -239,9 +294,7 @@ async def round_completion(
         session, principal, dataset_id, incomplete_offset, page_size
     )
     if progress.configuration.digest != config_digest:
-        raise RoundCompletionRefused(
-            "the incomplete rounds changed since this page loaded; refresh and retry"
-        )
+        raise RoundCompletionRefused(ROUNDS_CHANGED)
     gap = RoundGap(
         TaskSource(dataset_id=dataset_id),
         progress,
@@ -296,8 +349,10 @@ async def complete_gap(
     claimed = await _tasks_in_campaigns(session, progress.configuration, gap)
     remaining = [task for task in remaining if task not in claimed]
     if not remaining:
-        raise RoundCompletionRefused(
-            "a campaign holds these tasks; it fills the round when it ends"
+        raise CampaignHoldsRound(
+            # One live campaign holds a setup, so any held task names it.
+            next(iter(claimed.values())),
+            "a campaign holds these tasks; it fills the round when it ends",
         )
     if judge is not None and judge.credential_id is not None:
         # Review 1444: only ownership is checked here; the picker (`JudgeControls`)
@@ -315,7 +370,10 @@ async def complete_gap(
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
         version = progress.configuration.harness_version
-        return RoundCompletion(progress, [], planned_regrades, [version], version)
+        held_by = next(iter(claimed.values()), None)
+        return RoundCompletion(
+            progress, [], planned_regrades, [version], version, held_by
+        )
     # Keeping the round's judge replays a run graded by one it shows; another overrides.
     shown = progress.configuration.judges if judge is None else None
     job, document, digest = await _source_job(
@@ -372,6 +430,7 @@ async def complete_gap(
         planned_regrades,
         choices,
         configuration.harness_version,
+        next(iter(claimed.values()), None),
     )
 
 
@@ -600,6 +659,78 @@ async def _round_gap(
     return progress, missing
 
 
+async def convertible_round(
+    session: AsyncSession,
+    principal: Principal,
+    source: TaskSource,
+    round_ref: CampaignDatasetRound | CampaignStandardRound,
+    *,
+    page_size: int,
+) -> RoundGap:
+    """The round a campaign converts, its `covered` kept to trials every signed-in user
+    may see: a Library round's public pool, or a Community row's non-private groups."""
+    if isinstance(round_ref, CampaignDatasetRound):
+        assert source.dataset_id is not None
+        progress, missing = await _round_gap(
+            session,
+            principal,
+            source.dataset_id,
+            round_ref.incomplete_offset,
+            page_size,
+        )
+        if progress.configuration.digest != round_ref.config_digest:
+            raise RoundCompletionRefused(ROUNDS_CHANGED)
+        digest = progress.configuration.stored_digest
+        eligible = eligible_round_trials(
+            community_scope(source.dataset_id), include_run_metrics=False
+        )
+        covered = await session.execute(
+            sa.select(eligible.c.task_id, eligible.c.trial_id).where(
+                eligible.c.config_digest == digest,
+                eligible.c.round_number == progress.round_number,
+            )
+        )
+        return RoundGap(
+            source,
+            progress,
+            missing,
+            frozenset({digest}),
+            covered=tuple((task_id, trial_id, None) for task_id, trial_id in covered),
+        )
+    benchmark = await session.scalar(
+        sa.select(CustomBenchmark).where(
+            CustomBenchmark.benchmark_id == source.custom_benchmark_id,
+            public_benchmark(),
+        )
+    )
+    if benchmark is None:
+        raise RoundCompletionRefused(
+            "only a Library or Community benchmark's round can become a campaign"
+        )
+    gap = await private_round_gap(
+        session,
+        principal,
+        benchmark,
+        configuration_id=round_ref.configuration_id,
+        round_number=round_ref.round_number,
+        group_id=round_ref.group_id,
+        partition_id=round_ref.partition_id,
+        missing_limit=page_size,
+        missing_offset=0,
+    )
+    groups = uuid_array({group for _, _, group in gap.covered if group is not None})
+    public = set(
+        await session.scalars(
+            sa.select(RunGroup.group_id).where(
+                RunGroup.group_id == sa.any_(groups),
+                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+                ~private_group(),
+            )
+        )
+    )
+    return replace(gap, covered=tuple(row for row in gap.covered if row[2] in public))
+
+
 async def private_round_gap(
     session: AsyncSession,
     principal: Principal,
@@ -813,6 +944,11 @@ async def _row_gap(
         stats.credential_sources,
         admitted_models or {},
         task_range,
+        tuple(
+            (current[e.task_key].task_id, e.trial_id, e.group_id)
+            for e in in_round
+            if e.task_key is not None and e.task_key in current
+        ),
     )
 
 
@@ -1533,15 +1669,16 @@ async def _tasks_in_campaigns(
     session: AsyncSession,
     configuration: DatasetLeaderboardProgressConfigurationRead,
     gap: RoundGap,
-) -> set[UUID]:
-    """Tasks a starting or live campaign of this round holds, so nobody pays for one
-    twice: by its digest once a task scored, and by its setup before that."""
+) -> dict[UUID, UUID]:
+    """Tasks a starting or live campaign of this round holds, with that campaign, so
+    nobody pays twice: by its digest once a task scored, and by its setup before."""
     # Review finding shown invalid: a campaign pinned before an admin edit fills this
     # row too: `_matching_samples` takes every resolved group's trials by task id and
     # digest, and a removed or swapped member is never in `gap.missing`.
     rows = await session.execute(
         sa.select(
             CampaignTask.task_id,
+            Campaign.campaign_id,
             Campaign.config_digest,
             Campaign.harness,
             Campaign.harness_version,
@@ -1557,30 +1694,20 @@ async def _tasks_in_campaigns(
         )
     )
 
-    # A campaign stores the identity's provider (`anthropic` in every production row,
-    # 2026-11-03), and one model runs under two providers on antigravity-cli.
-    def admits(harness: str, version: str) -> bool:
-        """Whether a campaign's CLI release counts toward this round."""
-        if gap.admitted is None:
-            return (harness, version) == (
-                configuration.harness,
-                configuration.harness_version,
-            )
-        round_model = (configuration.model_provider, configuration.model_name)
-        return _admits_version(
-            gap.admitted, gap.admitted_models, harness, version, round_model
-        )
-
     return {
-        task_id
-        for task_id, digest, harness, version, provider, model, effort in rows
-        if digest in gap.digests
+        row.task_id: row.campaign_id
+        for row in rows
+        if row.config_digest in gap.digests
         or (
-            digest is None
-            and admits(harness, version)
-            and (effort or PROVIDER_DEFAULT) == configuration.reasoning_effort
-            and provider == configuration.model_provider
-            and _is_round_model(f"{provider}/{model}", configuration.model_name)
+            row.config_digest is None
+            and gap.fills(
+                configuration,
+                harness=row.harness,
+                version=row.harness_version,
+                provider=row.provider,
+                model=row.model,
+                effort=row.reasoning_effort,
+            )
         )
     }
 

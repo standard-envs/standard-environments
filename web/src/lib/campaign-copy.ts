@@ -22,6 +22,14 @@ export const RUN_NOW_NOTE =
 export const OWN_ROUTE_NOTE =
   "Each pledge runs on your own API key or sign-in and your own judge. To use a different key or judge, make another pledge.";
 
+/** What converting an incomplete round does, said above its Start campaign. */
+export const CONVERT_NOTE =
+  "Starts a campaign on this round's setup. The tasks the round already scored start finished, credited to whoever ran them, and you pledge some of the rest.";
+
+/** Why a round planned on platform funding cannot become a campaign. */
+export const CONVERT_OWN_ROUTE =
+  "A campaign runs on your own API key or sign-in, and you have none for this round's provider. Add one in Settings to convert it.";
+
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {
   filling: { label: "Filling", tone: "warn" },

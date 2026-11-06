@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against campaigns.py (_carry, start_campaign, _alone_in), campaign_cells.carried_tile, campaign_comparison, campaign_reconcile._free_abandoned, round_completion.convertible_round/RoundGap.fills and round-completion.tsx ConvertRound"
+  details: "Convert to Campaign (2026-11-06): the Converting a round rule, the carried-tile paragraph in Model, the Ending and Names additions, and the Joining paragraph for the panel button and the {reason, campaign_id} refusal."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion sections (the campaign hold paragraphs) against round_completion._tasks_in_campaigns, CampaignHoldsRound, round_completion_http.admitted_round_read and round-completion.tsx; did not re-read the rest of either note"
+  details: "Convert to Campaign (2026-11-06): the hold refusal now answers {reason, campaign_id} with an Open campaign link, and a Library round or a published benchmark's Standard row offers Convert to Campaign."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion sections (the campaign hold paragraphs) against round_completion._tasks_in_campaigns, CampaignHoldsRound, round_completion_http.admitted_round_read and round-completion.tsx; did not re-read the rest of either note"
+  details: "Convert to Campaign (2026-11-06): the hold refusal now answers {reason, campaign_id} with an Open campaign link, and a Library round or a published benchmark's Standard row offers Convert to Campaign."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed; searched both notes for campaign, round completion and Standard row text and found no claim the one added sentence moves; not re-read in full"
+  details: "Dependency only: custom-benchmarks.md added one sentence on Convert to Campaign for published benchmarks."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed; searched both notes for campaign, round completion and Standard row text and found no claim the one added sentence moves; not re-read in full"
+  details: "Dependency only: custom-benchmarks.md added one sentence on Convert to Campaign for published benchmarks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:30:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion campaign-hold paragraph against round_completion.round_completion (claimed, campaign_id on RoundCompletion), completion_read and round-completion.tsx's confirm; did not re-read the rest of the note"
+  details: "Convert to Campaign (2026-11-06): a plan that skips some held tasks names the campaign as campaign_id and the confirm links to it."

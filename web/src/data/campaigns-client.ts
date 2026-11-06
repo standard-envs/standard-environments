@@ -3,7 +3,24 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
+import type { RoundTarget } from "./dataset-client";
 import { runBody, sourceField, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
+
+/** A Library round or a Community Standard row's round, which a start may convert. */
+export type ConvertedRound = Exclude<RoundTarget, { kind: "modelGroup" }>;
+
+/** The start request's `round`: the identity the round's panel names it by. */
+function roundField(round: ConvertedRound): Record<string, unknown> {
+  return round.kind === "dataset"
+    ? { kind: "dataset", config_digest: round.configDigest, incomplete_offset: round.incompleteOffset }
+    : {
+        kind: "standard",
+        configuration_id: round.configurationId,
+        round_number: round.roundNumber,
+        group_id: round.groupId,
+        partition_id: round.partitionId,
+      };
+}
 
 /** The most tasks one launch takes; a longer range goes up in pieces. */
 export const CAMPAIGN_LAUNCH_TASKS = 500;
@@ -382,12 +399,15 @@ export async function launchCampaignRange(input: {
   readonly target: { readonly campaignId: string } | { readonly source: BenchmarkSource };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
-  /** A join claims at most this many: the count its form showed. */
+  /** A start or join claims at most this many: the count its form showed. */
   readonly maxTasks?: number;
   /** A start that fires at once; later pieces join an open campaign, which runs them. */
   readonly runImmediately?: boolean;
+  /** A start that converts this round; its scored tasks start finished. */
+  readonly round?: ConvertedRound;
   readonly idempotencyKey: string;
-  readonly run: SubmitRunGroupInput["run"];
+  /** The run, or a server-built `run` body posted unchanged (a round's own plan). */
+  readonly run: SubmitRunGroupInput["run"] | { readonly wire: Readonly<Record<string, unknown>> };
 }): Promise<CampaignRangeResult> {
   let campaignId = "campaignId" in input.target ? input.target.campaignId : null;
   let fromOrdinal = input.fromOrdinal;
@@ -397,7 +417,7 @@ export async function launchCampaignRange(input: {
       from_ordinal: fromOrdinal,
       to_ordinal: input.toOrdinal,
       idempotency_key: `${input.idempotencyKey}:${piece}`,
-      run: runBody(input.run),
+      run: "wire" in input.run ? input.run.wire : runBody(input.run),
     };
     try {
       const reply =
@@ -406,6 +426,8 @@ export async function launchCampaignRange(input: {
               ...range,
               ...("source" in input.target ? sourceField(input.target.source) : {}),
               ...(input.runImmediately ? { run_immediately: true } : {}),
+              ...(input.round ? { round: roundField(input.round) } : {}),
+              ...(input.maxTasks === undefined ? {} : { max_tasks: input.maxTasks }),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,

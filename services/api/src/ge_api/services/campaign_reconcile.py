@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CELL_COLUMNS,
+    carried_tile,
     open_cell,
     recompute_cells,
     recount_campaigns,
@@ -62,13 +63,17 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
 
 async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
     """Reopen every old claim with no group, an ended campaign's too; a purged group's
-    cell lands here as well, since its key is cleared with it."""
+    cell lands here as well, since its key is cleared with it, as does a carried tile
+    whose round trial was purged."""
     freed = await session.scalars(
         sa.update(CampaignTask)
         .where(
             CampaignTask.group_id.is_(None),
             CampaignTask.state != "open",
-            CampaignTask.claimed_at < now - ABANDONED_AFTER,
+            sa.or_(
+                CampaignTask.claimed_at < now - ABANDONED_AFTER,
+                sa.and_(carried_tile(), CampaignTask.trial_id.is_(None)),
+            ),
         )
         .values(**open_cell(now))
         .returning(CampaignTask.campaign_id)

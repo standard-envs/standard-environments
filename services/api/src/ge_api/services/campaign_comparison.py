@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Campaign,
+    CampaignTask,
     CustomBenchmark,
     RunGroup,
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
+from ge_api.services.campaign_cells import carried_tile
 from ge_api.services.campaigns import CampaignNotFound, CampaignSource
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
@@ -52,7 +54,16 @@ async def read_campaign_comparison(
             RunGroup.campaign_id == campaign_id
         )
     )
-    outside = ~TrialOutcome.root_agent_job_id.in_(sa.select(own_jobs.c.job_id))
+    carried = sa.select(CampaignTask.trial_id).where(
+        CampaignTask.campaign_id == campaign_id,
+        carried_tile(),
+        CampaignTask.trial_id.is_not(None),
+    )
+    # A converted round's trials are the campaign's own, never outside it.
+    outside = sa.and_(
+        ~TrialOutcome.root_agent_job_id.in_(sa.select(own_jobs.c.job_id)),
+        ~TrialOutcome.trial_id.in_(carried),
+    )
     rows = await session.execute(
         sa.select(
             eligible.c.config_digest,

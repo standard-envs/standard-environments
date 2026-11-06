@@ -565,7 +565,10 @@ running, matched on the campaign's digest once a task scored and on its locked h
 version, effort, provider and model before that (the provider since 2026-11-03), and for a
 pooled row on a version its group admits whose model list, if any, names the model, so nobody pays for one task twice (since
 2026-10-31, on every lane). When those tasks are all that is missing, the plan answers 409
-saying a campaign is running them; a returned task or an ended campaign's task is planned.
+`{reason, campaign_id}` saying a campaign is running them, and the panel links to it. A plan
+that skips only some held tasks names that campaign as `campaign_id`, and its confirm links to it
+too. A returned task or an ended campaign's task is planned. Convert to Campaign beside Complete this round
+turns the round into a campaign with its scored tasks finished ([campaigns](../architectures/campaigns.md)).
 Both views show a round's frozen model values after its model and variant
 (`frozenSuffix`): the recorded parameters, then the load settings as the
 leaderboard publishes them, extra arguments as their fingerprint. Two rounds on one
