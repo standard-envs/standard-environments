@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the Convert sentence against round_completion.convertible_round's group filter"
   details: "PR 1547: the Convert sentence now says only groups every reader sees carry, excluding groups awaiting security review."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T16:25:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Converting a round claim sentence against campaigns._claim's gap_first ordering and start_campaign's _Join.first"
+  details: "PR 1547 review round 2: a converted start claims the round's missing tasks before tasks it covered on another setup."

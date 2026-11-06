@@ -173,6 +173,8 @@ class _Join:
     max_tasks: int | None = None
     #: A converted round's tasks, the only ones its start may claim.
     only: frozenset[UUID] | None = None
+    #: The ones the round misses, claimed before a task it covered on another setup.
+    first: frozenset[UUID] = frozenset()
 
 
 def _launch_target(run: RunGroupLaunchRequest) -> tuple[str, str]:
@@ -473,11 +475,14 @@ async def _claim(
         if join.only is not None
         else members.c.ordinal.between(join.from_ordinal, join.to_ordinal)
     )
+    gap_first = sa.case(
+        (members.c.task_id == sa.any_(uuid_array(join.first)), 0), else_=1
+    )
     open_tasks = (
         sa.select(*fields.values())
         .select_from(members)
         .where(wanted_here, ~taken)
-        .order_by(members.c.ordinal)
+        .order_by(gap_first, members.c.ordinal)
     )
     wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
     tasks: list[tuple[UUID, int]] = []
@@ -883,6 +888,7 @@ async def start_campaign(
         run=body.run,
         max_tasks=body.max_tasks,
         only=converting.tasks() if converting is not None else None,
+        first=frozenset(converting.missing) if converting is not None else frozenset(),
     )
     try:
         # The launch locks the published benchmark FOR SHARE, so an unpublish either

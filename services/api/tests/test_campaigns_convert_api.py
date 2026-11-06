@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER
@@ -401,11 +402,12 @@ async def test_a_community_round_carries_no_trial_of_a_private_group(
     assert states == dict.fromkeys(task_ids, "claimed")
 
 
+@pytest.mark.parametrize("pledge", [None, 1], ids=("every-task", "one-task"))
 async def test_a_pooled_row_carries_only_trials_of_the_campaigns_release(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, pledge
 ) -> None:
     """A row pooling two CLI releases converts on one, and a campaign publishes one
-    release, so a task scored on the other release stays open to run again."""
+    release, so a task scored on the other stays open; a short pledge takes the gap."""
     benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
     task_ids = [task.task_id for task in tasks]
     group_id = str(uuid4())
@@ -460,6 +462,7 @@ async def test_a_pooled_row_carries_only_trials_of_the_campaigns_release(
                 "round_number": 1,
                 "group_id": group_id,
             },
+            **({"max_tasks": pledge} if pledge else {}),
         ),
         headers=as_user(OTHER),
     )
@@ -469,7 +472,9 @@ async def test_a_pooled_row_carries_only_trials_of_the_campaigns_release(
         tile.task_id: tile.state
         for tile in await _cells(session, converted.json()["campaign_id"])
     }
-    assert states == dict.fromkeys(task_ids, "claimed")
+    scored, missing = task_ids
+    assert states[missing] == "claimed"
+    assert states.get(scored, "open") == ("claimed" if pledge is None else "open")
 
 
 async def test_a_saved_comparisons_round_pledges_its_own_missing_task(

@@ -241,6 +241,7 @@ export class CampaignDuplicateError extends ApiRequestError {
 
 /** A refused round to convert, naming the campaign that already holds it when one does. */
 export class CampaignHeldError extends ApiRequestError {
+  /** Keep the refusal's reason and the holding campaign the panel links to. */
   constructor(
     message: string,
     readonly campaignId: string | null,
