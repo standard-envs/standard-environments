@@ -942,6 +942,16 @@ it("rereads the members when a run group settles, and not on a timer", async () 
   }
 });
 
+it("reads the members once when the benchmark opens on groups that had already settled", async () => {
+  serve([member(1)]);
+  const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([runGroupWith(0, "settled-before-open")]));
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  await waitFor(() => expect(groups).toHaveBeenCalled());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(customBenchmarksApi.fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
+});
+
 // Code review, PR 577: settlement was inferred from a group leaving the first page,
 // so a group first seen finished, or pushed off by newer ones, was missed or early.
 it("rereads the members for a group first seen finished, once", async () => {
@@ -1876,18 +1886,19 @@ it("refreshes an open leaderboard when its watched run settles", async () => {
   }
 });
 
-it("refreshes an in-flight leaderboard when the first group read is already settled", async () => {
+it("lets a running leaderboard read finish when the first group read is already settled", async () => {
   serve([member(1)]);
   let finishGroups!: (value: ReturnType<typeof groupPage>) => void;
   vi.spyOn(runGroupsApi, "fetchRunGroups").mockImplementationOnce(() => new Promise((resolve) => { finishGroups = resolve; }));
+  let finishLeaderboard!: (value: Awaited<ReturnType<typeof leaderboardApi.fetchBenchmarkLeaderboard>>) => void;
   const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard")
-    .mockImplementationOnce(() => new Promise(() => {}))
-    .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false });
+    .mockImplementationOnce(() => new Promise((resolve) => { finishLeaderboard = resolve; }));
   renderDetail("leaderboard");
   await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
   await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
-  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2));
+  await act(async () => { finishLeaderboard({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false }); });
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(leaderboard).toHaveBeenCalledTimes(1);
 });
 
 it("shows shared tasks without benchmark mutation controls for a viewer", async () => {

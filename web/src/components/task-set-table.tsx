@@ -84,7 +84,7 @@ export function TaskRowActions({
 }) {
   return (
     <span className="flex gap-1.5">
-      <Link href={taskPageHref(task.id)}>
+      <Link prefetch={false} href={taskPageHref(task.id)}>
         <Button size="sm">Open</Button>
       </Link>
       {canFork ? (
@@ -200,7 +200,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         onChange={() => selection.onToggle(task.id)}
                       />
                     ) : null}
-                    <Link href={taskPageHref(task.id)} className="block">
+                    <Link prefetch={false} href={taskPageHref(task.id)} className="block">
                       <span className="font-mono text-[12px] text-faint">{task.org}/</span>
                       <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
                       <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>

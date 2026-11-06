@@ -379,6 +379,7 @@ export function CompletedRunsTable({
                   <td className="px-3 py-2">
                     {row.taskId ? (
                       <Link
+                        prefetch={false}
                         href={taskPageHref(row.taskId)}
                         className="whitespace-nowrap underline"
                       >
@@ -441,10 +442,10 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2">
                   {child ? <div className="flex flex-col items-start gap-1">
-                      {detailsState === "available" ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
+                      {detailsState === "available" ? <Link prefetch={false} href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
                       {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
                     </div> : <div className="flex flex-col items-start gap-1">
-                      {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
+                      {trialIds.length === 1 && trialIds[0] ? <Link prefetch={false} href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
                       {!grouped ? <RunDeleteMenu run={first} /> : null}
                     </div>}
                 </td>

@@ -90,13 +90,13 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
         <tbody>
           {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
-              <td><Link href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
+              <td><Link prefetch={false} href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}</td>
               <td>{item.score.toFixed(4)}</td>
               <td>{leaderboardDurationLabel(item.completion_seconds)}</td>
               <td>
-                {ownerKind === "custom" && <><Link className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>{" · "}</>}
-                <Link className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
+                {ownerKind === "custom" && <><Link prefetch={false} className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>{" · "}</>}
+                <Link prefetch={false} className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
                 {item.configuration_id && <span className="block text-faint">Config {item.configuration_id.slice(7, 19)}</span>}
               </td>
             </tr>

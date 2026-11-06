@@ -486,6 +486,7 @@ function GroupRow({
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
           <div className="mt-1">
             <Link
+              prefetch={false}
               href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
               aria-label={`run group ${group.groupId}`}
               className="hover:underline"
@@ -546,6 +547,7 @@ function GroupRow({
                         aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
                       >
                         <Link
+                          prefetch={false}
                           href={`/tasks/${aggregate.taskId}`}
                           className="hover:underline"
                         >
@@ -851,15 +853,16 @@ function GroupRow({
           <ul className="grid gap-1">
             {group.children.map((child) => (
               <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
-                <Link href={`/tasks/${child.taskId}`} className="hover:underline">
+                <Link prefetch={false} href={`/tasks/${child.taskId}`} className="hover:underline">
                   {taskLabel(child.taskId)}
                 </Link>
                 {child.currentJobId === null ? (
-                  <Link href={`/tasks/${child.taskId}`} className="hover:underline">
+                  <Link prefetch={false} href={`/tasks/${child.taskId}`} className="hover:underline">
                     executions of {child.jobId.slice(0, 8)}
                   </Link>
                 ) : (
                   <Link
+                    prefetch={false}
                     href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
                     className="hover:underline"
                   >
@@ -915,6 +918,7 @@ function GroupRow({
                         </Chip>
                         <span>
                           <Link
+                            prefetch={false}
                             href={`/tasks/${execution.taskId}`}
                             className="hover:underline"
                           >
@@ -923,6 +927,7 @@ function GroupRow({
                           · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                         </span>
                         <Link
+                          prefetch={false}
                           href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
                           className="hover:underline"
                         >

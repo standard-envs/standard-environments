@@ -430,6 +430,7 @@ function RunRow({
             )}
             {run.retryOfJobId ? (
               <Link
+                prefetch={false}
                 href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
                 onClick={(event) => event.stopPropagation()}
               >
@@ -438,6 +439,7 @@ function RunRow({
             ) : null}
             {run.retryOfTrialId ? (
               <Link
+                prefetch={false}
                 href={`/trials/${run.retryOfTrialId}`}
                 onClick={(event) => event.stopPropagation()}
               >
@@ -449,6 +451,7 @@ function RunRow({
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
           {href ? (
             <Link
+              prefetch={false}
               href={href}
               className="hover:underline"
               onClick={(event) => event.stopPropagation()}
@@ -459,7 +462,7 @@ function RunRow({
             runTaskLabel(run)
           )}
           {logsHref ? (
-            <Link href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
+            <Link prefetch={false} href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
               Execution logs
             </Link>
           ) : null}
@@ -522,6 +525,7 @@ function RunRow({
             </Button>
           ) : own && run.replacedByJobId ? (
             <Link
+              prefetch={false}
               href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
               className="font-mono text-[10.5px] text-muted underline"
               onClick={(event) => event.stopPropagation()}
