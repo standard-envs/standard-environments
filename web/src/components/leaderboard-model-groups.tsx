@@ -129,7 +129,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   // The summary names a first save the opening read predates; undefined is not known yet, null is no setup.
   const settingsId = summaryQuery.data ? summaryQuery.data.settings_id ?? null
     : openingSetups.data ? openingSetups.data.settings_ids[audience] ?? null : undefined;
-  // A setup holding no groups has no page to read, while its row still says when another editor adds one.
+  // A setup holding no groups has no page to read, and keeps no stored row until another editor adds one.
   const noPage = settingsId === null || summaryQuery.data?.groups.length === 0;
   const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
@@ -164,11 +164,13 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     setShown({ owner: shownOwner, seen: shownAt, stored, changedAt: !sameOwner ? 0 : shown.seen && !takenOver ? shownAt : shown.changedAt });
   }
   const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSummary = summaryQuery.refetch;
+  // That setup's first row is a change to it, not a page arriving, so it counts here though nothing was shown before.
+  const firstRow = noPage ? live.updatedAt ?? 0 : 0;
   useEffect(/** Read the saved setup again when the shown page changes; an open editor re-reads its choices, a closed one on opening. */ () => {
-    if (!changedAt) return;
+    if (!changedAt && !firstRow) return;
     void refetchSummary();
     void queryClient.invalidateQueries({ queryKey: [...ownerKey, "settings"], exact: true });
-  }, [changedAt, refetchSummary, queryClient, ownerKey]);
+  }, [changedAt, firstRow, refetchSummary, queryClient, ownerKey]);
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
   const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);

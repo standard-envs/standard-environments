@@ -107,14 +107,16 @@ it("reads no page when the saved setup holds no groups, past the fallback bounda
   expect(reads()).toHaveLength(0);
 });
 
-it("keeps the stored row of a setup holding no groups, so another editor's first group reaches the panel", async () => {
-  const replica = pageReplica(() => stored(SETUP));
+it("reads the setup again when a first row arrives for a setup holding no groups, which keeps none (store_model_setup)", async () => {
+  const replica = pageReplica(() => undefined);
   const { reads, answers } = mount({ replica, saved: { ...summary, groups: [] } });
   expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
+  expect(reads("/summary")).toHaveLength(1);
 
   answers.saved = summary;
-  await act(async () => { replica.publish(() => ({ ...stored(SETUP), computedAt: Date.now() + 60_000 })); });
+  await act(async () => { replica.publish(() => stored(SETUP)); });
   await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(reads("/summary")).toHaveLength(2);
   expect(reads()).toHaveLength(0);
 });
 

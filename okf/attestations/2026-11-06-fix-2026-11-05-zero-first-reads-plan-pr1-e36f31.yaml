@@ -173,3 +173,10 @@
   status: pass
   method: "read against the editor's waiting and failed states"
   details: "Read leaderboard-model-groups.tsx closeEditor and the two choices states, and leaderboard-model-group-manager.tsx disabled={editorOpen}, against the edited sentence."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:54:46Z"
+  kind: reread
+  status: pass
+  method: "read against the setup store and the panel"
+  details: "Read store_model_setup and refresh_model_group_settings (no groups means no page, and the row is deleted) and leaderboard-model-groups.tsx noPage and firstRow against the corrected sentence."

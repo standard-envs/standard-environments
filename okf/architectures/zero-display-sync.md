@@ -77,8 +77,8 @@ save `/default` predates. Analyze reads the same `/summary`, which loads no run 
 `visible_benchmark_group_tasks` names the tasks that ran with a subquery, on every path that calls
 it. With no setup there is no page read and no subscription, and the REST page stays off until
 the setup is known, because a disabled Zero read reports `fallbackReady`. A saved setup holding no
-groups reads no page either and keeps its subscription, so a row it still has announces another
-editor's first group. `/settings`, the only one of these that reads the evidence, runs
+groups keeps no stored row (`store_model_setup` drops it) and reads no page, but stays subscribed:
+the first row arriving means another editor added a group, so the panel re-reads `/summary`. `/settings`, the only one of these that reads the evidence, runs
 once when the editor opens, and the editor mounts on an answer newer than the click; while that
 read runs or after it fails the panel offers Close, because the panel toggle is disabled while a
 draft is open. As Standard's
