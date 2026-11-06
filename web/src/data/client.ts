@@ -26,6 +26,7 @@ import type {
   CredentialDraft,
   CredentialPatch,
   CredentialOption,
+  CredentialUsage,
   CriteriaSet,
   EndpointCreated,
   EndpointDraft,
@@ -1791,6 +1792,81 @@ export async function setDefaultCredential(
       { method: "PUT" },
     ),
   );
+}
+
+const credentialUsageWireSchema = z.object({
+  credential_id: z.string().uuid(),
+  status: z.enum(["ok", "unavailable", "unsupported"]),
+  detail: z.string(),
+  windows: z.array(
+    z.object({
+      label: z.string().min(1),
+      used_percent: z.number(),
+      remaining_percent: z.number(),
+      resets_at: z.string().datetime({ offset: true }).nullable(),
+    }),
+  ),
+  balance: z
+    .object({
+      amount: z.string().min(1),
+      currency: z.string().min(1),
+      label: z.string().min(1),
+    })
+    .nullable(),
+  spent: z
+    .object({
+      amount: z.string().min(1),
+      currency: z.string().min(1),
+      label: z.string().min(1),
+    })
+    .nullable(),
+  checked_at: z.string().datetime({ offset: true }),
+});
+
+/** One click. The response is allowance only; the server has no secret to send. */
+export async function checkCredentialUsage(): Promise<
+  readonly CredentialUsage[]
+> {
+  const response = await fetch(`${API_BASE_URL}/settings/credentials/usage`, {
+    method: "POST",
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return z.array(credentialUsageWireSchema).parse(payload).map((wire) => ({
+    credentialId: wire.credential_id,
+    status: wire.status,
+    detail: wire.detail,
+    windows: wire.windows.map((window) => ({
+      label: window.label,
+      usedPercent: window.used_percent,
+      remainingPercent: window.remaining_percent,
+      ...(window.resets_at ? { resetsAt: window.resets_at } : {}),
+    })),
+    ...(wire.balance
+      ? {
+          balance: {
+            amount: wire.balance.amount,
+            currency: wire.balance.currency,
+            label: wire.balance.label,
+          },
+        }
+      : {}),
+    ...(wire.spent
+      ? {
+          spent: {
+            amount: wire.spent.amount,
+            currency: wire.spent.currency,
+            label: wire.spent.label,
+          },
+        }
+      : {}),
+    checkedAt: wire.checked_at,
+  }));
 }
 
 const credentialModelsRefreshWireSchema = z.object({

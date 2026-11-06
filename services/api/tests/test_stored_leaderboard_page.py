@@ -35,6 +35,8 @@ from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
+from ge_api.services.sync_reads import SyncAuthorizationRequest
+from ge_api.services.sync_reads import authorize as sync_authorize
 from ge_api.testing import (
     as_user,
     build_benchmark_boards,
@@ -892,3 +894,24 @@ async def test_a_run_named_only_in_another_partition_is_covered(
     assert page.status_code == 200 and page.json()["computed_at"] is None
     owner = await _authorize_page(client, OWNER, benchmark, group_id)
     assert len(owner) == 1
+
+
+async def test_a_one_page_authorize_stays_within_ten_statements(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """A `/sync/authorize` call naming one stored page reads the viewer, the page's
+    grant and its board's mark in at most ten statements."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    body = SyncAuthorizationRequest.model_validate(
+        {"pages": [{"benchmarkId": str(benchmark.benchmark_id), "groupId": group_id}]}
+    )
+    # The endpoint's own work, without the test client's per-request queue drains.
+    with statement_log(session) as statements:
+        answer = await sync_authorize(session, OWNER, body)
+    assert answer is not None and len(answer["pages"]) == 1
+    # The test session's nested transaction adds savepoints production never runs.
+    work = [s for s in statements if "SAVEPOINT" not in s]
+    assert len(work) <= 10, "\n---\n".join(work)

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { buildModel } from "./board-model";
 import type { View } from "./board-charts";
 import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
@@ -7,7 +7,17 @@ import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
 
-afterEach(cleanup);
+// Every chart option the stand-in was handed, in render order, so a test can tell a rebuild from a reuse.
+const handed = vi.hoisted(() => [] as unknown[]);
+vi.mock("./echart", () => ({
+  /** Charts draw on canvas, which jsdom lacks; the view's own logic is what is tested. */
+  EChart: ({ label, built }: { label: string; built: { opt?: { series?: { data?: unknown[] }[] } } }) => {
+    handed.push(built);
+    return <div role="img" aria-label={label} data-rows={built.opt?.series?.[0]?.data?.length} />;
+  },
+}));
+
+afterEach(() => { cleanup(); handed.length = 0; });
 
 /** The stored fixture with a sector section shaped as `analyze_sectors` writes it. */
 function view(): View {
@@ -98,4 +108,70 @@ it("draws each share bar against the largest sector", () => {
   const { container } = render(<SectorMix v={v} />);
   const widths = [...container.querySelectorAll("i.bg-accent")].map((i) => (i as HTMLElement).style.width);
   expect(widths).toEqual(["120px", "48px", "18px"]);
+});
+
+
+it("swaps the composition table for a pie of every sector and the unlabelled, and back", () => {
+  render(<SectorMix v={view()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).getAttribute("data-rows")).toBe("4");
+  const legend = within(screen.getByRole("list", { name: "Sectors in the pie" })).getAllByRole("listitem").map((li) => li.textContent);
+  expect(legend).toEqual(["First sector61%", "Second sector24%", "Third sector9.1%", "No label6.1%"]);
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Capability inside each domain" }));
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(screen.getByRole("button", { name: "Pie chart" }).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  expect(screen.getByRole("table")).toBeTruthy();
+});
+
+it("keeps the built pie when the board re-renders with the same data, so an open hover card stays", () => {
+  const v = view();
+  const { rerender } = render(<SectorMix v={v} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  const first = handed.at(-1);
+  expect(first).toMatchObject({ h: expect.any(Number) });
+  const before = handed.length;
+  rerender(<SectorMix v={v} />);
+  expect(handed.length).toBeGreaterThan(before);
+  expect(handed.at(-1)).toBe(first);
+});
+
+it("keeps the built pie when only the lineup or pass line changes, which the pie does not read", () => {
+  const v = view();
+  const { rerender } = render(<SectorMix v={v} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  const first = handed.at(-1);
+  expect(first).toMatchObject({ h: expect.any(Number) });
+  const before = handed.length;
+  rerender(<SectorMix v={{ ...v, lineup: v.lineup.slice(0, 1), tau: "0.8" }} />);
+  expect(handed.length).toBeGreaterThan(before);
+  expect(handed.at(-1)).toBe(first);
+});
+
+it("says unlabelled tasks form the pie's No label slice, and are left out of the sector figures elsewhere", () => {
+  render(<SectorMix v={view()} />);
+  expect(screen.getByText(/2 tasks carry no label and are left out of every sector figure/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  expect(screen.getByText(/2 tasks carry no label and form the grey "No label" slice/)).toBeTruthy();
+  expect(screen.queryByText(/left out of every sector figure/)).toBeNull();
+});
+
+it("offers no pie on an axis without primaries, whose tasks count in several sectors", () => {
+  const v = view();
+  v.m.d.sectors!.axes[0].primaries = false;
+  render(<SectorMix v={v} />);
+  expect(screen.queryByRole("button", { name: "Pie chart" })).toBeNull();
+  expect(screen.getByRole("table")).toBeTruthy();
+});
+
+it("names the label columns plainly and says what each counts", () => {
+  render(<SectorMix v={view()} />);
+  // Each header holds its "?" card, so its text starts with the column's name.
+  const heads = screen.getAllByRole("columnheader").map((h) => h.textContent ?? "");
+  expect(heads[3].startsWith("Unsure labels")).toBe(true);
+  expect(heads[4].startsWith("Also tagged here")).toBe(true);
+  expect(screen.getByRole("button", { name: "About Unsure labels" })).toBeTruthy();
+  expect(screen.getAllByRole("tooltip")[0].textContent).toContain("under 75% confidence");
 });

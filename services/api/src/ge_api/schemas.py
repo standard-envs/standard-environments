@@ -69,6 +69,7 @@ from ge_api.retry_spend import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_core.credentials.usage import UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -3431,6 +3432,35 @@ class UserCredentialRead(ORMModel):
     #: The launcher's pre-filled cap for a subscription judge (442), from the
     #: same (provider, kind) registry row as the roster's credential choices.
     default_max_concurrency: int | None = None
+
+
+class UsageWindowRead(BaseModel):
+    """One plan window. `used_percent` is consumed; `remaining_percent` is left."""
+
+    label: str
+    used_percent: float
+    remaining_percent: float
+    resets_at: datetime | None = None
+
+
+class UsageBalanceRead(BaseModel):
+    """Money still available on the credential, as a decimal string."""
+
+    amount: str
+    currency: str
+    label: str
+
+
+class CredentialUsageRead(BaseModel):
+    """One credential's allowance. No field is a secret, token, or auth file."""
+
+    credential_id: UUID
+    status: UsageStatus
+    detail: str
+    windows: list[UsageWindowRead] = Field(default_factory=list)
+    balance: UsageBalanceRead | None = None
+    spent: UsageBalanceRead | None = None
+    checked_at: datetime
 
 
 class SpendLimitRead(BaseModel):

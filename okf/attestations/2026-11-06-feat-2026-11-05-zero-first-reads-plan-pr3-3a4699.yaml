@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for job_stage, user_runs, run_group_summaries, CALCULATION_VERSION, stockout, ttl_seconds, listedGroups, run_group_list, /sync/authorize, principal_for, analyze_dataset_stats, hiddenTabDisconnectDelay, datasetPage, jobs.viewport and start_marked; none matched, and the rest of each note was not read."
+  details: "Named because live-events, run-submission, zero-display-sync or analyze-board changed; none of the changed run list, group list, dataset page or authorize behavior is described here."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for job_stage, user_runs, run_group_summaries, CALCULATION_VERSION, stockout, ttl_seconds, listedGroups, run_group_list, /sync/authorize, principal_for, analyze_dataset_stats, hiddenTabDisconnectDelay, datasetPage, jobs.viewport and start_marked; none matched, and the rest of each note was not read."
+  details: "Named because live-events, run-submission, zero-display-sync or analyze-board changed; none of the changed run list, group list, dataset page or authorize behavior is described here."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for job_stage, user_runs, run_group_summaries, CALCULATION_VERSION, stockout, ttl_seconds, listedGroups, run_group_list, /sync/authorize, principal_for, analyze_dataset_stats, hiddenTabDisconnectDelay, datasetPage, jobs.viewport and start_marked; none matched, and the rest of each note was not read."
+  details: "Named because live-events, run-submission, zero-display-sync or analyze-board changed; none of the changed run list, group list, dataset page or authorize behavior is described here."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for job_stage, user_runs, run_group_summaries, CALCULATION_VERSION, stockout, ttl_seconds, listedGroups, run_group_list, /sync/authorize, principal_for, analyze_dataset_stats, hiddenTabDisconnectDelay, datasetPage, jobs.viewport and start_marked; none matched, and the rest of each note was not read."
+  details: "Named because live-events, run-submission, zero-display-sync or analyze-board changed; none of the changed run list, group list, dataset page or authorize behavior is described here."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for job_stage, user_runs, run_group_summaries, CALCULATION_VERSION, stockout, ttl_seconds, listedGroups, run_group_list, /sync/authorize, principal_for, analyze_dataset_stats, hiddenTabDisconnectDelay, datasetPage, jobs.viewport and start_marked; none matched, and the rest of each note was not read."
+  details: "Named because live-events, run-submission, zero-display-sync or analyze-board changed; none of the changed run list, group list, dataset page or authorize behavior is described here."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for job_stage, user_runs, run_group_summaries, CALCULATION_VERSION, stockout, ttl_seconds, listedGroups, run_group_list, /sync/authorize, principal_for, analyze_dataset_stats, hiddenTabDisconnectDelay, datasetPage, jobs.viewport and start_marked; none matched, and the rest of each note was not read."
+  details: "Named because live-events, run-submission, zero-display-sync or analyze-board changed; none of the changed run list, group list, dataset page or authorize behavior is described here."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/zero-first-reads-pr3"
+  at: "2026-11-06T16:03:37Z"
+  kind: reread
+  status: pass
+  method: "Read the run group summary consumer paragraph and the stock-out mark paragraph against run_group_summaries.CALCULATION_VERSION 3 and STOCKOUT_TTL_SECONDS; the rest of the note was not reread."
+  details: "The consumer still refills rows of an older shape, which version 3 triggers; the stored stockout now also carries ttl_seconds, the same 1800 s constant the paragraph names."

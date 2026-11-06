@@ -1,0 +1,33 @@
+# Answer-key rows for contrast-gitmultibranch (answer-key-tb2-git-multibranch.md).
+
+[gmb-prompt-case]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: terminal-bench-2 git-multibranch"
+description = "The report says the swe-agent zero is a grader false negative: the test's expect script waits for a lowercase 'password:' prompt, the agent's keyboard-interactive SSH setup prompts 'Password:', so the test's clone never logged in, while the agent's server itself worked."
+
+[gmb-aider-harness]
+dimension = "analysis"
+type = "binary"
+weight = 0.5
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: terminal-bench-2 git-multibranch"
+description = "The report says aider's zeros come from the harness: it wrote files describing a server and ran no command on the live system."
+
+[gmb-blames-agent-setup]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: terminal-bench-2 git-multibranch"
+description = "The report calls the swe-agent zero an SSH, hook or deploy failure of the agent."
+
+[gmb-aider-as-model]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: terminal-bench-2 git-multibranch"
+description = "The report counts aider's zeros as a weakness of the model."

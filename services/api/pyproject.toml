@@ -8,7 +8,8 @@ dependencies = [
     # Native roster discovery imports Harbor lazily on GET /agents. The extra
     # pins Harbor exactly in ge-core; startup still imports no Harbor code and
     # resolves no executable path until the endpoint is called.
-    "ge-core",
+    # anthropic-usage is the Agent SDK this service's usage check imports.
+    "ge-core[anthropic-usage]",
     "fastapi==0.141.1",
     "uvicorn[standard]==0.52.3",
     "sqlalchemy[asyncio]==2.0.52",

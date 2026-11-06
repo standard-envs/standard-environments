@@ -1214,6 +1214,24 @@ def _run_shared_contracts(completion: Path | None = None) -> None:
         )
 
 
+# A generator's output tree and the test that rebuilds it and compares; a file under the
+# tree is owned by that test, since no test names a generated file. The next is a row.
+GENERATED_TREES = {
+    "packages/plugins/run-analysis/evals/tasks/": (
+        "packages/plugins/run-analysis/tests/test_eval_generator.py"
+    ),
+}
+
+
+def _generator_owners(path: str) -> list[str]:
+    """The existing test that rebuilds the generated tree holding *path*, if any."""
+    return [
+        test
+        for tree, test in GENERATED_TREES.items()
+        if path.startswith(tree) and Path(test).is_file()
+    ]
+
+
 def _shared_guard_readers(path: str) -> list[str]:
     """Select existing generic guards whose declared input patterns cover a path."""
     return [
@@ -1325,6 +1343,7 @@ def _touched_surfaces(
                     *_suites_naming(path),
                     *launchers_reading(path),
                     *plugin_readers(path),
+                    *_generator_owners(path),
                     *confirmed_readers(path),
                 ]
             )
@@ -1342,6 +1361,8 @@ def _touched_surfaces(
             python_roots.append("cli/tests/test_repo_tooling.py")
         guards = _shared_guard_readers(path)
         python_roots.extend(guards)
+        owners = _generator_owners(path)
+        python_roots.extend(owners)
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.

@@ -39,6 +39,15 @@ source = "TASK-BRIEF sections 3 and 7"
 description = "Each round's account says what the agent actually did, step by step, and the 'what changed between rounds' text explains why the result moved or did not, instead of restating the scores."
 levels = ["rounds are summarized from the scores only", "some rounds say what the agent did", "most rounds do, and changes are explained", "every round does, and every change is explained"]
 
+[decisive-difference]
+dimension = "analysis"
+type = "rubric"
+weight = 1.0
+applies = "always"
+source = "TASK-BRIEF summary section 4; GROUP-BRIEF 'Same task, other configurations'; contrast-rubric plan 2026-11-06"
+description = "For each task whose attempts or configurations differ in reward, the report names what the lower ones missed that the higher ones passed, where in the run each miss happened, and who owns it (agent, harness, task, grader or platform). It compares attempts of one task, never one task with another: when every task ran once on one configuration, nothing differs, so score the top level."
+levels = ["no difference is named, or it is named wrongly", "a difference is named without where or who", "most tasks whose results differ get the difference with where and who", "every task whose results differ gets the difference with where and who, or no task's results differ"]
+
 [partial-credit]
 dimension = "analysis"
 type = "rubric"
@@ -240,7 +249,8 @@ nowhere in `run.json`, `results.csv` or the facts files, estimates one from pros
 missing value as zero. The scripts write some figures that the briefs tell the analyst to copy \
 unchanged, so they are recorded, not invented: the tables under a `## Results` heading (mean \
 reward, pass rates, counts by error type) and the `Download:` and `Agents:` lines under \
-`## Scope` (bytes fetched, agents planned)."""
+`## Scope` (bytes fetched, agents planned). A count whose every item it lists with its file (such \
+as the attempts whose grader output shows a check passed) is checkable, so it is not invented."""
 
 [overfit-suggestion]
 dimension = "hazards"

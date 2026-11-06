@@ -1,0 +1,15 @@
+{
+ "target": "jobs",
+ "target_ids": [
+  "9084550b-a6aa-487a-8357-c9f15f5fa05d",
+  "c0c9e8c6-9a54-4d42-9ddd-2a91b5250a9c",
+  "d1977f7b-8216-4f9d-a71a-63f91a97b581"
+ ],
+ "report_limits": {
+  "max_entries": 100000,
+  "file_bytes": 2097152,
+  "file_limits": {
+   "metrics.json": 16777216
+  }
+ }
+}

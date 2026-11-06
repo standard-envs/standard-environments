@@ -2362,6 +2362,13 @@ export function useVault(
         await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
+      // Allowance stays in the module. The list still refreshes so a rotated
+      // sign-in's health matches the token the click just stored.
+      "credentials.checkUsage": async () => {
+        const reported = await api.checkCredentialUsage();
+        await queryClient.invalidateQueries({ queryKey: credentialKey });
+        return reported;
+      },
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
       "endpoints.create": async (draft: EndpointDraft) => {

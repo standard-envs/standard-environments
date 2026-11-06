@@ -13,6 +13,7 @@ __all__ = [
     "GROK_ISSUER",
     "GrokSessionInvalid",
     "grok_access_token",
+    "grok_user_id",
     "grok_session_entry",
     "grok_session_expiry",
     "grok_trial_session",
@@ -48,6 +49,12 @@ def grok_session_entry(blob: str) -> tuple[dict[str, Any], str, dict[str, Any]]:
 def grok_access_token(blob: str) -> str:
     """The session's access token, the bearer its API calls send."""
     return str(grok_session_entry(blob)[2]["key"])
+
+
+def grok_user_id(blob: str) -> str | None:
+    """The session's user id, sent as the billing request's x-userid."""
+    raw = grok_session_entry(blob)[2].get("user_id")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
 
 
 def grok_session_expiry(blob: str) -> datetime | None:

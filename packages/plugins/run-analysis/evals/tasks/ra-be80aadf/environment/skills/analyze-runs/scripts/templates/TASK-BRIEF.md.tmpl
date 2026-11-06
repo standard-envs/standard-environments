@@ -60,7 +60,21 @@ its name starts with `draft-`; the scripts move it to its final name.
    attempts show side by side.
 3. `## The attempts`: one line per attempt: its result and its file name.
 4. `## What differed between attempts`: what each attempt did differently and why the result
-   moved or did not. With one attempt, say there was one.
+   moved or did not. With one attempt, say there was one. When rewards differ, set the lower
+   attempts beside the higher ones and name the difference that decided it:
+   - For each grader check a lower attempt missed and a higher one passed, say where the lower
+     attempt dropped it: never read, read but not judged, planned and then dropped, or done but
+     broken.
+   - Before reading a zero as a wrong answer, confirm in the grader's own output that it graded.
+     A crash, an error status or a failure in the grader's own machinery is the grader's fault,
+     not the agent's. A missing rationale is not that evidence on its own: some graders score
+     without writing one.
+   - When attempts give the same wrong answer, compare it arithmetically with the expected value
+     the grader's output states (ratio, offset, unit, denominator, base). One shared wrong value
+     points at the task's wording or its key.
+   - Name the checks that passed in some attempts and failed in others: they decide the spread.
+   - Say who owns each difference: the agent, its harness, the task, the grader or the platform.
+     Call a task or grader fault one plainly, with its evidence, so no one reads it as the agent's.
 5. `## Common failure modes`: what went wrong in more than one attempt, or "none".
 6. `## Where and how it could improve`: concrete changes to the agent setup, the task or its
    grader, or the infrastructure, each tied to something observed.
@@ -126,7 +140,8 @@ locator you cite and check that it says what you claim, including any number you
 Numbers rule: write only numbers the facts file gives you (rewards, tokens, costs, times, counts)
 or that you quote from a cited file. Do not count anything yourself, such as files changed,
 findings of a kind or steps taken; describe it in words instead ("most findings asked for
-docstrings"). A missing value is unknown, never zero.
+docstrings"). The one exception is a count whose every item you list with its file, such as
+the attempts whose grader output shows a check passed. A missing value is unknown, never zero.
 
 ## Error types
 
@@ -145,8 +160,12 @@ to check against the files, and the platform's own label is sometimes wrong.
    signal, the exception, the grader's breakdown and last lines, token counts and the file list.
 2. Read each attempt's transcript outline, named in the facts as `transcript.outline`: every
    step of the run in a line or two.
-3. Open raw files only where the outline is not enough, using the paths in the facts. For a
-   large transcript, search it or read a range of it. An in-app run stages only what the
+3. Open raw files only where the outline is not enough, using the paths in the facts. It is
+   never enough for an attempt that scored below full reward: open the grader's own output in
+   each `verifier/` folder (one per step in a multi-step trial), and the transcript where each
+   missed check should have been met, for every such attempt and for one higher attempt when the
+   entry has one. A stored score, status, exception or error code is a lead to check, never the
+   cause. For a large transcript, search it or read a range of it. An in-app run stages only what the
    platform records; `unrecorded_files` counts the rest, such as the workspace, so a file
    missing from `raw/` is not evidence the agent never wrote it.
 4. An attempt with no trial has no files. Its facts carry the job's failure reason and error text.

@@ -298,6 +298,10 @@ Every page asks a signed-out visitor to sign in; the visitor browsing of benchma
 
 My Tasks now includes Skill2Env source preview and a saved native Codex credential selector. The live selected-account catalog governs model and effort admission, and a missing default is refused. Tasks remain private after quality validation; optional sharing requests start with no selected trial evidence and await a future security approval workflow.
 
+## Check usage in Settings (2026-11-05)
+
+The credentials header has **Check usage** to the left of **Add credential**. One click asks every live credential how much plan window or credit is left and shows the answer on that row. Revoked rows are skipped. The result stays on the page until the user leaves or clicks again. It is the provider's allowance, not the platform compute books. An Anthropic sign-in uses one Claude Agent SDK turn on the stored token. Codex and grok sign-ins are included: the server calls the usage route each CLI calls, and the browser still never sees the secret. Pairs with no read say so on the row instead of showing a number.
+
 ## Task secrets in Settings (2026-10-29)
 
 The Credentials section's Hugging Face entry also lists the variable tasks read it
