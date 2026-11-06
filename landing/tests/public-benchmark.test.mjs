@@ -257,6 +257,8 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   [...root.querySelectorAll("button")].find(node => node.textContent === "Show all graded runs").click();
   const runs = zero.views[1];
   assert.equal(runs.query.args.chunk, 0);
+  runs.fire([], "complete");
+  assert.doesNotMatch(root.textContent, /Loading graded runs/);
   [...root.querySelectorAll("button")].find(node => node.textContent === "Hide all graded runs").click();
   assert.equal(runs.destroyed, true);
 });

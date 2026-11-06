@@ -798,6 +798,8 @@ heartbeat timeout instead of holding every later ask for the 30-minute limit. A 
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
 may start that idempotent workflow. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then ends on `launch_watched_groups` ("Watched groups").
+A benchmark's pass then refreshes its public listing, if it has one, in its own transaction
+(`refresh_listed`, "The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 
 Rules this sets for users: opening Analyze or a leaderboard after a change shows the last
 stored board labelled updating until the rebuild lands (custom benchmark and dataset

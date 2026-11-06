@@ -1,0 +1,144 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Those edits add the public listing and signed-out reads; searched both notes for public_benchmark and signed-out and found neither. The notes were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Those edits add the public listing and signed-out reads; searched both notes for public_benchmark and signed-out and found neither. The notes were not re-read."

@@ -24,9 +24,10 @@ export function startPublicBenchmark(root: HTMLElement, server: string, Client: 
       if (runViews.has(chunk)) continue;
       const view = zero.materialize(publicQueries.publicBenchmark.runs({ chunk })) as View;
       runViews.set(chunk, view);
-      view.addListener(rows => {
+      view.addListener((rows, result) => {
         const [part] = rows as StoredPart[];
         if (part) page.setRuns(chunk, (part.content as { runs: PublicRun[] }).runs);
+        else if (result === "complete") page.setRuns(chunk, []);
       });
     }
   });

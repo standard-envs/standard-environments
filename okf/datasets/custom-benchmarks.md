@@ -341,6 +341,34 @@ any published benchmark changes or is unpublished: migration `cbcb6d8445ff` adds
 write stamps `updated_at`, so card counts follow too. Community benchmarks count nowhere in the Library or the
 landing site's benchmark number.
 
+### The public site's listing
+
+An admin puts a published, live benchmark on the public site with `POST /custom-benchmarks/{id}/list` (the
+detail page's "List on public site") and takes it off with `POST .../unlist`. One benchmark is listed at a time:
+`set_listed` answers 409 for a second listing, naming the one listed, and for a benchmark that is not published,
+not live, or has no saved model setup. A non-admin gets the same 404 as any hidden benchmark. Unpublish, archive
+and the start of a delete close the listing, and its stored documents go with it. `listed_at` and
+`listing_refreshed_at` are admin-only fields of the benchmark read.
+
+`public_benchmarks` holds the listing and its saved setup. `public_benchmark_parts` holds the documents the page
+reads: `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member shifts
+no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
+the reads any other signed-in account gets, and writes them through closed models in
+`public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
+
+What the page hides, on every lane: owner-only runs and draft-revision runs are neither counted nor listed, as for
+any other account; the page never shows a saved model group's name or a Group column, and a row names its model,
+harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
+numbers. Details, trial links, votes, selection, task contents, files, the Queued line and the token breakdown stay
+in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
+row of several rounds shows "N rounds" under Run elapsed, as the app does.
+
+The worker refreshes a listing after a benchmark's rebuild pass (`refresh_listed`), in its own transaction: a failure
+is logged, keeps `refreshed_at`, and the next pass repairs it. A pass rewrites only the parts whose content changed.
+A leaderboard rebuild is gated on a digest of the stored page and orders, and a `runs` part on a fingerprint in the
+unpublished `source_digest` column. The `public_benchmark_status` trigger copies the setup's `scores_updating` flag
+into the `status` part at commit, so "Updating" reaches the page with nobody viewing the app.
+
 ## Forking
 
 `POST /forks` takes up to `FORK_BATCH_LIMIT` (50) execution-authorized task ids and, optionally, a target: an

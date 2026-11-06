@@ -14,6 +14,8 @@ Every named query filters by the allowed subset the API answers, carried in the 
 
 Named query registry: `analyses.files`, `leaderboards.page`, `tasks.get`, `tasks.viewport`, `tasks.display`, `trials.get`, `trials.viewport`, `trials.display`, `jobs.get`, `jobs.viewport`, `runGroups.get`, and `runGroups.viewport`. General catalog discovery, capability flags, mutation controls and historical transcript chunks stay in REST. Prepared content requires projector version 1; trial metadata also requires scrub version 1. Source/scrub changes delete stale projections transactionally before replacement. Vendor usage telemetry is disabled by the launcher. Zero 1.10 also disables client analytics internally. Both legacy schema features are disabled; the app's default legacy permission set grants no rows. `ZERO_ENABLE_CRUD_MUTATIONS=false`, and the query server has no mutate handler.
 
+A request with no bearer takes its own branch in `handler.ts`: `public-schema.ts` names the one table and the two queries a signed-out client may read (`publicBenchmark.page`, `publicBenchmark.runs`), the answer is built with no call to Python, and any other name is 401. `landing/src/lib/public-benchmark/schema.ts` is a byte-equal copy, held by `tests/public-schema.test.ts`.
+
 `schema.ts`, `queries.ts` and `kinds.ts` are shared with the web client. `kinds.ts` lists the resource kinds the handler sends to the permission endpoint and the context list each fills; the next kind is a row there and a row in the API's `READ_KINDS` (`services/api/src/ge_api/services/sync_reads.py`). The web consumer validates the stored page with its runtime schema.
 
 ## Cloud SQL connection
