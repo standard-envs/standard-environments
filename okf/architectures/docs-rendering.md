@@ -29,7 +29,8 @@ not fetched until opened.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. Plain diagram labels may contain words such as data or file;
+remain supported. Plain diagram labels and descriptions may contain web addresses and words such as
+data or file;
 resource directives remain rejected before rendering. An attribute mixing local
 and external URLs is removed whole;
 local-only markers remain. A failed runtime load can be retried by a later diagram;
