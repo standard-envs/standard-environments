@@ -107,7 +107,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     if (ids === undefined) return Response.json({error: 'Invalid query arguments'}, {status: 400});
     for (const id of ids) resources.set(`${row.kind}:${id}`, {kind: row.kind, id});
   }
-  if (resources.size > 100 || pages.size > 8 || lists.size > 8) return Response.json({error: 'Too many resources'}, {status: 400});
+  if (resources.size > 100 || pages.size > 8) return Response.json({error: 'Too many resources'}, {status: 400});
   const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
     headers: {'Content-Type': 'application/json', Authorization: bearer},
     body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {}),

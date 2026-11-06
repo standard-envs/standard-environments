@@ -10,7 +10,7 @@ const requestSchema = z.object({
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),
   pages: z.array(pageSelection).max(8).optional(),
   // A source's run group list, answered by the REST list's rule.
-  group_lists: z.array(groupListArgs).max(8).optional(),
+  group_lists: z.array(groupListArgs).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 

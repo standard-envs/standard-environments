@@ -155,7 +155,8 @@ class SyncAuthorizationRequest(BaseModel):
     pages: list[PageSelection | DatasetPageSelection | ModelPageSelection] = Field(
         default_factory=list, max_length=8
     )
-    group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=8)
+    # Uncapped: no measured load asks for one; a Zero request names at most 100 queries.
+    group_lists: list[GroupListSelection] = Field(default_factory=list)
 
 
 def signing_key(settings: ApiSettings) -> str:

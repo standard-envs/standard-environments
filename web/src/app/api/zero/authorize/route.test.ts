@@ -71,6 +71,21 @@ it("passes a source's run group list through the bridge, answered by the list gr
   }));
 });
 
+it("forwards every source list a Zero request names: the bridge sets no count of its own", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
+  const sources = Array.from({ length: 9 }, (_, i) => ({ datasetId: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}` }));
+  const fetch = vi.fn(async () => Response.json({ user_id: "alice", pages: [], allowed: [] }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
+    body: JSON.stringify(["transform", sources.map((args, i) => ({ id: `q${i}`, name: "runGroups.forSource", args: [args] }))]) }),
+  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  expect(response.status).toBe(200);
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
+    body: JSON.stringify({ resources: [], group_lists: sources }),
+  }));
+});
+
 it("forwards every resource kind a Zero query names, analyses included", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [] }));
@@ -93,7 +108,6 @@ it("rejects every malformed stored-page request without forwarding a partial aut
     { resources, pages: [selection], user_id: "admin" },
     { resources, comparisons: [selection] },
     { resources, group_lists: [{ datasetId: resources[0].id, customBenchmarkId: resources[0].id }] },
-    { resources, group_lists: Array(9).fill({ datasetId: resources[0].id }) },
   ]) {
     expect((await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify(body) }))).status).toBe(400);
   }
