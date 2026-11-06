@@ -1,7 +1,7 @@
 ---
 type: runbook
-title: "Source polling inventories"
-description: "Review recurring Python, JavaScript, TypeScript, Astro and shell waits."
+title: "Source and configuration polling inventories"
+description: "Review recurring source waits and deployment configuration."
 resource: "scripts/polling_policy.py"
 tags: [runbook, testing, polling]
 sources:
@@ -11,23 +11,25 @@ sources:
   - "scripts/polling_guard/python.py"
   - "scripts/polling_guard/javascript.py"
   - "scripts/polling_guard/shell.py"
+  - "scripts/polling_guard/config.py"
+  - "cli/tests/test_polling_guard_config.py"
   - "cli/tests/test_polling_guard_shell.py"
   - "cli/tests/test_polling_guard_javascript.py"
   - "cli/tests/test_polling_guard_python.py"
   - "cli/tests/test_polling_guard_contract.py"
 ---
 
-This stage scans indexed runtime files in one selected language and compares candidates with the
-reviewed rows in `scripts/polling_policy.json`. Run
+This stage scans indexed runtime files in one selected language and compares
+candidates with the reviewed rows in `scripts/polling_policy.json`. Run
 `uv run python scripts/polling_policy.py --language python --inventory` to print
 candidates, or choose `--language javascript` for JavaScript, TypeScript and Astro.
 Omit `--inventory` to compare the selected language with the ledger. The explicit
 language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
 
-Automatic pre-push enforcement and deployment configuration remain pending. The Shell
-scanner checks Python string literals under their owner; docstrings are excluded. A matching row does not
-approve an outstanding polling implementation. Reasons identify removal debt,
+Automatic whole-runtime pre-push enforcement remains pending. The shell scanner
+checks Python string literals under their owner; docstrings are excluded.
+A matching row does not approve an outstanding polling implementation. Reasons identify removal debt,
 retry, expiry, resource sampling, event batching, security or blocking work.
 
 Python AST traversal recognizes named schedules, loop sleeps and timed waits.
@@ -42,8 +44,8 @@ enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
 comments. Deferred callbacks do not inherit the loop that registers them; Promise
-executors run immediately. Environment settings remain outside this stage, including production Zero
-authorization configuration.
+executors run immediately. The configuration selection owns non-Python settings,
+including retained production Zero authorization configuration.
 
 `--language shell` selects shell loops in shell scripts, extensionless shell hooks,
 Makefiles and shell-form Docker RUN/CMD/ENTRYPOINT instructions. It also selects
@@ -51,5 +53,19 @@ non-docstring Python literals with their function owner and JavaScript template
 literals with an embedded-shell owner, excluding comments and Astro HTML text.
 Python/JavaScript language selections keep their own syntax candidates separate.
 Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
-command substitutions retain their executable loops. Decoded TOML/YAML commands
-and deployment schedules arrive with the configuration stage.
+Command substitutions retain their executable loops. Decoded TOML/YAML commands
+and deployment schedules belong to the configuration selection.
+
+`--language config` selects non-Python environment settings, decoded TOML task and
+YAML run/Compose commands, Terraform scheduler resources, repeating systemd timers
+and Compose health probes. Quoted descriptions and examples do not enable settings;
+actual quoted keys and executable command substitutions remain visible. Disabled
+probes are excluded. Each schedule/probe identity retains its cadence so changing
+it requires review. These are syntax candidates: state-checking timers remain
+outstanding debt, while resource sampling and isolated proof controls retain
+source-specific reasons. Configuration rows do not remove production Zero guards.
+
+YAML folded or multiline quoted commands and escapes outside the JSON string
+subset require manual review, as do dynamic setting construction and Terraform
+schedule values computed elsewhere. The inventory records syntax candidates and
+cannot establish the absence of polling through generated code or dependencies.

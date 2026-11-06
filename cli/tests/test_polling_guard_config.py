@@ -1,0 +1,378 @@
+"""Cover decoded commands, settings, and deployment cadences."""
+
+import json
+import subprocess
+import sys
+from collections import Counter
+
+import pytest
+
+from scripts import polling_policy as policy
+from scripts.polling_guard.common import Site
+from scripts.polling_guard.config import configuration_sites
+
+
+def test_hidden_polling_configuration_is_counted() -> None:
+    """Count watchfiles polling and Zero authorization recurrence."""
+    source = (
+        "export WATCHFILES_FORCE_POLLING=true\n"
+        "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5'\n"
+        "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '5'"
+    )
+    assert sum(configuration_sites("mise.toml", source).values()) == 3
+    assert not configuration_sites("mise.toml", "WATCHFILES_FORCE_POLLING=false")
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        ("infra/run.sh", 'echo "WATCHFILES_FORCE_POLLING=true"'),
+        ("infra/job.yaml", 'description: "Example: WATCHFILES_FORCE_POLLING=true"'),
+        ("infra/job.yaml", "run: 'echo \"WATCHFILES_FORCE_POLLING=true\"'"),
+    ],
+)
+def test_quoted_configuration_examples_do_not_enable_polling(path, source):
+    """Quoted diagnostics and descriptions do not set runtime configuration."""
+    assert not configuration_sites(path, source)
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        ("infra/run.sh", 'export WATCHFILES_FORCE_POLLING="true"'),
+        ("infra/run.sh", 'echo "$(WATCHFILES_FORCE_POLLING=true run)"'),
+        ("infra/job.yaml", 'run: "export WATCHFILES_FORCE_POLLING=true"'),
+        ("infra/job.yaml", "run: 'echo \"$(WATCHFILES_FORCE_POLLING=true run)\"'"),
+        ("infra/job.yaml", '"WATCHFILES_FORCE_POLLING": "true"'),
+        (
+            "infra/job.yaml",
+            'env:\n  - name: "WATCHFILES_FORCE_POLLING"\n    value: "true"',
+        ),
+    ],
+)
+def test_quoted_configuration_values_and_commands_still_count(path, source):
+    """Real shell assignments and YAML setting keys remain visible."""
+    assert sum(configuration_sites(path, source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        ("mise.toml", "# WATCHFILES_FORCE_POLLING=true is forbidden"),
+        (
+            "services/zero/src/example.ts",
+            "// Do not set WATCHFILES_FORCE_POLLING=true here",
+        ),
+        (
+            "services/zero/src/example.ts",
+            'const example = "WATCHFILES_FORCE_POLLING=true";',
+        ),
+    ],
+)
+def test_configuration_comments_and_examples_are_not_settings(path, source):
+    """Commented settings and JavaScript example strings enable no recurrence."""
+    assert not configuration_sites(path, source)
+
+
+def test_environment_name_value_pairs_are_counted():
+    """Deployment env-list entries count just like direct mapping entries."""
+    source = "env:\n  - name: WATCHFILES_FORCE_POLLING\n    value: 'true'\n"
+    assert sum(configuration_sites("infra/deployment.yaml", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS", "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS"],
+)
+def test_zero_interval_remains_a_security_recurrence(name):
+    """Pinned Zero uses now plus zero; only undefined disables its interval."""
+    assert sum(configuration_sites("infra/example.yaml", f"{name}: 0").values()) == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS", "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS"],
+)
+def test_zero_environment_word_undefined_is_not_a_disabled_interval(name):
+    """Environment text is parsed as a numeric interval, not JavaScript undefined."""
+    assert (
+        sum(configuration_sites("infra/example.yaml", f"{name}: undefined").values())
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '[tasks.poll]\nrun = "while :; do sleep 1; done"\n',
+        "[tasks.poll]\nrun = 'while :; do sleep 1; done'\n",
+        '[tasks.poll]\nrun = """\nwhile :; do\nsleep 1\ndone\n"""\n',
+        "[tasks.poll]\nrun = '''\nwhile :; do\nsleep 1\ndone\n'''\n",
+        '[tasks.poll]\nrun = ["echo ready", "while :; do sleep 1; done"]\n',
+        'run = "while :; do sleep 1; done"\n',
+    ],
+)
+def test_toml_run_values_are_shell_commands(source):
+    """Task strings and component commands execute after TOML removes quotes."""
+    assert sum(configuration_sites("infra/tasks.toml", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"while :; do echo \\"done\\"; sleep 1; done"',
+        "'while :; do echo ''done''; sleep 1; done'",
+        "while :; do sleep 1; done",
+    ],
+)
+def test_yaml_run_values_are_shell_commands(value):
+    """Workflow scalar quotes surround the command, not its shell arguments."""
+    sites = configuration_sites(".github/workflows/example.yml", f"run: {value}\n")
+    assert sum(sites.values()) == 1
+
+
+@pytest.mark.parametrize("operator", ["==", "===", "!=", "!=="])
+def test_setting_comparisons_are_not_assignments(operator):
+    """Checks of a polling option do not enable a scheduler."""
+    assert not configuration_sites(
+        "scripts/example.mjs", f"WATCHFILES_FORCE_POLLING {operator} false"
+    )
+
+
+def test_deployment_poll_interval_is_inventoried():
+    """Temporal's literal dynamic-config interval declares recurring file reads."""
+    assert configuration_sites(
+        "infra/service.yaml", "dynamicConfigClient:\n  pollInterval: 60s\n"
+    ) == Counter({Site("infra/service.yaml", "pollInterval", "polling-config"): 1})
+
+
+def test_mise_shorthand_task_runs_shell_command():
+    """String task entries are executed; unrelated task metadata is not."""
+    source = (
+        '[tasks]\npoll = "while true; do sleep 5; done"\n[tasks.build]\n'
+        'description = "while true; do sleep 5; done"\nrun = "echo ok"\n'
+    )
+    assert sum(configuration_sites("mise.toml", source).values()) == 1
+
+
+def test_yaml_apostrophes_do_not_keep_commented_configuration():
+    """A plain scalar apostrophe cannot quote a later YAML comment."""
+    source = (
+        "- name: Wait for worker's readiness\n"
+        "  # ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: 5 is forbidden\n"
+        "- name: Report worker's readiness\n"
+        "  WATCHFILES_FORCE_POLLING: true\n"
+    )
+    assert configuration_sites("infra/example.yaml", source) == Counter(
+        {Site("infra/example.yaml", "WATCHFILES_FORCE_POLLING", "polling-config"): 1}
+    )
+
+
+@pytest.mark.parametrize("path", ["mise.toml", "infra/job.tf"])
+def test_quoted_descriptions_do_not_enable_polling_in_toml_or_terraform(path):
+    """A quoted example does not set an actual polling variable."""
+    source = 'description = "Example: WATCHFILES_FORCE_POLLING=true"\n'
+    assert not configuration_sites(path, source)
+
+
+def test_toml_run_command_keeps_quoted_executable_setting():
+    """Decoded task commands still expose actual polling assignments."""
+    source = '[tasks.watch]\nrun = "WATCHFILES_FORCE_POLLING=true ./watch"\n'
+    assert Site("mise.toml", "WATCHFILES_FORCE_POLLING", "polling-config") in (
+        configuration_sites("mise.toml", source)
+    )
+    multiline = '[tasks.watch]\nrun = """\nWATCHFILES_FORCE_POLLING=true ./watch\n"""\n'
+    assert sum(configuration_sites("mise.toml", multiline).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "test_value,disabled,count",
+    [
+        ("\n        - CMD\n        - curl\n        - /ready", "", 1),
+        ('["NONE"]', "", 0),
+        ("\n        - 'NONE'", "", 0),
+        ("[CMD, curl, /ready]", "      disable: true # intentionally off\n", 0),
+    ],
+)
+def test_compose_healthcheck_multiline_and_disabled_forms(test_value, disabled, count):
+    """Track actual probes, including multiline lists, and ignore disabled checks."""
+    source = (
+        "services:\n  web:\n    healthcheck:\n"
+        f"      test: {test_value}\n{disabled}      interval: 30s\n"
+    )
+    sites = configuration_sites("infra/compose.yaml", source)
+    assert (
+        sum(value for site, value in sites.items() if site.kind == "healthcheck")
+        == count
+    )
+    if count:
+        assert sites != configuration_sites(
+            "infra/compose.yaml", source.replace("/ready", "/other")
+        )
+
+
+@pytest.mark.parametrize("value,count", [("true", 1), ("false", 0)])
+def test_space_separated_docker_environment(value, count):
+    """Docker ENV key value declarations enable the same setting as key=value."""
+    sites = configuration_sites(
+        "images/example/Dockerfile", f"ENV WATCHFILES_FORCE_POLLING {value}\n"
+    )
+    assert sum(sites.values()) == count
+
+
+def test_terraform_scheduler_keeps_its_declared_cadence():
+    """Only scheduler resources contribute their actual schedule."""
+    path = "infra/example.tf"
+    source = (
+        '# resource "google_cloud_scheduler_job" "ignored" { schedule = "* * * * *" }\n'
+        'resource "google_cloud_run_v2_job" "other" { schedule = "* * * * *" }\n'
+        'resource "google_cloud_scheduler_job" "poll" {\n'
+        '  schedule = "0 */6 * * *"\n}\n'
+    )
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "google_cloud_scheduler_job.poll[0 */6 * * *]", "schedule"): 1}
+    )
+    assert configuration_sites(path, source) != configuration_sites(
+        path, source.replace("0 */6", "5 */6")
+    )
+
+
+def test_systemd_timer_counts_only_repeating_entries():
+    """Retain periodic cadence and ignore boot-only timer entries."""
+    path = "infra/check.timer"
+    source = "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n"
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "OnUnitActiveSec[5min]", "schedule"): 1}
+    )
+
+
+def test_typescript_type_members_are_not_runtime_configuration():
+    """Ignore declarations while retaining actual configuration assignments."""
+    path = "web/src/example.ts"
+    source = (
+        "interface Config { pollInterval: number }\n"
+        "const config = { pollInterval: 5 };\n"
+    )
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "pollInterval", "polling-config"): 1}
+    )
+
+
+def test_python_configuration_remains_owned_by_python_scanner():
+    """Avoid counting Python assignments in both component scanners."""
+    source = 'os.environ["WATCHFILES_FORCE_POLLING"] = "true"\n'
+    assert not configuration_sites("scripts/example.py", source)
+
+
+def test_configuration_language_keeps_settings_and_decoded_commands_separate(tmp_path):
+    """Config selection separates settings and decoded commands from source waits."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "job.toml").write_text(
+        '[tasks.job]\nrun="while :; do read; sleep 1; done"\n'
+    )
+    (scripts / "job.ts").write_text(
+        "const ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS = 300; setInterval(read, 1);"
+    )
+    (scripts / "env.example").write_text("WATCHFILES_FORCE_POLLING=true")
+    (scripts / "job.py").write_text("WATCHFILES_FORCE_POLLING = True\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    actual = policy.inventory(tmp_path, language="config")
+    assert actual == Counter(
+        {
+            Site("scripts/job.toml", "<shell>", "shell-loop-sleep"): 1,
+            Site(
+                "scripts/job.ts",
+                "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS",
+                "polling-config",
+            ): 1,
+            Site(
+                "scripts/env.example", "WATCHFILES_FORCE_POLLING", "polling-config"
+            ): 1,
+        }
+    )
+    assert not policy.inventory(tmp_path, language="shell")
+    assert policy.inventory(tmp_path, language="javascript") == Counter(
+        {Site("scripts/job.ts", "<module>", "interval"): 1}
+    )
+    assert policy.inventory(tmp_path, language="python") == Counter(
+        {Site("scripts/job.py", "WATCHFILES_FORCE_POLLING", "polling-config"): 1}
+    )
+
+
+def test_configuration_ledger_does_not_hide_javascript_or_shell_rows(tmp_path):
+    """The ledger separates JS settings, direct shell and decoded commands."""
+    rows = [
+        dict(
+            path=path,
+            symbol="<module>",
+            kind=kind,
+            count=1,
+            category="outstanding",
+            reason="Existing wait awaits event conversion.",
+        )
+        for path, kind in [
+            ("scripts/job.ts", "polling-config"),
+            ("scripts/job.sh", "shell-loop-sleep"),
+            ("scripts/job.yaml", "shell-loop-sleep"),
+        ]
+    ]
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"version": 1, "sites": rows}))
+    assert set(policy.read_policy(ledger, language="config")) == {
+        Site("scripts/job.ts", "<module>", "polling-config"),
+        Site("scripts/job.yaml", "<module>", "shell-loop-sleep"),
+    }
+    assert set(policy.read_policy(ledger, language="shell")) == {
+        Site("scripts/job.sh", "<module>", "shell-loop-sleep")
+    }
+    assert not policy.read_policy(ledger, language="javascript")
+
+
+def test_config_cli_has_explicit_scope_and_preserves_ledger():
+    """The config stage still requires a selected language and does not arm the hook."""
+    before = policy.POLICY.read_bytes()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(policy.ROOT / "scripts/polling_policy.py"),
+            "--language",
+            "config",
+            "--inventory",
+        ],
+        cwd=policy.ROOT.parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rows = json.loads(result.stdout)
+    assert rows and all(not row["path"].endswith(".py") for row in rows)
+    assert before == policy.POLICY.read_bytes()
+
+
+def test_configuration_inventory_matches_reviewed_rows():
+    """Configuration candidates retain reviewed identity, cadence and purpose."""
+    assert not policy.violations(
+        policy.inventory(policy.ROOT, language="config"),
+        policy.read_policy(policy.POLICY, language="config"),
+    )
+
+
+def test_config_check_cli_matches_reviewed_rows():
+    """The direct config comparison fails if any real reviewed row is retired early."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(policy.ROOT / "scripts/polling_policy.py"),
+            "--language",
+            "config",
+        ],
+        cwd=policy.ROOT.parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "candidates match" in result.stdout

@@ -197,7 +197,7 @@ def test_direct_script_uses_the_canonical_site_class(monkeypatch):
         text=True,
         check=True,
     )
-    assert "--language {python,javascript,shell}" in result.stdout
+    assert "--language {config,python,javascript,shell}" in result.stdout
 
 
 def test_python_inventory_cli_requires_explicit_scope():
@@ -215,7 +215,7 @@ def test_python_inventory_cli_requires_explicit_scope():
             sys.executable,
             str(policy.ROOT / "scripts/polling_policy.py"),
             "--language",
-            "config",
+            "all",
             "--inventory",
         ],
         cwd=policy.ROOT,

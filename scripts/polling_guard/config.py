@@ -1,0 +1,251 @@
+"""Find polling configuration, decoded commands, and deployment schedules."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+import tomllib
+from collections import Counter
+from pathlib import Path
+
+from scripts.polling_guard.common import CONFIG_NAMES, Site, closing, config_enabled
+from scripts.polling_guard.javascript import (
+    JAVASCRIPT_SUFFIXES,
+    astro_code,
+    mask_javascript,
+    mask_types,
+)
+from scripts.polling_guard.shell import mask_shell, shell_sites
+
+
+def toml_commands(source: str) -> list[str]:
+    """Decode task-table and component run commands before scanning shell syntax."""
+    try:
+        config = tomllib.loads(source)
+    except tomllib.TOMLDecodeError:
+        return [source]
+    values = [config.get("run")]
+    tasks = config.get("tasks", {})
+    if isinstance(tasks, dict):
+        values.extend(
+            task.get("run") if isinstance(task, dict) else task
+            for task in tasks.values()
+        )
+    return [
+        command
+        for value in values
+        for command in (value if isinstance(value, list) else [value])
+        if isinstance(command, str)
+    ]
+
+
+def yaml_run_commands(source: str) -> str:
+    """Decode workflow run values and Compose shell command arrays."""
+    lines = []
+    for line in source.splitlines(keepends=True):
+        command = re.fullmatch(
+            r"\s*command:\s*\[\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*,\s*"
+            r"['\"]?-c['\"]?\s*,\s*('(?:''|[^'])*'|\"(?:\\.|[^\"\\])*\")\s*\]\s*\n?",
+            line,
+        )
+        if command:
+            value = command[1]
+            if value.startswith("'"):
+                lines.append(value[1:-1].replace("''", "'") + "\n")
+            else:
+                with contextlib.suppress(json.JSONDecodeError):
+                    lines.append(json.loads(value) + "\n")
+            continue
+        match = re.fullmatch(r"\s*(?:-\s*)?run:\s*(.+?)\s*\n?", line)
+        if match and not match[1].startswith(("|", ">")):
+            value = match[1].strip()
+            double = re.match(r'"(?:\\.|[^"\\])*"', value)
+            single = re.match(r"'(?:''|[^'])*'", value)
+            if double:
+                with contextlib.suppress(json.JSONDecodeError):
+                    value = json.loads(double[0])
+            elif single:
+                value = single[0][1:-1].replace("''", "'")
+            else:
+                value = re.split(r"\s+#", value, maxsplit=1)[0]
+            lines.append(value + "\n")
+        else:
+            lines.append(line)
+    return "".join(lines)
+
+
+def deployment_sites(path: str, source: str) -> Counter[Site]:
+    """Record systemd repeating timers and Compose health probes with their cadence."""
+    sites: Counter[Site] = Counter()
+    if path.endswith(".timer"):
+        in_timer = False
+        for line in source.splitlines():
+            if line.strip().startswith("["):
+                in_timer = line.strip() == "[Timer]"
+            match = re.fullmatch(
+                r"\s*(OnUnitActiveSec|OnUnitInactiveSec|OnCalendar)\s*=\s*([^#;]+?)\s*",
+                line,
+            )
+            if in_timer and match:
+                sites[Site(path, f"{match[1]}[{match[2]}]", "schedule")] += 1
+        return sites
+    if not re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path):
+        return sites
+    lines = source.splitlines()
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"(\s*)healthcheck:\s*(?:#.*)?", line)
+        if not match:
+            continue
+        indent = len(match[1])
+        body = []
+        for item in lines[index + 1 :]:
+            if item.strip() and len(item) - len(item.lstrip()) <= indent:
+                break
+            body.append(item)
+        fields = {}
+        for offset, item in enumerate(body):
+            field = re.fullmatch(r"\s*(test|interval|disable):\s*(.*?)\s*", item)
+            if field:
+                fields[field[1]] = field[2]
+                if field[1] == "test" and not field[2]:
+                    entries = []
+                    field_indent = len(item) - len(item.lstrip())
+                    for following in body[offset + 1 :]:
+                        entry = re.fullmatch(r"\s*-\s+(.+?)\s*", following)
+                        if (
+                            not entry
+                            or len(following) - len(following.lstrip()) < field_indent
+                        ):
+                            break
+                        entries.append(entry[1])
+                    if entries:
+                        fields["test"] = "[" + ", ".join(entries) + "]"
+        test = fields.get("test", "")
+        disabled = re.fullmatch(r"true(?:\s*#.*)?", fields.get("disable", ""), re.I)
+        none = re.fullmatch(r"\[\s*(['\"]?)NONE\1\s*\](?:\s*#.*)?", test, re.I)
+        if test and not disabled and not none:
+            symbol = f"healthcheck[{fields.get('interval', '30s')};{test}]"
+            sites[Site(path, symbol, "healthcheck")] += 1
+    return sites
+
+
+def terraform_sites(path: str, source: str) -> Counter[Site]:
+    """Count Cloud Scheduler resources by name and declared cadence."""
+    sites: Counter[Site] = Counter()
+    code = re.sub(r"#[^\n]*", lambda m: " " * len(m[0]), mask_javascript(source))
+    for resource in re.finditer(
+        r'\bresource\s+"google_cloud_scheduler_job"\s+"([\w-]+)"\s*\{', source
+    ):
+        if code[resource.start() : resource.start() + len("resource")] != "resource":
+            continue
+        end = closing(code, resource.end() - 1, "{", "}")
+        body = source[resource.end() : end]
+        for cadence in re.finditer(r'\bschedule\s*=\s*("[^"\n]*"|[^\n#}]+)', body):
+            offset = resource.end() + cadence.start()
+            if code[offset : offset + len("schedule")] != "schedule":
+                continue
+            value = cadence[1].strip().strip('"')
+            sites[
+                Site(
+                    path,
+                    f"google_cloud_scheduler_job.{resource[1]}[{value}]",
+                    "schedule",
+                )
+            ] += 1
+    return sites
+
+
+def configuration_source(source: str, *, javascript: bool) -> str:
+    """Ignore comments while retaining quoted deployment values."""
+    if javascript:
+        return mask_javascript(source, strings=False)
+    return re.sub(
+        r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|#[^\n]*",
+        lambda match: (
+            re.sub(r"[^\n]", " ", match[0]) if match[0].startswith("#") else match[0]
+        ),
+        source,
+    )
+
+
+def mask_configuration_strings(source: str) -> str:
+    """Mask quoted examples while retaining quoted configuration keys."""
+
+    def masked(match: re.Match[str]) -> str:
+        """Keep a literal setting key visible at its original offset."""
+        text = match[0]
+        if text.startswith(("'''", '"""')):
+            return re.sub(r"[^\n]", " ", text)
+        if text[1:-1] in CONFIG_NAMES and source[match.end() :].lstrip().startswith(
+            (":", "=")
+        ):
+            return " " + text[1:-1] + " "
+        return mask_shell(text)
+
+    return re.sub(
+        r"(?<![\w])(?:'''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"|"
+        r"'(?:''|[^'\n])*'|\"(?:\\.|[^\"\\\n])*\")",
+        masked,
+        source,
+    )
+
+
+def configuration_sites(path: str, source: str) -> Counter[Site]:
+    """Count configuration settings, schedules, and decoded deployment commands."""
+    sites: Counter[Site] = Counter()
+    suffix = Path(path).suffix
+    if suffix == ".py":
+        return sites
+    if suffix == ".astro":
+        source = astro_code(source)
+    elif suffix == ".toml":
+        for command in toml_commands(source):
+            sites.update(shell_sites(path, command))
+    elif suffix in {".yaml", ".yml"}:
+        sites.update(shell_sites(path, yaml_run_commands(source)))
+        sites.update(deployment_sites(path, source))
+    elif suffix == ".tf":
+        sites.update(terraform_sites(path, source))
+        sites.update(shell_sites(path, source))
+    elif suffix == ".timer":
+        sites.update(deployment_sites(path, source))
+    elif Path(path).name == "Dockerfile" or Path(path).name.endswith(".Dockerfile"):
+        source = re.sub(r"\\\s*\n", " ", source)
+    javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
+    config_source = yaml_run_commands(source) if suffix in {".yaml", ".yml"} else source
+    if suffix == ".toml":
+        commands = toml_commands(source)
+        if commands != [source]:
+            config_source += "\n" + "\n".join(commands)
+    config = configuration_source(config_source, javascript=javascript)
+    code = mask_javascript(source) if javascript else config
+    if suffix in {".yaml", ".yml", ".toml", ".tf"}:
+        code = mask_configuration_strings(config)
+    elif suffix == ".sh" or not suffix:
+        code = mask_shell(config)
+    if javascript:
+        config = mask_types(config, code)
+        code = mask_types(code, code)
+    for name in CONFIG_NAMES:
+        for match in re.finditer(
+            rf"\b{re.escape(name)}['\"]?\s*(?::|=(?!=))\s*['\"]?([^\s,'\";}}]+)", config
+        ):
+            if code[
+                match.start() : match.start() + len(name)
+            ] == name and config_enabled(name, match[1]):
+                sites[Site(path, name, "polling-config")] += 1
+        for match in re.finditer(
+            rf"\bname:\s*['\"]?{re.escape(name)}['\"]?\s*\n\s*value:\s*['\"]?([^\s,'\";}}]+)",
+            config,
+        ):
+            if code[match.start() : match.start() + 5] == "name:" and config_enabled(
+                name, match[1]
+            ):
+                sites[Site(path, name, "polling-config")] += 1
+        for match in re.finditer(
+            rf"(?im)^\s*ENV\s+{re.escape(name)}\s+['\"]?([^\s,'\";}}]+)", config
+        ):
+            if config_enabled(name, match[1]):
+                sites[Site(path, name, "polling-config")] += 1
+    return sites

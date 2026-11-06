@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T09:51:07Z"
+  kind: reread
+  status: pass
+  method: "Read the staged inventory runbook, config scanner and all13 source candidate contexts; checked each source blob equals historical38c and reclassified only the bounded failed local proxy connection retry from source."
+  details: "Add explicit configuration selection, decoded commands and cadence/probe identities; automatic whole-runtime enforcement remains pending."

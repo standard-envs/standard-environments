@@ -14,6 +14,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.polling_guard.common import Site, runtime_source  # noqa: E402
+from scripts.polling_guard.config import configuration_sites  # noqa: E402
 from scripts.polling_guard.javascript import (  # noqa: E402
     JAVASCRIPT_SUFFIXES,
     scan_javascript,
@@ -24,6 +25,7 @@ from scripts.polling_guard.shell import scan_shell  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "scripts/polling_policy.json"
 LANGUAGE_SUFFIXES = {
+    "config": set(),
     "python": {".py"},
     "javascript": JAVASCRIPT_SUFFIXES | {".astro"},
     "shell": JAVASCRIPT_SUFFIXES | {".py", ".astro", ".sh", ".Dockerfile", ""},
@@ -47,6 +49,25 @@ def scan_source(path: str, source: str) -> Counter[Site]:
     return scan_javascript(path, source)
 
 
+def source_in_language(path: str, language: str) -> bool:
+    """Select a domain's inputs after shared runtime-path admission."""
+    if language == "config":
+        return Path(path).suffix != ".py"
+    return Path(path).suffix in LANGUAGE_SUFFIXES[language]
+
+
+def site_language(site: Site) -> str:
+    """Separate syntax, embedded shell and non-Python configuration rows."""
+    suffix = Path(site.path).suffix
+    if site.kind == "shell-loop-sleep":
+        return "shell" if suffix in LANGUAGE_SUFFIXES["shell"] else "config"
+    if suffix == ".py":
+        return "python"
+    if site.kind in {"polling-config", "schedule", "healthcheck"}:
+        return "config"
+    return "javascript"
+
+
 def tracked_sources(root: Path, *, language: str = "python") -> list[str]:
     """List indexed runtime files in the selected supported language."""
     result = subprocess.run(
@@ -57,7 +78,7 @@ def tracked_sources(root: Path, *, language: str = "python") -> list[str]:
             path
             for path in result.stdout.decode().split("\0")
             if path
-            and Path(path).suffix in LANGUAGE_SUFFIXES[language]
+            and source_in_language(path, language)
             and runtime_source(path, root=root)
             and (root / path).is_file()
         }
@@ -70,7 +91,9 @@ def inventory(root: Path, *, language: str = "python") -> Counter[Site]:
     for path in tracked_sources(root, language=language):
         source = (root / path).read_text()
         sites.update(
-            scan_shell(path, source)
+            configuration_sites(path, source)
+            if language == "config"
+            else scan_shell(path, source)
             if language == "shell"
             else scan_source(path, source)
         )
@@ -95,21 +118,12 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
             or row["count"] < 1
         ):
             raise ValueError(f"invalid polling policy row: {site}")
-        if (
-            not any(
-                Path(site.path).suffix in suffixes
-                for suffixes in LANGUAGE_SUFFIXES.values()
-            )
-            or not runtime_source(site.path)
-            or any(char in site.path for char in "*?[")
-        ):
+        if not runtime_source(site.path) or any(char in site.path for char in "*?["):
             raise ValueError(
                 f"policy paths must name a supported runtime file: {site.path}"
             )
         seen.add(site)
-        if (site.kind == "shell-loop-sleep") == (language == "shell") and Path(
-            site.path
-        ).suffix in LANGUAGE_SUFFIXES[language]:
+        if site_language(site) == language:
             rows[site] = row["count"]
     return rows
 
