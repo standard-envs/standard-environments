@@ -466,7 +466,7 @@ async def process_image_build(
             await session.refresh(
                 job,
                 attribute_names=["workflow_run_id", "status", "cancel_requested_at"],
-                with_for_update=True,
+                with_for_update={"key_share": True},
             )
             if job.workflow_run_id != run_id or job.status is not RunStatus.RUNNING:
                 raise store.StaleRun(
