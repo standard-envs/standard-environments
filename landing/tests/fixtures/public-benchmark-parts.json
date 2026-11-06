@@ -1,0 +1,177 @@
+[
+ {"part": "card", "digest": "card", "content": {"name": "rounds-e91a2e", "owner": "Dev Contributor", "task_count": 2}},
+ {
+  "part": "leaderboard",
+  "digest": "3fdaf502f5fd9788f9b93ea8f9e02dbd34170af83504bb53e8fb0479f5325b85",
+  "content": {
+   "name": "rounds-e91a2e",
+   "rows": [
+    {
+     "rank": 1,
+     "model": "model-a",
+     "rounds": 1,
+     "harness": "codex / 1.0.0",
+     "pass_at_1": 0.5,
+     "reasoning": "high",
+     "mean_score": 0.75,
+     "task_count": 2,
+     "unfinished": false,
+     "covered_tasks": 2,
+     "cost_estimated": false,
+     "cost_per_round": 0.5,
+     "tokens_per_round": 2400.0,
+     "completion_seconds_per_round": 120.0
+    }
+   ],
+   "orders": {
+    "cost:asc": [
+     0
+    ],
+    "rank:asc": [
+     0
+    ],
+    "cost:desc": [
+     0
+    ],
+    "model:asc": [
+     0
+    ],
+    "rank:desc": [
+     0
+    ],
+    "tasks:asc": [
+     0
+    ],
+    "model:desc": [
+     0
+    ],
+    "pass@1:asc": [
+     0
+    ],
+    "rounds:asc": [
+     0
+    ],
+    "tasks:desc": [
+     0
+    ],
+    "tokens:asc": [
+     0
+    ],
+    "harness:asc": [
+     0
+    ],
+    "pass@1:desc": [
+     0
+    ],
+    "rounds:desc": [
+     0
+    ],
+    "tokens:desc": [
+     0
+    ],
+    "harness:desc": [
+     0
+    ],
+    "reasoning:asc": [
+     0
+    ],
+    "completion:asc": [
+     0
+    ],
+    "mean_score:asc": [
+     0
+    ],
+    "reasoning:desc": [
+     0
+    ],
+    "completion:desc": [
+     0
+    ],
+    "mean_score:desc": [
+     0
+    ]
+   },
+   "task_count": 2
+  }
+ },
+ {
+  "part": "runs:0",
+  "digest": "a471ac460db2885fff249375352f09e819e98aaa063b09fb7aca30a15f0b01da",
+  "content": {
+   "runs": [
+    {
+     "cost": "$0.25",
+     "model": "openai/model-a",
+     "ran_at": "2026-11-06T07:29:57.661951Z",
+     "tokens": "1,200 total",
+     "trials": 1,
+     "grouped": false,
+     "harness": "codex 1.0.0",
+     "ordinal": 0,
+     "version": 1,
+     "pass_at_k": {
+      "1": 1.0
+     },
+     "reasoning": "high",
+     "best_grade": 1.0,
+     "elapsed_seconds": null
+    },
+    {
+     "cost": "$0.25",
+     "model": "openai/model-a",
+     "ran_at": "2026-11-06T07:29:57.661951Z",
+     "tokens": "1,200 total",
+     "trials": 1,
+     "grouped": false,
+     "harness": "codex 1.0.0",
+     "ordinal": 1,
+     "version": 1,
+     "pass_at_k": {
+      "1": 0.0
+     },
+     "reasoning": "high",
+     "best_grade": 0.5,
+     "elapsed_seconds": null
+    }
+   ]
+  }
+ },
+ {
+  "part": "status",
+  "digest": "flag",
+  "content": {
+   "updating": false,
+   "stale": false
+  }
+ },
+ {
+  "part": "tasks:0",
+  "digest": "1cfb6340d3760bfdf1d5203aad64ed0c9a58da54b57a976a70c081b66cf4ec0f",
+  "content": {
+   "tasks": [
+    {
+     "org": "dev-contributor",
+     "name": "t-a33413",
+     "title": "Task 0",
+     "domain": null,
+     "ordinal": 0,
+     "version": 1,
+     "benchmark": null,
+     "capability": null,
+     "graded_trials": 1
+    },
+    {
+     "org": "dev-contributor",
+     "name": "t-72cf5e",
+     "title": "Task 1",
+     "domain": null,
+     "ordinal": 1,
+     "version": 1,
+     "benchmark": null,
+     "capability": null,
+     "graded_trials": 1
+    }
+   ]
+  }
+ }
+]

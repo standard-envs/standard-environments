@@ -16,6 +16,8 @@ from ge_api.db.tables import (
     CustomBenchmark,
     Job,
     JobSubmission,
+    LeaderboardModelSettings,
+    PublicBenchmark,
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -276,6 +278,38 @@ async def test_an_admin_delete_holds_back_runs_a_community_reader_launched(
 
     preview = (await _preview(client, benchmark, ADMIN)).json()
     assert (preview["deletable"], preview["held_back"]) == (0, 2)
+
+
+async def test_starting_a_delete_takes_it_off_the_public_site(
+    client, session, users
+) -> None:
+    """A delete that leaves it archived over others' runs still closes the listing."""
+    benchmark, _, _ = await _seeded(session, submitted_by=STRANGER)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    settings = LeaderboardModelSettings(
+        custom_benchmark_id=benchmark.benchmark_id,
+        kind="benchmark",
+        created_by=OWNER,
+        definition={"task_ids": [], "task_families": {}},
+    )
+    session.add(settings)
+    await session.flush()
+    session.add(
+        PublicBenchmark(
+            benchmark_id=benchmark.benchmark_id,
+            settings_id=settings.id,
+            listed_by=ADMIN,
+        )
+    )
+    await session.flush()
+
+    token = (await _preview(client, benchmark, ADMIN)).json()["preview_token"]
+    confirmed = await _confirm(client, benchmark, token, ADMIN)
+
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["outcome"] == "archived"
+    assert await session.scalar(sa.select(PublicBenchmark.listing_id)) is None
 
 
 async def test_a_token_is_spent_by_one_confirmation(client, session, users) -> None:

@@ -1,13 +1,14 @@
 import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
+import {publicQueries, publicSchema} from './public-schema.ts';
 import {PAGE_QUERIES, leaderboardPageArgs, modelPageArgs, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
 
 /** Every query name a `defineQueries` tree holds, as `namespace.query`. */
-function queryNames(tree: typeof queries): string[] {
+function queryNames(tree: typeof queries | typeof publicQueries): string[] {
   return Object.entries(tree).filter(([key]) => key !== '~').flatMap(([namespace, entries]) =>
     Object.keys(entries).filter(key => key !== '~').map(key => `${namespace}.${key}`));
 }
@@ -15,6 +16,18 @@ function queryNames(tree: typeof queries): string[] {
 const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(names as [string, ...string[]]), args: z.tuple([z.unknown()]),
 })).max(100)]);
+/** What a request with no token may carry: public names only, with their one argument at most. */
+const publicRequest = z.tuple([z.literal('transform'), z.array(z.object({
+  id: z.string().max(128), name: z.enum(queryNames(publicQueries) as [string, ...string[]]), args: z.array(z.unknown()).max(1),
+})).max(100)]);
+// Review finding (no upper bound on chunk, CWE-770) does not hold: a cap still leaves every chunk
+// under it, and one visitor can open more sockets, so it would bound nothing. The control is a rate
+// limit at the edge (threat model, Public Benchmarks page), and no measured load asks for a cap.
+/** The argument each public query takes; a name not listed takes none. */
+const publicArgs: Record<string, z.ZodType> = {
+  'publicBenchmark.page': z.strictObject({listing: z.uuid()}),
+  'publicBenchmark.runs': z.strictObject({listing: z.uuid(), chunk: z.int().min(0)}),
+};
 const allowedPage = z.union([
   z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),
   z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid()}),
@@ -33,12 +46,36 @@ function namedIds(fields: string[], args: unknown): string[] | undefined {
   });
 }
 
+/** Answer a request with no token from the public queries alone, with no call to Python. Anything else
+    is refused as the token check always refused it; an empty list keeps a connected visitor connected. */
+async function handlePublicRequest(request: Request): Promise<Response> {
+  const text = await readRequestBody(request);
+  if (text === null) return Response.json({error: 'Request too large'}, {status: 413});
+  let json: unknown;
+  try {json = JSON.parse(text);} catch {return Response.json({error: 'Unauthorized'}, {status: 401});}
+  const body = publicRequest.safeParse(json);
+  if (!body.success) return Response.json({error: 'Unauthorized'}, {status: 401});
+  for (const {name, args} of body.data[1]) {
+    const shape = publicArgs[name];
+    if (shape ? !shape.safeParse(args[0]).success : args.length > 0) {
+      return Response.json({error: 'Invalid query arguments'}, {status: 400});
+    }
+  }
+  const response = await handleQueryRequest({schema: publicSchema, userID: null, body: JSON.parse(text),
+    query: new URL(request.url).searchParams,
+    handler: (name, args) => mustGetQuery(publicQueries, name).fn({args, ctx: {userId: 'anon'}})});
+  return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
+}
+
 /** Ask Python's read policies what the viewer may read now, and answer the named queries filtered to that. */
 export async function handleRequest(request: Request, authorizationURL: string, fetcher: typeof fetch = fetch,
   served: {queries: typeof queries; kinds: ReadKind[]} = {queries, kinds: READ_KINDS}): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
-  if (!bearer?.startsWith('Bearer ')) return Response.json({error: 'Unauthorized'}, {status: 401});
+  // Review (PR 1529, rate-limit anonymous client groups), kept: the owner chose the existing
+  // Zero, with a 50-visitor production load test deciding any limit (plan R18); a limit would
+  // sit at the edge, as the threat model's Public Benchmarks page entry records.
+  if (!bearer?.startsWith('Bearer ')) return handlePublicRequest(request);
   const text = await readRequestBody(request);
   if (text === null) return Response.json({error: 'Request too large'}, {status: 413});
   let json: unknown;

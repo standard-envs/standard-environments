@@ -1,0 +1,19 @@
+---
+import { SITE_NAME, ZERO_ORIGIN } from "../../lib/brand";
+/** Public Benchmarks page: the listed benchmarks as cards, and with `?listing=<id>` one benchmark's leaderboard, tasks and graded runs, live over Zero. */
+import Header from "../../components/Header.astro";
+import Base from "../../layouts/Base.astro";
+import "../../styles/blog.css";
+import "../../styles/benchmarks.css";
+---
+<Base title={`Benchmarks · ${SITE_NAME}`} description={`Live benchmark results from ${SITE_NAME}: the leaderboard, the exact task list and every graded run.`}>
+  <Header />
+  <main id="main" class="benchmarkPage" data-public-benchmark={ZERO_ORIGIN}></main>
+  <footer class="footer"><span>© 2026 {SITE_NAME}</span><p><a href="/about/">About</a></p></footer>
+  <script>
+    import { startPublicBenchmark } from "../../lib/public-benchmark/client.ts";
+
+    const root = document.querySelector<HTMLElement>("[data-public-benchmark]");
+    if (root) startPublicBenchmark(root, root.dataset.publicBenchmark!, new URLSearchParams(location.search).get("listing"));
+  </script>
+</Base>

@@ -130,6 +130,15 @@
       ]
     },
     {
+      "table": "public_benchmark_parts",
+      "columns": [
+        "digest",
+        "listing_id",
+        "part",
+        "value"
+      ]
+    },
+    {
       "table": "run_group_review_events",
       "columns": [
         "group_id",
