@@ -188,15 +188,17 @@ async def _task_documents(
 async def _fingerprints(
     session: AsyncSession, chunks: Mapping[int, Sequence[MemberRow]]
 ) -> dict[int, str]:
-    """A cheap hash per chunk of what its graded runs rest on, so only a chunk whose
-    runs, statuses, purges, rewards or projections moved goes through the app's read."""
+    """A cheap hash per chunk of what its runs rest on (places, runs, statuses, purges,
+    rewards, projections), so only a chunk where one moved goes through the read."""
     families: dict[tuple[str, str], list[int]] = {}
     for number, chunk in chunks.items():
         for member in chunk:
             family = (member.task.org, member.task.name)
             families.setdefault(family, []).append(number)
     seen: dict[int, list[list[str]]] = {
-        number: [[str(member.task.task_id) for member in chunk]]
+        number: [
+            [f"{member.membership.ordinal}:{member.task.task_id}" for member in chunk]
+        ]
         for number, chunk in chunks.items()
     }
     rows = await session.execute(

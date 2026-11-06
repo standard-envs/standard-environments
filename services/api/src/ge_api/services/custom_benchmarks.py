@@ -513,8 +513,8 @@ async def update_custom_benchmark(
 async def refresh_listings(
     session: AsyncSession, where: sa.ColumnElement[bool]
 ) -> None:
-    """Ask for a pass over each listing whose benchmark *where* picks: its card copies
-    the benchmark's and its owner's names, which no score change rewrites."""
+    """Ask for a pass over each listing whose benchmark *where* picks: its card and task
+    list copy names and taxonomy labels that no score change rewrites."""
     listed = await session.scalars(
         sa.select(PublicBenchmark.benchmark_id)
         .join(

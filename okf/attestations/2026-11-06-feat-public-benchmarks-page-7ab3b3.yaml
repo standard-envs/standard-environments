@@ -205,3 +205,10 @@
   status: pass
   method: "Read the listing paragraph and the refresh paragraph against public_benchmarks.py (_store_status), the 20261106 migration's triggers, custom_benchmarks.py (update_custom_benchmark, refresh_listings) and profile.py (save_profile); the rest of the note was not re-read."
   details: "Review round 3: a pass only creates the status part and the public_benchmark_status triggers write it after (flag change, page row insert or delete); a listed benchmark's rename or its owner's profile name change asks for a refresh."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:40:32Z"
+  kind: reread
+  status: pass
+  method: "Read the listing and refresh paragraphs against controlled_taxonomy.py (persist_controlled_taxonomy, _write_labels), public_benchmarks.py (_fingerprints), custom_benchmarks.py (refresh_listings, set_member_order) and analyze_stats.mark_member_boards; the rest of the note was not re-read."
+  details: "Review round 5: a classifier run that changes a listed member's domain or capability asks for a refresh, member edits already ask through mark_member_boards, and a runs part's fingerprint includes its members' ordinals."

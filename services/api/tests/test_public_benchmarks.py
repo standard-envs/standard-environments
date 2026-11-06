@@ -36,10 +36,14 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import public_benchmarks
+from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_published
+from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION
 
 #: One model over two tasks: enough for a complete round and a graded run per task.
 REWARDS = {"model-a": (1.0, 0.5)}
@@ -274,6 +278,94 @@ async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine
         await passing.commit()
     async with factory() as reader:
         assert (await _parts(reader, listing))["status"] == {"updating": True}
+
+
+def _expire(session, kind) -> None:
+    """Drop the cached rows of *kind* a raw statement changed, as a fresh pass reads."""
+    for row in list(session.identity_map.values()):
+        if isinstance(row, kind):
+            session.expire(row)
+
+
+async def test_runs_follow_their_tasks_when_a_save_closes_an_ordinal_gap(
+    session, users
+):
+    """A deleted member leaves a gap (`task_deletion` clears its row); a later save
+    closes it without moving a task to another chunk, and the runs move with it."""
+    listing, benchmark, *_ = await _listed(session)
+    where = {"benchmark": benchmark.benchmark_id}
+    await session.execute(
+        sa.text(
+            "UPDATE custom_benchmark_tasks SET ordinal = ordinal + 1"
+            " WHERE benchmark_id = :benchmark AND ordinal >= 1"
+        ),
+        where,
+    )
+    _expire(session, CustomBenchmarkTask)
+    await _refresh(session, listing)
+    ids = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await set_member_order(session, admin, benchmark.benchmark_id, ids, ids)
+    _expire(session, CustomBenchmarkTask)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    shown = {task["ordinal"] for task in parts["tasks:0"]["tasks"]}
+    assert shown == {0, 1}
+    assert {run["ordinal"] for run in parts["runs:0"]["runs"]} == shown
+
+
+async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
+    """The task list copies each member's domain and capability, which a classifier
+    run rewrites in place; a run that leaves them as they were asks nothing."""
+    listing, _benchmark, tasks, _ = await _listed(session)
+    task, before = tasks[0], tasks[0].domain
+    named = f"{task.org}/{task.name}"
+    report = {
+        "format_version": "ge.task-taxonomy-classification/v1",
+        "taxonomy_version": "v1",
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+        "tasks": [
+            {
+                "harbor_name": named,
+                "source_task_id": task.name,
+                "evidence_digest": "sha256:" + "6" * 64,
+                "provider": "openrouter",
+                "requested_model": "typesafe/jev-1.13",
+                "resolved_model": "typesafe/jev-1.13",
+                "fallback_reason": None,
+                "assignments": [
+                    {
+                        "axis": "domain",
+                        "key": "business_operations",
+                        "confidence": 0.98,
+                        "primary": True,
+                    },
+                    {
+                        "axis": "capability",
+                        "key": "workflow_execution",
+                        "confidence": 0.97,
+                        "primary": True,
+                    },
+                ],
+            }
+        ],
+    }
+    for asked in ({("benchmark", listing.benchmark_id)}, None):
+        session.sync_session.info.pop(REBUILD_KEY, None)
+        await persist_controlled_taxonomy(
+            session,
+            tasks=[(named, task)],
+            report=report,
+            report_digest="sha256:" + "7" * 64,
+        )
+        assert task.domain != before
+        assert session.sync_session.info.get(REBUILD_KEY) == asked
 
 
 async def test_a_draft_revision_run_appears_nowhere_and_moves_nothing(session, users):
