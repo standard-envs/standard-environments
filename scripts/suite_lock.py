@@ -9,6 +9,7 @@ import pwd
 import subprocess
 import sys
 import time
+from contextlib import suppress
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
 _CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
@@ -111,9 +112,61 @@ def make_gate_temp_dir(worktree: str | None = None) -> str:
     return path
 
 
+def clone_gate(
+    path: str,
+    command: list[str],
+    *,
+    parent_pid: int | None = None,
+    manifest: str | None = None,
+) -> int:
+    """Queue a gate on its clone's kernel lock, retaining ownership across exec."""
+    fd = _open(path)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"pre-push: waiting for verification gate: {path}", file=sys.stderr)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        if parent_pid is not None and os.getppid() != parent_pid:
+            if manifest is not None:
+                with suppress(FileNotFoundError):
+                    os.unlink(manifest)
+            return 0
+        owner = os.read(fd, 64).strip()
+        if owner.isdigit() and 0 < int(owner) < 2**31:
+            live = True
+            try:
+                os.kill(int(owner), 0)
+            except ProcessLookupError:
+                live = False
+            except PermissionError:
+                pass
+            if live:
+                print(
+                    "pre-push: live legacy shlock gate; retry after it exits",
+                    file=sys.stderr,
+                )
+                return 1
+        os.ftruncate(fd, 0)
+        os.set_inheritable(fd, True)
+        os.execvp(command[0], command)
+    finally:
+        os.close(fd)
+    return 1
+
+
 def main() -> int:
     """Run the command after `--` under the lock, with `TMPDIR` set for it."""
     argv = sys.argv[1:]
+    if argv and argv[0] == "--clone-lock":
+        if len(argv) < 6 or argv[4] != "--" or not argv[2].isdigit():
+            print(
+                "usage: suite_lock.py --clone-lock path hook-pid manifest "
+                "-- command [args...]",
+                file=sys.stderr,
+            )
+            return 2
+        return clone_gate(argv[1], argv[5:], parent_pid=int(argv[2]), manifest=argv[3])
     if argv and argv[0] == "--":
         argv = argv[1:]
     if not argv:
