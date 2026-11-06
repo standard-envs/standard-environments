@@ -29,6 +29,7 @@ from ge_api.services.run_groups import (
     stockout_read,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -45,7 +46,7 @@ FIRST_BACKOFF_SECONDS = 1.0
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 2
+CALCULATION_VERSION = 3
 
 
 def _without_prose(schema: Any) -> Any:
@@ -108,6 +109,8 @@ def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
         summary["stockout"] = read.stockout.model_dump(
             mode="json", include={"machine_type", "region", "marks"}
         )
+        # A Zero reader ages the marks itself, so the row says how long a mark lives.
+        summary["stockout"]["ttl_seconds"] = STOCKOUT_TTL_SECONDS
     summary.update(_collapsed_facts(read))
     return summary, read.model_dump(mode="json", include=set(DETAIL_FIELDS))
 

@@ -20,8 +20,9 @@ export type GroupOwnerClient = {
   modelGroupsPath: (ownerId: string) => string;
   /** The query key prefix of the owner's groups and pages, for reads and their invalidation. */
   key: (devUserId: string, ownerId: string) => readonly unknown[];
-  /** Whether Zero serves this owner's comparison pages; otherwise every read is REST. */
-  live: boolean;
+  /** The stored page Zero serves for a group of this owner, or null while only REST can read it. */
+  zeroPage: (ownerId: string, groupId: string | null, partitionId: string | null) =>
+    { benchmarkId: string; groupId: string | null; partitionId: string | null } | { datasetId: string; groupId: string; partitionId: string | null } | null;
   /** Whether a page names a saved group; a custom benchmark's default is its legacy group. */
   groupRequired: boolean;
   /** Whether a group may keep task versions apart, which needs each pool to be one run. */
@@ -57,7 +58,7 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
   custom: {
     modelGroupsPath: /** A custom benchmark's model-group route. */ (id) => `/custom-benchmarks/${encodeURIComponent(id)}/leaderboard/model-groups`,
     key: customBenchmarkKeys.leaderboard,
-    live: true,
+    zeroPage: (benchmarkId, groupId, partitionId) => ({ benchmarkId, groupId, partitionId }),
     groupRequired: false,
     separateVersions: true,
     // Called at call time, not captured at load, so a test spying on these reads sees each call.
@@ -74,7 +75,8 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
   dataset: {
     modelGroupsPath: /** A dataset's model-group route. */ (id) => `/datasets/${encodeURIComponent(id)}/leaderboard/model-groups`,
     key: (devUserId, datasetId) => ["dataset-groups", devUserId, datasetId] as const,
-    live: false,
+    // A dataset page always names its group, so none is served until one is chosen.
+    zeroPage: (datasetId, groupId, partitionId) => (groupId ? { datasetId, groupId, partitionId } : null),
     groupRequired: true,
     separateVersions: false,
     summary: (id, signal) => GROUP_OWNERS.dataset.groups(id, signal),

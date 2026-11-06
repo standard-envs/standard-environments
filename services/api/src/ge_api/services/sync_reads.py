@@ -10,7 +10,7 @@ from uuid import UUID
 import jwt
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.schemas import require_one_task_source
 from ge_api.services import signed_tokens
 from ge_api.services.analyses import (
     analysis_facts,
@@ -35,11 +36,20 @@ from ge_api.services.analyze_stats import (
     zero_readable_boards,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.dataset_groups import readable_group
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
-from ge_api.services.run_groups import evidence_readable_group_ids
+from ge_api.services.run_groups import (
+    evidence_readable_group_ids,
+    group_list_visibility,
+)
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
+from ge_api.services.stored_leaderboard import (
+    PageRequest,
+    allowed_dataset_page_ids,
+    allowed_page_ids,
+)
 from ge_api.services.task_access import visible_to
 from ge_api.services.visibility import campaign_readable, trial_readable_to
 from ge_api.settings import ApiSettings
@@ -53,6 +63,7 @@ ResourceKind = Literal[
     "trial",
     "job",
     "run_group",
+    "run_group_list",
     "analysis",
     "analysis_evidence",
     "analyze_board",
@@ -88,6 +99,26 @@ class PageSelection(BaseModel):
         }
 
 
+class DatasetPageSelection(BaseModel):
+    """A dataset group's stored page a viewer asks to read; a dataset page always names
+    its group, as its REST read does."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+    dataset_id: UUID
+    group_id: UUID
+    partition_id: str | None = Field(default=None, max_length=256)
+
+    def key(self) -> dict[str, str | None]:
+        """The selection as the endpoint answers it, so Zero can match it back."""
+        return {
+            "datasetId": str(self.dataset_id),
+            "groupId": str(self.group_id),
+            "partitionId": self.partition_id,
+        }
+
+
 class ModelPageSelection(BaseModel):
     """A model setup's stored page a viewer asks to read, with the owner kind whose
     table stores it."""
@@ -103,13 +134,33 @@ class ModelPageSelection(BaseModel):
         return {"settingsId": str(self.settings_id), "owner": self.owner}
 
 
+class GroupListSelection(BaseModel):
+    """A source whose run group list a viewer asks to read: exactly one of a dataset
+    and a custom benchmark."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "GroupListSelection":
+        """Refuse a selection naming both sources or neither, as the REST list does."""
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        return self
+
+
 class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
     resources: list[SyncResource] = Field(default_factory=list, max_length=100)
-    pages: list[PageSelection | ModelPageSelection] = Field(
+    pages: list[PageSelection | DatasetPageSelection | ModelPageSelection] = Field(
         default_factory=list, max_length=8
     )
+    # At most 100: a Zero request names no more queries (`wireRequest`, handler.ts),
+    # so a longer list came straight here (review finding, PR 1567; principal's yes).
+    group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=100)
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -279,10 +330,35 @@ async def readable_resources(
     return allowed
 
 
+async def readable_group_lists(
+    session: AsyncSession,
+    principal: Principal,
+    lists: list[GroupListSelection],
+) -> list[SyncResource]:
+    """Each asked source's run groups the viewer may list, by the REST list's rule, in
+    one read; granted as `run_group_list`, so no single-group read widens."""
+    datasets = {s.dataset_id for s in lists if s.dataset_id is not None}
+    benchmarks = {
+        s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None
+    }
+    if not datasets and not benchmarks:
+        return []
+    ids = await session.scalars(
+        sa.select(RunGroup.group_id).where(
+            sa.or_(
+                RunGroup.dataset_id.in_(datasets),
+                RunGroup.custom_benchmark_id.in_(benchmarks),
+            ),
+            *group_list_visibility(principal),
+        )
+    )
+    return [SyncResource(kind="run_group_list", id=i) for i in ids]
+
+
 async def readable_pages(
     session: AsyncSession,
     principal: Principal,
-    pages: list[PageSelection | ModelPageSelection],
+    pages: list[PageSelection | DatasetPageSelection | ModelPageSelection],
 ) -> list[dict[str, str | None]]:
     """The stored leaderboard pages the viewer may read: the id of each requested page
     when the viewer sees everything it covers, else nothing."""
@@ -295,6 +371,20 @@ async def readable_pages(
                 session, principal, selection.settings_id, selection.owner
             )
             allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+            continue
+        if isinstance(selection, DatasetPageSelection):
+            # Another user's custom group is not found, as `dataset_group_page` answers.
+            if await readable_group(
+                session, selection.dataset_id, principal, selection.group_id
+            ):
+                ids = await allowed_dataset_page_ids(
+                    session,
+                    principal,
+                    selection.dataset_id,
+                    selection.group_id,
+                    selection.partition_id,
+                )
+                allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
             continue
         try:
             benchmark = await load_owned(
@@ -315,6 +405,24 @@ async def readable_pages(
         session, [UUID(page["page_id"]) for page in allowed if page["page_id"]]
     )
     return allowed
+
+
+async def authorize(
+    session: AsyncSession, subject: str, body: SyncAuthorizationRequest
+) -> dict[str, Any] | None:
+    """What *subject* may read now of what *body* asks, or None for an identity no
+    longer active. The principal is read without locks: this writes nothing, and the
+    next re-check sees a tombstone that lands meanwhile."""
+    principal = await DatabasePrincipalRepository.read_principal(session, subject)
+    if principal is None:
+        return None
+    allowed = await readable_resources(session, principal, body.resources)
+    allowed += await readable_group_lists(session, principal, body.group_lists)
+    return {
+        "user_id": principal.user_id,
+        "allowed": [resource.model_dump(mode="json") for resource in allowed],
+        "pages": await readable_pages(session, principal, body.pages),
+    }
 
 
 async def _analysis_grants(
