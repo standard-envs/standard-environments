@@ -144,6 +144,102 @@ def test_comment_accepts_page_block_selection_and_reply_anchors():
     assert CommentIn(**base, parent_id=uuid4())
 
 
+@pytest.mark.parametrize(
+    "anchor",
+    [
+        {"block_id": ""},
+        {"block_id": "intro", "quote": "", "start": 0, "end": 1},
+        {"block_id": "intro", "quote": "x", "start": 2**31, "end": 2**31 + 1},
+        {"block_id": "intro", "quote": "x", "start": 0, "end": 2**31},
+        {"quote": "x", "start": 0, "end": 1},
+        {"parent_id": "00000000-0000-0000-0000-000000000001", "block_id": "intro"},
+    ],
+)
+def test_comment_rejects_unrepresentable_or_conflicting_anchors(anchor):
+    """Anchors identify a page, block, selection or inherited reply unambiguously."""
+    from uuid import uuid4
+
+    from ge_api.services.docs_content import CommentIn
+
+    with pytest.raises(ValueError):
+        CommentIn(revision_id=uuid4(), body="Question", **anchor)
+
+
+@pytest.mark.parametrize("kind", ["insert", "replace"])
+def test_block_proposals_reject_page_position_metadata(kind):
+    """Only new-page suggestions may choose a navigation position."""
+    from uuid import uuid4
+
+    from ge_api.services.docs_content import ProposalIn
+
+    with pytest.raises(ValueError):
+        ProposalIn(
+            kind=kind,
+            page_id=uuid4(),
+            base_revision_id=uuid4(),
+            target_block_id="intro",
+            blocks=[block()],
+            position=1,
+        )
+
+
+@pytest.mark.parametrize("kind", ["image", "divider"])
+def test_nontext_blocks_reject_hidden_inline_content(kind):
+    """Stored searchable text cannot hide inside a block that renders no text."""
+    value = {"id": "nontext", "type": kind, "content": block()["content"]}
+    if kind == "image":
+        value["props"] = {"url": "/api/ge/docs/images/" + "a" * 64}
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[value])
+    value["content"] = []
+    assert PageIn(slug="guide", title="Guide", blocks=[value])
+
+
+@pytest.mark.parametrize("header", ["headerRows", "headerCols"])
+def test_table_headers_cannot_exceed_its_dimensions(header):
+    """Header counts must describe cells that exist in the stored table."""
+    content = {"type": "tableContent", "rows": [{"cells": [[]]}], header: 2}
+    with pytest.raises(ValueError):
+        PageIn(
+            slug="guide",
+            title="Guide",
+            blocks=[{"id": "table", "type": "table", "content": content}],
+        )
+    content[header] = 1
+    assert PageIn(
+        slug="guide",
+        title="Guide",
+        blocks=[{"id": "table", "type": "table", "content": content}],
+    )
+
+
+def test_table_header_columns_include_merged_and_rowspanned_cells():
+    """Header columns count the table grid rather than physical cell objects."""
+    from ge_api.services.docs_content import table_text
+
+    assert (
+        table_text(
+            {
+                "type": "tableContent",
+                "headerCols": 3,
+                "rows": [
+                    {
+                        "cells": [
+                            {
+                                "type": "tableCell",
+                                "props": {"rowspan": 2, "colspan": 2},
+                            },
+                            [],
+                        ]
+                    },
+                    {"cells": [[]]},
+                ],
+            }
+        )
+        == "\n\n"
+    )
+
+
 @pytest.mark.parametrize("field", ["body", "quote", "block_id"])
 @pytest.mark.parametrize("bad", ["\x00", "\ud800"])
 def test_comment_rejects_strings_postgres_cannot_store(field, bad):
@@ -244,7 +340,7 @@ def test_proposal_kind_requires_its_own_metadata():
 
 
 def test_block_count_and_nesting_limits():
-    """One thousand blocks and eight nested levels are the admitted boundaries."""
+    """One thousand blocks and eight block levels are the admitted boundaries."""
     from ge_api.services.docs_content import validate_blocks
 
     assert len(validate_blocks([block(key=f"b{i}") for i in range(1000)])) == 1000

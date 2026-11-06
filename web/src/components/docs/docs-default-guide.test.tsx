@@ -262,3 +262,20 @@ it("restores a shared guide fragment as its selected passage", /** Keep the inhe
   expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:intro");
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 });
+
+it("cancels a followed target when following is disabled before metadata arrives", /** A late hierarchy must not override the user's decision. */ async () => {
+  let finish!: (value: unknown) => void;
+  requests.pages.mockImplementation(/** Delay the hierarchy response. */ () => new Promise(/** Capture the pending response. */ (resolve) => { finish = resolve; }));
+  localStorage.setItem("ge.docs.follow", "true");
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  const button = document.createElement("button"); button.dataset.docsTarget = "run-grading"; document.body.append(button);
+  fireEvent.click(button); button.remove();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
+  await waitFor(/** Wait for the delayed request to start. */ () => expect(requests.pages).toHaveBeenCalled());
+  await act(/** Deliver a guide bound to the abandoned target. */ async () => finish({ items: [{ ...metadata, id: "other", slug: "other", targets: [{ key: "run-grading", block_id: null }] }], total: 1, offset: 0, limit: 100 }));
+  await waitFor(/** Wait until the reader finishes processing metadata. */ () => expect(view.client.isFetching()).toBe(0));
+  expect(new URL(window.location.href).searchParams.get("docs")).toBe("custom-guide");
+  expect(screen.getByRole("heading", { name: "Custom guide" })).toBeVisible();
+});

@@ -67,7 +67,10 @@ export type DocsRevision = z.infer<typeof revisionSchema>;
 /** Send one authenticated documentation request through the existing API bridge. */
 export async function docsRequest(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}/docs${path}`, init);
-  const payload: unknown = await response.json().catch(/** Treat a non-JSON error body as absent. */ () => null);
+  const payload: unknown = await response.json().catch(/** Ignore invalid JSON while preserving interrupted body reads. */ (error: unknown) => {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  });
   if (!response.ok) {
     const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
     throw new ApiRequestError(typeof detail === "string" ? detail : `Documentation request failed (${response.status}).`, response.status);

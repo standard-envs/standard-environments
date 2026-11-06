@@ -17,21 +17,21 @@ function CommentForm({ page, anchor, parentId, revisionId, onDone }: {
   page: DocsPage; anchor?: DocsAnchor; parentId?: string; revisionId?: string; onDone?: () => void;
 }) {
   const [body, setBody] = useState("");
-  const bodyRef = useRef(body);
+  const editVersion = useRef(0);
   const client = useQueryClient();
   const submit = useMutation({
-    mutationFn: /** Submit the captured discussion draft. */ (submitted: { body: string; anchor?: DocsAnchor; revision: string }) => docsDiscussionMutation(`/pages/${page.id}/comments`, {
+    mutationFn: /** Submit the captured discussion draft. */ (submitted: { body: string; anchor?: DocsAnchor; revision: string; version: number }) => docsDiscussionMutation(`/pages/${page.id}/comments`, {
       revision_id: submitted.revision, ...submitted.anchor, body: submitted.body.trim(), ...(parentId ? { parent_id: parentId } : {}),
     }),
     onSuccess: /** Clear only the text actually submitted, retaining newer edits. */ async (_, submitted) => {
-      if (bodyRef.current === submitted.body) { bodyRef.current = ""; setBody(""); onDone?.(); }
+      if (editVersion.current === submitted.version) { setBody(""); onDone?.(); }
       await client.invalidateQueries({ queryKey: ["docs", "comments"] });
     },
   });
-  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); submit.mutate({ body, anchor, revision: revisionId ?? page.revision_id }); }}>
+  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); submit.mutate({ body, anchor, revision: revisionId ?? page.revision_id, version: editVersion.current }); }}>
     {anchor?.quote && <blockquote className="border-l-2 border-accent pl-3 text-xs text-muted">{anchor.quote}</blockquote>}
     <label className="block text-sm">{parentId ? "Reply" : anchor?.block_id ? "Comment on selected section" : "Comment on this page"}
-      <textarea className={`${field} mt-1`} value={body} rows={3} onChange={/** Update the comment text. */ (event) => { bodyRef.current = event.target.value; setBody(event.target.value); }} required />
+      <textarea className={`${field} mt-1`} value={body} rows={3} onChange={/** Update the comment text. */ (event) => { editVersion.current += 1; setBody(event.target.value); }} required />
     </label>
     {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
     <Button type="submit" disabled={!body.trim() || submit.isPending}>{submit.isPending ? "Posting…" : parentId ? "Post reply" : "Post comment"}</Button>
@@ -101,7 +101,7 @@ export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, chi
       <MessageSquare aria-hidden="true" size={16} /><span>Discussion ({comments.data?.pages[0]?.total ?? 0})</span><ChevronDown aria-hidden="true" size={15} className={`ml-auto transition-transform ${expanded ? "rotate-180" : ""}`} />
     </button>
     <div id={`docs-discussion-${page.id}`} hidden={!expanded} className="mt-4 space-y-4">
-    <p className="text-xs text-muted">Select a section or highlight text to anchor your comment. Contributions are visible to verified users.</p>
+    <p className="text-xs text-muted">Select a section or highlight text to anchor your comment. For content that cannot be highlighted, use its Discuss button. Contributions are visible to verified users.</p>
     <CommentForm page={page} anchor={anchor} />
     {comments.isPending && <p className="text-sm text-muted">Loading discussion…</p>}
     {comments.error && <p role="alert" className="text-sm text-err">{comments.error.message}</p>}

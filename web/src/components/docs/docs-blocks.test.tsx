@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DocsBlocks } from "./docs-blocks";
 import { docsBlockSchema } from "@/data/docs-client";
@@ -172,4 +172,20 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(screen.getByRole("rowheader", { name: "Next header" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "Next data" })).toBeInTheDocument();
   });
+});
+
+
+it("lets readers collapse a toggleable heading and its children", /** Preserve authored disclosure behavior in a read-only guide. */ () => {
+  render(<DocsBlocks blocks={[{ id: "toggle", type: "heading", props: { isToggleable: true, level: 1 }, content: [{ type: "text", text: "More detail" }], children: [{ id: "child", type: "paragraph", content: [{ type: "text", text: "Nested detail" }] }] }]} />);
+  const disclosure = screen.getByText("More detail").closest("summary");
+  expect(disclosure).not.toBeNull();
+  expect(screen.getByText("Nested detail")).toBeVisible();
+  fireEvent.click(disclosure!);
+  expect(screen.getByText("Nested detail")).not.toBeVisible();
+});
+
+it("renders an ordinary code block as text rather than a diagram", /** Keep normal code snippets readable. */ () => {
+  const view = render(<DocsBlocks blocks={[{ id: "code", type: "codeBlock", props: { language: "python" }, content: [{ type: "text", text: "print('hello')" }] }]} />);
+  expect(view.container.querySelector("pre code")).toHaveTextContent("print('hello')");
+  expect(screen.queryByRole("figure", { name: "Rendered diagram" })).not.toBeInTheDocument();
 });

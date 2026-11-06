@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
 const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), admin: false, request: vi.fn(), search: vi.fn(), select: vi.fn(), pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
-vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: vi.fn() }) }));
@@ -164,4 +164,35 @@ it("lets operators reopen never-published drafts without exposing them to reader
   state.admin = false;
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
   expect(screen.queryByRole("link", { name: "Unpublished guide" })).not.toBeInTheDocument();
+});
+
+it("preserves workspace query parameters in section links", /** Keep modified-click destinations in the same app view. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter");
+  mount();
+  const link = await screen.findByRole("link", { name: "First section" });
+  const url = new URL(link.getAttribute("href")!, window.location.href);
+  expect(url.searchParams.get("view")).toBe("qa");
+  expect(url.searchParams.get("issue")).toBe("case");
+  expect(url.searchParams.get("q")).toBe("filter");
+  expect(url.searchParams.get("docsBlock")).toBe("section");
+});
+
+it("does not report an empty catalog when hierarchy loading fails", /** Distinguish an outage from an empty published catalog. */ async () => {
+  state.pages.mockRejectedValue(new Error("Hierarchy unavailable"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Hierarchy unavailable");
+  expect(screen.queryByText("No documentation has been published yet.")).not.toBeInTheDocument();
+});
+
+it("opens a collapsed heading when selecting a nested passage", /** Make outline destinations visible inside authored disclosures. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "outer", type: "heading", props: { isToggleable: true, level: 1 }, content: [{ type: "text", text: "Outer" }], children: [{ id: "nested", type: "heading", content: [{ type: "text", text: "Nested" }] }] }] });
+  mount();
+  const link = await screen.findByRole("link", { name: "Nested" });
+  const details = screen.getByText("Outer", { selector: "h2" }).closest("details")!;
+  fireEvent.click(details.querySelector("summary")!);
+  expect(details).not.toHaveAttribute("open");
+  fireEvent.click(link);
+  expect(details).toHaveAttribute("open");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 });

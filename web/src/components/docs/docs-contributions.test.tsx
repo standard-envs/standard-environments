@@ -17,7 +17,7 @@ const state = vi.hoisted(/** Create the request test state. */ () => ({
 }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => ({ push: state.push }), usePathname: /** Return the mocked pathname. */ () => "/benchmarks" }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => ({ push: state.push }), usePathname: /** Return the mocked pathname. */ () => "/benchmarks", useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp, follow: state.follow }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), docsRequest: state.request, fetchDocsPage: state.page, fetchDocsPageById: state.page, fetchDocsPages: state.pages }));
 
@@ -61,6 +61,19 @@ beforeEach(/** Reset contributions fixtures before each test. */ () => {
   state.request.mockImplementation(/** Return the accepted page or the contribution list. */ async (path: string) => path.endsWith("/accept") ? page() : ({ items: path.startsWith("/proposals") ? [proposal()] : [], total: path.startsWith("/proposals") ? 1 : 0, limit: 30, offset: 0 }));
   window.history.replaceState(null, "", "/docs/guide");
   Element.prototype.scrollIntoView = vi.fn();
+});
+
+it("keeps discussion controls on toggle headings and their children", /** Preserve discussion alongside native toggle behavior. */ () => {
+  const select = vi.fn();
+  const { container } = render(<DocsBlocks blocks={[{ id: "heading", type: "heading", props: { level: 1, isToggleable: true }, content: [{ type: "text", text: "Heading" }], children: [{ id: "child", type: "paragraph", content: [{ type: "text", text: "Child" }] }] }]} onBlockClick={select} />);
+  const details = container.querySelector("details")!;
+  fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));
+  expect(select).toHaveBeenCalledWith("heading");
+  expect(details).toHaveAttribute("open");
+  fireEvent.click(screen.getByRole("button", { name: "Discuss this paragraph block" }));
+  expect(select).toHaveBeenCalledWith("child");
+  fireEvent.click(details.querySelector("summary")!);
+  expect(details).not.toHaveAttribute("open");
 });
 
 it("keeps discussion controls on semantic list items", /** Preserve block discussion while rendering real list markup. */ () => {

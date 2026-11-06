@@ -43,6 +43,7 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
         {page && <><option value="insert">Insert after selected section</option><option value="replace">Replace selected section</option></>}
         <option value="new_page">New page</option>
       </select></label>
+      {kind === "new_page" && page && <p className="text-xs text-muted">The new page will be nested under {page.title}.</p>}
       {kind !== "new_page" && <p className="text-xs text-muted">{blockId ? `Selected section: ${blockId}` : "Select a document section before suggesting a change."}</p>}
       {kind === "new_page" && <>
         <label className="block text-sm">Page title<input className={field} required value={title} onChange={/** Update the title setting. */ (event) => { editVersion.current += 1; setTitle(event.target.value); }} /></label>
