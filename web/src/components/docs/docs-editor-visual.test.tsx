@@ -218,6 +218,99 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     await waitFor(/** Wait until the saved recovery snapshot is cleared. */ () => expect(readDocsRecovery(auth.userId, page.id)).toBeUndefined());
   });
 
+  it("waits for an earlier editor save before restoring history", /** Restore against the revision saved by the previous editor. */ async () => {
+    const mounted = await load();
+    let finish!: (value: DocsPage) => void;
+    api.saveDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold the previous editor save. */ (resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Local first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    mounted.unmount(); api.fetchDocsPageById.mockResolvedValue(page);
+    api.fetchDocsHistory.mockResolvedValue({ items: [{ ...page, id: "old-revision", page_id: page.id, title: "Earlier guide", created_at: "2026-11-04T10:00:00Z", created_by: "operator" }], total: 1 });
+    api.restoreDocsRevision.mockResolvedValue({ ...page, title: "Earlier guide", revision_id: "restored" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<DocsEditorVisual slug={page.id} />); await screen.findByDisplayValue("Local first");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Earlier guide/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore as draft" }));
+    expect(api.restoreDocsRevision).not.toHaveBeenCalled();
+    await act(/** Complete the first editor's save. */ async () => finish({ ...page, title: "Local first", revision_id: "saved-first" }));
+    await waitFor(/** Verify the restore uses the saved base revision. */ () => expect(api.restoreDocsRevision).toHaveBeenCalledWith(page.id, "saved-first", "old-revision"));
+  });
+
+  it("keeps recovered work when the earlier save fails before restore", /** A failed prior write must not restore against a stale revision. */ async () => {
+    const mounted = await load(); let fail!: (reason: Error) => void;
+    api.saveDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold the previous save until restore begins. */ (_, reject) => { fail = reject; }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved recovery" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    mounted.unmount(); api.fetchDocsPageById.mockResolvedValue(page);
+    api.fetchDocsHistory.mockResolvedValue({ items: [{ ...page, id: "old-revision", page_id: page.id, title: "Earlier guide", created_at: "2026-11-04T10:00:00Z", created_by: "operator" }], total: 1 });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<DocsEditorVisual slug={page.id} />); await screen.findByDisplayValue("Unsaved recovery");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Earlier guide/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore as draft" }));
+    await act(/** Reject the earlier editor's pending save. */ async () => fail(new Error("Offline")));
+    expect(await screen.findByText("The previous save failed. Retry saving your draft.")).toBeVisible();
+    expect(api.restoreDocsRevision).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Unsaved recovery")).toBeVisible();
+  });
+
+  it("does not request the same history page twice", /** Rapid clicks must not hide older revisions. */ async () => {
+    await load(); let finish!: (value: unknown) => void;
+    const revision = { ...page, id: "old-revision", page_id: page.id, title: "Earlier guide", created_at: "2026-11-04T10:00:00Z", created_by: "operator" };
+    api.fetchDocsHistory.mockResolvedValueOnce({ items: [revision], total: 3 }).mockReturnValueOnce(new Promise(/** Hold the next history page. */ (resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const more = await screen.findByRole("button", { name: "Load earlier revisions" });
+    fireEvent.click(more); fireEvent.click(more);
+    expect(api.fetchDocsHistory).toHaveBeenCalledTimes(2);
+    await act(/** Release the next history page. */ async () => finish({ items: [{ ...revision, id: "older" }], total: 3 }));
+  });
+
+  it("does not navigate back after creation finishes on an abandoned form", /** A pending create cannot override later navigation. */ async () => {
+    let finish!: (value: DocsPage) => void;
+    api.createDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold creation while leaving. */ (resolve) => { finish = resolve; }));
+    const mounted = render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "new-guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    mounted.unmount();
+    await act(/** Finish creation after leaving. */ async () => finish(page));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not override an accepted link while creation is pending", /** Respect a navigation before the new page is created. */ async () => {
+    let finish!: (value: DocsPage) => void;
+    api.createDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold creation during navigation. */ (resolve) => { finish = resolve; }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "new-guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    fireEvent.click(screen.getByRole("link", { name: /Documentation/ }));
+    await act(/** Complete creation after the navigation was accepted. */ async () => finish(page));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not insert an image after an accepted editor link", /** A pending upload must not alter recovery after navigation. */ async () => {
+    await load(); let finish!: (value: string) => void;
+    api.uploadDocsImage.mockReturnValueOnce(new Promise<string>(/** Hold upload while leaving. */ (resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText("Upload documentation image"), { target: { files: [new File(["image"], "guide.png", { type: "image/png" })] } });
+    fireEvent.click(screen.getByRole("link", { name: /Close editor/ }));
+    await act(/** Complete the upload after navigation was accepted. */ async () => finish(`/api/ge/docs/images/${"a".repeat(64)}`));
+    expect(editor.insertBlocks).not.toHaveBeenCalled();
+    expect(readDocsRecovery(auth.userId, page.id)).toBeUndefined();
+  });
+
+  it("does not insert an image after the editor unmounts", /** A completed upload cannot change a detached editor. */ async () => {
+    const mounted = await load(); let finish!: (value: string) => void;
+    api.uploadDocsImage.mockReturnValueOnce(new Promise<string>(/** Hold the image upload. */ (resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText("Upload documentation image"), { target: { files: [new File(["image"], "guide.png", { type: "image/png" })] } });
+    mounted.unmount();
+    await act(/** Complete upload after leaving the editor. */ async () => finish(`/api/ge/docs/images/${"a".repeat(64)}`));
+    expect(editor.insertBlocks).not.toHaveBeenCalled();
+    expect(readDocsRecovery(auth.userId, page.id)).toBeUndefined();
+  });
+
   it("restores a historical revision as a private draft without publishing", /** Restores a historical revision as a private draft without publishing. */ async () => {
     await load();
     api.fetchDocsHistory.mockResolvedValue({ items: [{ ...page, id: "old-revision", page_id: page.id, title: "Earlier guide", created_at: "2026-11-04T10:00:00Z", created_by: "operator" }], total: 1 });
