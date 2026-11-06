@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.script import ScriptDirectory
@@ -14,10 +15,20 @@ from ge_api.db.tables import Base
 from ge_api.testing import _create_database, _drop
 
 
+@pytest.mark.parametrize("publication", ["absent", "active", "missing-role"])
 def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
-    database_url,
+    database_url, monkeypatch, publication,
 ):
-    """Preserve Docs, Worker, QA, and CLI objects across the marker upgrade."""
+    """Preserve prior schema and grant an existing Zero publication's login."""
+    from ge_api.db import zero_publication
+
+    login = "ge_missing_" + uuid4().hex if publication == "missing-role" else "pg_signal_backend"
+
+    def document():
+        """Name the isolated publication and role for the migration."""
+        return {"publication": "ge_zero_display", "zero_server_db_login": login}
+
+    monkeypatch.setattr(zero_publication, "load_document", document)
     base = sa.make_url(database_url)
     assert base.database and base.database.startswith("ge_test")
     name = f"ge_test_zero_publication_chain_{uuid4().hex[:12]}"
@@ -88,10 +99,31 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 is None
             )
+        if publication != "absent":
+            with engine.begin() as connection:
+                connection.exec_driver_sql("CREATE PUBLICATION ge_zero_display")
+        if publication == "missing-role":
+            with pytest.raises(sa.exc.ProgrammingError, match="does not exist"):
+                command.upgrade(config, "head")
+            with engine.connect() as connection:
+                assert connection.scalar(
+                    sa.text("SELECT to_regclass('public.zero_publication_revisions')")
+                ) is None
+                assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "a6d8f2c19e43"
+            return
         command.upgrade(config, "head")
         assert snapshot() == before
         assert "zero_publication_revisions" in Base.metadata.tables
         with engine.connect() as connection:
+            for column in ("name", "generation"):
+                assert connection.scalar(
+                    sa.text("SELECT has_column_privilege(:role, 'public.zero_publication_revisions', :column, 'SELECT')"),
+                    {"role": login, "column": column},
+                ) is (publication == "active")
+            assert not connection.scalar(
+                sa.text("SELECT has_table_privilege(:role, 'public.zero_publication_revisions', 'SELECT')"),
+                {"role": login},
+            )
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
                 == "b32e4c81a709"
