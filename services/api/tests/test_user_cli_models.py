@@ -323,6 +323,96 @@ async def test_overlapping_claim_transactions_share_the_principal_lease(
     assert len(second) == 1 and second[0].credential_id != first.credential_id
 
 
+async def test_claim_rechecks_after_snapshot_precedes_another_commit(
+    isolated_engine,
+) -> None:
+    """A stale candidate snapshot cannot lease a second request after a commit."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    gate_key = 78494321
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        for credential_id in (A, B):
+            await request_listing(
+                setup,
+                user_id=user_id,
+                harness="codex",
+                credential_id=credential_id,
+                version="0.159.3",
+            )
+        await setup.execute(
+            sa.text(
+                "CREATE FUNCTION ge_test_claim_barrier() RETURNS boolean "
+                "LANGUAGE plpgsql VOLATILE AS $$ BEGIN "
+                "RAISE NOTICE 'ge-cli-snapshot-barrier'; "
+                f"PERFORM pg_advisory_xact_lock({gate_key}); RETURN true; END $$"
+            )
+        )
+
+    async with sessions() as gate, sessions() as delayed:
+        await gate.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:key)"), {"key": gate_key}
+        )
+        connection = await delayed.connection()
+        raw = await connection.get_raw_connection()
+        driver = raw.driver_connection
+        reached = asyncio.Event()
+        injected = False
+
+        def on_notice(_connection, message):
+            """Signal that the server entered the scan before its row lock."""
+            if message.message == "ge-cli-snapshot-barrier":
+                reached.set()
+
+        def stall_snapshot(
+            _connection, _cursor, statement, parameters, _context, _many
+        ):
+            """Pause the candidate scan after its statement snapshot exists."""
+            nonlocal injected
+            if (
+                not injected
+                and "row_number()" in statement
+                and "candidate.requested" in statement
+            ):
+                needle = "WHERE candidate.requested"
+                assert needle in statement
+                injected = True
+                statement = statement.replace(
+                    needle, "WHERE ge_test_claim_barrier() AND candidate.requested", 1
+                )
+            return statement, parameters
+
+        driver.add_log_listener(on_notice)
+        sa.event.listen(
+            connection.sync_connection,
+            "before_cursor_execute",
+            stall_snapshot,
+            retval=True,
+        )
+        blocked = asyncio.create_task(
+            claim_listings(delayed, lease=timedelta(minutes=5), limit=2)
+        )
+        try:
+            await asyncio.wait_for(reached.wait(), 5)
+            assert injected
+            async with sessions() as first, first.begin():
+                initial = await claim_listings(
+                    first, lease=timedelta(minutes=5), limit=2
+                )
+                assert len(initial) == 1
+            await gate.rollback()
+            assert await asyncio.wait_for(blocked, 5) == []
+        finally:
+            await gate.rollback()
+            if not blocked.done():
+                blocked.cancel()
+            await asyncio.gather(blocked, return_exceptions=True)
+            sa.event.remove(
+                connection.sync_connection, "before_cursor_execute", stall_snapshot
+            )
+            driver.remove_log_listener(on_notice)
+            await delayed.rollback()
+
+
 async def test_one_slot_serves_an_older_waiter_before_a_requeued_listing(
     session,
 ) -> None:
@@ -491,6 +581,32 @@ async def test_a_claim_locks_only_the_rows_it_can_lease(isolated_engine) -> None
 
     assert len(claimed) == 1
     assert free == [user for user in users if user != claimed[0].user_id]
+
+
+async def test_principal_claim_lock_allows_another_cli_row_to_be_inserted(
+    isolated_engine,
+) -> None:
+    """Claim serialization does not block the user foreign-key check for new rows."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        await request_listing(
+            setup, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+        )
+    async with sessions() as holder:
+        assert (
+            len(await claim_listings(holder, lease=timedelta(minutes=5), limit=1)) == 1
+        )
+        async with sessions() as writer, writer.begin():
+            async with asyncio.timeout(2):
+                assert await request_listing(
+                    writer,
+                    user_id=user_id,
+                    harness="claude-code",
+                    credential_id=B,
+                    version="*",
+                )
+        await holder.rollback()
 
 
 async def test_dropping_a_credential_keeps_the_other_sign_ins(session) -> None:

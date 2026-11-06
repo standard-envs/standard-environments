@@ -17,7 +17,7 @@ from test_cli_model_listing import (
     _deps,
 )
 
-from ge_api.db.tables import UserCliModels
+from ge_api.db.tables import User, UserCliModels
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.user_cli_models import read_listing, request_listing
@@ -405,12 +405,13 @@ async def test_two_failed_leases_retire_request_without_cli_call(queue, monkeypa
     assert not queue.cli.calls
 
 
-async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue):
-    """A real row lock cannot cause an idle wait or a zero-deadline busy loop."""
+@pytest.mark.parametrize("locked", [User, UserCliModels])
+async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, locked):
+    """A principal or request lock cannot cause a zero-deadline busy loop."""
     await enqueue(queue)
     queue.allow_held_connection = True
     async with queue.deps.sessions() as holder:
-        await holder.execute(sa.select(UserCliModels).with_for_update())
+        await holder.execute(sa.select(locked).with_for_update(key_share=True))
         queue.start()
         delay, _, _ = await asyncio.wait_for(queue.idle.get(), 2)
         assert delay == 1.0

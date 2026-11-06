@@ -295,7 +295,8 @@ inserts, deletions and changes to `requested`, including lease claims and result
 The browser listener does not subscribe to this channel. Only an enabled control
 worker runs listings; its original writer still checks the credential and secret
 before saving. Each batch leases at most one request per principal and waits for
-that principal's active leases to end before claiming another. Empty queues wait
+that principal's active leases to end before claiming another. Claimers lock the
+principal before taking a fresh eligibility snapshot. Empty queues wait
 for a notice, reconnect or shutdown; blocked requests wait for their principal's
 latest active lease expiry, and failed database operations back off.
 The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked

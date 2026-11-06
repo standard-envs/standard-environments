@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.clock import database_now
+from ge_api.db.tables.identity import User
 from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -217,6 +218,7 @@ async def claim_listings(
         sa.select(
             candidate.user_id,
             candidate.harness,
+            candidate.updated_at,
             sa.func.row_number()
             .over(
                 partition_by=candidate.user_id,
@@ -246,6 +248,23 @@ async def claim_listings(
         )
         .subquery()
     )
+    # Lock principals before a fresh snapshot; the ranked query can go stale.
+    # NO KEY UPDATE leaves foreign-key checks for new CLI rows unblocked.
+    principals = list(
+        await session.scalars(
+            sa.select(User.user_id)
+            .join(
+                eligible,
+                sa.and_(User.user_id == eligible.c.user_id, eligible.c.position == 1),
+            )
+            .order_by(eligible.c.updated_at, User.user_id, eligible.c.harness)
+            .limit(limit)
+            .with_for_update(of=User, key_share=True, skip_locked=True)
+        )
+    )
+    if not principals:
+        return []
+    now = await database_now(session)
     rows = list(
         await session.scalars(
             sa.select(UserCliModels)
@@ -257,16 +276,25 @@ async def claim_listings(
                     eligible.c.position == 1,
                 ),
             )
+            .where(UserCliModels.user_id.in_(principals))
             .order_by(
                 UserCliModels.updated_at, UserCliModels.user_id, UserCliModels.harness
             )
             .limit(limit)
             .with_for_update(of=UserCliModels, skip_locked=True)
+            .params(listing_now=now)
             .execution_options(populate_existing=True)
         )
     )
     claims: list[ListingClaim] = []
     for row in rows:
+        # A concurrent writer may commit after the query's snapshot but before its lock.
+        if any(
+            request["claimed_until"] is not None
+            and datetime.fromisoformat(request["claimed_until"]) > now
+            for request in row.requested
+        ):
+            continue
         kept: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         claimed_row = False
@@ -340,12 +368,13 @@ async def next_listing_delay(session: AsyncSession) -> float | None:
     delay = await session.scalar(
         sa.select(sa.extract("epoch", deadline - sa.func.clock_timestamp()))
         .select_from(UserCliModels)
+        .join(User, User.user_id == UserCliModels.user_id)
         .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
         .order_by(deadline, UserCliModels.user_id, UserCliModels.harness)
         .limit(1)
-        # NOWAIT backs off on locked ready work; a plain read spins and
-        # SKIP LOCKED misses an unchanged unlock.
-        .with_for_update(nowait=True)
+        # NOWAIT backs off on locked principals or requests; SKIP LOCKED
+        # misses an unchanged unlock, while a plain read spins.
+        .with_for_update(of=(User, UserCliModels), key_share=True, nowait=True)
     )
     return max(0.0, float(delay)) if delay is not None else None
 
