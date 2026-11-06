@@ -541,10 +541,14 @@ def _token(secret: str) -> str:
     return "".join(secret.split())
 
 
-def _profile_scope_refused(response: httpx.Response) -> bool:
+#: A usage document is a small JSON object. Anything larger is not decoded.
+_MAX_USAGE_BODY_BYTES = 1_048_576
+
+
+def _profile_scope_refused(raw: bytes) -> bool:
     """True when Anthropic refused because the sign-in lacks `user:profile`."""
     try:
-        body = response.json()
+        body = json.loads(raw)
     except ValueError:
         return False
     error = body.get("error") if isinstance(body, Mapping) else None
@@ -555,27 +559,52 @@ def _profile_scope_refused(response: httpx.Response) -> bool:
     return isinstance(scopes, list) and "user:profile" in scopes
 
 
+async def _capped_body(response: httpx.Response) -> bytes | None:
+    """The decoded body, or None once it passes the usage-document cap."""
+    declared = response.headers.get("content-length")
+    if (
+        declared is not None
+        and declared.isdecimal()
+        and int(declared) > _MAX_USAGE_BODY_BYTES
+    ):
+        return None
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > _MAX_USAGE_BODY_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def _get_json(
     http: httpx.AsyncClient,
     url: str,
     headers: dict[str, str],
     parse: UsageParser,
 ) -> UsageRead:
-    """GET one allowance document. The body is parsed and not logged."""
+    """GET one allowance document, capped, and do not log its body."""
     try:
-        response = await http.get(url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS)
+        async with http.stream(
+            "GET", url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS
+        ) as response:
+            raw = await _capped_body(response)
+            status = response.status_code
     except httpx.HTTPError:
         return _unavailable("The provider did not answer.")
-    if response.status_code == 403 and _profile_scope_refused(response):
+    if raw is None:
+        return _unavailable("The provider did not answer.")
+    if status == 403 and _profile_scope_refused(raw):
         return _unavailable(
             "This sign-in is missing the profile scope. Connect it again."
         )
-    if response.status_code in (401, 403):
+    if status in (401, 403):
         return _unavailable("The provider rejected this credential.")
-    if not 200 <= response.status_code < 300:
-        return _unavailable(f"The provider answered {response.status_code}.")
+    if not 200 <= status < 300:
+        return _unavailable(f"The provider answered {status}.")
     try:
-        body = response.json()
+        body = json.loads(raw)
     except ValueError:
         return _unavailable("unexpected usage response")
     return parse(body)

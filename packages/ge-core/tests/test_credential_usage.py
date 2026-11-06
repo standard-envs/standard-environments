@@ -11,12 +11,14 @@ import httpx
 import pytest
 
 from ge_core.credentials.usage import (
+    _MAX_USAGE_BODY_BYTES,
     CODEX_USAGE_URL,
     GROK_BILLING_URL,
     USAGE_READERS,
     UsageBalance,
     UsageRead,
     UsageStatus,
+    _capped_body,
     _sdk_query,
     parse_anthropic_rate_limits,
     parse_cheaperinference_balance,
@@ -788,6 +790,74 @@ def test_a_scaled_zero_balance_is_zero() -> None:
     assert read.status is UsageStatus.OK
     assert read.balance is not None
     assert read.balance.amount == "0"
+
+
+async def test_an_oversized_usage_body_is_not_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A provider body past the cap is dropped before it is parsed."""
+    monkeypatch.setattr("ge_core.credentials.usage._MAX_USAGE_BODY_BYTES", 32)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """A document larger than the capped usage read."""
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "balance_infos": [
+                    {"currency": "USD", "total_balance": "1" * 80},
+                ]
+            },
+        )
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.DEEPSEEK,
+            CredentialKind.API_KEY,
+            DEEPSEEK_KEY,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider did not answer."
+
+
+async def test_a_declared_usage_length_past_the_cap_is_not_read() -> None:
+    """Content-Length over the cap ends the read before the body is consumed."""
+
+    class _Response:
+        """A response whose length header already exceeds the cap."""
+
+        headers = {"content-length": str(_MAX_USAGE_BODY_BYTES + 1)}
+
+        async def aiter_bytes(self) -> object:
+            """The body must not be consumed."""
+            raise AssertionError("the body was read")
+            yield b""
+
+    assert await _capped_body(_Response()) is None  # type: ignore[arg-type]
+
+
+async def test_a_usage_stream_stops_at_the_byte_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small Content-Length does not allow the decoded body to grow without a cap."""
+    monkeypatch.setattr("ge_core.credentials.usage._MAX_USAGE_BODY_BYTES", 32)
+
+    class _Response:
+        """Chunks that would pass a tiny declared length and then keep going."""
+
+        headers = {"content-length": "4"}
+        reads = 0
+
+        async def aiter_bytes(self) -> object:
+            """Yield fixed chunks until the caller stops."""
+            while self.reads < 10:
+                self.reads += 1
+                yield b"x" * 16
+
+    response = _Response()
+    assert await _capped_body(response) is None  # type: ignore[arg-type]
+    assert response.reads < 10
 
 
 def test_a_deepseek_balance_too_large_to_print_is_unavailable() -> None:
