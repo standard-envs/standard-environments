@@ -41,8 +41,13 @@ own paper palette and receives published live updates.
 Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions. On opening, a visible contextual control takes precedence
 over its generic route, using the last focused or clicked control when available.
+Followed controls are retained until the reader resolves a published binding; an
+unbound control leaves the selected guide alone. Incidental clicks on the workspace
+wrapper do not select a target.
 A reveal may open a safe list route and wait for its
-control; choosing another guide or leaving the destination route family cancels
+visible control; hidden controls remain pending until they become visible. Run
+setup falls back to Tasks, and Task QA can also appear on benchmark details.
+Choosing another guide or leaving the destination route family cancels
 the pending reveal. The initial route transition and navigation within that family
 keep it pending. On narrow screens the reader closes before showing the app, and
 any pending reveal guidance remains visible above the workspace. Manual selections

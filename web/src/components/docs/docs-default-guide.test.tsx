@@ -129,8 +129,8 @@ it("preserves a reader-selected passage across its app route reveal and follows 
   const benchmarks: DocsPageSummary = { ...metadata, id: "benchmarks", slug: "benchmarks", title: "Benchmark library", position: 2, targets: [{ key: "benchmarks", block_id: null }] };
   requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "tasks", block_id: null }] }, docsPageSummarySchema.parse(run), benchmarks], total: 3, offset: 0, limit: 100 });
   requests.page.mockImplementation(/** Return the guide selected by its slug. */ async (slug: string) => slug === "run-guide" ? run : slug === "benchmarks" ? { ...benchmarks, blocks: [] } : guide);
-  requests.pathname = "/tasks";
-  window.history.replaceState(null, "", "/tasks?docs=run-guide&docsBlock=agent");
+  requests.pathname = "/registry";
+  window.history.replaceState(null, "", "/registry?docs=run-guide&docsBlock=agent");
   localStorage.setItem("ge.docs.follow", "true");
   const view = openWorkspace();
   await screen.findByRole("heading", { name: "Starting a run" });
@@ -139,26 +139,26 @@ it("preserves a reader-selected passage across its app route reveal and follows 
   const destination = String(requests.push.mock.calls.at(-1)![0]);
   await act(/** Apply navigation inside React. */ async () => {
     window.history.pushState(null, "", destination);
-    requests.pathname = "/benchmarks";
+    requests.pathname = "/tasks";
     view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
   });
   await waitFor(/** Wait until the initial reads finish. */ () => expect(view.client.isFetching()).toBe(0));
   expect(screen.getByRole("heading", { name: "Starting a run" })).toBeVisible();
   const url = new URL(window.location.href);
-  expect(url.pathname).toBe("/benchmarks");
+  expect(url.pathname).toBe("/tasks");
   expect(url.searchParams.get("docs")).toBe("run-guide");
   expect(url.searchParams.get("docsBlock")).toBe("agent");
   await act(/** Apply navigation inside React. */ async () => {
-    window.history.pushState(null, "", "/tasks");
-    requests.pathname = "/tasks";
+    window.history.pushState(null, "", "/benchmarks");
+    requests.pathname = "/benchmarks";
     view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
   });
-  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Benchmark library" })).toBeVisible();
 });
 
 it.each([
   { key: "settings", destination: "/settings", routeKey: undefined },
-  { key: "run-agent", destination: "/benchmarks", routeKey: "benchmarks" },
+  { key: "run-agent", destination: "/tasks", routeKey: "tasks" },
   { key: "task-qa", destination: "/tasks", routeKey: "tasks" },
 ])("retains a mobile reader's chosen passage after revealing $key and reopening Docs", /** Retains a mobile reader's chosen passage after revealing $key and reopening Docs. */ async ({ key, destination, routeKey }) => {
   vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
@@ -209,4 +209,32 @@ it("restores the default guide and passage when Back removes the docs query", /*
   fireEvent.popState(window);
   expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
   expect(screen.getByTestId("retained-passage")).toHaveTextContent("benchmarks:");
+});
+
+
+it("keeps an unbound published guide when following an app control", /** Ignore controls with no published documentation binding. */ async () => {
+  localStorage.setItem("ge.docs.follow", "true");
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide");
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  const button = document.createElement("button"); button.dataset.docsTarget = "run-agent"; document.body.append(button);
+  fireEvent.click(button); button.remove();
+  await act(/** Flush the target-resolution effect. */ async () => { await Promise.resolve(); });
+  expect(screen.getByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(requests.page.mock.calls.map(/** Read each requested slug. */ (call) => call[0])).not.toContain("starting-runs");
+});
+
+it("replaces history when following a published target", /** Verify automatic following does not insert a Back entry. */ async () => {
+  const bound = { ...metadata, targets: [{ key: "run-grading", block_id: "intro" }] };
+  requests.pages.mockResolvedValue({ items: [bound], total: 1, offset: 0, limit: 100 });
+  requests.page.mockResolvedValue({ ...guide, ...bound });
+  localStorage.setItem("ge.docs.follow", "true");
+  window.history.replaceState(null, "", "/tasks/example?docs=custom-guide"); requests.pathname = "/tasks/example";
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  const length = window.history.length;
+  const button = document.createElement("button"); button.dataset.docsTarget = "run-grading"; document.body.append(button);
+  fireEvent.click(button); button.remove();
+  await waitFor(/** Wait for the bound passage to be selected. */ () => expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("intro"));
+  expect(window.history.length).toBe(length);
 });

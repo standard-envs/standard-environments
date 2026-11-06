@@ -3,17 +3,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), select: vi.fn(), pathname: "/benchmarks", follow: false, contextTarget: undefined as string | undefined }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), select: vi.fn(), pathname: "/benchmarks", follow: false, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", select: state.select, follow: state.follow, contextTarget: state.contextTarget, showInApp: vi.fn() }) }));
+vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: vi.fn() }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request }));
 const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(/** Reset reader fixtures before each test. */ () => {
-  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.follow = false; state.contextTarget = undefined; window.history.replaceState(null, "", "/benchmarks");
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks");
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.request.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
@@ -43,9 +43,9 @@ it("searches and selects a metadata-only match", /** Searches and selects a meta
 it("resolves a followed target after its page metadata arrives", /** Resolves a followed target after its page metadata arrives. */ async () => {
   let finish!: (value: unknown) => void;
   state.pages.mockImplementation(/** Hold the page-tree response until the test resolves it. */ () => new Promise(/** Retain the resolver for the pending request. */ (resolve) => { finish = resolve; }));
+  state.followedTarget = { key: "benchmarks", source: "/benchmarks", arrived: true };
   mount();
   await waitFor(/** Wait for the page-tree request. */ () => expect(state.pages).toHaveBeenCalled());
-  act(/** Dispatch the target event inside React. */ () => window.dispatchEvent(new CustomEvent("ge:docs-target", { detail: "benchmarks" })));
   await act(/** Resolve the pending request inside React. */ async () => finish({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1 }));
   await waitFor(/** Wait for the guide selection. */ () => expect(state.select).toHaveBeenCalledWith("guide", "section", "replace"));
 });
@@ -53,9 +53,9 @@ it("resolves a followed target after its page metadata arrives", /** Resolves a 
 it("abandons a followed target when navigation leaves its route before metadata arrives", /** Abandons a followed target when navigation leaves its route before metadata arrives. */ async () => {
   let finish!: (value: unknown) => void;
   state.pages.mockImplementation(/** Hold the page-tree response until the test resolves it. */ () => new Promise(/** Retain the resolver for the pending request. */ (resolve) => { finish = resolve; }));
+  state.followedTarget = { key: "benchmarks", source: "/benchmarks", arrived: true };
   const view = mount();
   await waitFor(/** Wait for the page-tree request. */ () => expect(state.pages).toHaveBeenCalled());
-  act(/** Dispatch the target event inside React. */ () => window.dispatchEvent(new CustomEvent("ge:docs-target", { detail: "benchmarks" })));
   state.pathname = "/settings"; window.history.pushState(null, "", "/settings");
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
   await act(/** Resolve the pending request inside React. */ async () => finish({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1 }));

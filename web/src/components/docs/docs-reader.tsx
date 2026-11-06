@@ -9,7 +9,7 @@ import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { docsKeys, docsPageSummarySchema, docsRequest, fetchDocsPage, fetchDocsPages, type DocsBlock, type DocsInline, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
-import { DOCS_TARGETS } from "@/lib/docs-targets";
+import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks } from "./docs-blocks";
@@ -66,7 +66,6 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const [searchError, setSearchError] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
-  const pendingTarget = useRef<{ key: string; source: string; arrived: boolean } | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
   useLiveSubjects(["docs"], treeKey);
@@ -82,37 +81,25 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
-    pendingTarget.current = undefined;
     docs.select(nextSlug, blockId);
     if (docs.follow) {
       const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
       const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
       const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
-      if (target) docs.showInApp(target.key);
+      const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
+      if (registered) docs.showInApp(registered.key);
     }
   }
-  /** Resolve a followed control after published bindings load. */
+  /** Resolve followed and opening contexts only from published bindings. */
   useEffect(/** Follow the latest app target after bindings load. */ () => {
-    /** Select the guide bound to the most recently followed control. */
-    function resolveTarget() {
-      const pending = pendingTarget.current;
-      const binding = pending && DOCS_TARGETS.find(/** Find the registered documentation target. */ (target) => target.key === pending.key);
-      if (pending && binding) {
-        const inDestination = pathname === binding.href || pathname.startsWith(`${binding.href}/`);
-        if (!inDestination && (pending.arrived || pathname !== pending.source)) pendingTarget.current = undefined;
-        else if (inDestination) pending.arrived = true;
-      }
-      const key = pendingTarget.current?.key ?? docs.contextTarget;
-      if (!key) return;
-      const targetPage = tree.data?.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
-      const target = targetPage?.targets.find(/** Find this page’s binding for the target. */ (item) => item.key === key);
-      if (!targetPage || !target) return;
-      pendingTarget.current = undefined;
-      docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
-    }
-    const listener = /** Record the newly followed documentation target. */ (event: Event) => { pendingTarget.current = { key: (event as CustomEvent<string>).detail, source: window.location.pathname, arrived: false }; resolveTarget(); };
-    resolveTarget(); window.addEventListener("ge:docs-target", listener);
-    return /** Remove the registered event listener. */ () => window.removeEventListener("ge:docs-target", listener);
+    const pending = docs.followedTarget;
+    if (pending && !docsTargetHostsPath(pending.key, pathname) && (pending.arrived || pathname !== pending.source)) return;
+    const key = pending?.key ?? docs.contextTarget;
+    if (!key || !tree.data) return;
+    const targetPage = tree.data.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
+    const target = targetPage?.targets.find(/** Find this page's binding for the target. */ (item) => item.key === key);
+    if (pending) docs.clearFollowedTarget();
+    if (targetPage && target) docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
   }, [docs, pathname, tree.data]);
   /** Scroll only the documentation passage, leaving the app pane in place. */
   useEffect(/** Scroll the selected documentation passage into view. */ () => {
@@ -159,7 +146,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
           <div ref={article}><DocsBlocks blocks={page.data.blocks} /></div>
           {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map(/** Offer a button to reveal this app target. */ (target) => {
             const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
-            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(target.key)}>Show {registered.label} in app</Button>;
+            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
           })}</div>}
         </div>}
     </div></section>
