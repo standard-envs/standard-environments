@@ -152,6 +152,12 @@ An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrenc
 `GE_TEST_MAX_LANES=1 git push` runs the selected gate serially, retaining each lane's
 1 GB memory and one-core allowance.
 Invalid caps fail before execution, and a cap above the budget cannot add lanes.
+The bounded runner's `--suite-lock` mode acquires the host lock after resource
+setup and target expansion. Gates and `make test-*` commands use this mode and
+hand the lock to a queued run after every active chunk has ended. No test
+processes from the two runs overlap. The recording uses the same handoff.
+The clone admission lock still spans its entire gate, so this handoff helps
+waiting host-suite commands and other clones, not pushes queued in that clone.
 The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin

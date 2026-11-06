@@ -21,6 +21,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
+if __package__ != "scripts.lanes":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.suite_lock import SuiteLock, make_gate_temp_dir
+
 
 @dataclass(frozen=True)
 class Budget:
@@ -487,17 +491,21 @@ def run(
 
 
 def main() -> int:
-    """`BUDGET TARGET... [-- PYTEST_ARGS...]`: run the targets inside the budget."""
+    """`BUDGET [--suite-lock] TARGET... [-- PYTEST_ARGS...]`: run bounded chunks."""
     argv = sys.argv[1:]
     if not argv or argv[0] not in BUDGETS:
-        print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
+        print(
+            f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} "
+            "[--suite-lock] TARGET... [-- ARGS]"
+        )
         return 2
     try:
         budget = limited_budget(BUDGETS[argv[0]])
     except ValueError as exc:
         print(f"bounded-suite: {exc}", file=sys.stderr)
         return 2
-    rest = argv[1:]
+    locked = len(argv) > 1 and argv[1] == "--suite-lock"
+    rest = argv[2:] if locked else argv[1:]
     split = rest.index("--") if "--" in rest else len(rest)
     targets, pytest_args = rest[:split], rest[split + 1 :]
     enter(budget)
@@ -510,7 +518,15 @@ def main() -> int:
         f"{budget.memory_mb} MB and {budget.cpus} cores",
         flush=True,
     )
-    return run(planned, budget, pytest_args)
+    if not locked:
+        return run(planned, budget, pytest_args)
+    os.environ["TMPDIR"] = make_gate_temp_dir()
+    suite = SuiteLock()
+    try:
+        suite.acquire()
+        return run(planned, budget, pytest_args, lock=suite)
+    finally:
+        suite.close()
 
 
 if __name__ == "__main__":

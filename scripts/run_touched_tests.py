@@ -1354,13 +1354,13 @@ def execute(
         # The hook's own runner and lock, so an older pushed tree gets the same bounds.
         run(
             [
-                *("uv", "run", "python", str(TOOLING / "suite_lock.py"), "--"),
                 *(
                     "uv",
                     "run",
                     "python",
                     str(TOOLING / "lanes/bounded_suite.py"),
                     "gate",
+                    "--suite-lock",
                 ),
                 *pytest_targets,
             ]

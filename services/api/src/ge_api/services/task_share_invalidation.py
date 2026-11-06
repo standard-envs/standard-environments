@@ -39,8 +39,6 @@ _USER_SHARE_INVALIDATIONS = "user_share_invalidations"
 _ALL_SHARE_INVALIDATION = "all_share_invalidation"
 
 
-@sa.event.listens_for(Session, "after_commit")
-@sa.event.listens_for(Session, "after_rollback")
 def _clear_user_share_authorization(session: Session) -> None:
     """Invalidate local cached reads after user grants commit or roll back."""
     if not session.in_nested_transaction():
@@ -50,12 +48,21 @@ def _clear_user_share_authorization(session: Session) -> None:
             trial_stream_authorization_cache.invalidate()
 
 
+def _listen_for_user_share_authorization(session: AsyncSession) -> None:
+    """Attach boundary callbacks only to sessions with pending share changes."""
+    sync_session = session.sync_session
+    for event in ("after_commit", "after_rollback"):
+        if not sa.event.contains(sync_session, event, _clear_user_share_authorization):
+            sa.event.listen(sync_session, event, _clear_user_share_authorization)
+
+
 async def invalidate_user_share_authorization(
     session: AsyncSession, user_id: str
 ) -> None:
     """Invalidate one account locally at transaction boundaries and notify replicas."""
     trial_stream_authorization_cache.invalidate_user(user_id)
     session.info.setdefault(_USER_SHARE_INVALIDATIONS, set()).add(user_id)
+    _listen_for_user_share_authorization(session)
     await _publish_invalidation(session, {"scope": "user", "user_id": user_id})
 
 
@@ -64,6 +71,7 @@ async def invalidate_all_share_authorization(session: AsyncSession) -> None:
     what all of them may read; locally at transaction boundaries and on replicas."""
     trial_stream_authorization_cache.invalidate()
     session.info[_ALL_SHARE_INVALIDATION] = True
+    _listen_for_user_share_authorization(session)
     await _publish_invalidation(session, {"scope": "all"})
 
 

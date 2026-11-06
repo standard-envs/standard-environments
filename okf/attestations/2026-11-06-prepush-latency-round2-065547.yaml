@@ -1,0 +1,20 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T16:03:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate budget, SuiteLock lifecycle, all switched Makefile callers and source transaction callbacks against the pre-push and API sections changed here; unchanged watcher, browser and other service sections were not reverified."
+  details: "Document bounded CLI host-lock handoff and lazy per-session authorization callbacks; runtime verification pending the shared test lane."
+- note: "okf/architectures/live-events.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T16:03:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate budget, SuiteLock lifecycle, all switched Makefile callers and source transaction callbacks against the pre-push and API sections changed here; unchanged watcher, browser and other service sections were not reverified."
+  details: "Document bounded CLI host-lock handoff and lazy per-session authorization callbacks; runtime verification pending the shared test lane."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T16:03:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named this note through live-events.md; searched its live-event references and did not reread or verify the in-app docs implementation."
