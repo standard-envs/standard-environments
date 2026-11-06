@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-boundaries-cascade"
+  at: "2026-11-06T02:16:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged block contracts, reply status and public proposal admission; ran 75 focused proposal/page tests, scoped Ruff/mypy and OpenAPI checks."
+  details: "Carried block-boundary guards while preserving published-image and slug admission policies."

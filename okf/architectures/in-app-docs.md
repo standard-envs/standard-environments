@@ -100,12 +100,15 @@ Document and proposal inputs share a bounded BlockNote subset. Blocks have uniqu
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
 the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
-envelope. Backslashes and protocol-relative links are rejected. Comment selections require
-a quote with paired, ordered offsets; page, block and inherited reply anchors remain valid.
+envelope. Page titles must contain non-whitespace text and each source reference is at
+most 1,000 characters. Backslashes and protocol-relative links are rejected. Comment
+selections require a quote with paired, ordered offsets; page, block and inherited reply
+anchors remain valid.
 Selections name a nonempty block and quote; replies supply only their parent anchor.
-Offsets fit the database integer columns, and block proposals cannot set page positions.
-Image and divider blocks cannot hide inline text; table header counts fit the actual
-row and column grid, including merged cells and rowspans.
+Offsets fit the database integer columns; block proposals cannot set page positions, and
+new-page proposals cannot set a target block. Shared block properties are admitted only
+for types in the configured editor schema. Image and divider blocks cannot hide inline
+text; table header counts fit the grid and merged cells cannot overlap.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
@@ -115,7 +118,8 @@ type errors. The page API uses these contracts for complete revisions.
 
 Signed-in readers can list, search and read published snapshots. Admin and Dev operators
 can create private drafts, edit against an expected revision, publish, restore and read
-history. Page and image lists have bounded inputs; hierarchy, slug ownership, target keys
+history. Search text includes nested blocks, table cells and image captions. Page and
+image lists have bounded inputs; hierarchy, slug ownership, target keys
 and image references are validated before writes. Image uploads use the shared CAS, with
 byte, frame and decoded-pixel limits. The image upload route bounds the request body to
 8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
@@ -151,7 +155,9 @@ comments and skips that work for page-level comments. In a local ASGI/PostgreSQL
 5.77 ms after batching revision reads; responses matched. This is not a production measure.
 A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
-audience.
+audience. Reply responses preserve the thread's original revision while comparing anchors
+with the current published revision for public threads, or the draft for private threads
+and pages no longer published.
 
 ## Proposals and decisions
 
