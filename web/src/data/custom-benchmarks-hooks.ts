@@ -152,7 +152,7 @@ export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string)
     queryKey,
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
   });
-  useLiveSubjects([liveSubject.user(devUserId), rounds.data?.scoresUpdating && liveSubject.scores], queryKey);
+  useLiveSubjects([liveSubject.userRuns(devUserId), rounds.data?.scoresUpdating && liveSubject.scores], queryKey);
   return rounds;
 }
 

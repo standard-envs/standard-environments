@@ -958,9 +958,9 @@ it("rereads the members for a group first seen finished, once", async () => {
     groups.mockResolvedValue(groupPage([runGroupWith(0, "finished-fast")]));
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(reads()).toBe(before);
-    await act(async () => { emitChange(["user:dev-contributor"]); });
+    await act(async () => { emitChange(["user_runs:dev-contributor"]); });
     await waitFor(() => expect(reads()).toBe(before + 1));
-    await act(async () => { emitChange(["user:dev-contributor"]); });
+    await act(async () => { emitChange(["user_runs:dev-contributor"]); });
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(reads()).toBe(before + 1);
   } finally {
@@ -986,7 +986,7 @@ it("follows a running group pushed off the first page until it really settles", 
     groups.mockResolvedValue(groupPage(newer));
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(one).not.toHaveBeenCalled();
-    await act(async () => { emitChange(["user:dev-contributor"]); });
+    await act(async () => { emitChange(["user_runs:dev-contributor"]); });
     await waitFor(() => expect(one).toHaveBeenCalled());
     expect(reads()).toBe(before);
 

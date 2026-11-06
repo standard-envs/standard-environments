@@ -350,6 +350,8 @@ export const liveSubject = {
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
   /** The viewer's own jobs, runs, run groups and analyses. */
   user: (id: string | null | undefined) => (id ? `user:${id}` : null),
+  /** The viewer's runs appearing, finishing or going, which is all a run list shows. */
+  userRuns: (id: string | null | undefined) => (id ? `user_runs:${id}` : null),
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
