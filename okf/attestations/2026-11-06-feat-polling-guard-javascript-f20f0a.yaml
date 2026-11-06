@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-javascript"
+  at: "2026-11-06T09:15:38Z"
+  kind: reread
+  status: pass
+  method: "Read the staged inventory runbook against the Python foundation, JavaScript scanner, CLI language selection and extracted scope regressions."
+  details: "Add JavaScript/TypeScript/Astro scope; shell, settings and automatic enforcement remain deferred."

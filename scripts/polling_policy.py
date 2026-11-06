@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and check the Python-only stage of the polling inventory."""
+"""Inspect and check an explicitly selected polling inventory language."""
 
 from __future__ import annotations
 
@@ -14,10 +14,15 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.polling_guard.common import Site, runtime_source  # noqa: E402
+from scripts.polling_guard.javascript import (  # noqa: E402
+    JAVASCRIPT_SUFFIXES,
+    scan_javascript,
+)
 from scripts.polling_guard.python import scan_python  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "scripts/polling_policy.json"
+LANGUAGE_SUFFIXES = {"python": {".py"}, "javascript": JAVASCRIPT_SUFFIXES | {".astro"}}
 CATEGORIES = {
     "outstanding",
     "retry",
@@ -31,14 +36,14 @@ CATEGORIES = {
 
 
 def scan_source(path: str, source: str) -> Counter[Site]:
-    """Scan Python sites; other languages and embedded shell are not enabled yet."""
-    if Path(path).suffix != ".py":
-        raise ValueError("only Python source is in this inventory stage")
-    return scan_python(path, source).sites
+    """Scan admitted source syntax without enabling embedded shell commands."""
+    if Path(path).suffix == ".py":
+        return scan_python(path, source).sites
+    return scan_javascript(path, source)
 
 
-def tracked_sources(root: Path) -> list[str]:
-    """List indexed runtime Python files without untracked scratch files."""
+def tracked_sources(root: Path, *, language: str = "python") -> list[str]:
+    """List indexed runtime files in the selected supported language."""
     result = subprocess.run(
         ["git", "ls-files", "-z", "--cached"], cwd=root, check=True, capture_output=True
     )
@@ -47,31 +52,32 @@ def tracked_sources(root: Path) -> list[str]:
             path
             for path in result.stdout.decode().split("\0")
             if path
-            and Path(path).suffix == ".py"
+            and Path(path).suffix in LANGUAGE_SUFFIXES[language]
             and runtime_source(path, root=root)
             and (root / path).is_file()
         }
     )
 
 
-def inventory(root: Path) -> Counter[Site]:
-    """Count Python candidates in tracked runtime files."""
+def inventory(root: Path, *, language: str = "python") -> Counter[Site]:
+    """Count candidates in the explicitly selected language."""
     sites: Counter[Site] = Counter()
-    for path in tracked_sources(root):
+    for path in tracked_sources(root, language=language):
         sites.update(scan_source(path, (root / path).read_text()))
     return sites
 
 
-def read_policy(path: Path) -> dict[Site, int]:
-    """Read reviewed Python rows and reject invalid or duplicate entries."""
+def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
+    """Validate supported ledger rows and select the requested language."""
     payload = json.loads(path.read_text())
     if type(payload.get("version")) is not int or payload["version"] != 1:
         raise ValueError("unsupported polling policy version")
     rows: dict[Site, int] = {}
+    seen: set[Site] = set()
     for row in payload["sites"]:
         site = Site(row["path"], row["symbol"], row["kind"])
         if (
-            site in rows
+            site in seen
             or row["category"] not in CATEGORIES
             or not isinstance(row["reason"], str)
             or not row["reason"].strip()
@@ -80,15 +86,20 @@ def read_policy(path: Path) -> dict[Site, int]:
         ):
             raise ValueError(f"invalid polling policy row: {site}")
         if (
-            Path(site.path).suffix != ".py"
+            not any(
+                Path(site.path).suffix in suffixes
+                for suffixes in LANGUAGE_SUFFIXES.values()
+            )
             or not runtime_source(site.path)
             or any(char in site.path for char in "*?[")
             or site.kind == "shell-loop-sleep"
         ):
             raise ValueError(
-                f"policy paths must name a Python runtime file: {site.path}"
+                f"policy paths must name a supported runtime file: {site.path}"
             )
-        rows[site] = row["count"]
+        seen.add(site)
+        if Path(site.path).suffix in LANGUAGE_SUFFIXES[language]:
+            rows[site] = row["count"]
     return rows
 
 
@@ -107,14 +118,16 @@ def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
 
 
 def main() -> int:
-    """Print or check the explicitly selected Python-only inventory."""
+    """Print or check the explicitly selected language inventory."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--language", choices=["python"], required=True)
+    parser.add_argument("--language", choices=LANGUAGE_SUFFIXES, required=True)
     parser.add_argument(
-        "--inventory", action="store_true", help="print Python candidates"
+        "--inventory",
+        action="store_true",
+        help="print candidates in the selected language",
     )
     args = parser.parse_args()
-    sites = inventory(ROOT)
+    sites = inventory(ROOT, language=args.language)
     if args.inventory:
         print(
             json.dumps(
@@ -128,12 +141,12 @@ def main() -> int:
             )
         )
         return 0
-    errors = violations(sites, read_policy(POLICY))
+    errors = violations(sites, read_policy(POLICY, language=args.language))
     if errors:
-        print("Python polling inventory changed; review each row:")
+        print(f"{args.language} polling inventory changed; review each row:")
         print("\n".join(errors))
         return 1
-    print(f"Python-only inventory: {sum(sites.values())} candidates match.")
+    print(f"{args.language} inventory: {sum(sites.values())} candidates match.")
     return 0
 
 

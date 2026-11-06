@@ -153,8 +153,8 @@ def test_inventory_uses_index_and_ignores_untracked_scratch(tmp_path):
     )
 
 
-def test_python_inventory_excludes_untracked_and_non_python_sources(tmp_path):
-    """The first stage does not claim JavaScript or shell coverage."""
+def test_python_inventory_excludes_untracked_and_other_languages(tmp_path):
+    """The Python selection excludes other supported languages."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     path = tmp_path / "scripts"
     path.mkdir()
@@ -169,8 +169,9 @@ def test_python_inventory_excludes_untracked_and_non_python_sources(tmp_path):
     assert policy.inventory(tmp_path) == Counter(
         {policy.Site("scripts/service.py", "<module>", "loop-sleep"): 1}
     )
-    with pytest.raises(ValueError, match="only Python"):
-        policy.scan_source("scripts/service.js", "setInterval(run, 1000)")
+    assert policy.scan_source(
+        "scripts/service.js", "setInterval(run, 1000)"
+    ) == Counter({policy.Site("scripts/service.js", "<module>", "interval"): 1})
 
 
 def test_direct_script_uses_the_canonical_site_class(monkeypatch):
@@ -196,7 +197,7 @@ def test_direct_script_uses_the_canonical_site_class(monkeypatch):
         text=True,
         check=True,
     )
-    assert "--language {python}" in result.stdout
+    assert "--language {python,javascript}" in result.stdout
 
 
 def test_python_inventory_cli_requires_explicit_scope():
@@ -214,7 +215,7 @@ def test_python_inventory_cli_requires_explicit_scope():
             sys.executable,
             str(policy.ROOT / "scripts/polling_policy.py"),
             "--language",
-            "javascript",
+            "shell",
             "--inventory",
         ],
         cwd=policy.ROOT,

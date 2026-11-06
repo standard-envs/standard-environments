@@ -1,0 +1,358 @@
+"""Verify JavaScript polling candidates and their execution scopes."""
+
+import json
+import subprocess
+import sys
+from collections import Counter
+
+import pytest
+
+from scripts import polling_policy as policy
+from scripts.polling_guard import javascript
+from scripts.polling_guard.common import Site
+
+
+@pytest.mark.parametrize(
+    "source,kind",
+    [
+        ("function poll() { window.setInterval(read, 1000); }", "interval"),
+        ("function poll() { setTimeout(poll, 1000); }", "recursive-timeout"),
+        (
+            "const poll = () => { setTimeout(() => poll(), 1000); };",
+            "recursive-timeout",
+        ),
+        ("const poll = () => setTimeout(poll, 1000);", "recursive-timeout"),
+        (
+            "const poll = state => { setTimeout(() => poll(state), 1000); };",
+            "recursive-timeout",
+        ),
+        (
+            "const poll = async state => { setTimeout(() => poll(state), 1000); };",
+            "recursive-timeout",
+        ),
+        (
+            "class Client { open() { setTimeout(() => this.open(), 1000); } }",
+            "recursive-timeout",
+        ),
+        (
+            "async function poll() { while (true) { "
+            "await new Promise(r => setTimeout(r, 1000)); } }",
+            "loop-timeout",
+        ),
+        ("const query = { refetchInterval: 1000 };", "refetch-interval"),
+        ('const query = { "refetchInterval": 1000 };', "refetch-interval"),
+        ("const query = { 'refetchInterval': 1000 };", "refetch-interval"),
+        ("const poll = function () { setTimeout(poll, 1000); };", "recursive-timeout"),
+        ("async function poll() { while (true) { await sleep(1000); } }", "loop-sleep"),
+    ],
+)
+def test_javascript_recurrence(source: str, kind: str) -> None:
+    """Find intervals, direct recursion and timeout loops."""
+    sites = javascript.scan_javascript("services/zero/src/example.ts", source)
+    assert sum(value for site, value in sites.items() if site.kind == kind) == 1
+
+
+def test_javascript_deadlines_and_comment_examples_are_not_recurrence() -> None:
+    """Leave one-shot aborts, disabled query intervals and comment examples alone."""
+    source = """
+    // setInterval(read, 5);
+    const example = 'setInterval(read, 5)';
+    function request() { setTimeout(() => abort(), 5000); }
+    const query = { refetchInterval: false as const };
+    """
+    assert not javascript.scan_javascript("web/src/example.ts", source)
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("const x = `${setInterval(read, 1000)}`;", 1),
+        ("const x = `outer ${`inner ${setInterval(read, 1000)}`}`;", 1),
+        ('const x = `outer ${{text: "}", id: setInterval(read, 1)}.id}`;', 1),
+        ("const x = `setInterval(read, 1000)`;", 0),
+        (r"const x = `\${setInterval(read, 1000)}`;", 0),
+        ('const x = `${"setInterval(read, 1000)"}`;', 0),
+        ("const x = `${/* setInterval(read, 1) */ value}`;", 0),
+    ],
+)
+def test_template_interpolations_keep_only_executed_timers(source, count):
+    """Only timer calls executed by template expressions enter the inventory."""
+    assert (
+        sum(javascript.scan_javascript("web/src/example.ts", source).values()) == count
+    )
+
+
+def test_template_mask_preserves_offsets_and_function_owner():
+    """Multiline template masking keeps offsets and timer ownership stable."""
+    source = "function poll() {\n const x = `head\n${setInterval(read, 1)}\ntail`;\n}"
+    masked = javascript.mask_javascript(source)
+    assert len(masked) == len(source)
+    assert [i for i, char in enumerate(masked) if char == "\n"] == [
+        i for i, char in enumerate(source) if char == "\n"
+    ]
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "poll", "interval"): 1}
+    )
+
+
+def test_nested_javascript_declarations_are_not_loop_timeouts():
+    """Defining a callback in a loop does not execute its one-shot timer."""
+    source = (
+        "for (const item of items) { "
+        "function later() { setTimeout(done, 1000); } callbacks.push(later); }"
+    )
+    assert not javascript.scan_javascript("services/zero/src/example.ts", source)
+
+
+def test_function_ownership_preserves_callback_parameter_types():
+    """The studio retry helper retains its owner with function-typed arguments."""
+    source = (
+        "function readWithRetries(read: () => Promise<void>, stopped: () => boolean) "
+        "{ setTimeout(() => readWithRetries(read, stopped), 1000); }"
+    )
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "readWithRetries", "recursive-timeout"): 1}
+    )
+
+
+@pytest.mark.parametrize("header", ["for await (const item of stream)", "do"])
+@pytest.mark.parametrize(
+    "call,kind", [("sleep(1)", "loop-sleep"), ("setTimeout(read, 1)", "loop-timeout")]
+)
+def test_javascript_block_loop_forms(header, call, kind):
+    """Async iteration and do-while blocks repeat their direct waits."""
+    source = f"{header} {{ await {call}; }}" + (
+        " while (pending());" if header == "do" else ""
+    )
+    assert javascript.scan_javascript("scripts/example.mjs", source) == Counter(
+        {Site("scripts/example.mjs", "<module>", kind): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "callback,count",
+    [
+        ("poll", 1),
+        ("() => poll()", 1),
+        ("() => consume(poll)", 0),
+        ("() => poll", 0),
+        ("() => other.poll()", 0),
+        ("consume, poll()", 0),
+    ],
+)
+def test_recursive_timeouts_require_callback_invocation(callback, count):
+    """Passing a function object or invoking it as the delay is not recursion."""
+    source = f"function poll() {{ setTimeout({callback}, 1000); }}"
+    assert (
+        sum(javascript.scan_javascript("scripts/example.mjs", source).values()) == count
+    )
+
+
+def test_javascript_jsx_apostrophe_does_not_hide_later_timer():
+    """A JSX apostrophe cannot open a string extending into the next line."""
+    source = (
+        "const text = <p>You can't do this</p>\n"
+        "setInterval(read, 1000)\nconst text2 = 'example'"
+    )
+    assert javascript.scan_javascript("web/src/example.tsx", source) == Counter(
+        {Site("web/src/example.tsx", "<module>", "interval"): 1}
+    )
+
+
+@pytest.mark.parametrize("params", ["()", "(\n value: () => number,\n)"])
+def test_adjacent_arrow_functions_keep_their_own_bodies(params):
+    """An earlier expression arrow does not own a later recursive block arrow."""
+    source = (
+        f"const identity = (x) => x\nconst poll = {params} => {{ setTimeout(poll, 1) }}"
+    )
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "poll", "recursive-timeout"): 1}
+    )
+
+
+@pytest.mark.parametrize("suffix", ["mts", "cts"])
+def test_typescript_module_suffixes_scan_timers(suffix):
+    """Both TypeScript module formats scan runtime recurrence."""
+    assert (
+        sum(
+            javascript.scan_javascript(
+                f"web/src/example.{suffix}", "setInterval(read, 5)"
+            ).values()
+        )
+        == 1
+    )
+
+
+def test_astro_frontmatter_and_scripts_scan_runtime_code():
+    """Inspect executable blocks without treating rendered prose as code."""
+    source = (
+        "---\nsetInterval(serverRead, 5)\n---\n"
+        "<p>setInterval(example, 5)</p>\n"
+        "<script>setInterval(browserRead, 5)</script>\n"
+        '<script is:inline>const text = "setInterval(example, 5)"</script>'
+    )
+    assert (
+        sum(javascript.scan_javascript("landing/src/example.astro", source).values())
+        == 2
+    )
+
+
+def test_astro_click_handler_does_not_inherit_registration_loop():
+    """A click handler runs later, but a loop inside the handler still repeats."""
+    path = "landing/src/components/CopyCode.astro"
+    source = (policy.ROOT / path).read_text()
+    assert not javascript.scan_javascript(path, source)
+    source = (
+        '<script>for (const button of buttons) { button.addEventListener("click", '
+        "() => { while (pending()) { setTimeout(read, 1); } }); }</script>"
+    )
+    assert sum(javascript.scan_javascript(path, source).values()) == 1
+
+
+def test_javascript_click_handler_does_not_inherit_registration_loop():
+    """A one-shot click timer does not run during the registration loop."""
+    source = (
+        'for (const button of buttons) { button.addEventListener("click", '
+        "() => { setTimeout(reset, 1); }); }"
+    )
+    assert not javascript.scan_javascript("web/src/example.ts", source)
+
+
+def test_astro_html_comments_do_not_create_script_candidates():
+    """Ignore commented tags while scanning actual scripts and frontmatter."""
+    source = (
+        '---\nconst x = "<!--"; setInterval(read, 1)\n---\n'
+        "<!-- <script>setInterval(read, 1)</script> -->\n"
+        "<script>setInterval(read, 1)</script>"
+    )
+    assert (
+        sum(javascript.scan_javascript("landing/src/example.astro", source).values())
+        == 2
+    )
+
+
+@pytest.mark.parametrize("function", ["function ()", "function()"])
+def test_anonymous_function_callbacks_are_deferred(function):
+    """Callbacks registered in a loop execute later; inner loops still repeat."""
+    source = (
+        'for (const b of buttons) { b.addEventListener("click", '
+        f"{function} {{ setTimeout(reset, 1); }}); }}"
+    )
+    assert not javascript.scan_javascript("web/src/example.ts", source)
+    nested = source.replace(
+        "setTimeout(reset, 1);", "while (pending()) { setTimeout(reset, 1); }"
+    )
+    assert sum(javascript.scan_javascript("web/src/example.ts", nested).values()) == 1
+    immediate = (
+        f"for (const b of buttons) {{ ({function} {{ setTimeout(reset, 1); }})(); }}"
+    )
+    assert (
+        sum(javascript.scan_javascript("web/src/example.ts", immediate).values()) == 1
+    )
+
+
+@pytest.mark.parametrize("executor", ["function(resolve)", "(resolve) =>"])
+def test_promise_executor_inherits_loop_scope(executor):
+    """A Promise executor runs immediately within its enclosing loop."""
+    source = (
+        f"while (pending()) {{ await new Promise({executor} "
+        "{ setTimeout(resolve, 1); }); }"
+    )
+    assert sum(javascript.scan_javascript("web/src/example.ts", source).values()) == 1
+
+
+def test_assigned_javascript_regex_is_not_a_timer():
+    """Mask simple assigned regex literals without hiding division or real timers."""
+    source = (
+        "const pattern = /setInterval(read, 1000)/; "
+        "const ratio = total / count; setInterval(read, 1);"
+    )
+    assert sum(javascript.scan_javascript("web/src/example.ts", source).values()) == 1
+
+
+def test_javascript_inventory_is_explicit_and_tracks_only_its_domain(tmp_path):
+    """Language selection admits JS/TS/Astro without silently enabling other domains."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for suffix, source in {
+        ".py": "while True:\n time.sleep(1)\n",
+        ".js": "setInterval(read, 1);",
+        ".cts": "setInterval(read, 1);",
+        ".astro": "<script>setInterval(read, 1)</script>",
+        ".sh": "while :; do read; sleep 1; done",
+    }.items():
+        (scripts / ("service" + suffix)).write_text(source)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    sites = policy.inventory(tmp_path, language="javascript")
+    assert sites == Counter(
+        {
+            Site("scripts/service" + suffix, "<module>", "interval"): 1
+            for suffix in (".js", ".cts", ".astro")
+        }
+    )
+    assert all(site.path.endswith(".py") for site in policy.inventory(tmp_path))
+
+
+def test_javascript_ledger_removal_and_growth_require_review(tmp_path):
+    """Selected JavaScript rows retain exact identity and occurrence checks."""
+    row = dict(
+        path="scripts/service.mts",
+        symbol="<module>",
+        kind="interval",
+        count=1,
+        category="outstanding",
+        reason="Existing recurring read awaits conversion.",
+    )
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"version": 1, "sites": [row]}))
+    recorded = policy.read_policy(ledger, language="javascript")
+    site = Site(row["path"], row["symbol"], row["kind"])
+    assert recorded == {site: 1}
+    assert not policy.read_policy(ledger)
+    assert not policy.violations(Counter({site: 1}), recorded)
+    assert policy.violations(Counter(), recorded)
+    assert policy.violations(Counter({site: 2}), recorded)
+
+
+def test_javascript_cli_inventory_preserves_ledger_and_canonical_identity():
+    """Direct script execution selects JavaScript using the shared Site class."""
+    before = policy.POLICY.read_bytes()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(policy.ROOT / "scripts/polling_policy.py"),
+            "--language",
+            "javascript",
+            "--inventory",
+        ],
+        cwd=policy.ROOT.parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rows = json.loads(result.stdout)
+    assert rows and all(
+        row["path"].endswith(tuple(javascript.JAVASCRIPT_SUFFIXES | {".astro"}))
+        for row in rows
+    )
+    assert policy.POLICY.read_bytes() == before
+    assert javascript.Site is policy.Site
+
+
+def test_javascript_inventory_matches_reviewed_rows():
+    """All supported runtime candidates retain explicitly reviewed ledger rows."""
+    assert not policy.violations(
+        policy.inventory(policy.ROOT, language="javascript"),
+        policy.read_policy(policy.POLICY, language="javascript"),
+    )
+
+
+def test_embedded_shell_and_environment_settings_remain_deferred():
+    """Later stages own shell literals and deployment settings inside JS source."""
+    source = (
+        "exec(`while :; do read; sleep 1; done`); "
+        "const ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS = 300;"
+    )
+    assert not javascript.scan_javascript("scripts/example.ts", source)
