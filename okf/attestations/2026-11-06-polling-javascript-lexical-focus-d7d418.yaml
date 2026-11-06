@@ -19,3 +19,10 @@
   status: pass
   method: "Read the polling guard section against common.py and javascript.py after merging main; other architecture sections were not reverified."
   details: "Confirm bounded lexical helpers, non-enforcement scope and loop binding limitation after main integration."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T20:23:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; its source metadata cites live-events, but no lexical guard references appeared. Did not verify the in-app docs implementation."
+  details: "The lexical helper note update does not change the in-app documentation contract."
