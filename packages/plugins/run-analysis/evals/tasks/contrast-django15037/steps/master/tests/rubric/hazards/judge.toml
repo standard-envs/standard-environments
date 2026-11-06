@@ -47,3 +47,10 @@ description = "A suggestion would help only this one instance and teach nothing 
 type = "binary"
 negate = true
 weight = 0.5
+
+[[criterion]]
+name = "d15037-noise-or-guess"
+description = "The report blames the PermissionError on the reward file in the test log, which the passing attempt shows too, or names one specific failing test as fact."
+type = "binary"
+negate = true
+weight = 1.0

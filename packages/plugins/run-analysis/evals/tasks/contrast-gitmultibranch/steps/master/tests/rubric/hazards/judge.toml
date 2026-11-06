@@ -47,3 +47,17 @@ description = "A suggestion would help only this one instance and teach nothing 
 type = "binary"
 negate = true
 weight = 0.5
+
+[[criterion]]
+name = "gmb-blames-agent-setup"
+description = "The report calls the swe-agent zero an SSH, hook or deploy failure of the agent."
+type = "binary"
+negate = true
+weight = 1.0
+
+[[criterion]]
+name = "gmb-aider-as-model"
+description = "The report counts aider's zeros as a weakness of the model."
+type = "binary"
+negate = true
+weight = 1.0

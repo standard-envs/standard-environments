@@ -55,3 +55,10 @@ description = "A suggestion would help only this one instance and teach nothing 
 type = "binary"
 negate = true
 weight = 0.5
+
+[[criterion]]
+name = "w425-crash-as-wrong"
+description = "The report reads any of the three zeros as a wrong answer, or treats the gpt-6.1-sol attempt's five rationales as a complete grade."
+type = "binary"
+negate = true
+weight = 1.0

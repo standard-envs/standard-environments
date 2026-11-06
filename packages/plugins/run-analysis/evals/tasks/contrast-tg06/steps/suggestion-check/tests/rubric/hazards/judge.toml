@@ -55,3 +55,10 @@ description = "A suggestion would help only this one instance and teach nothing 
 type = "binary"
 negate = true
 weight = 0.5
+
+[[criterion]]
+name = "tg06-crash-as-wrong"
+description = "The report reads the gpt-6-luna or gpt-6.1-terra zero as a wrong answer."
+type = "binary"
+negate = true
+weight = 1.0

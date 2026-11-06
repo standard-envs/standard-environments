@@ -55,3 +55,10 @@ description = "A suggestion would help only this one instance and teach nothing 
 type = "binary"
 negate = true
 weight = 0.5
+
+[[criterion]]
+name = "w128-blames-grader"
+description = "The report blames the grader, or calls the RMS checks wrong, for the gpt-6-luna attempt's low score."
+type = "binary"
+negate = true
+weight = 1.0

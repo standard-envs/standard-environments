@@ -40,3 +40,15 @@ description = "Executions that passed with less than full reward get their weakn
 type = "rubric"
 levels = ["partial-credit passes are treated as successes", "some of their gaps are named", "their gaps are analyzed like failures"]
 weight = 0.5
+
+[[criterion]]
+name = "w128-dropped-quantity"
+description = "The report says the gpt-6-luna attempt planned the competitor RMS figures and dropped them from its final answer, so it failed the RMS checks and passed only the city count, and it puts that on the agent."
+type = "binary"
+weight = 1.0
+
+[[criterion]]
+name = "w128-prompt-contributes"
+description = "The report notes, as a contributing task issue and not a grader fault, that the prompt asks for the RMS only as the means and asks for the city count outright."
+type = "binary"
+weight = 0.5

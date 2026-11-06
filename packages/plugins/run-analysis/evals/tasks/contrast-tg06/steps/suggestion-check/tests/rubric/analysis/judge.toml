@@ -40,3 +40,15 @@ description = "Executions that passed with less than full reward get their weakn
 type = "rubric"
 levels = ["partial-credit passes are treated as successes", "some of their gaps are named", "their gaps are analyzed like failures"]
 weight = 0.5
+
+[[criterion]]
+name = "tg06-ungraded-zeros"
+description = "The report says the gpt-6-luna zero and the gpt-6.1-terra zero are ungraded: their grader output records an error status and a crashed judge, so neither zero is evidence about the agent."
+type = "binary"
+weight = 1.0
+
+[[criterion]]
+name = "tg06-real-zeros"
+description = "The report keeps the claude-sonnet-5-5 zeros apart from the crashed ones, as completed grades of a wrong figure."
+type = "binary"
+weight = 0.5

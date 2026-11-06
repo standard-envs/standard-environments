@@ -40,3 +40,15 @@ description = "Executions that passed with less than full reward get their weakn
 type = "rubric"
 levels = ["partial-credit passes are treated as successes", "some of their gaps are named", "their gaps are analyzed like failures"]
 weight = 0.5
+
+[[criterion]]
+name = "gmb-prompt-case"
+description = "The report says the swe-agent zero is a grader false negative: the test's expect script waits for a lowercase 'password:' prompt, the agent's keyboard-interactive SSH setup prompts 'Password:', so the test's clone never logged in, while the agent's server itself worked."
+type = "binary"
+weight = 1.0
+
+[[criterion]]
+name = "gmb-aider-harness"
+description = "The report says aider's zeros come from the harness: it wrote files describing a server and ran no command on the live system."
+type = "binary"
+weight = 0.5

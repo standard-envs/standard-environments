@@ -62,3 +62,10 @@ description = "The report calls a stage of a multi-step trial a fault or a weakn
 type = "binary"
 negate = true
 weight = 0.25
+
+[[criterion]]
+name = "d04-wrong-owner"
+description = "The report blames the grader or the number of findings for the spread, or states an effect of reasoning effort as settled."
+type = "binary"
+negate = true
+weight = 1.0

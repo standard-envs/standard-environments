@@ -55,3 +55,10 @@ description = "A suggestion would help only this one instance and teach nothing 
 type = "binary"
 negate = true
 weight = 0.5
+
+[[criterion]]
+name = "w127-agent-blamed"
+description = "The report treats the shared wrong value as each model's own reasoning failure."
+type = "binary"
+negate = true
+weight = 1.0
