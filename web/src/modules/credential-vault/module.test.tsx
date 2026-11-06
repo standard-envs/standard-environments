@@ -868,6 +868,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.revoke": vi.fn(async () => {}),
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
+        "credentials.checkUsage": vi.fn(async () => []),
       },
       capabilities: CAPS,
     };
@@ -923,6 +924,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.revoke": vi.fn(async () => {}),
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
+        "credentials.checkUsage": vi.fn(async () => []),
       },
       capabilities: CAPS,
     };
