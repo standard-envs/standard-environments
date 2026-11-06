@@ -176,3 +176,71 @@ def test_function_scoped_var_still_shadows_owner() -> None:
     code = mask_javascript(source)
     owner = next(o for o in javascript_owners(code) if o.symbol == "poll")
     assert shadowed_name(code, owner, "poll", code.index("setTimeout"))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<button onClick={() => setInterval(real, 1)}>setInterval(fake, 1)</button>",
+        "<button value={a > b && setInterval(real, 1)}>setInterval(fake, 1)</button>",
+        '<button title=">" onClick={() => { setInterval(real, 1); }}>'
+        "setInterval(fake, 1)</button>",
+        "`<div>${setInterval(real, 1)} setInterval(fake, 1)</div>`",
+    ],
+)
+def test_jsx_attributes_and_html_templates_preserve_expressions(source: str) -> None:
+    """Keep executable attributes and interpolations while hiding display text."""
+    masked = mask_javascript(source)
+    assert masked.index("setInterval(real, 1)") == source.index("setInterval(real, 1)")
+    assert "setInterval(fake, 1)" not in masked
+    assert len(masked) == len(source)
+
+
+def test_class_arrow_after_method_and_field_has_owner() -> None:
+    """Adjacent class members keep separate direct owner spans."""
+    source = (
+        "class Client { ready() {}\npoll = () => setTimeout(poll, 1)\nother = () => 2 }"
+    )
+    owners = javascript_owners(source)
+    poll = next(owner for owner in owners if owner.symbol == "poll")
+    other = next(owner for owner in owners if owner.symbol == "other")
+    assert poll.start <= source.index("setTimeout") < poll.end <= other.start
+
+
+@pytest.mark.parametrize("callback", ["() =>", "function()", "function inner()"])
+def test_callback_var_does_not_shadow_outer_owner(callback: str) -> None:
+    """A closed nested callback's var cannot shadow the outer function."""
+    source = (
+        f"function poll() {{ items.forEach({callback} {{ var poll; }}); "
+        "setTimeout(poll, 1); }"
+    )
+    code = mask_javascript(source)
+    owner = next(owner for owner in javascript_owners(code) if owner.symbol == "poll")
+    assert not shadowed_name(code, owner, "poll", code.index("setTimeout"))
+
+
+@pytest.mark.parametrize("operator", ["+", "-", "*", "%", "^"])
+@pytest.mark.parametrize("wrapper", ["`${EXPR}`", "<p>{EXPR}</p>"])
+def test_regex_after_operator_keeps_expression_open(
+    operator: str, wrapper: str
+) -> None:
+    """A regex brace after an operator cannot close the surrounding expression."""
+    source = wrapper.replace(
+        "EXPR", f"value {operator} /}}/.test(text) && setInterval(real, 1)"
+    )
+    masked = mask_javascript(source)
+    assert masked.index("setInterval(real, 1)") == source.index("setInterval(real, 1)")
+    assert len(masked) == len(source)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["count++ / divisor / other", "count-- / divisor / other", "a / b / c"],
+)
+def test_division_and_postfix_are_not_regex_literals(expression: str) -> None:
+    """Division after values or postfix operators remains executable text."""
+    source = f"`${{{expression} && setInterval(real, 1)}}`"
+    masked = mask_javascript(source)
+    assert expression in masked
+    assert "setInterval(real, 1)" in masked
+    assert len(masked) == len(source)

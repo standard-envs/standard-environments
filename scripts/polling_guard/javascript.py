@@ -16,7 +16,8 @@ JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{(?:[^{};]|\{[^{};]*\})*\
 JAVASCRIPT_MASK_PATTERN = (
     r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
     r'"(?:\\.|[^"\\\n])*"|'
-    r"(?:(?<=[=(:,\[!&|?{};])|(?<=\breturn)|(?<=\btypeof)|(?<==>))[ \t]*/(?![/*])"
+    r"(?:(?<=[=(:,\[!&|?{};*%^~])|(?<!\+\+)(?<=\+)|(?<!\-\-)(?<=-)"
+    r"|(?<=\breturn)|(?<=\btypeof)|(?<==>))[ \t]*/(?![/*])"
     r"(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*"
 )
 
@@ -114,19 +115,40 @@ def mask_javascript(source: str, *, strings: bool = True) -> str:
 def mask_jsx_text(source: str) -> str:
     """Hide text in paired JSX elements while preserving brace expressions."""
     chars = list(source)
-    pattern = r"(?=(?:<([A-Za-z][\w.-]*)\b[^>]*>([\s\S]*?)</\1\s*>|<>([\s\S]*?)</>))"
+    view = mask_template_text(source)
     literals = [
         (match.start(), match.end())
-        for match in re.finditer(JAVASCRIPT_MASK_PATTERN, source)
+        for match in re.finditer(JAVASCRIPT_MASK_PATTERN, view)
     ]
     token = re.compile(JAVASCRIPT_MASK_PATTERN + r"|`(?:\\.|[^`\\])*`")
-    for match in re.finditer(pattern, source):
+    for match in re.finditer(r"<([A-Za-z][\w.-]*)\b|<>", view):
         if any(start <= match.start() < end for start, end in literals):
             continue
+        offset = match.end()
+        if match[1]:
+            depth = 0
+            while offset < len(view):
+                literal = token.match(view, offset)
+                if literal:
+                    offset = literal.end()
+                    continue
+                if view[offset] == "{":
+                    depth += 1
+                elif view[offset] == "}" and depth:
+                    depth -= 1
+                elif view[offset] == ">" and not depth:
+                    offset += 1
+                    break
+                offset += 1
+            else:
+                continue
+        closing_tag = rf"</{re.escape(match[1])}\s*>" if match[1] else r"</>"
+        end = re.search(closing_tag, view[offset:])
+        if end is None:
+            continue
         depth = 0
-        group = 2 if match[2] is not None else 3
-        offset = match.start(group)
-        while offset < match.end(group):
+        limit = offset + end.start()
+        while offset < limit:
             literal = token.match(source, offset) if depth else None
             if literal:
                 offset = literal.end()
@@ -208,7 +230,7 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
                 ),
             )
     property_arrow = (
-        r"(?:^|[;,{])\s*(?:static\s+)?([\w$]+)\s*[:=]\s*"
+        r"(?:^|[;,{}\n])\s*(?:static\s+)?([\w$]+)\s*[:=]\s*"
         r"(?:async\s*)?(?:<[^{};]*>\s*)?(?:"
         + parameters
         + r"|[\w$]+)\s*(?::[^{};=]+)?\s*=>\s*"
@@ -299,6 +321,18 @@ def shadowed_name(source: str, span: JavaScriptOwner, name: str, end: int) -> bo
         for nested in javascript_owners(source)
         if nested.names and span.start < nested.start < nested.end < end
     ]
+    anonymous = (
+        r"(?:\bfunction(?:\s+[\w$]+)?\s*"
+        + JAVASCRIPT_PARAMETERS
+        + r"|(?:"
+        + JAVASCRIPT_PARAMETERS
+        + r"|[\w$]+)\s*=>)\s*\{"
+    )
+    for match in re.finditer(anonymous, source[span.start + 1 : end]):
+        start = span.start + 1 + match.end() - 1
+        finish = closing(source, start, "{", "}")
+        if finish < end:
+            closed_functions.append(JavaScriptOwner(start, finish, "", ()))
     pattern = rf"\b(var|let|const)\s+{re.escape(name)}\b|[{{}}]"
     for match in re.finditer(pattern, source[span.start + 1 : end]):
         offset = span.start + 1 + match.start()

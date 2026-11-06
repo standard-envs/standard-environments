@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; its source metadata cites live-events, but no lexical guard references appeared. Did not verify the in-app docs implementation."
   details: "The lexical helper note update does not change the in-app documentation contract."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T20:45:13Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section against javascript.py and the direct regression controls; other architecture sections were not reverified."
+  details: "Record JSX attribute and template offset preservation and closed anonymous callback scopes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T20:45:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; only its source metadata cites live-events. Did not verify the in-app docs implementation."
+  details: "The lexical guard note does not change the in-app documentation contract."

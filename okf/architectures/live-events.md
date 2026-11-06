@@ -415,6 +415,8 @@ does not scan inputs or enforce the polling rule on its own.
 JSX elements and fragments, preserving offsets and executable brace expressions.
 It finds named function and arrow owners, direct class and object property arrows,
 simple lexical shadows, TypeScript type bodies and executable Astro script blocks.
+JSX attribute expressions and template interpolations retain their offsets, and
+closed anonymous callback scopes do not shadow a later outer call.
 These helpers recognize bounded syntax patterns rather than parsing all JavaScript;
 loop-header `let` and `const` lifetimes require manual review. They do not identify
 polling sites, enforce a ledger or prove the absence of polling.
