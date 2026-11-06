@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services import run_group_summaries as summaries
+from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.testing import as_user, drain_group_asks, worker_sessions
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
@@ -237,32 +238,24 @@ async def test_writes_no_page_waits_on_still_move_the_row(
     assert child["outcomes"]["void"] == 3
 
 
-async def test_a_reward_map_in_one_insert_asks_once(client, session, users) -> None:
-    """An author's verifier sets the map's size, and the writer inserts it in one call,
-    so the group is asked once for it, not once per dimension (Codex, #1531)."""
+async def test_a_reward_map_asks_once_per_statement(client, session, users) -> None:
+    """An author's verifier sets the map's size, so the writer's statements ask, not
+    its rows: 200 dimensions cost two asks, not 201 (Codex security review, #1531)."""
     group_id, _job, _task, trials = await _group_with_voids(
         client, session, key="reward-map"
     )
     await drain_group_asks(session)
 
-    # The shape `results._store_rewards` inserts: one executemany of every dimension.
-    await session.execute(
-        sa.insert(TrialReward),
-        [
-            {
-                "trial_id": trials[0].trial_id,
-                "dimension": f"criterion-{index}",
-                "value": 0.5,
-                "status": RewardStatus.SCORED.value,
-                "error": None,
-                "attempts": None,
-                "kind": None,
-            }
-            for index in range(200)
-        ],
+    stored = await _ingest_rewards(
+        session,
+        trials[0].trial_id,
+        {"verifier_result": {"rewards": {f"criterion-{i}": 0.5 for i in range(200)}}},
+        reward_errors=None,
     )
 
-    assert await _asked(session, group_id) == 1
+    assert stored == 200
+    # The writer replaces the trial's map: one delete and one insert, one ask each.
+    assert await _asked(session, group_id) == 2
 
 
 async def test_a_regrade_outside_the_group_moves_its_row(
