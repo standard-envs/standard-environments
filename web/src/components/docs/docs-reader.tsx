@@ -82,6 +82,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const pathname = usePathname();
   const appSearch = useSearchParams();
   const { identity, capabilities } = useIdentity();
+  const isAdmin = capabilities?.isAdmin === true;
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [feedback, setFeedback] = useState(false);
@@ -91,6 +92,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<{ slug: string; blockId?: string } | undefined>(undefined);
   const scrolledSlug = useRef<string | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
@@ -131,20 +133,32 @@ export function DocsReader({ slug }: { slug?: string }) {
     return /** Remove the selection listener. */ () => document.removeEventListener("selectionchange", captureSelection);
   }, [captureSelection]);
 
+  const showInApp = docs.showInApp;
+  const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
+    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => (binding.key !== "task-qa" || isAdmin) && DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key));
+    const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
+    const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
+    if (registered) showInApp(registered.key, "automatic");
+  }, [showInApp, isAdmin]);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
     setAnchorSelection(blockId ? { slug: nextSlug, anchor: { block_id: blockId } } : undefined);
+    pendingReveal.current = undefined;
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     if (docs.follow) {
       const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (pageData?.slug === nextSlug ? pageData : undefined);
-      const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
-      const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
-      const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-      if (registered) docs.showInApp(registered.key, "automatic");
+      if (selectedPage) revealPageTarget(selectedPage, blockId);
+      else pendingReveal.current = { slug: nextSlug, blockId };
     }
   }
+  useEffect(/** Reveal a renamed guide's target once its page has resolved. */ () => {
+    const pending = pendingReveal.current;
+    if (!pending) return;
+    if (!docs.follow || selectedSlug !== pending.slug || page.error) { pendingReveal.current = undefined; return; }
+    if (pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
+  }, [docs.follow, page.error, pageData, revealPageTarget, selectedSlug]);
   /** Resolve followed and opening contexts only from published bindings. */
   useEffect(/** Follow the latest app target after bindings load. */ () => {
     const pending = docs.followedTarget;
@@ -248,7 +262,7 @@ export function DocsReader({ slug }: { slug?: string }) {
           </div>
           {pageData.targets.length > 0 && <div className="flex flex-wrap gap-2">{pageData.targets.map(/** Offer a button to reveal this app target. */ (target) => {
             const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
-            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
+            return registered && (registered.key !== "task-qa" || isAdmin) && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
           })}</div>}
           {(anchor?.block_id || anchorStale) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchorStale ? "Previous section selection needs updating" : anchor?.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
           <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} anchorStale={anchorStale} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>

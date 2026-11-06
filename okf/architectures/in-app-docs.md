@@ -196,7 +196,8 @@ the authoring commit was created on 2026-11-05, more than 22 days later.
 
 The private editor keeps recoverable drafts scoped to the current operator and page.
 It serializes saves across editor remounts, verifies revision changes before presenting
-conflict recovery, and saves the chosen local version before publication. Operators can
+conflict recovery, halts safely if a conflict check fails, and saves the chosen local
+version before publication. Operators can
 reopen private drafts from the reader. Recovery remains in memory and is not durable
 across a hard reload.
 
