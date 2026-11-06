@@ -36,5 +36,7 @@ excluded; callback timers inside loops and direct self-rescheduling remain
 candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
 not proof that an implementation avoids polling.
-Generator body aliases are resolved syntactically, not at later consumption.
+Loop-else uses entry bindings after a guaranteed straight-line break; complex
+branch and continue paths remain conservative. Generator body aliases are
+resolved syntactically, not at later consumption.
 Armed signal timers with nonzero recurring intervals are also candidates.

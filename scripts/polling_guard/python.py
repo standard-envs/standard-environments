@@ -707,8 +707,26 @@ class PythonSites(ast.NodeVisitor):
         for statement in node.body:
             self.visit(statement)
         self.loops -= 1
+        straight_break = isinstance(node.body[-1], ast.Break) and all(
+            isinstance(
+                statement,
+                (
+                    ast.Import,
+                    ast.ImportFrom,
+                    ast.Assign,
+                    ast.AnnAssign,
+                    ast.Expr,
+                    ast.Pass,
+                ),
+            )
+            for statement in node.body[:-1]
+        )
+        if isinstance(node, ast.While) and any(
+            isinstance(part, ast.NamedExpr) for part in ast.walk(node.test)
+        ):
+            straight_break = False
         self.aliases, self.shadowed, self.loop_targets = (
-            possible.copy(),
+            old_aliases.copy() if straight_break else possible.copy(),
             old_shadowed,
             old_targets,
         )

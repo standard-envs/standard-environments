@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python"
+  at: "2026-11-06T15:04:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Python alias and loop-else inventory scope against Scanner.loop, straight-line break, fallthrough and conditional continue tests, and the actual Python ledger comparison."
+  details: "Keep break-only aliases out of else while preserving conservative complex control paths."

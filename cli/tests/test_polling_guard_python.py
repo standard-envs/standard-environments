@@ -881,3 +881,33 @@ def test_embedded_shell_literals_are_collected_but_not_scanned():
     result = scan_python("services/api/src/example.py", source)
     assert result.sites == Counter()
     assert result.shell_literals == (("launch", "while true; do sleep 5; done"),)
+
+
+@pytest.mark.parametrize("loop", ["for item in items:", "while ready():"])
+def test_break_body_alias_does_not_reach_loop_else(loop):
+    """A guaranteed break leaves else reachable only without entering the body."""
+    source = (
+        "pause = print\n" + loop + "\n from time import sleep as pause\n break\n"
+        "else:\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("ending", ["pass", "continue"])
+def test_loop_else_keeps_entered_fallthrough_alias(ending):
+    """A body that can reach else may leave its imported timer visible."""
+    source = (
+        "pause = print\nfor item in items:\n from time import sleep as pause\n "
+        + ending
+        + "\nelse:\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_conditional_continue_preserves_loop_else_alias():
+    """A continuing iteration can later exhaust the loop with its timer alias."""
+    source = (
+        "pause = print\nfor item in items:\n from time import sleep as pause\n"
+        " if ready:\n  continue\n break\nelse:\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
