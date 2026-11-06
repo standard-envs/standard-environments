@@ -259,6 +259,22 @@ def test_unicode_document_limit_counts_utf8_bytes():
     assert document.blocks[0]["content"][0]["text"] == "é" * 50_000
 
 
+@pytest.mark.parametrize("title", [" ", "\t\n"])
+def test_page_title_requires_non_whitespace_text(title):
+    """Page snapshots reject titles with no visible text."""
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title=title)
+    assert PageIn(slug="guide", title=" A ").title == " A "
+
+
+def test_page_source_reference_length_boundary():
+    """A reference can contain 1000 characters but no more."""
+    ref = "x" * 1000
+    assert PageIn(slug="guide", title="Guide", source_refs=[ref]).source_refs == [ref]
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", source_refs=[ref + "x"])
+
+
 @pytest.mark.parametrize("field", ["title", "blocks", "source_refs"])
 def test_snapshot_rejects_nested_postgres_invalid_text(field):
     """Text and JSON array fields reject NUL before reaching PostgreSQL."""
@@ -337,6 +353,67 @@ def test_proposal_kind_requires_its_own_metadata():
     ):
         with pytest.raises(ValueError):
             ProposalIn(**values, **base)
+
+
+def test_new_page_proposal_rejects_an_empty_target_block_id():
+    """A new page cannot carry target metadata, including an empty identifier."""
+    from ge_api.services.docs_content import ProposalIn
+
+    with pytest.raises(ValueError):
+        ProposalIn(
+            kind="new_page",
+            title="Guide",
+            slug="guide",
+            blocks=[block()],
+            target_block_id="",
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "value"),
+    [
+        ("divider", "textColor", "red"),
+        ("divider", "backgroundColor", "red"),
+        ("divider", "textAlignment", "center"),
+        ("codeBlock", "textColor", "red"),
+        ("codeBlock", "backgroundColor", "red"),
+        ("codeBlock", "textAlignment", "center"),
+        ("table", "backgroundColor", "red"),
+        ("table", "textAlignment", "center"),
+        ("image", "textColor", "red"),
+        ("quote", "textAlignment", "center"),
+        ("heading", "isToggleable", True),
+    ],
+)
+def test_block_properties_match_the_configured_editor_schema(kind, name, value):
+    """Unsupported properties cannot disappear when the editor reloads a block."""
+    fixture = Path(__file__).parent / "fixtures/docs-editor-blocknote.json"
+    value_block = next(
+        item for item in json.loads(fixture.read_text()) if item["type"] == kind
+    )
+    value_block.setdefault("props", {})[name] = value
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[value_block])
+
+
+def test_table_colspan_cannot_overlap_an_earlier_rowspan():
+    """Merged table cells must not occupy the same logical grid column."""
+    first = {"type": "tableCell", "content": [], "props": {}}
+    spanning = {"type": "tableCell", "content": [], "props": {"rowspan": 2}}
+    overlapping = {"type": "tableCell", "content": [], "props": {"colspan": 2}}
+    table = {
+        "id": "table",
+        "type": "table",
+        "content": {
+            "type": "tableContent",
+            "headerCols": 2,
+            "rows": [{"cells": [first, spanning]}, {"cells": [overlapping]}],
+        },
+    }
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[table])
+    overlapping["props"]["colspan"] = 1
+    assert PageIn(slug="guide", title="Guide", blocks=[table])
 
 
 def test_block_count_and_nesting_limits():
