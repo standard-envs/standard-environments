@@ -145,3 +145,22 @@ it("allows web addresses in plain diamond and round labels", /** Support common 
   await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "flowchart-v2" });
   await expect(renderDocsDiagram(source, "diagram-address-shapes")).resolves.toHaveProperty("svg");
 });
+
+it("accepts web addresses in sequence message and note text", /** Keep ordinary sequence labels while rejecting resource directives. */ async () => {
+  const source = "sequenceDiagram\nA->>B: See https://example.test\nNote over A,B: See https://example.test/details";
+  const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
+  await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "sequence" });
+  await expect(renderDocsDiagram(source, "diagram-sequence-address")).resolves.toHaveProperty("svg");
+  await expect(renderDocsDiagram("sequenceDiagram\nA->>B: See https://example.test\nclick A https://outside.test", "diagram-sequence-click")).rejects.toThrow("text and shapes");
+});
+
+it.each([
+  ["stateDiagram-v2\nstate \"Visit https://example.test\" as A", "stateDiagram"],
+  ["classDiagram\nclass A[\"Visit https://example.test\"]", "classDiagram"],
+  ["pie\n\"Visit https://example.test\" : 10", "pie"],
+])("accepts plain URL labels across diagram families", /** Permit labels only in known text positions. */ async (source, diagramType) => {
+  const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
+  const parsed = await actual.default.parse(source);
+  expect(parsed).toMatchObject({ diagramType });
+  await expect(renderDocsDiagram(source, "diagram-family-label")).resolves.toHaveProperty("svg");
+});

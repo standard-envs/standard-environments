@@ -360,3 +360,33 @@ it("keeps the mobile reader open for automatic following", /** Allow guide brows
   view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
   await waitFor(/** Reveal the target after the reader is dismissed. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
 });
+
+it.each([
+  ["/tasks/drafts/example/compare", "Show setup", "/tasks?docs=results"],
+  ["/benchmarks/example", "Show QA", "/benchmarks?docs=results"],
+  ["/benchmarks/analyses/example", "Show QA", "/benchmarks?docs=results"],
+])("uses the fallback for non-host route %s", /** Avoid waiting for a contextual control on a route that cannot mount it. */ (path, button, destination) => {
+  navigation.pathname = path; window.history.replaceState(null, "", `${path}?docs=results`);
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText(button));
+  expect(push).toHaveBeenCalledWith(destination);
+});
+
+it("retains a selected passage during same-path navigation with follow enabled", /** Keep URL and reader selection in sync when app filters change. */ () => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example?docs=results&docsBlock=score&view=one");
+  localStorage.setItem("ge.docs.follow", "true");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  window.history.pushState(null, "", "/tasks/example?view=two");
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  const url = new URL(window.location.href);
+  expect(url.searchParams.get("docs")).toBe("results");
+  expect(url.searchParams.get("docsBlock")).toBe("score");
+  expect(url.searchParams.get("view")).toBe("two");
+});
+
+it("preserves a legacy fragment passage when revealing a fallback route", /** Canonicalize the selected legacy fragment into docsBlock on navigation. */ () => {
+  navigation.pathname = "/registry"; window.history.replaceState(null, "", "/registry?docs=starting-runs#agent");
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(push).toHaveBeenCalledWith("/tasks?docs=starting-runs&docsBlock=agent");
+});
