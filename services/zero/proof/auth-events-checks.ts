@@ -21,7 +21,7 @@ export function assertWindow(calls: {user: string; status: number}[], eventDrive
     return;
   }
   for (const user of ['a', 'b']) {
-    assert.ok(calls.some(call => call.user === user && call.status === 200), `baseline window missed successful authorization for client ${user}`);
+    assert.ok(calls.some(/** Match successful authorization for this user. */ call => call.user === user && call.status === 200), `baseline window missed successful authorization for client ${user}`);
   }
 }
 

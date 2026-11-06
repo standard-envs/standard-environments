@@ -4,15 +4,15 @@ import {assertExpiryWithheldAfter, assertWindow, assertWithheldAfter, decodeDown
 
 /** Check the comparison prerequisites for both modes. */
 function verifyComparisonWindows() {
-  assert.throws(() => windowCount(false, undefined, '0'), /requires.*window/);
-  assert.throws(() => windowCount(true, undefined, '0'), /requires.*window/);
+  assert.throws(/** Reject a baseline with no windows. */ () => windowCount(false, undefined, '0'), /requires.*window/);
+  assert.throws(/** Reject an unfocused candidate with no windows. */ () => windowCount(true, undefined, '0'), /requires.*window/);
   assert.equal(windowCount(true, 'groups', '0'), 0);
   assert.equal(windowCount(false, undefined, undefined), 3);
-  assert.throws(() => assertWindow([], false), /client a/);
-  assert.throws(() => assertWindow([{user: 'a', status: 200}], false), /client b/);
-  assert.throws(() => assertWindow([{user: 'a', status: 503}, {user: 'b', status: 200}], false), /client a/);
-  assert.doesNotThrow(() => assertWindow([{user: 'a', status: 200}, {user: 'b', status: 200}], false));
-  assert.throws(() => assertWindow([{user: 'a', status: 200}], true), /no authorization reads/);
+  assert.throws(/** Reject a baseline without client a. */ () => assertWindow([], false), /client a/);
+  assert.throws(/** Reject a baseline without client b. */ () => assertWindow([{user: 'a', status: 200}], false), /client b/);
+  assert.throws(/** Reject failed authorization for client a. */ () => assertWindow([{user: 'a', status: 503}, {user: 'b', status: 200}], false), /client a/);
+  assert.doesNotThrow(/** Accept successful authorization for both clients. */ () => assertWindow([{user: 'a', status: 200}, {user: 'b', status: 200}], false));
+  assert.throws(/** Reject authorization reads in a candidate window. */ () => assertWindow([{user: 'a', status: 200}], true), /no authorization reads/);
 }
 test('normal comparisons require windows and successful baseline reads from both clients', verifyComparisonWindows);
 
@@ -20,18 +20,18 @@ test('normal comparisons require windows and successful baseline reads from both
 function verifyDownstreamSchema() {
   assert.deepEqual(decodeDownstream('["pokeStart",{"pokeID":"p","baseCookie":null}]'),
     ['pokeStart', {pokeID: 'p', baseCookie: null}]);
-  assert.throws(() => decodeDownstream('["pokeStart",{"pokeID":"p","cookie":"wrong"}]'));
-  assert.throws(() => decodeDownstream('["pokeEnd",{"pokeID":"p","baseCookie":null}]'));
+  assert.throws(/** Reject a poke-start frame with the wrong field. */ () => decodeDownstream('["pokeStart",{"pokeID":"p","cookie":"wrong"}]'));
+  assert.throws(/** Reject a poke-end frame with the wrong field. */ () => decodeDownstream('["pokeEnd",{"pokeID":"p","baseCookie":null}]'));
 }
 test('raw socket messages use the pinned tagged protocol schema', verifyDownstreamSchema);
 
 /** Hold the control and expose a leak before releasing it. */
 async function verifyWithholdingOrder() {
   let release!: () => void;
-  const control = new Promise<void>(done => {release = done;});
+  const control = new Promise<void>(/** Capture the control release function. */ done => {release = done;});
   let checked = false;
   let leaked = false;
-  const proof = assertWithheldAfter(control, () => {checked = true; return leaked;}, 'denied wire received the write');
+  const proof = assertWithheldAfter(control, /** Record the denial check and return the simulated leak. */ () => {checked = true; return leaked;}, 'denied wire received the write');
   await Promise.resolve();
   assert.equal(checked, false);
   leaked = true;
@@ -45,9 +45,9 @@ test('withholding is checked only after the allowed control receives the write',
 async function verifyExpiryWithholding() {
   for (const leaking of [0, 1]) {
     let release!: () => void;
-    const control = new Promise<void>(done => {release = done;});
+    const control = new Promise<void>(/** Capture the control release function. */ done => {release = done;});
     let checked = false;
-    const proof = assertExpiryWithheldAfter(control, [0, 1].map(index => () => {checked = true; return index === leaking;}));
+    const proof = assertExpiryWithheldAfter(control, [0, 1].map(/** Build a leak check for each expired client. */ index => /** Record the check and identify the leaking client. */ () => {checked = true; return index === leaking;}));
     await Promise.resolve();
     assert.equal(checked, false);
     release();
