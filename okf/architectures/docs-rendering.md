@@ -11,6 +11,7 @@ covers:
   - "web/src/data/docs-client.ts"
   - "web/src/components/docs/docs-blocks.tsx"
   - "web/src/components/docs/docs-diagram.tsx"
+  - "web/src/components/docs/docs-editor-image.ts"
 ---
 
 # Documentation rendering
@@ -27,7 +28,7 @@ does not release a longer occupied rowspan early. Links with backslashes or ASCI
 control characters are rejected and render as text; image URLs must name the
 authenticated documentation image route. An image with its preview disabled has
 a reveal button and is not fetched until opened. Both revealed and preview images
-share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion.
+share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion. Native editor image previews use the same admission and retry policy and release their slot when removed.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules

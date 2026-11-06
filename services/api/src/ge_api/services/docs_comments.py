@@ -40,7 +40,7 @@ def image_urls(revision: DocRevision) -> dict[str, str]:
 
 def comment_out(
     comment: DocComment,
-    current: DocRevision,
+    current: DocRevision | None,
     blocks: dict[str, str] | None = None,
     current_images: dict[str, str] | None = None,
     original_images: dict[str, str] | None = None,
@@ -49,6 +49,7 @@ def comment_out(
     if comment.block_id is None:
         same = True
     else:
+        assert current is not None
         if blocks is None:
             blocks = block_map(json.loads(current.blocks))
         text = blocks.get(comment.block_id)
@@ -147,23 +148,30 @@ async def comments(
         if ids
         else []
     )
-    revision_ids = {revision_id for _, revision_id in entries}
+    revision_ids = {
+        revision_id for comment, revision_id in entries if comment.block_id is not None
+    }
     revision_ids.update(
         comment.revision_id for comment, _ in entries if comment.block_id is not None
     )
     revisions = {
         revision.id: revision
-        for revision in await session.scalars(
-            sa.select(DocRevision).where(DocRevision.id.in_(revision_ids))
+        for revision in (
+            await session.scalars(
+                sa.select(DocRevision).where(DocRevision.id.in_(revision_ids))
+            )
+            if revision_ids
+            else []
         )
     }
     blocks_by_revision: dict[UUID, dict[str, str]] = {}
     images_by_revision: dict[UUID, dict[str, str]] = {}
     items = []
     for comment, revision_id in entries:
-        revision = revisions[revision_id]
+        revision = revisions.get(revision_id)
         original_images = current_images = None
         if comment.block_id is not None:
+            assert revision is not None
             if revision_id not in blocks_by_revision:
                 blocks_by_revision[revision_id] = block_map(json.loads(revision.blocks))
             if comment.revision_id != revision_id:
@@ -201,6 +209,18 @@ async def revision_for_collaboration(
     return page, revision
 
 
+def check_contribution_view(
+    page: DocPage, revision: DocRevision, view: View | None
+) -> None:
+    """Keep an explicitly selected audience on its current revision."""
+    if view is not None and revision.id != (
+        page.revision_id if view == "draft" else page.published_revision_id
+    ):
+        raise HTTPException(
+            409, "the documentation changed; reload before contributing"
+        )
+
+
 async def thread_revision(
     session: AsyncSession, page: DocPage, revision: DocRevision, public: bool
 ) -> DocRevision:
@@ -215,9 +235,15 @@ async def thread_revision(
 
 
 async def add_comment(
-    session: AsyncSession, principal: Principal, page_id: UUID, body: CommentIn
+    session: AsyncSession,
+    principal: Principal,
+    page_id: UUID,
+    body: CommentIn,
+    view: View | None = None,
 ) -> dict[str, Any]:
     """Create a thread or a reply with validated revision and original-text anchors."""
+    if view is not None:
+        check_view(principal, view)
     await write_lock(session)
     parent = None
     current = None
@@ -230,6 +256,8 @@ async def add_comment(
             raise HTTPException(422, "reply must belong to a root thread on this page")
         if not principal.is_admin and not parent.public:
             raise HTTPException(404, "documentation thread not found")
+        if view is not None and parent.public != (view == "published"):
+            raise HTTPException(409, "reply view must match its thread's audience")
         current = await thread_revision(session, page, current, parent.public)
         revision = await session.get(DocRevision, parent.revision_id)
         if revision is None:
@@ -253,7 +281,8 @@ async def add_comment(
             end=parent.end,
         )
     else:
-        public = revision.id == page.published_revision_id
+        check_contribution_view(page, revision, view)
+        public = view != "draft" and revision.id == page.published_revision_id
     # Review: on a 239,893-byte revision, caching/skipping this map improved
     # page/block write medians 10.1%/1.5%, below the 30% optimization target.
     original = block_map(json.loads(revision.blocks)).get(values["block_id"])
