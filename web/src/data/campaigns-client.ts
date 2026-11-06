@@ -458,7 +458,6 @@ export async function launchCampaignRange(input: {
       claimed += reply.claimed;
       // A short piece means the count is met or nothing is left: the server replaces rows
       // it loses to a join. A reloaded form's replay can already cover its smaller count.
-      // A convert claims its round's tasks by id in the start alone; a join would not.
       if (
         input.round !== undefined ||
         reply.claimed < CAMPAIGN_LAUNCH_TASKS ||

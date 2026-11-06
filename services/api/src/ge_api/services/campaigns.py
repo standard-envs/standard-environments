@@ -64,7 +64,11 @@ from ge_api.services.run_groups import (
     request_group_cancel,
 )
 from ge_api.services.task_access import public_benchmark
-from ge_api.services.visibility import campaign_readable, public_task_clause
+from ge_api.services.visibility import (
+    campaign_readable,
+    public_task_clause,
+    public_task_trial_clause,
+)
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
@@ -763,6 +767,8 @@ async def _carry(
         .where(
             TrialOutcome.trial_id == sa.any_(uuid_array(trial_tasks)),
             TrialOutcome.score_reward.is_not(None),
+            # A campaign opens each tile's job to every signed-in user (`campaign_job`).
+            public_task_trial_clause(),
             # A pooled row admits several releases and options; a campaign runs one.
             config["harness"].astext == harness,
             config["harness_version"].astext == version,

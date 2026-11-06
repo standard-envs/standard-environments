@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.run_group_retries import awaiting_automatic_retry
+from ge_api.services.visibility import public_task_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -282,6 +283,7 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 graded.finished_at.label("graded_at"),
                 graded.evaluation_config_digest.label("graded_digest"),
                 held.evaluation_config_digest.label("held_digest"),
+                public_task_trial_clause().label("graded_public"),
             )
             .join(
                 touched,
@@ -302,6 +304,7 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                     graded.job_id == sa.any_(jobs),
                 ),
             )
+            .outerjoin(Trial, Trial.trial_id == graded.trial_id)
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask)
         )
@@ -318,12 +321,14 @@ async def follow_carried(
     """Move each carried tile in *rows* onto its lineage's authoritative grade, or
     reopen it when that grade no longer counts in the round it was carried from."""
     for row in rows:
-        # A grade in another round (another lane) would split the campaign's publish.
+        # A grade in another round (another lane) would split the campaign's publish,
+        # and one on a private task would open its transcript to every reader.
         counts = (
             row.graded_trial is not None
             and row.graded_eligible
             and row.graded_reward is not None
             and row.graded_digest == row.held_digest
+            and row.graded_public
         )
         await session.execute(
             sa.update(CampaignTask)

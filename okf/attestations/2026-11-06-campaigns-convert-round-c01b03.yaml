@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read the carried-tile regrade and purge sentences against campaign_cells.follow_jobs and follow_carried, campaign_reconcile._refollow_carried and _free_abandoned, and run_purge (keeps the Trial row) with score_projection's purged_at handling"
   details: "PR 1547 review round 6: a carried tile follows a regrade only within its round and reopens otherwise, and the reconcile re-follows carried tiles a purge, failed hook or reprojection left behind."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:04:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carry and carried-regrade sentences against campaigns._carry's public_task_trial_clause filter, campaign_cells.follow_carried's graded_public check, and visibility.campaign_job"
+  details: "PR 1547 review round 7: a convert carries, and a carried tile follows, only a trial every signed-in reader may see, since campaign_job opens tile jobs to all."
