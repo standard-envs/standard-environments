@@ -1614,6 +1614,8 @@ class RunGroupStockoutRead(BaseModel):
     #: Seconds from this read until the oldest mark ages out, which no write marks.
     expires_in_seconds: float
     #: Each zone's mark, so a stored read can age them out with no write.
+    # Review (#1531, keep marks out of REST) declined: each is a listed zone's
+    # observation time, platform-wide capacity data; a second stored shape would drift.
     marks: list[RunGroupStockoutMarkRead]
 
 

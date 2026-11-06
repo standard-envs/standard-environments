@@ -76,6 +76,8 @@ def _lock_key(group_id: UUID) -> tuple[int, sa.ColumnElement[int]]:
     return _LOCK_CLASS, sa.func.hashtext(str(group_id))
 
 
+# Review (#1531, unread derived flags) does not hold: Zero publishes `summary`, not
+# `detail`, so PR 3 of the zero-first-reads plan reads these two for collapsed rows.
 def _collapsed_facts(read: RunGroupRead) -> dict[str, bool]:
     """What a collapsed row derives from `children`, so it renders without `detail`."""
     progress = read.progress
