@@ -32,8 +32,10 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupJob,
     Trial,
+    User,
 )
 from ge_api.services.campaign_reconcile import ABANDONED_AFTER, _free_abandoned
+from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.testing import as_user
 
 LIBRARY_ROUND = {"kind": "dataset", "config_digest": ROUND_DIGEST}
@@ -87,6 +89,10 @@ async def test_a_converted_round_carries_its_scored_task_and_pledges_the_rest(
     scored = await session.scalar(sa.select(Trial).where(Trial.job_id == scored_job))
     carried = tiles[scored_task]
     assert (carried.state, carried.contributor_user_id) == ("finished", USER)
+    starter = await session.scalar(
+        sa.select(User.display_name).where(User.user_id == USER)
+    )
+    assert carried.contributor_label == contributor_label(starter, attributed=True)
     assert (carried.trial_id, carried.claimed_at, carried.group_id) == (
         scored.trial_id,
         None,

@@ -764,7 +764,7 @@ async def _carry(
         .order_by(TrialOutcome.finished_at, TrialOutcome.trial_id)
     )
     tiles: dict[UUID, dict[str, Any]] = {}
-    for trial_id, job_id, reward, finished_at, user_id, name, recorded in outcomes:
+    for trial_id, job_id, reward, finished_at, user_id, credit, recorded in outcomes:
         task_id = trial_tasks[trial_id]
         # A campaign runs no overlay, so a trial recording one is another setup.
         fits = same_options(harness, options, "", recorded or {})
@@ -779,7 +779,7 @@ async def _carry(
             "state": "finished",
             "contributor_user_id": user_id,
             "contributor_ref": contributor_ref(join.campaign_id, user_id),
-            "contributor_label": contributor_label(name, attributed=True),
+            "contributor_label": contributor_label(credit, attributed=True),
             "trial_id": trial_id,
             "job_id": job_id,
             "reward": reward,
