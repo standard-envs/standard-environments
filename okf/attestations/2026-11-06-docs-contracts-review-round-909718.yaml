@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contracts-review"
+  at: "2026-11-06T00:59:32Z"
+  kind: reread
+  status: pass
+  method: "Compared content and comment input validators with the changed contract and focused tests; no route or browser behavior evaluated."
+  details: "Count UTF-8 snapshot bytes, keep validated block traversal shared, and reject incomplete selections and PostgreSQL-invalid comment text."
