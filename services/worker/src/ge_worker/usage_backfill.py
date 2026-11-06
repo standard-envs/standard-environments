@@ -1,12 +1,5 @@
-"""Rebuild usage records for compute that ran before metering, then split it (KTD16).
-
-Every record is written with the live key its launch path would have used, so a rerun,
-or an overlap with live records, writes nothing twice. What history cannot say is
-named on the record: a job-level machine type, the plugin job's current template
-shape, a Task QA session's start and terminal or legacy activity close.
-
-Run once after deploy: `uv run python -m ge_worker.usage_backfill`.
-"""
+"""Rebuild deduplicated historical compute usage with recorded uncertainty.
+Run once after deploy: `uv run python -m ge_worker.usage_backfill`."""
 
 from __future__ import annotations
 
