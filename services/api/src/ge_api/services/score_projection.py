@@ -718,8 +718,13 @@ async def unscored_families(
 
 
 async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
-    """*queued* without the rows of families that have nothing to score, which are
-    dequeued unprojected; a trial landing later queues its own row in its own commit."""
+    """*queued* without the rows of families that have nothing to score: they are
+    dequeued unprojected and their boards marked once for the whole set, as a task
+    change marks them; a trial landing later queues its own row in its own commit."""
+    # Imported here because the board reads leaderboards, whose modules import this one.
+    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
+    from ge_api.services.analyze_stats import mark_family_boards
+
     skipped = await unscored_families(session, queued)
     if not skipped:
         return list(queued)
@@ -727,6 +732,9 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
         session,
         [row.queue_id for row in queued if (row.task_org, row.task_name) in skipped],
     )
+    if owners := await mark_family_boards(session, skipped):
+        request_rebuilds(session, owners)
+        request_follows(session, owners, {family: set() for family in skipped})
     return [row for row in queued if (row.task_org, row.task_name) not in skipped]
 
 

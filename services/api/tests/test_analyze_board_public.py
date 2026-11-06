@@ -1025,3 +1025,35 @@ async def test_a_rebuild_builds_a_group_saved_before_it_read_the_marks(
     assert row is not None
     assert await analyze_parts.marks_of(session, [row.board_id]) == {}
     assert await analyze_parts.built_boards(session, [row.board_id]) == {row.board_id}
+
+
+async def test_fifty_unscored_families_of_one_dataset_store_its_board_unprojected(
+    session, users, monkeypatch
+):
+    """A dataset of fifty trial-less families still stores its empty board, from one
+    batched mark, and no family is projected."""
+    from ge_api.services import score_projection
+
+    dataset, members, _families = await _dataset(session, tasks=50)
+    group = await _group(session, dataset, members)
+    asked = []
+    working = score_projection.project_changes
+
+    async def counting(session, changes):
+        """Note the changes, then project them as usual."""
+        asked.extend(changes)
+        return await working(session, changes)
+
+    monkeypatch.setattr(score_projection, "project_changes", counting)
+    await session.execute(sa.delete(AnalyzeDatasetStats))
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(sa.text(MIGRATION["QUEUE_FAMILIES"]))
+    await session.execute(
+        sa.insert(ScoreRefreshQueue),
+        [{"task_org": task.org, "task_name": task.name} for task in members],
+    )
+    await drain_score_queue(session)
+    assert asked == []
+    board = await _board(session, dataset, group)
+    assert board is not None
+    assert board.document["configurations"] == []

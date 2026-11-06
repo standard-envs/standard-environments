@@ -1241,8 +1241,8 @@ starter, such as a migration or a script. A family that fails keeps its row, mar
 stale, and no drain retries it until its next change or the next start. Before any of that
 `skip_unscored` drops the queue rows of a family whose rows are all family-wide (a task
 insert or edit) and that holds no trial, stored outcome or stored job row, so a publish
-of new tasks projects nothing for them; a trial that lands later queues its own row in its
-own commit. The `score-drain-ask`
+of new tasks projects nothing for them but marks their boards once for the whole set; a
+trial that lands later queues its own row in its own commit. The `score-drain-ask`
 Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
 start lost after a commit costs minutes.
 
