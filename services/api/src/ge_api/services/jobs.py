@@ -1770,6 +1770,9 @@ async def campaign_regrade_refusal(
             # no result to hold, and a lock there would never lift: the ended first
             # proof's trials could not take a named judge, their one way to a record.
             Campaign.status.in_(("open", "complete")),
+            # Review finding shown invalid: once published, its trials are ordinary
+            # public trials, whose counted regrades take any judge; holding the judge
+            # past publish would add a refusal no other public trial has.
             Campaign.published_at.is_(None),
         )
     )
