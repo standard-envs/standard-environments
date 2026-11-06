@@ -165,10 +165,10 @@ export function TaskRunExpansion({
     },
     enabled: active && (!batchResult || batchResult.page !== undefined),
   });
-  // Every loaded page re-reads as the viewer's runs change, and while scores are stored;
+  // Every loaded page re-reads as the viewer's runs finish or go, and while scores are stored;
   // a batch-fed expansion follows its batch instead.
   const storing = runs.data?.pages.some((page) => page?.scoresUpdating) ?? false;
-  useLiveSubjects([!batchResult && active && liveSubject.user(devUserId),
+  useLiveSubjects([!batchResult && active && liveSubject.userRuns(devUserId),
     !batchResult && active && storing && liveSubject.scores], scrollKey);
   const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
 

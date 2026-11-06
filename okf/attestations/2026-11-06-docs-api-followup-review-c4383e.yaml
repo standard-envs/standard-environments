@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:08:07Z"
+  kind: reread
+  status: pass
+  method: "Read the current comment and proposal admission paths, collection queries, focused red/green tests, and the equivalent local queue baseline and candidate measurements; no browser or production claim."
+  details: "Add explicit draft contribution audiences, PostgreSQL-sized offsets and page-level queue revision avoidance."

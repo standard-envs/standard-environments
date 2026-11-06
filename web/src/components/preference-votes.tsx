@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchTrialHumanReview, humanReviewKeys, type VotedRun } from "@/data/human-reviews-client";
@@ -32,8 +32,8 @@ export function reviewedHarness(run: VotedRun): string {
 export function ReviewedRuns({ runs }: { runs: readonly VotedRun[] }) {
   if (runs.length === 0) return <>—</>;
   return <>{runs.map((run, index) => <span key={run.trial_id}>
-    {index > 0 ? " + " : null}{reviewedHarness(run)} · <Link href={`/trials/${run.trial_id}`} className="underline"
-      onClick={(event) => event.stopPropagation()}>{displayModelName(run.model) ?? "no model"}</Link>
+    {index > 0 ? " + " : null}{reviewedHarness(run)} · <RowLink href={`/trials/${run.trial_id}`} className="underline"
+      onClick={(event) => event.stopPropagation()}>{displayModelName(run.model) ?? "no model"}</RowLink>
   </span>)}</>;
 }
 

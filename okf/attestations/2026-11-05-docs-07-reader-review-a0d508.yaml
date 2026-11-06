@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-reader-review"
+  at: "2026-11-05T23:08:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Reader section against docs-context history restoration, search validation, modal shell and their regression tests; other sections were not reread. Applied ce-noslop to revised prose."

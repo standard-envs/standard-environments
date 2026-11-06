@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-main-integration"
+  at: "2026-11-06T06:57:13Z"
+  kind: reread
+  status: pass
+  method: "Read the trigger registry and worker cancellation passages against the Docs decision, user-runs and worker migrations and the listener. Checked the one-head upgrade path and unrelated-notice barrier; other sections and deployment were not reverified."
+  details: "Worker wake revision 6b8e2a41c9f0 follows user-runs revision 8494e917aa03; the shipped registry migration remains unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-worker-main-integration"
+  at: "2026-11-06T06:57:13Z"
+  kind: reread
+  status: pass
+  method: "Read the trigger registry and worker cancellation passages against the Docs decision, user-runs and worker migrations and the listener. Checked the one-head upgrade path and unrelated-notice barrier; other sections and deployment were not reverified."
+  details: "Worker wake revision 6b8e2a41c9f0 follows user-runs revision 8494e917aa03; the shipped registry migration remains unchanged."

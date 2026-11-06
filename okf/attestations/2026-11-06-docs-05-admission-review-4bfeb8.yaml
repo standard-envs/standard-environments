@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-admission-review"
+  at: "2026-11-06T01:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read proposal admission, decision retention, migration, API description and tests; reproduced both unbounded cases before the guard and ran 30 proposal tests plus schema parity on a fresh database."
+  details: "Added per-author pending and rolling daily limits under the existing write lock, with an indexed bounded lookup and no deletion of proposal history."

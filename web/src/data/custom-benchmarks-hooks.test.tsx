@@ -42,8 +42,8 @@ it("lets the taxonomy registry go stale so a later deploy's registry is read", a
 // Code review, PR 1140: rounds read while their projection was queued said "updating"
 // and stopped re-reading, so the banner and the old scores stayed until a reload.
 it.each([
-  [true, ["scores", "user:dev-contributor"]],
-  [false, ["user:dev-contributor"]],
+  [true, ["scores", "user_runs:dev-contributor"]],
+  [false, ["user_runs:dev-contributor"]],
 ])("waits on the score drain only while scores are updating (%s)", async (updating, subjects) => {
   vi.useFakeTimers();
   installFakeEventSource();

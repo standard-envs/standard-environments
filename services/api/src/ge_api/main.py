@@ -53,6 +53,7 @@ from ge_api.routers import (
     dataset_pipelines,
     datasets,
     diagnostics,
+    docs,
     draft_deletion,
     forks,
     harnesses,
@@ -521,6 +522,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Each caller's orgs, and their own email among the members.
         or path == "/orgs"
         or path.startswith("/orgs/")
+        or path == "/docs"
+        or path.startswith("/docs/")
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
@@ -636,6 +639,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     ):
         app.add_exception_handler(error_type, _authoring_error_response)
 
+    app.include_router(docs.router)
     app.include_router(health.router)
     app.include_router(identity.router)
     app.include_router(sync_reads.router)

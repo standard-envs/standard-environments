@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-contributions"
+  at: "2026-11-06T03:58:16Z"
+  kind: reread
+  status: pass
+  method: "Traced feedback editor links and acceptance navigation; tested preserved workspace return."
+  details: "Feedback actions carry the same validated editor return destination."

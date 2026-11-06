@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-stack-reader"
+  at: "2026-11-05T22:35:35Z"
+  kind: reread
+  status: pass
+  method: "Read the reader section against docs-reader, docs-dock, docs-context, routes and their tests; applied ce-noslop to added prose. Browser behavior and deployment were not checked."

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T01:16:22Z"
+  kind: reread
+  status: pass
+  method: "Read the updated reader and modal passages against the changed shell, dock, reader and focus code; seven regressions failed before fixes, then 27 focused tests passed. No browser acceptance is attested."

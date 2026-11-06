@@ -23,10 +23,10 @@ export function useRunGroups(
 ) {
   const query = runGroupsQuery(devUserId, source, page);
   const groups = useQuery(query);
-  // The viewer's own groups start and change under `user`; a listed group that is still
-  // working changes under its own subject, whoever launched it.
+  // The viewer's own groups start and change under `user_runs`; a listed group that is
+  // still working changes under its own subject, whoever launched it.
   useLiveSubjects([
-    liveSubject.user(devUserId),
+    liveSubject.userRuns(devUserId),
     ...(groups.data?.items ?? []).filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ], query.queryKey);
   useReadWhenStockoutsLapse(groups.data?.items ?? [], groups.dataUpdatedAt, query.queryKey);

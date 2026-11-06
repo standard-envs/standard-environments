@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-10-contributions"
+  at: "2026-11-06T05:45:59Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering note against the discussion controls and nested-list/toggle renderer tests."
+  details: "Optional discussion controls retain their block selection through nested rendering."

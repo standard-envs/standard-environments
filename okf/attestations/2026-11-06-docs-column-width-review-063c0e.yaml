@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-06T04:27:57Z"
+  kind: reread
+  status: pass
+  method: "Read the table geometry and block-array validators, metadata field bounds, request-body limit, and focused regression; no browser or deployment claim."
+  details: "Bound width metadata to the logical table grid and describe actual size boundaries."

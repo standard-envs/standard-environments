@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T04:00:04Z"
+  kind: reread
+  status: pass
+  method: "Traced create, both import handoffs and editor exit; ran workspace return tests."
+  details: "Create and import preserve the validated originating workspace destination."

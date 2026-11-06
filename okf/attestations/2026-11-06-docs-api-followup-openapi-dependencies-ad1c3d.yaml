@@ -1,0 +1,36 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:20:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the OpenAPI diff with origin/main: only documentation view parameters and offset bounds changed. These notes are named through the shared OpenAPI dependency and were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:20:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the OpenAPI diff with origin/main: only documentation view parameters and offset bounds changed. These notes are named through the shared OpenAPI dependency and were not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:20:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the OpenAPI diff with origin/main: only documentation view parameters and offset bounds changed. These notes are named through the shared OpenAPI dependency and were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:20:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the OpenAPI diff with origin/main: only documentation view parameters and offset bounds changed. These notes are named through the shared OpenAPI dependency and were not reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:20:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the OpenAPI diff with origin/main: only documentation view parameters and offset bounds changed. These notes are named through the shared OpenAPI dependency and were not reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:20:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the OpenAPI diff with origin/main: only documentation view parameters and offset bounds changed. These notes are named through the shared OpenAPI dependency and were not reread."
