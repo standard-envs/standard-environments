@@ -85,6 +85,32 @@ def directly_recursive(
             """Visit the eager outer iterable; review consumed generators manually."""
             self.visit(value.generators[0].iter)
 
+        def comprehension(
+            self, node: ast.ListComp | ast.SetComp | ast.DictComp
+        ) -> None:
+            """Visit eager comprehensions with their local target names masked."""
+            old_shadowed = self.shadowed
+            for generator in node.generators:
+                self.visit(generator.iter)
+                targets = {
+                    item.id
+                    for item in ast.walk(generator.target)
+                    if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
+                }
+                self.shadowed = self.shadowed | targets
+                for condition in generator.ifs:
+                    self.visit(condition)
+            if isinstance(node, ast.DictComp):
+                self.visit(node.key)
+                self.visit(node.value)
+            else:
+                self.visit(node.elt)
+            self.shadowed = old_shadowed
+
+        visit_ListComp = comprehension
+        visit_SetComp = comprehension
+        visit_DictComp = comprehension
+
     visitor = Calls()
     for statement in node.body:
         visitor.visit(statement)
@@ -279,6 +305,7 @@ class PythonSites(ast.NodeVisitor):
                 self.visit(expression)
             for keyword in node.keywords:
                 self.visit(keyword.value)
+        # Definition expressions use enclosing state; scope state is restored together.
         old_loops = self.loops
         old_aliases = self.aliases
         old_shadowed = self.shadowed
@@ -478,6 +505,7 @@ class PythonSites(ast.NodeVisitor):
         else:
             self.visit(node.elt)
         self.loops -= 1
+        # Comprehension walrus bindings in the enclosing scope need manual review.
         self.aliases, self.shadowed = old_aliases, old_shadowed
         self.comprehension_targets = old_targets
 
@@ -584,6 +612,21 @@ class PythonSites(ast.NodeVisitor):
                     self.aliases.pop(name.id, None)
             if timing and isinstance(target, ast.Name):
                 self.aliases[target.id] = timing
+
+    def visit_Delete(self, node: ast.Delete) -> None:
+        """Discard direct bindings while inspecting evaluated targets."""
+        for target in node.targets:
+            self.visit(target)
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Del):
+                    self.aliases[name.id] = ""
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
+        """Visit the value before discarding an augmented name binding."""
+        self.visit(node.target)
+        self.visit(node.value)
+        if isinstance(node.target, ast.Name):
+            self.aliases[node.target.id] = ""
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""

@@ -579,6 +579,32 @@ def test_assignment_value_runs_before_timing_alias_is_rebound():
 
 
 @pytest.mark.parametrize("name", ["pause", "sleep"])
+@pytest.mark.parametrize("operation", ["del {name}", "{name} += replacement"])
+def test_deleted_or_augmented_timer_binding_is_cleared(name, operation):
+    """Deletion and augmented assignment replace a known bare timer binding."""
+    source = (
+        f"from time import sleep as {name}\nwhile ready:\n"
+        f" {operation.format(name=name)}\n {name}(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+@pytest.mark.parametrize("operation", ["del callbacks[pause]", "callbacks[pause] += 1"])
+def test_mutating_a_container_does_not_rebind_its_index_alias(operation):
+    """Deleting or changing a subscript does not rebind its index variable."""
+    source = f"from time import sleep as pause\nwhile ready:\n {operation}\n pause(1)\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_augmented_assignment_visits_value_before_rebinding_timer():
+    """A timer call in the value runs before the assigned name is replaced."""
+    source = (
+        "from time import sleep as pause\nwhile ready:\n pause += pause(1)\n pause(2)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("name", ["pause", "sleep"])
 def test_loop_target_shadows_timing_import_in_body(name):
     """For targets replace timing aliases inside the repeated body."""
     source = f"from time import sleep as {name}\nfor {name} in callbacks:\n {name}(1)\n"
@@ -864,6 +890,45 @@ def test_comprehension_can_shadow_an_unaliased_sleep():
 def test_direct_recursion_matches_the_current_owner(source, count):
     """Recognize directly recursive waits for the current function or method."""
     assert sum(scan_python("scripts/example.py", source).sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "[poll() for poll in callbacks]",
+        "{poll() for poll in callbacks}",
+        "{poll(): item for poll in callbacks}",
+        "[item for poll in callbacks for item in poll()]",
+    ],
+)
+def test_comprehension_target_shadows_recursive_function(expression):
+    """Calls through eager-comprehension targets are not self-calls."""
+    source = f"def poll():\n time.sleep(1)\n result = {expression}\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_comprehension_iterable_can_call_unshadowed_owner():
+    """The first iterable is evaluated before the comprehension target binds."""
+    source = "def poll():\n time.sleep(1)\n result = [poll for poll in poll()]\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_comprehension_shadow_does_not_escape_its_scope():
+    """A later call outside the comprehension still resolves to the owner."""
+    source = (
+        "def poll():\n time.sleep(1)\n result = [poll() for poll in callbacks]\n"
+        " poll()\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_comprehension_target_shadows_recursive_method_receiver():
+    """A comprehension target can shadow a method's receiver."""
+    source = (
+        "class Watch:\n def poll(self):\n  time.sleep(1)\n"
+        "  result = [self.poll() for self in callbacks]\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
 
 
 @pytest.mark.parametrize(

@@ -47,3 +47,10 @@
   status: pass
   method: "Reread the Python scanner scope paragraph against the generator recursion visitor; the remaining architecture was not reread."
   details: "Record immediately consumed generator bodies as a manual-review boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T21:25:00Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against comprehension and alias-state handling; the remaining architecture was not reread."
+  details: "Document comprehension assignment-expression outer-alias effects as a manual boundary."
