@@ -44,6 +44,7 @@ describe("proposal live updates", /** Group proposal live updates checks. */ () 
     await openProposals(true);
     state.items = [proposal("New private suggestion")];
     await act(/** Emit a private draft change. */ async () => emitChange(["docs_drafts"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Show suggested content" }));
     expect(await screen.findByText("New private suggestion")).toBeVisible();
     expect(streamSubjects()).toEqual(["docs", "docs_drafts"]);
   });
@@ -57,6 +58,7 @@ describe("proposal live updates", /** Group proposal live updates checks. */ () 
     expect(state.request).toHaveBeenCalledTimes(reads);
     state.items = [proposal("New public suggestion")];
     await act(/** Emit a published documentation change. */ async () => emitChange(["docs"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Show suggested content" }));
     expect(await screen.findByText("New public suggestion")).toBeVisible();
   });
 
