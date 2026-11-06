@@ -61,6 +61,8 @@ watched_copy() {
     fi
   done
   if ! wait "${copier}"; then
+    # gcloud prints each file's error mid-run, among later copies, so the tail alone misses it.
+    grep '^ERROR' "${out}" >&2
     tail -n 20 "${out}" >&2
     status=1
   fi
@@ -237,10 +239,17 @@ fi
 # Copy each mirror (bucket/prefix) as it is into <mirror dest>/<bucket>/<prefix>: run state that
 # changes while a job runs, so a newer cloud file replaces the local one; nothing is deleted.
 mirror_copy() {
-  local spec="$1" dst="${mirror_dest}/$1"
+  local spec="$1" dst="${mirror_dest}/$1" out="${mirror_dest}/.ge-mirror-copy.log" errors moved
   mkdir -p "${dst}"
-  watched_copy "${dst}" "${mirror_dest}/.ge-mirror-copy.log" \
-    gcloud storage rsync --recursive "gs://${spec}" "${dst}"
+  watched_copy "${dst}" "${out}" \
+    gcloud storage rsync --recursive "gs://${spec}" "${dst}" && return 0
+  [[ -z "${copy_note}" ]] || return 1 # the disk floor stopped it
+  # A running job rewrites live files (harbor.log.tail) after rsync lists them, so a 404 for the
+  # listed version means a newer one exists, copied once the job ends. Other errors fail the mirror.
+  errors="$(grep -c '^ERROR' "${out}")"
+  moved="$(grep -cE '^ERROR: gs://[^ ]+#[0-9]+ not found: 404\.$' "${out}")"
+  ((moved > 0 && moved == errors)) || return 1
+  log "mirror ${spec}: ${moved} live files changed during the copy; a later night copies them"
 }
 
 if [[ -n "${mirrors}" ]]; then

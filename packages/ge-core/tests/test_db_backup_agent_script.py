@@ -697,6 +697,13 @@ def test_a_changed_run_file_replaces_its_older_mirror_copy(mac: Mac) -> None:
     assert (dest / run).read_text() == '{"trials": 3, "done": true}'
 
 
+# gcloud's line for a live file a running job replaced after listing (2026-11-06).
+LIVE_FILE_GONE = (
+    f"ERROR: gs://{BATCH}/jobs%2Fjob-1%2Fagent%2Flive%2Fharbor.log.tail"
+    "#1793962107042153 not found: 404."
+)
+
+
 def test_a_failed_mirror_fails_the_night_and_notifies(mac: Mac) -> None:
     """A mirror that cannot copy is named in the alert."""
     _mirrors(mac)
@@ -706,6 +713,67 @@ def test_a_failed_mirror_fails_the_night_and_notifies(mac: Mac) -> None:
         '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
         'case "$*" in *batch/jobs*) exit 1;; esac\n',
     )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [c for c in mac.calls() if c.startswith("osascript")]
+    assert notes and f"mirror {BATCH}/jobs" in notes[0]
+
+
+# gcloud's line for an error that must fail the night, such as a lost permission.
+DENIED = (
+    "ERROR: (gcloud.storage.rsync) HTTPError 403: operator@example.com does not have "
+    "storage.objects.list access to the Google Cloud Storage bucket."
+)
+
+
+def _failing_jobs_mirror(mac: Mac, *errors: str) -> None:
+    """Fake gcloud whose jobs/ rsync prints *errors* before 30 copies, then exits 1."""
+    lines = "".join(f"echo '{e}' >&2\n" for e in errors)
+    copies = "".join(
+        f"echo 'Copying gs://{BATCH}/jobs/job-{n}/manifest.json' >&2\n"
+        for n in range(30)
+    )
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        f'#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
+        f'case "$*" in *batch/jobs*) {lines}{copies}exit 1;; esac\n',
+    )
+
+
+def test_a_mirror_error_line_reaches_the_log(mac: Mac) -> None:
+    """gcloud prints a file's error mid-run, before more copies; the log shows it."""
+    _mirrors(mac)
+    _failing_jobs_mirror(mac, DENIED)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert DENIED in done.stderr
+
+
+def test_a_live_file_replaced_mid_copy_does_not_fail_the_night(mac: Mac) -> None:
+    """A running job replaced a listed file; a newer one exists, so the night passes."""
+    _mirrors(mac)
+    _failing_jobs_mirror(mac, LIVE_FILE_GONE)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    jobs = [
+        c for c in mac.calls() if c.startswith("gcloud storage rsync") and "/jobs" in c
+    ]
+    assert len(jobs) == 1
+    assert not [c for c in mac.calls() if c.startswith("osascript")]
+    assert "1 live files changed during the copy" in done.stdout
+
+
+def test_a_replaced_live_file_does_not_hide_another_error(mac: Mac) -> None:
+    """A replaced file's 404 beside any other error still fails the night and alerts."""
+    _mirrors(mac)
+    _failing_jobs_mirror(mac, LIVE_FILE_GONE, DENIED)
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
