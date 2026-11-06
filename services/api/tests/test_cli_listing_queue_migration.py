@@ -5,6 +5,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 from alembic import command
+from alembic.script import ScriptDirectory
 from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database
@@ -17,10 +18,24 @@ def test_cli_listing_queue_migration_roundtrip(database_url):
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    assert migration.revision == "a6d8f2c19e43"
-    assert migration.down_revision == "51d4f9a07c32"
+    qa_path = Path("services/api/migrations/versions/20261105_task_qa_commands.py")
+    qa_spec = importlib.util.spec_from_file_location(
+        "task_qa_command_migration", qa_path
+    )
+    assert qa_spec is not None and qa_spec.loader is not None
+    qa_migration = importlib.util.module_from_spec(qa_spec)
+    qa_spec.loader.exec_module(qa_migration)
     with temporary_migrated_database(database_url, purpose="cli-wakes") as url:
         config = _alembic_config(url)
+        scripts = ScriptDirectory.from_config(config)
+        heads = scripts.get_heads()
+        assert len(heads) == 1
+        lineage = [
+            revision.revision
+            for revision in scripts.iterate_revisions(heads[0], "base")
+        ]
+        assert lineage.index(migration.revision) < lineage.index(qa_migration.revision)
+        assert migration.down_revision == qa_migration.revision
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
 
         def triggers():
@@ -39,7 +54,7 @@ def test_cli_listing_queue_migration_roundtrip(database_url):
         try:
             expected = {"cli_model_listing_insert_delete", "cli_model_listing_update"}
             assert triggers() == expected
-            command.downgrade(config, "51d4f9a07c32")
+            command.downgrade(config, qa_migration.revision)
             assert triggers() == set()
             command.upgrade(config, "head")
             assert triggers() == expected
