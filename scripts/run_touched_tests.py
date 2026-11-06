@@ -757,8 +757,7 @@ def _conftest_readers(path: str) -> list[str]:
 
 
 def helper_readers(path: str) -> list[str]:
-    """A conftest's directory, else the test files naming *path* (a helper by module,
-    data by file name), through other helpers; none when nothing names it."""
+    """Find helper readers; the root conftest selects all runnable test roots."""
     root = python_test_root(path)
     target = Path(path)
     if target.name == "conftest.py":
@@ -813,8 +812,7 @@ def _import_names(tree: str) -> dict[str, frozenset[str]]:
 
 @functools.cache
 def _importers(tree: str) -> dict[str, frozenset[str]]:
-    """Each tracked Python file with the files importing it: importing `a.b.c` runs
-    `a` and `a.b` too, and a test helper is imported by its bare name."""
+    """Build import and explicit pytest plugin edges, including parent packages."""
     imports = _import_names(tree)
     modules = _module_files(tree)
     helpers = {
@@ -968,8 +966,7 @@ def _importers_of_deleted(tree: str, path: str) -> set[str]:
 
 
 def import_readers(path: str) -> list[str]:
-    """Every test whose imports reach *path* through any chain of first-party files,
-    a reached conftest selecting its folder; what selects tests without a map."""
+    """Find import and plugin readers; root conftest selects all test roots."""
     tree = str(Path.cwd())
     importers = _importers(tree)
     reached = {path}

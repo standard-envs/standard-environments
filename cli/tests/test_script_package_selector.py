@@ -388,5 +388,8 @@ def test_root_conftest_plugin_selects_all_test_roots(tmp_path, monkeypatch, trac
             gate._pytest_plugin_importers.cache_clear()
             gate._launcher_reads.cache_clear()
         roots, _, unknown = gate.touched_surfaces([plugin])
-        assert ("services/worker/tests" in roots) is tracked
+        expected = {"cli/tests/test_temp_folder_guard.py", "cli/tests"}
+        if tracked:
+            expected.add("services/worker/tests")
+        assert set(roots) == expected
         assert not unknown
