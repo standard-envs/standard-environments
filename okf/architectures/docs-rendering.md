@@ -37,7 +37,9 @@ Narrow screens use a modal reader, make the app header and workspace inert,
 and suspend the command palette. Focus wraps among visible modal controls.
 Navigation starts open and its manual collapse state is saved locally. Search,
 hierarchy, section links and ordinary inline guide links remain in the pane;
-modified link clicks retain browser behavior. Historical guide URLs highlight the
+modified link clicks retain browser behavior and section links preserve the current
+workspace query. A hierarchy error is shown as an error, not an empty catalog.
+Historical guide URLs highlight the
 current guide in the tree. Switching guides returns the reader
 to the title unless a passage is selected. Explicit missing guides show an
 error and an unspecified entry selects an available guide. Search accepts 2 to

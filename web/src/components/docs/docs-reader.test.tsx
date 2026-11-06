@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
 const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), blockId: undefined as string | undefined }));
+vi.mock("next/navigation", /** Provide the live workspace query. */ () => ({ useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", blockId: state.blockId, select: state.select }) }));
@@ -118,4 +119,23 @@ it("resets the reader scroll when a historical slug resolves to a current guide"
   finish({ ...summary, blocks: [] });
   await screen.findByRole("heading", { name: "Guide" });
   await waitFor(/** Wait for the canonical guide to reset its scroll. */ () => expect(scroll.scrollTop).toBe(0));
+});
+
+it("preserves workspace query parameters in section links", /** Keep modified-click destinations in the same app view. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter");
+  mount();
+  const link = await screen.findByRole("link", { name: "First section" });
+  const url = new URL(link.getAttribute("href")!, window.location.href);
+  expect(url.searchParams.get("view")).toBe("qa");
+  expect(url.searchParams.get("issue")).toBe("case");
+  expect(url.searchParams.get("q")).toBe("filter");
+  expect(url.searchParams.get("docsBlock")).toBe("section");
+});
+
+it("does not report an empty catalog when hierarchy loading fails", /** Distinguish an outage from an empty published catalog. */ async () => {
+  state.pages.mockRejectedValue(new Error("Hierarchy unavailable"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Hierarchy unavailable");
+  expect(screen.queryByText("No documentation has been published yet.")).not.toBeInTheDocument();
 });
