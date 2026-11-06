@@ -26,3 +26,39 @@
   status: pass
   method: "Re-read the summary consumer paragraph of worker-loop.md against services/worker/src/ge_worker/main.py and run_group_summaries.run_group_summaries, and the stored row section of run-submission.md against run_group_summaries.py SHAPE, _stored_read and the backoff; other sections not re-read."
   details: "Run group summary consumer added to the worker runbook; shape now carries CALCULATION_VERSION and is checked by readers; a failed group's backoff holds through new asks."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed; searched for stockout, expires_in_seconds, run_group_summar and run_group: and found none. The rest was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_migrations.py gained two JSONB allow rows for run_group_summaries; searched for run_group_summar and summary and found none. The rest was not read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_run_groups_api_replay.py's batching test now calls _run_group_reads; searched for list_run_groups, _run_group_reads and run group list and found none. The rest was not read."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
