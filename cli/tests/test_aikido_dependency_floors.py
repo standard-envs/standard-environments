@@ -80,6 +80,7 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("landing/pnpm-lock.yaml", "sharp", "0.35.5", True),
         ("web/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("services/zero/package-lock.json", "tinypool", "2.1.2", True),
+        ("landing/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
         ("ramp-up/pnpm-lock.yaml", "dompurify", "3.4.17", True),
     ],
