@@ -2,13 +2,14 @@
 drain, and the drain writes the scores the commit would have written."""
 
 import asyncio
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
+from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group, _trial
 
-from ge_api.db.tables import JobSubmission, ScoreRefreshQueue, TrialOutcome, User
+from ge_api.db.tables import JobSubmission, ScoreRefreshQueue, Task, TrialOutcome, User
 from ge_api.services import score_projection
 from ge_api.services.score_drain import request_score_drain, set_score_drain_starter
 from ge_api.services.score_projection import (
@@ -142,6 +143,55 @@ async def test_a_removal_across_families_projects_in_its_commit(world, asks):
 
     assert await _queue(factory) == [] and asks == []
     assert not any(row.eligible for row in await _outcomes(factory, runs))
+
+
+def _new_tasks(count: int) -> list[Task]:
+    """Task rows in families of their own, as a dataset publish adds them."""
+    return [
+        Task(
+            org=OWNER,
+            name=f"published-{uuid4().hex[:8]}",
+            version=1,
+            digest=_digest(f"task-{uuid4()}"),
+            archive_digest=_digest(f"archive-{uuid4()}"),
+            contributor_id=OWNER,
+            title=f"Published {index}",
+        )
+        for index in range(count)
+    ]
+
+
+async def test_new_tasks_across_families_leave_their_rows_for_one_drain(world, asks):
+    """A publish only adds task rows, so its commit asks for one drain instead of
+    projecting every family it touched (10,626 of them on 2026-11-06)."""
+    factory, _tasks, _group_row = world
+    async with factory() as writer:
+        writer.add_all(_new_tasks(2))
+        await writer.commit()
+    await asyncio.sleep(0)
+
+    queued = await _queue(factory)
+    assert len(queued) == 2 and all(row.job_id is None for row in queued)
+    assert asks == [1]
+
+
+async def test_a_task_removal_across_families_projects_in_its_commit(world, asks):
+    """Deleting task rows may hide results, so it never waits for the drain."""
+    factory, _tasks, _group_row = world
+    added = _new_tasks(2)
+    async with factory() as writer:
+        writer.add_all(added)
+        await writer.commit()
+    await drain_queued(factory)
+    asks.clear()
+
+    async with factory() as writer:
+        await writer.execute(
+            sa.delete(Task).where(Task.task_id.in_([task.task_id for task in added]))
+        )
+        await writer.commit()
+
+    assert await _queue(factory) == [] and asks == []
 
 
 async def test_a_rolled_back_transaction_asks_for_nothing(world, asks):

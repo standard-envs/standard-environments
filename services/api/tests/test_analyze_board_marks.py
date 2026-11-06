@@ -367,6 +367,31 @@ async def test_a_task_visibility_change_asks_for_a_rebuild(session, users):
     ]
 
 
+async def test_a_new_version_of_a_family_on_a_board_marks_it(session, users):
+    """A task insert waits for the drain, as it hides nothing, but the drain still marks
+    a board that holds its family, as it did when every family-wide row marked."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    assert await _marked(session, benchmark) == {}
+    held = tasks[0]
+    session.add(
+        Task(
+            org=held.org,
+            name=held.name,
+            version=held.version + 1,
+            digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            contributor_id=held.contributor_id,
+            title=held.title,
+        )
+    )
+    await session.flush()
+
+    await drain_score_queue(session, rebuild=False)
+
+    assert await _marked(session, benchmark)
+
+
 async def test_a_scored_change_asks_for_the_rebuild_it_marked(session, users):
     """A job end asks after its commit, so a board moves with nobody viewing it."""
     benchmark, tasks, group = await _scored(session)
