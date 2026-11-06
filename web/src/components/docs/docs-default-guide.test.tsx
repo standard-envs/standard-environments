@@ -315,3 +315,20 @@ it("preserves a workspace fragment while selecting a guide", /** Keep the app's 
   expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:");
   expect(screen.getByTestId("retained-passage")).not.toHaveTextContent("workspace-panel");
 });
+
+it("selects a fragment-only article link while preserving the workspace fragment", /** Persist the clicked passage in docsBlock for reload and history. */ async () => {
+  const linked: DocsPage = { ...guide, blocks: [
+    { id: "intro", type: "paragraph", content: [{ type: "link", href: "#details", content: [{ type: "text", text: "Read details" }] }] },
+    { id: "details", type: "heading", content: [{ type: "text", text: "Details" }] },
+  ] };
+  requests.page.mockResolvedValue(linked);
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide&docsBlock=intro#workspace-panel");
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "Read details" }));
+  await waitFor(/** Wait for the selected passage to update. */ () => expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:details"));
+  const url = new URL(window.location.href);
+  expect(url.searchParams.get("docsBlock")).toBe("details");
+  expect(url.hash).toBe("#workspace-panel");
+  fireEvent.popState(window);
+  await waitFor(/** Restore the same passage from its URL. */ () => expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:details"));
+});

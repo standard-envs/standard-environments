@@ -102,6 +102,12 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
   return <Image key={`${round}-${attempt}`} unoptimized loading="eager" src={attempt || round ? `${src}?docsRetry=${round}-${attempt}` : src} width={width} height={800} alt={name} onLoad={loaded} onError={failedLoad} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${alignment}`} />;
 }
 
+/** Reveal a link-only image through the same admission and retry queue as previews. */
+function DocsImageLink({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
+  const [open, setOpen] = useState(false);
+  return open ? <DocsImage src={src} name={name} width={width} alignment={alignment} /> : <button type="button" className="text-accent underline" onClick={/** Reveal the image in the guide. */ () => setOpen(true)}>{name}</button>;
+}
+
 /** Bound unvalidated local preview spans before allocating table geometry. */
 function boundedSpan(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100 ? value : 1;
@@ -147,7 +153,7 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
     const width = Number(block.props?.previewWidth);
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation image";
-    body = <figure>{src ? block.props?.showPreview === false ? <a href={src} className="text-accent underline">{name}</a> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? docsInlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
   } else if (block.type === "quote") {

@@ -36,6 +36,9 @@ function diagramResourceText(code: string): string {
   return code.split("\n").map(/** Keep resource-bearing syntax and mask only plain labels. */ (line) => {
     if (/^\s*(?:style|classDef|linkStyle|click)\b/i.test(line) || /@\s*\{/.test(line)) return line;
     if (/^\s*acc(?:Title|Descr)\s*:/i.test(line) && !/[<>\[\]\\]/.test(line)) return "";
+    // These Mermaid grammar positions contain plain labels, not resource URLs.
+    if (/^\s*(?:[\w.-]+\s*(?:--?>>?|--?x|--?\))\s*[\w.-]+|note\s+(?:over|left of|right of)\s+[\w., -]+)\s*:[^<>\[\]\\;]*$/i.test(line)) return "";
+    if (/^\s*(?:state\s+"[^"<>\[\]{}\\;]*"\s+as\s+[\w.-]+|"[^"<>\[\]{}\\;]*"\s*:\s*\d+(?:\.\d+)?)\s*$/i.test(line)) return "";
     return line.replace(/\[(?:"[^"<>\[\]\\]*"|[^"<>\[\]\\]*)\]/g, "[]")
       .replace(/\{(?:"[^"<>\[\]{}\\]*"|[^"<>\[\]{}\\]*)\}/g, "{}")
       .replace(/\((?:"[^"<>\[\]()\\]*"|[^"<>\[\]()\\]*)\)/g, "()");

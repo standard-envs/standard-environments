@@ -156,11 +156,11 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(container.querySelector("#two")?.closest("li")).toHaveAttribute("value", "6");
     expect(within(lists[0]).getByText("5.")).not.toHaveAttribute("aria-hidden", "true");
   });
-  it("renders an authenticated link instead of downloading a disabled preview", /** Check image link-only mode retains its caption. */ () => {
+  it("offers an explicit reveal instead of downloading a disabled preview", /** Check image link-only mode retains its caption. */ () => {
     const hash = "a".repeat(64);
     render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${hash}`, name: "Diagram image", caption: "A diagram", showPreview: false } }]} />);
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Diagram image" })).toHaveAttribute("href", `/api/ge/docs/images/${hash}`);
+    expect(screen.getByRole("button", { name: "Diagram image" })).toBeVisible();
     expect(screen.getByText("A diagram")).toBeVisible();
   });
   it("retains the longer rowspan after an overlapping local-preview span", /** Check an invalid overlap cannot free a still-occupied header column early. */ () => {
@@ -243,4 +243,13 @@ it("schedules only one retry for repeated errors from one attempt", /** Avoid du
   const image = screen.getByAltText("Example");
   act(/** Deliver repeated errors before React commits the update. */ () => { image.dispatchEvent(new Event("error")); image.dispatchEvent(new Event("error")); });
   expect(vi.getTimerCount()).toBe(1);
+});
+
+it("queues a link-only image behind active previews before revealing it", /** Keep explicit image reveals within the same admission limit. */ async () => {
+  const blocks = ["a", "b", "c"].map(/** Build two previews and one initially hidden image. */ (id) => ({ id, type: "image", props: { url: `/api/ge/docs/images/${id.repeat(64)}`, name: `Image ${id}`, showPreview: id !== "c" } }));
+  render(<DocsBlocks blocks={blocks} />);
+  fireEvent.click(screen.getByRole("button", { name: "Image c" }));
+  expect(screen.queryByAltText("Image c")).not.toBeInTheDocument();
+  fireEvent.load(screen.getByAltText("Image a"));
+  await waitFor(/** Reveal only after a slot is released. */ () => expect(screen.getByAltText("Image c")).toBeInTheDocument());
 });
