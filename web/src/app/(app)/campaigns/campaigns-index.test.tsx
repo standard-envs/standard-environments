@@ -30,6 +30,7 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
   return {
     campaignId: "11111111-1111-4111-8111-111111111111",
     datasetId: "22222222-2222-4222-8222-222222222222",
+    customBenchmarkId: null,
     benchmark: "apex-agents/apex-agents",
     benchmarkOrg: "mercor",
     status: "open",
@@ -86,6 +87,18 @@ describe("Campaigns tab", () => {
       expect(labels).toContain("Campaigns");
       expect(labels).not.toContain("Catalog");
     }
+  });
+
+  it("links a published Community campaign to its custom benchmark, under its own name", async () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    renderPage([
+      campaign({ datasetId: null, customBenchmarkId: id, benchmark: "random-bench v2", benchmarkOrg: null, status: "complete", publishedAt: 2 }),
+    ]);
+
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(within(history).getByRole("link", { name: "random-bench v2" })).toBeInTheDocument();
+    expect(within(history).getByRole("link", { name: "Leaderboard" })).toHaveAttribute("href", `/benchmarks/custom/${id}`);
+    expect(within(history).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", `/benchmarks/custom/${id}?view=analyze`);
   });
 
   it("lands a filling, a running and a finished campaign in their tile sections", async () => {

@@ -328,7 +328,10 @@ client reads it before offering a change.
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
-Library and above the Community list. The detail page shows a `community` chip and the owner; an admin's
+Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
+benchmark; each Community card the viewer can launch offers Start A Campaign too. A campaign on a published
+benchmark pins its members at start, and unpublishing, archiving or deleting the benchmark ends it
+([campaigns](../architectures/campaigns.md)). The detail page shows a `community` chip and the owner; an admin's
 menu holds Publish to Community or Unpublish from Community. Neither the card nor the detail menu offers
 Share on a published benchmark, because every signed-in account already reads it; grants made before
 publishing stay, and Unpublish brings Share back. A locked owner sees a band saying only an admin changes
@@ -1126,7 +1129,7 @@ and the reason, never planned:
   named with its version;
 - a task no longer in the benchmark;
 - a round that moved, or a CLI version the group does not admit.
-Private benchmarks have no campaigns, so the campaign hold check runs for datasets only.
+The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`).
 The idempotency key adds the owner and row, so equal task sets on two benchmarks never
 share a group. A historical revision's rows and Standard ranked rows past the first page are
 not offered.

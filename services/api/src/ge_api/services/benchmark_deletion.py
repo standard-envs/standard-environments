@@ -253,8 +253,11 @@ async def delete_benchmark(
     own_runs = set(await session.scalars(_job_ids(benchmark_id)))
     benchmark.deletion_started_at = benchmark.deletion_started_at or datetime.now(UTC)
     if is_published(benchmark):
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
         # Deletion closes the publication to every reader, as an unpublish does.
         await invalidate_all_share_authorization(session)
+        await end_benchmark_campaigns(session, benchmark_id)
     # Keep the row lock until validated purge admission commits this durable fence.
     # Interrupted or partial purges retain it; retrying deletion completes recovery.
     outcome = await delete_owned_runs(

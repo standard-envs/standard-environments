@@ -16,9 +16,10 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
-import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import { sourceHref } from "@/data/run-groups-client";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
+import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -49,7 +50,7 @@ function FinishBanner({
   /** Other public trials of this setup, which pool with this campaign on the leaderboard. */
   outside: number;
 }) {
-  const { status, datasetId, firedAt, publishedAt, publishError } = campaign;
+  const { status, firedAt, publishedAt, publishError } = campaign;
   const label = outside > 0 ? "On its own trials" : "Final standing";
   if (status === "open" || status === "filling") return null;
   if (status === "ended") {
@@ -73,7 +74,7 @@ function FinishBanner({
         <p className="mt-2 text-muted">Publishing to the leaderboard and the Analyze board.</p>
       ) : (
         <p className="mt-2">
-          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Leaderboard and Analyze</Link>
+          <Link href={`${sourceHref(campaignSource(campaign))}?view=analyze`} className="text-accent hover:underline">Leaderboard and Analyze</Link>
         </p>
       )}
     </section>
@@ -193,7 +194,7 @@ export function CampaignBoard({
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        title={prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg })}
+        title={campaignBenchmarkName(campaign)}
         meta={<CampaignStatusChip status={status} />}
         actions={
           viewerCanEnd && isLive && stored.data.status === status ? (

@@ -1281,9 +1281,17 @@ class CampaignRangeRequest(BaseModel):
 
 
 class CampaignStartRequest(CampaignRangeRequest):
-    """Start a campaign on a benchmark and launch the starter's own range."""
+    """Start a campaign on a dataset or a published custom benchmark, exactly one, and
+    launch the starter's own range."""
 
-    dataset_id: UUID
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_task_source(self) -> Self:
+        """Refuses a request naming both sources or neither."""
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        return self
 
 
 class CampaignJoinRequest(CampaignRangeRequest):
@@ -1307,9 +1315,12 @@ class CampaignRead(BaseModel):
     """One campaign; the reader's own fields are filled only on a single read."""
 
     campaign_id: UUID
-    dataset_id: UUID
+    #: Exactly one is set: the campaign's dataset or its published custom benchmark.
+    dataset_id: UUID | None
+    custom_benchmark_id: UUID | None = None
     benchmark: str
-    benchmark_org: str
+    #: The dataset's org; a custom benchmark has none.
+    benchmark_org: str | None
     status: str
     harness: str
     harness_version: str

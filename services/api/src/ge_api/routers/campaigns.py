@@ -180,7 +180,7 @@ async def read_campaign_comparison_route(
     )
     with http_refusals():
         async with leaderboard_admission.admission(slot):
-            return await read_campaign_comparison(session, campaign_id)
+            return await read_campaign_comparison(session, principal, campaign_id)
 
 
 @router.post(

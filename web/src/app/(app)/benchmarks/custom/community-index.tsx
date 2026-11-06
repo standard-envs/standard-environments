@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { CommunityFilters } from "@/data/custom-benchmarks-client";
 import { useCommunityBenchmarks, useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
+import { useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
+
+import { CampaignStart, startableBenchmarks } from "../campaign-start";
 
 const controlClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
 
@@ -26,6 +30,8 @@ export function CommunityIndex() {
   const terms = (axis: string) => registry.data?.axes.find((entry) => entry.axis === axis)?.terms ?? [];
   const filtered = Boolean(filters.q?.trim() || filters.domain || filters.capability);
   const rows = benchmarks.data;
+  const [startFor, setStartFor] = useState<string | null>(null);
+  const [startLaunching, setStartLaunching] = useState(false);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -39,9 +45,21 @@ export function CommunityIndex() {
         }
       />
       <div className="mx-auto max-w-5xl p-5">
-        <div className="mt-3">
-          <BenchmarkSections current="community" />
-        </div>
+        {startFor !== null ? (
+          <CommunityCampaignStart
+            key={startFor}
+            devUserId={identity.userId}
+            initialId={startFor}
+            launching={startLaunching}
+            onLaunchingChange={setStartLaunching}
+            onClose={() => setStartFor(null)}
+          />
+        ) : (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>
+            <BenchmarkSections current="community" />
+          </div>
+        )}
         <section aria-label="Filter Community benchmarks" className="mt-5 flex flex-wrap items-end gap-3">
           <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted">
             Search benchmarks
@@ -77,10 +95,27 @@ export function CommunityIndex() {
           </p>
         ) : (
           <div className="mt-3 -mx-3">
-            <CustomBenchmarkCards benchmarks={rows} />
+            <CustomBenchmarkCards benchmarks={rows} onStartCampaign={setStartFor} startHeld={startLaunching} />
           </div>
         )}
       </div>
     </div>
   );
+}
+
+/** Start A Campaign opened from Community; its Library side lists every Library benchmark, read
+    only while the panel is open. */
+function CommunityCampaignStart({
+  devUserId,
+  ...panel
+}: {
+  devUserId: string;
+  initialId: string;
+  launching: boolean;
+  onLaunchingChange: (launching: boolean) => void;
+  onClose: () => void;
+}) {
+  const library = useDatasets(devUserId);
+  const startable = useMemo(() => startableBenchmarks(library.data?.items), [library.data]);
+  return <CampaignStart benchmarks={startable} devUserId={devUserId} initialSection="community" {...panel} />;
 }

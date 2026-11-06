@@ -512,7 +512,9 @@ async def submit_group(
 ) -> RunGroupRead:
     """Prepare, check and fan out one group, or replay the one its key already made;
     *rerun_of* marks it as Run again's rerun, *campaign_id* as that campaign's join."""
-    prepared = await prepare_run_group(session, principal, body)
+    prepared = await prepare_run_group(
+        session, principal, body, campaign_id=campaign_id
+    )
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
     from ge_api.services.skill_refinement import benchmark_skill_default

@@ -37,9 +37,12 @@ async def set_published(
         benchmark.published_at = datetime.now(UTC)
         benchmark.published_by = principal.user_id
     else:
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
         benchmark.visibility = "private"
         benchmark.published_at = None
         benchmark.published_by = None
+        await end_benchmark_campaigns(session, benchmark_id)
     await session.flush()
     await invalidate_all_share_authorization(session)
     return benchmark

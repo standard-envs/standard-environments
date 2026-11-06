@@ -3,7 +3,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
-import { runBody, type SubmitRunGroupInput } from "./run-groups-client";
+import { runBody, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
 
 /** The most tasks one launch takes; a longer range goes up in pieces. */
 export const CAMPAIGN_LAUNCH_TASKS = 500;
@@ -30,9 +30,10 @@ const setupWireSchema = z.object({
 
 const campaignWireSchema = z.object({
   campaign_id: z.string().uuid(),
-  dataset_id: z.string().uuid(),
+  dataset_id: z.string().uuid().nullable(),
+  custom_benchmark_id: z.string().uuid().nullable().optional().default(null),
   benchmark: z.string(),
-  benchmark_org: z.string(),
+  benchmark_org: z.string().nullable(),
   // Review finding shown invalid: the server owns this value and hides `starting`. A strict
   // enum would fail the whole list on a new value, where a string lands it in Finished.
   status: z.string(),
@@ -129,9 +130,12 @@ export interface CampaignSetup {
 /** A campaign as a card reads it; the `viewer` fields come only from a single read. */
 export interface Campaign {
   readonly campaignId: string;
-  readonly datasetId: string;
+  /** Exactly one is set: the Library dataset or the Community benchmark it runs on. */
+  readonly datasetId: string | null;
+  readonly customBenchmarkId: string | null;
   readonly benchmark: string;
-  readonly benchmarkOrg: string;
+  /** A Library dataset's org; a Community benchmark has none. */
+  readonly benchmarkOrg: string | null;
   readonly status: string;
   readonly harness: string;
   readonly harnessVersion: string;
@@ -242,6 +246,7 @@ function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
   return {
     campaignId: wire.campaign_id,
     datasetId: wire.dataset_id,
+    customBenchmarkId: wire.custom_benchmark_id,
     benchmark: wire.benchmark,
     benchmarkOrg: wire.benchmark_org,
     status: wire.status,
@@ -364,6 +369,11 @@ async function launchPiece(url: string, body: Record<string, unknown>) {
   return joinWireSchema.parse(await campaignReply(response));
 }
 
+/** The start body's one benchmark field for *source*. */
+function startSource(source: BenchmarkSource) {
+  return source.kind === "dataset" ? { dataset_id: source.id } : { custom_benchmark_id: source.id };
+}
+
 /** What a whole range took across its pieces. */
 export interface CampaignRangeResult {
   readonly campaignId: string;
@@ -373,7 +383,7 @@ export interface CampaignRangeResult {
 /** Launch a range one piece at a time, each with its own key so a repeat replays it; a
  *  refusal after a claim says how far the range got. Ordinals are zero-based and inclusive. */
 export async function launchCampaignRange(input: {
-  readonly target: { readonly campaignId: string } | { readonly datasetId: string };
+  readonly target: { readonly campaignId: string } | { readonly source: BenchmarkSource };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
   /** A join claims at most this many: the count its form showed. */
@@ -396,7 +406,7 @@ export async function launchCampaignRange(input: {
         campaignId === null
           ? await launchPiece(`${API_BASE_URL}/campaigns`, {
               ...range,
-              dataset_id: "datasetId" in input.target ? input.target.datasetId : undefined,
+              ...("source" in input.target ? startSource(input.target.source) : {}),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,

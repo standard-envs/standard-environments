@@ -1818,10 +1818,12 @@ async def _held_by_campaign(
     model: str = "gpt-5.4-mini",
     effort: str | None = "high",
     provider: str = "openai",
+    custom_benchmark_id: UUID | None = None,
 ) -> None:
-    """A campaign on this benchmark holding `task_id` in `state`."""
+    """A campaign on this benchmark, or on *custom_benchmark_id*, holding `task_id`."""
     campaign = Campaign(
-        dataset_id=dataset_id,
+        dataset_id=None if custom_benchmark_id else dataset_id,
+        custom_benchmark_id=custom_benchmark_id,
         started_by=USER,
         status=status,
         setup={},
@@ -1906,6 +1908,55 @@ async def test_an_unscored_campaign_through_another_provider_holds_nothing(
     assert request["selection"]["task_ids"] == [str(children[1].task_id)]
 
 
+async def test_a_community_campaign_holds_its_tasks_from_its_own_round_only(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign on a custom benchmark holds the tasks it claimed out of that
+    benchmark's round completion, and out of no dataset's."""
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.services.round_completion import (
+        RoundGap,
+        TaskSource,
+        _tasks_in_campaigns,
+    )
+
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    benchmark = CustomBenchmark(
+        owner_id=USER,
+        name="Community round",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    await _held_by_campaign(
+        session,
+        dataset_id,
+        children[1].task_id,
+        custom_benchmark_id=benchmark.benchmark_id,
+    )
+    configuration = SimpleNamespace(
+        stored_digest=ROUND_DIGEST,
+        harness="codex",
+        harness_version="0.155.0",
+        reasoning_effort="high",
+        model_provider="openai",
+        model_name="gpt-5.4-mini",
+    )
+
+    def gap(source: TaskSource) -> RoundGap:
+        """The round's gap on *source*."""
+        return RoundGap(source, None, [], frozenset({ROUND_DIGEST}))  # type: ignore[arg-type]
+
+    custom = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    assert await _tasks_in_campaigns(session, configuration, gap(custom)) == {
+        children[1].task_id
+    }
+    dataset = TaskSource(dataset_id)
+    assert await _tasks_in_campaigns(session, configuration, gap(dataset)) == set()
+
+
 async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
     client, session, users, fake_catalogs
 ) -> None:
@@ -1931,7 +1982,7 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
 
     gap = RoundGap(TaskSource(dataset_id), None, [], frozenset({ROUND_DIGEST}))  # type: ignore[arg-type]
 
-    held = await _tasks_in_campaigns(session, dataset_id, configuration, gap)
+    held = await _tasks_in_campaigns(session, configuration, gap)
 
     assert held == {children[1].task_id}
 
@@ -1966,7 +2017,7 @@ async def test_a_pooled_campaign_holds_nothing_its_version_list_leaves_out(
         admitted_models={"codex": {"0.155.0": [("openai", "gpt-5.5")]}},
     )
 
-    assert await _tasks_in_campaigns(session, dataset_id, configuration, gap) == set()
+    assert await _tasks_in_campaigns(session, configuration, gap) == set()
 
 
 @pytest.mark.parametrize(

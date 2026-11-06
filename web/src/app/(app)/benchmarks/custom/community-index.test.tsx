@@ -5,10 +5,16 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as datasetApi from "@/data/dataset-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import CommunityBenchmarksPage from "./page";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
+  BenchmarkRunLauncher: ({ source }: { source: { kind: string; id: string } }) => <p>launcher {source.kind}</p>,
+}));
 
 /** Renders the Community page with a fresh query client. */
 function renderPage() {
@@ -74,4 +80,37 @@ it("offers no Share on a published card, whose readers are already everyone", as
   await user.click(await screen.findByRole("button", { name: "Actions for RandomBench" }));
   const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
   expect(items).toEqual(["Delete…"]);
+});
+
+it("opens Start A Campaign on its Community side, from the page button or a card", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", taskCount: 275, canLaunch: true }),
+  ]);
+  vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue({ items: [], total: 0 });
+  const user = userEvent.setup();
+
+  renderPage();
+  await screen.findByText("RandomBench");
+  const [pageButton, cardButton] = screen.getAllByRole("button", { name: "Start A Campaign" });
+  await user.click(pageButton!);
+
+  expect(await screen.findByRole("region", { name: "Start A Campaign" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Community" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("combobox", { name: "Benchmark" })).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "Close" }));
+
+  await user.click(cardButton!);
+  expect(await screen.findByRole("combobox", { name: "Benchmark" })).toHaveValue(customBenchmark().benchmarkId);
+  expect(screen.getByText("launcher custom")).toBeInTheDocument();
+});
+
+it("offers no campaign on a card the viewer cannot run", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", canLaunch: false }),
+  ]);
+
+  renderPage();
+  await screen.findByText("RandomBench");
+
+  expect(screen.getAllByRole("button", { name: "Start A Campaign" })).toHaveLength(1);
 });

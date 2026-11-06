@@ -3,14 +3,21 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import { BenchmarkSectionSwitch, type BenchmarkSection } from "@/components/benchmark-sections";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
 import { CampaignDuplicateError, CampaignRangeError, launchCampaignRange } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
-import type { DatasetSummary } from "@/data/dataset-client";
-import { datasetSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
+import { useCommunityBenchmarks } from "@/data/custom-benchmarks-hooks";
+import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
+import {
+  customBenchmarkSource,
+  datasetSource,
+  sourceKey,
+  type SubmitRunGroupInput,
+} from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
@@ -20,18 +27,33 @@ import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
 /** No campaign exists yet, so every task is open. */
 const NOTHING_HELD: readonly { ordinal: number; state: string }[] = [];
 
-/** Picks a public benchmark and launches the starter's range as a new campaign. */
+/** One benchmark the picker lists, from either section. */
+interface StartOption {
+  readonly id: string;
+  readonly label: string;
+  readonly taskCount: number;
+}
+
+/** The Library benchmarks a campaign can start on: every listed one but a derived corpus. */
+export function startableBenchmarks(rows: readonly DatasetSummary[] | undefined): DatasetSummary[] {
+  return rows?.filter((row) => !row.derived && row.id !== DERIVED_CORPUS_ID) ?? [];
+}
+
+/** Picks a Library or Community benchmark and launches the starter's range as a new campaign. */
 export function CampaignStart({
   benchmarks,
   devUserId,
-  initialDatasetId,
+  initialSection,
+  initialId,
   onClose,
   launching,
   onLaunchingChange,
 }: {
+  /** The Library side's benchmarks; the Community side reads its own list. */
   benchmarks: readonly DatasetSummary[];
   devUserId: string;
-  initialDatasetId: string;
+  initialSection: BenchmarkSection;
+  initialId: string;
   onClose: () => void;
   /** A launch is in flight: the screen holds it, because its cards can remount this form. */
   launching: boolean;
@@ -39,25 +61,56 @@ export function CampaignStart({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [datasetId, setDatasetId] = useState(initialDatasetId);
-  const listed = benchmarks.find((row) => row.id === datasetId);
-  // The list follows the page's filters; a pick and its launcher outlive a filter that drops it.
+  const community = useCommunityBenchmarks(devUserId);
+  const [section, setSection] = useState<BenchmarkSection>(initialSection);
+  const [benchmarkId, setBenchmarkId] = useState(initialId);
+  const library = useMemo<StartOption[]>(
+    () => benchmarks.map((row) => ({ id: row.id, label: prettyBenchmarkName(row), taskCount: row.taskCount })),
+    [benchmarks],
+  );
+  const published = useMemo<StartOption[]>(
+    () =>
+      (community.data ?? [])
+        .filter((row) => row.canLaunch)
+        .map((row) => ({ id: row.benchmarkId, label: row.name, taskCount: row.taskCount })),
+    [community.data],
+  );
+  const listing = section === "library" ? library : published;
+  const listed = listing.find((row) => row.id === benchmarkId);
+  // The Library list follows the page's filters; a pick and its launcher outlive a filter that drops it.
   const [kept, setKept] = useState(listed);
   if (listed && listed !== kept) setKept(listed);
-  const benchmark = listed ?? (kept?.id === datasetId ? kept : undefined);
-  const options = listed || !benchmark ? benchmarks : [benchmark, ...benchmarks];
+  const benchmark = listed ?? (kept?.id === benchmarkId ? kept : undefined);
+  const options = listed || !benchmark ? listing : [benchmark, ...listing];
   const taskTotal = benchmark?.taskCount ?? 0;
+  const source = section === "library" ? datasetSource(benchmarkId) : customBenchmarkSource(benchmarkId);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [stopped, setStopped] = useState<CampaignRangeError | null>(null);
   // Review finding shown invalid: no dataset in production holds zero tasks (0 of 313 on
   // Oct 31), so this fallback never prices a task that does not exist.
   const range = picked ?? nextOpenRange(NOTHING_HELD, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
+  const communityFailed = section === "community" && community.error !== null && !community.data;
+  const communityNote =
+    section !== "community" || communityFailed
+      ? null
+      : community.isPending
+        ? "Loading Community benchmarks…"
+        : published.length === 0
+          ? "No Community benchmark is open for you to run yet."
+          : null;
+
+  /** Choose another benchmark, which starts its range and refusal over. */
+  function choose(next: string) {
+    setBenchmarkId(next);
+    setPicked(null);
+    setStopped(null);
+  }
 
   /** Launch the range; a duplicate lands on the live campaign, and a part-way stop says why. */
   async function submit(run: SubmitRunGroupInput["run"], key: string) {
     try {
       const { campaignId } = await launchCampaignRange({
-        target: { datasetId },
+        target: { source },
         fromOrdinal: range.first - 1,
         toOrdinal: range.last - 1,
         idempotencyKey: key,
@@ -86,27 +139,43 @@ export function CampaignStart({
         <Button type="button" variant="ghost" size="sm" disabled={launching} onClick={onClose}>Close</Button>
       </div>
       <p className="mb-3 max-w-2xl text-[13px] leading-relaxed text-muted">
-        A campaign splits one public benchmark across everyone who joins. Each person runs a range of
-        tasks on their own API key or sign-in, and the finished campaign goes on the leaderboard.
+        A campaign splits one Library or Community benchmark across everyone who joins. Each person runs a
+        range of tasks on their own API key or sign-in, and the finished campaign goes on the benchmark&apos;s
+        leaderboard.
       </p>
       <fieldset disabled={launching} className="contents">
+        <div className="mb-3">
+          <BenchmarkSectionSwitch
+            current={section}
+            disabled={launching}
+            onChange={(next) => {
+              if (next === section) return;
+              setSection(next);
+              choose("");
+            }}
+          />
+        </div>
         <label className="mb-3 grid max-w-md gap-1 font-mono text-[10.5px] text-faint">
           Benchmark
           <select
             className="input"
-            value={datasetId}
-            onChange={(event) => {
-              setDatasetId(event.target.value);
-              setPicked(null);
-              setStopped(null);
-            }}
+            value={benchmarkId}
+            disabled={section === "community" && !community.data}
+            onChange={(event) => choose(event.target.value)}
           >
             <option value="">Choose a benchmark…</option>
             {options.map((row) => (
-              <option key={row.id} value={row.id}>{prettyBenchmarkName(row)} · {row.taskCount} tasks</option>
+              <option key={row.id} value={row.id}>{row.label} · {row.taskCount} tasks</option>
             ))}
           </select>
         </label>
+        {communityNote ? <p className="mb-3 font-mono text-[11px] text-faint">{communityNote}</p> : null}
+        {communityFailed ? (
+          <p role="alert" className="mb-3 font-mono text-[11px] text-err">
+            {community.error?.message}{" "}
+            <button type="button" className="underline" onClick={() => void community.refetch()}>Retry</button>
+          </p>
+        ) : null}
         {benchmark ? (
           <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
         ) : null}
@@ -119,8 +188,8 @@ export function CampaignStart({
       ) : benchmark ? (
         <div className="mt-4">
           <BenchmarkRunLauncher
-            key={datasetId}
-            source={datasetSource(datasetId)}
+            key={sourceKey(source)}
+            source={source}
             devUserId={devUserId}
             taskSelection={{ mode: "all" }}
             selectedTaskCount={range.last - range.first + 1}
@@ -130,7 +199,7 @@ export function CampaignStart({
             campaign={{
               setup: null,
               action: "Start campaign",
-              intent: `start:${datasetId}:${range.first}-${range.last}`,
+              intent: `start:${sourceKey(source)}:${range.first}-${range.last}`,
               notice: `${PLEDGE_NOTE} ${PUBLIC_NAME_NOTE}`,
               submit,
             }}

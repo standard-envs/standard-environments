@@ -28,8 +28,13 @@ export function useTaxonomyLabels(): (key: string) => string {
     count, primary taxonomy and a ⋯ menu: Share for an owner or operator until published, Delete when allowed. */
 export function CustomBenchmarkCards({
   benchmarks,
+  onStartCampaign,
+  startHeld = false,
 }: {
   benchmarks: readonly CustomBenchmark[];
+  /** Offered on Community cards only: opens Start A Campaign on this benchmark. */
+  onStartCampaign?: (benchmarkId: string) => void;
+  startHeld?: boolean;
 }) {
   // A delete that leaves runs archives the benchmark, and the list drops archived ones,
   // so its note is kept here, beside a link back to the page that can delete again.
@@ -47,6 +52,8 @@ export function CustomBenchmarkCards({
             key={benchmark.benchmarkId}
             benchmark={benchmark}
             label={label}
+            onStartCampaign={onStartCampaign}
+            startHeld={startHeld}
             onLeftover={(note) =>
               setLeftovers((current) =>
                 new Map(current).set(benchmark.benchmarkId, { name: benchmark.name, note }),
@@ -75,10 +82,14 @@ export function CustomBenchmarkCards({
 function BenchmarkCard({
   benchmark,
   label,
+  onStartCampaign,
+  startHeld,
   onLeftover,
 }: {
   benchmark: CustomBenchmark;
   label: (key: string) => string;
+  onStartCampaign?: (benchmarkId: string) => void;
+  startHeld: boolean;
   onLeftover: (note: string) => void;
 }) {
   const { identity, capabilities } = useIdentity();
@@ -108,6 +119,16 @@ function BenchmarkCard({
           <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
         ) : null}
       </Link>
+      {onStartCampaign && benchmark.canLaunch ? (
+        <button
+          type="button"
+          className="self-start px-3 font-mono text-[11px] font-medium text-muted hover:text-accent disabled:opacity-50"
+          disabled={startHeld}
+          onClick={() => onStartCampaign(benchmark.benchmarkId)}
+        >
+          Start A Campaign
+        </button>
+      ) : null}
       {mayShare || mayDelete ? (
         <span className="absolute right-1.5 top-1.5">
           <RowMenu

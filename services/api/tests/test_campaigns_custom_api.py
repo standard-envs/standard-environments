@@ -1,0 +1,282 @@
+"""Campaigns on a published custom benchmark: start and join through the real launch
+path, a pinned task list an admin's edit never moves, and the close that ends one."""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import USER
+from test_campaign_cells import _land
+from test_campaigns_api import ADMIN, _bench, _cells, _other_run, _range
+from test_round_completion_api import OTHER
+
+from ge_api.db.tables import (
+    Campaign,
+    CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunGroup,
+    Task,
+)
+from ge_api.services.campaign_reconcile import reconcile_campaigns
+from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
+
+
+async def _community(client, session, fake_catalogs, *, count: int = 6):
+    """A published custom benchmark whose members are its owner's private tasks, as
+    production's Community benchmark is, and the starter's launch over it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=count)
+    tasks = list(
+        await session.scalars(
+            sa.select(Task)
+            .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+            .where(CanonicalDatasetTask.dataset_id == UUID(dataset_id))
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    benchmark = CustomBenchmark(
+        owner_id=ADMIN,
+        name="Community campaign",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    task_ids = [task.task_id for task in tasks]
+    for ordinal, task in enumerate(tasks):
+        task.contributor_id = ADMIN
+        task.visibility = TaskVisibility.PRIVATE
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+    benchmark_id = str(benchmark.benchmark_id)
+    await _publish(client, benchmark_id)
+    return benchmark_id, run, task_ids
+
+
+async def _publish(client, benchmark_id: str, *, published: bool = True) -> None:
+    """Publish or unpublish as an admin."""
+    action = "publish" if published else "unpublish"
+    response = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/{action}", headers=as_user(ADMIN)
+    )
+    assert response.status_code == 200, response.text
+
+
+async def _start(client, benchmark_id, run, *, first=0, last=1) -> dict:
+    """Start a campaign on the custom benchmark as the starter."""
+    started = await client.post(
+        "/campaigns",
+        json=_range(run, first, last, "start", custom_benchmark_id=benchmark_id),
+        headers=as_user(USER),
+    )
+    assert started.status_code == 202, started.text
+    return started.json()
+
+
+async def test_a_published_benchmark_with_private_members_starts_and_pins_them(
+    client, session, users, fake_catalogs
+) -> None:
+    """A non-owner starts it; every member becomes a tile in order, the starter's
+    range claimed and the rest open, and the group launches over the benchmark."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+
+    started = await _start(client, benchmark_id, run)
+
+    session.expire_all()
+    campaign_id = UUID(started["campaign_id"])
+    campaign = await session.get(Campaign, campaign_id)
+    assert (campaign.dataset_id, str(campaign.custom_benchmark_id)) == (
+        None,
+        benchmark_id,
+    )
+    assert (campaign.status, campaign.task_total) == ("filling", 6)
+    cells = await _cells(session, campaign_id)
+    assert [(c.ordinal, c.task_id) for c in cells] == [
+        (ordinal, task_id) for ordinal, task_id in enumerate(tasks)
+    ]
+    assert [c.state for c in cells] == ["claimed"] * 2 + ["open"] * 4
+    group = await session.get(RunGroup, UUID(started["group_id"]))
+    assert (group.campaign_id, str(group.custom_benchmark_id)) == (
+        campaign_id,
+        benchmark_id,
+    )
+    read = await client.get(f"/campaigns/{campaign_id}", headers=as_user(OTHER))
+    assert read.status_code == 200, read.text
+    assert read.json()["custom_benchmark_id"] == benchmark_id
+    assert (read.json()["benchmark"], read.json()["benchmark_org"]) == (
+        "Community campaign",
+        None,
+    )
+
+
+@pytest.mark.parametrize("which", ["private", "unknown"])
+async def test_a_private_or_unknown_custom_benchmark_gets_one_refusal(
+    client, session, users, fake_catalogs, which
+) -> None:
+    """An unpublished benchmark answers as one that does not exist, so a start learns
+    nothing about it."""
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    if which == "private":
+        await _publish(client, benchmark_id, published=False)
+    else:
+        benchmark_id = str(uuid4())
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", custom_benchmark_id=benchmark_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"] == f"no Community benchmark {benchmark_id}"
+
+
+async def test_a_join_runs_the_pinned_tasks_after_an_admin_edits_the_benchmark(
+    client, session, users, fake_catalogs
+) -> None:
+    """An admin drops and reorders members mid-campaign; a join still claims the
+    original tasks in their original order over the same membership digest."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    kept = list(reversed(tasks[:5]))
+    edited = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in kept],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert edited.status_code == 200, edited.text
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 2, 5, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    assert (joined.json()["claimed"], joined.json()["last_ordinal"]) == (4, 5)
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells] == [
+        (ordinal, task_id) for ordinal, task_id in enumerate(tasks)
+    ]
+    assert {c.state for c in cells} == {"claimed"}
+    groups = [
+        await session.get(RunGroup, UUID(started["group_id"])),
+        await session.get(RunGroup, UUID(joined.json()["group_id"])),
+    ]
+    assert groups[0].dataset_manifest_digest == groups[1].dataset_manifest_digest
+    removed = await client.get(f"/tasks/{tasks[5]}", headers=as_user(OTHER))
+    assert removed.status_code == 404, removed.text
+
+
+@pytest.mark.parametrize("close", ["unpublish", "archive", "delete"])
+async def test_closing_the_benchmark_ends_its_campaign_and_hides_it(
+    client, session, users, fake_catalogs, close
+) -> None:
+    """Unpublish, archive and delete each end a live campaign, cancel its waiting
+    groups and hide it from every reader of the list, the board and its tiles."""
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    campaign_id = started["campaign_id"]
+    if close == "delete":
+        preview = await client.post(
+            f"/custom-benchmarks/{benchmark_id}/delete/preview",
+            headers=as_user(ADMIN),
+        )
+        assert preview.status_code == 200, preview.text
+        closed = await client.post(
+            f"/custom-benchmarks/{benchmark_id}/delete",
+            json={"preview_token": preview.json()["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    else:
+        closed = await client.post(
+            f"/custom-benchmarks/{benchmark_id}/{close}", headers=as_user(ADMIN)
+        )
+    assert closed.status_code == 200, closed.text
+
+    session.expire_all()
+    campaign = await session.get(Campaign, UUID(campaign_id))
+    assert campaign.status == "ended"
+    group = await session.get(RunGroup, UUID(started["group_id"]))
+    assert group.cancel_requested_at is not None
+    listed = await client.get("/campaigns", headers=as_user(OTHER))
+    assert campaign_id not in [row["campaign_id"] for row in listed.json()["items"]]
+    for path in (f"/campaigns/{campaign_id}", f"/campaigns/{campaign_id}/tasks"):
+        assert (await client.get(path, headers=as_user(OTHER))).status_code == 404
+
+
+async def test_republishing_shows_the_ended_campaign_again(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign is hidden only while its benchmark is closed."""
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    await _publish(client, benchmark_id, published=False)
+
+    await _publish(client, benchmark_id)
+
+    read = await client.get(
+        f"/campaigns/{started['campaign_id']}", headers=as_user(OTHER)
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["status"] == "ended"
+
+
+async def test_the_comparison_reads_the_custom_benchmarks_own_pool(
+    client, session, users, fake_catalogs
+) -> None:
+    """A board on a custom benchmark compares against its run groups, not a dataset's
+    community pool, which it does not have."""
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+
+    compared = await client.get(
+        f"/campaigns/{started['campaign_id']}/comparison", headers=as_user(OTHER)
+    )
+
+    assert compared.status_code == 200, compared.text
+    assert compared.json() == {"rows": [], "outside_trials": 0}
+
+
+async def test_a_complete_custom_campaign_publishes_without_a_saved_group(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A custom benchmark's leaderboard pools its run groups by membership, so the sweep
+    records the publish and never writes a dataset's Community group."""
+    from ge_api.services import campaign_reconcile
+
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs, count=2)
+    started = await _start(client, benchmark_id, run)
+    for cell in await _cells(session, started["campaign_id"]):
+        await _land(session, await session.get(JobSubmission, cell.job_id), reward=1.0)
+    session.expire_all()
+    assert (await session.get(Campaign, UUID(started["campaign_id"]))).status == (
+        "complete"
+    )
+
+    async def refuse(*_args: object) -> None:
+        """No dataset group may be written for a custom campaign."""
+        raise AssertionError("a custom campaign saved a dataset group")
+
+    monkeypatch.setattr(campaign_reconcile, "publish_campaign_group", refuse)
+
+    assert await reconcile_campaigns(session) == 1
+    session.expire_all()
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign.published_at is not None
+    assert campaign.publish_error is None

@@ -1,5 +1,7 @@
 import type { AgentRosterEntry, LaunchOption, LaunchOptionValue, RunTargetSelection } from "@/contracts";
-import type { CampaignSetup } from "@/data/campaigns-client";
+import type { Campaign, CampaignSetup } from "@/data/campaigns-client";
+import { customBenchmarkSource, datasetSource, type BenchmarkSource } from "@/data/run-groups-client";
+import { prettyBenchmarkName } from "@/lib/benchmark-name";
 
 import { agentForCredential } from "./harness-routing";
 
@@ -54,4 +56,18 @@ export function lockedTarget(
 ): RunTargetSelection {
   const seen = row && agentForCredential(row, target.credentialId);
   return { ...target, harness: setup.harness, ...lockedFields(setup, seen) };
+}
+
+/** The benchmark a campaign runs on, for its links and its joins' launches. */
+export function campaignSource(campaign: Pick<Campaign, "datasetId" | "customBenchmarkId">): BenchmarkSource {
+  return campaign.customBenchmarkId
+    ? customBenchmarkSource(campaign.customBenchmarkId)
+    : datasetSource(campaign.datasetId ?? "");
+}
+
+/** A campaign's benchmark as a reader sees it: a Library name prettified, a Community one as its owner wrote it. */
+export function campaignBenchmarkName(campaign: Pick<Campaign, "benchmark" | "benchmarkOrg">): string {
+  return campaign.benchmarkOrg === null
+    ? campaign.benchmark
+    : prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg });
 }

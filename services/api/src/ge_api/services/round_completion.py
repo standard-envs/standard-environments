@@ -193,6 +193,12 @@ class TaskSource:
             return RunGroup.custom_benchmark_id == self.custom_benchmark_id
         return RunGroup.dataset_id == self.dataset_id
 
+    def campaigns(self) -> sa.ColumnElement[bool]:
+        """The campaigns run on this source."""
+        if self.custom_benchmark_id is not None:
+            return Campaign.custom_benchmark_id == self.custom_benchmark_id
+        return Campaign.dataset_id == self.dataset_id
+
 
 @dataclass(frozen=True, slots=True)
 class RoundGap:
@@ -288,15 +294,12 @@ async def complete_gap(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
-    if gap.source.dataset_id is not None:
-        claimed = await _tasks_in_campaigns(
-            session, gap.source.dataset_id, progress.configuration, gap
+    claimed = await _tasks_in_campaigns(session, progress.configuration, gap)
+    remaining = [task for task in remaining if task not in claimed]
+    if not remaining:
+        raise RoundCompletionRefused(
+            "a campaign holds these tasks; it fills the round when it ends"
         )
-        remaining = [task for task in remaining if task not in claimed]
-        if not remaining:
-            raise RoundCompletionRefused(
-                "a campaign holds these tasks; it fills the round when it ends"
-            )
     if judge is not None and judge.credential_id is not None:
         # Review 1444: only ownership is checked here; the picker (`JudgeControls`)
         # offers only usable credentials of the judge's provider, and `POST /run-groups`
@@ -1529,7 +1532,6 @@ def _launches_round_model(
 
 async def _tasks_in_campaigns(
     session: AsyncSession,
-    dataset_id: UUID,
     configuration: DatasetLeaderboardProgressConfigurationRead,
     gap: RoundGap,
 ) -> set[UUID]:
@@ -1547,7 +1549,7 @@ async def _tasks_in_campaigns(
         )
         .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
         .where(
-            Campaign.dataset_id == dataset_id,
+            gap.source.campaigns(),
             Campaign.status.in_(("starting", "filling", "open")),
             CampaignTask.state.in_(("claimed", "running")),
         )

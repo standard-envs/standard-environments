@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as campaignsApi from "@/data/campaigns-client";
-import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { DatasetSummary } from "@/data/dataset-client";
@@ -19,9 +19,10 @@ const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
+  BenchmarkRunLauncher: ({ campaign, source, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; source: { kind: string; id: string }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
     <div>
       <p>launching {selectedTaskCount} of {totalTaskCount}</p>
+      <p>source {source.kind}:{source.id}</p>
       <p>{campaign.notice}</p>
       <button
         type="button"
@@ -50,6 +51,14 @@ const APEX: DatasetSummary = {
   derived: false,
 };
 
+const RANDOM = customBenchmark({
+  benchmarkId: "33333333-3333-4333-8333-333333333333",
+  name: "RandomBench",
+  visibility: "public",
+  taskCount: 275,
+  canLaunch: true,
+});
+
 /** A wrapper with a fresh query client. */
 function Wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -59,9 +68,11 @@ function Wrapper({ children }: { children: ReactNode }) {
 /** The form with the in-flight state its screen holds. */
 function StartForm({
   initialDatasetId,
+  initialSection = "library",
   benchmarks = [APEX],
 }: {
   initialDatasetId: string;
+  initialSection?: "library" | "community";
   benchmarks?: readonly DatasetSummary[];
 }) {
   const [launching, setLaunching] = useState(false);
@@ -69,7 +80,8 @@ function StartForm({
     <CampaignStart
       benchmarks={benchmarks}
       devUserId="dev-contributor"
-      initialDatasetId={initialDatasetId}
+      initialSection={initialSection}
+      initialId={initialDatasetId}
       onClose={() => undefined}
       launching={launching}
       onLaunchingChange={setLaunching}
@@ -85,6 +97,7 @@ function renderStart(initialDatasetId = APEX.id) {
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   push.mockClear();
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([RANDOM]);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -101,7 +114,7 @@ describe("CampaignStart", () => {
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c1"));
     expect(launch).toHaveBeenCalledWith({
-      target: { datasetId: APEX.id },
+      target: { source: { kind: "dataset", id: APEX.id } },
       fromOrdinal: 0,
       toOrdinal: 9,
       idempotencyKey: "key",
@@ -182,6 +195,45 @@ describe("CampaignStart", () => {
     renderStart();
 
     expect(screen.getByText(/Your display name, these tasks' transcripts and their scores are public/)).toBeInTheDocument();
+  });
+
+  it("switches to Community benchmarks in place, clearing the pick", async () => {
+    renderStart();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Community" }));
+
+    expect(screen.getByRole("button", { name: "Community" })).toHaveAttribute("aria-pressed", "true");
+    const picker = screen.getByRole("combobox", { name: "Benchmark" });
+    expect(picker).toHaveValue("");
+    expect(await screen.findByRole("option", { name: "RandomBench · 275 tasks" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Apex Agents/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start campaign" })).not.toBeInTheDocument();
+  });
+
+  it("starts a Community campaign on its custom benchmark", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c4", claimed: 10 });
+    render(<StartForm initialDatasetId={RANDOM.benchmarkId} initialSection="community" />, { wrapper: Wrapper });
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(`source custom:${RANDOM.benchmarkId}`)).toBeInTheDocument();
+    expect(screen.getByText("launching 10 of 275")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c4"));
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({
+      target: { source: { kind: "custom", id: RANDOM.benchmarkId } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+    });
+  });
+
+  it("leaves out a Community benchmark the viewer cannot run", async () => {
+    vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([{ ...RANDOM, canLaunch: false }]);
+    render(<StartForm initialDatasetId="" initialSection="community" />, { wrapper: Wrapper });
+
+    expect(await screen.findByText("No Community benchmark is open for you to run yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /RandomBench/ })).not.toBeInTheDocument();
   });
 
   it("asks for a benchmark before offering a launch", async () => {
