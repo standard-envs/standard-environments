@@ -355,6 +355,105 @@ async def test_recovery_rechecks_active_owner_while_provider_is_disconnected(con
         await asyncio.gather(task, return_exceptions=True)
 
 
+async def test_recovery_timer_is_cancelled_when_last_owner_leaves(config):
+    """An idle callback cannot consume a later active owner's recovery window."""
+    events = module.BuildEvents()
+    events._deployment = "prod"
+    events.connection_changed(True)
+    observed = asyncio.Queue()
+
+    async def snapshot():
+        """Expose each active owner's authoritative read."""
+        observed.put_nowait(True)
+        return False
+
+    hint = SimpleNamespace(
+        attributes={
+            "type": "ge.runner-build.reconcile",
+            "project": config.project,
+            "deployment": "prod",
+        },
+        ack=MagicMock(),
+    )
+    first = asyncio.create_task(events.wait_until(TAG, snapshot))
+    second = None
+    timer = None
+    try:
+        await asyncio.wait_for(observed.get(), 1)
+        events.handle_recovery(hint, config)
+        await asyncio.wait_for(observed.get(), 1)
+        events.handle_recovery(hint, config)
+        timer = events._recovery_timer
+        assert timer is not None and not timer.cancelled()
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        assert timer.cancelled() and events._recovery_timer is None
+
+        assert events._last_recovery is not None
+        events._last_recovery -= module.RECOVERY_INTERVAL_SECONDS + 1
+        last, epoch = events._last_recovery, events._recovery_epoch
+        events._wake_recovery()
+        assert (events._last_recovery, events._recovery_epoch) == (last, epoch)
+        second = asyncio.create_task(events.wait_until(TAG, snapshot))
+        await asyncio.wait_for(observed.get(), 1)
+        events.handle_recovery(hint, config)
+        await asyncio.wait_for(observed.get(), 1)
+        assert events._recovery_timer is None
+    finally:
+        if timer is not None:
+            timer.cancel()
+        first.cancel()
+        if second is not None:
+            second.cancel()
+        await asyncio.gather(
+            *(t for t in (first, second) if t is not None), return_exceptions=True
+        )
+
+
+async def test_recovery_timer_survives_when_another_owner_remains(config):
+    """Removing one waiter preserves the pending wake for the other owner."""
+    events = module.BuildEvents()
+    events._deployment = "prod"
+    events.connection_changed(True)
+    observed = asyncio.Queue()
+
+    async def snapshot():
+        """Expose each provider read without completing the owner."""
+        observed.put_nowait(True)
+        return False
+
+    hint = SimpleNamespace(
+        attributes={
+            "type": "ge.runner-build.reconcile",
+            "project": config.project,
+            "deployment": "prod",
+        },
+        ack=MagicMock(),
+    )
+    first = asyncio.create_task(events.wait_until(TAG, snapshot))
+    second = asyncio.create_task(events.wait_until("other-owner", snapshot))
+    timer = None
+    try:
+        await asyncio.wait_for(observed.get(), 1)
+        await asyncio.wait_for(observed.get(), 1)
+        events._last_recovery = module.time.monotonic()
+        events.handle_recovery(hint, config)
+        timer = events._recovery_timer
+        assert timer is not None and not timer.cancelled()
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        assert not timer.cancelled() and events._recovery_timer is timer
+        events._wake_recovery()
+        await asyncio.wait_for(observed.get(), 1)
+        assert timer.cancelled() and events._recovery_timer is None
+    finally:
+        if timer is not None:
+            timer.cancel()
+        first.cancel()
+        second.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+
+
 @pytest.mark.parametrize("failure", ["missing", "wrong_topic", "other_host", "consume"])
 @pytest.mark.parametrize("recovery", [False, True])
 async def test_subscription_preflight_refuses_before_serving(

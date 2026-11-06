@@ -119,6 +119,9 @@ class BuildEvents:
             self._waiters[tag].discard(event)
             if not self._waiters[tag]:
                 del self._waiters[tag]
+            if not self._waiters and self._recovery_timer is not None:
+                self._recovery_timer.cancel()
+                self._recovery_timer = None
 
     def register(self, tag: str) -> None:
         """Track an intent before submitting so early hints have an owner."""
@@ -195,6 +198,8 @@ class BuildEvents:
         if self._recovery_timer is not None:
             self._recovery_timer.cancel()
             self._recovery_timer = None
+        if not self._waiters:
+            return
         self._last_recovery = time.monotonic()
         self._recovery_epoch += 1
         self.connection_changed(self.available)
