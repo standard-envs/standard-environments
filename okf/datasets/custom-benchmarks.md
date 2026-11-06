@@ -347,7 +347,8 @@ An admin puts a published, live benchmark on the public site with `POST /custom-
 detail page's "List on public site") and takes it off with `POST .../unlist`. Any number can be listed. `set_listed`
 answers 409 for a benchmark that is not published, not live, or has no saved model setup. The route refuses a non-admin with 403, and `set_listed` itself answers a
 non-admin 404 as `set_published` does. Pressing List on the benchmark already listed changes nothing but asks for
-another refresh. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
+another refresh. Renaming a listed benchmark, or its owner saving a new profile name, asks for one too
+(`refresh_listings`), since the card copies both names and no score change rewrites them. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 
 `/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,
@@ -371,9 +372,11 @@ The worker refreshes a listing at the end of a benchmark's rebuild pass (`refres
 failure raises for the pass's retry and keeps `refreshed_at`, so the watched-group check has already run and an admin
 sees the stale time. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint; both hashes live in `public_benchmarks.source_digests`,
-which Zero does not replicate. The `public_benchmark_status` trigger copies the setup's `scores_updating` flag into the
-`status` part at commit, so "Updating" reaches the page with nobody viewing the app. Each pass also brings that part
-level with the flag, reading it inside the write, so a flip the trigger missed converges and a flip during the pass stands.
+which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` flag into the
+`status` part in the transaction that changes it, and when the setup's stored page row is inserted or deleted (no row
+reads as not updating), so "Updating" reaches the page with nobody viewing the app. Once the part exists the trigger is
+its only writer: a pass only creates it, so a pass's older read never lands over a flip committed while it ran, and the
+trigger's upsert waits for a first pass creating the part at the same moment.
 
 ## Forking
 

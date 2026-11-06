@@ -198,3 +198,10 @@
   status: pass
   method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
   details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:24:07Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph and the refresh paragraph against public_benchmarks.py (_store_status), the 20261106 migration's triggers, custom_benchmarks.py (update_custom_benchmark, refresh_listings) and profile.py (save_profile); the rest of the note was not re-read."
+  details: "Review round 3: a pass only creates the status part and the public_benchmark_status triggers write it after (flag change, page row insert or delete); a listed benchmark's rename or its owner's profile name change asks for a refresh."

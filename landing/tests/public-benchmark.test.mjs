@@ -235,7 +235,8 @@ test("the page says when a refresh is due and when nothing is listed", () => {
 
 /** The list of benchmarks in a fresh document. */
 function cardsPage() {
-  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const { document, HTMLElement } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  HTMLElement.prototype.focus = function () { this.ownerDocument.activeElement = this; };
   const root = document.querySelector("main");
   return { root, view: mountCards(root) };
 }
@@ -274,6 +275,15 @@ test("the list says when it is connecting, when nothing is listed, and when it i
   assert.equal(root.querySelector('[role="status"]').hidden, true);
   view.setConnection("unavailable");
   assert.equal(status(), "Results are unavailable right now.");
+});
+
+test("a focused card keeps focus when the list redraws around it", () => {
+  const { root, view } = cardsPage();
+  view.setCards([card("a", { name: "Alpha" }), card("b", { name: "Zeta" })], true);
+  root.querySelectorAll("a")[1].focus();
+  view.setCards([card("a", { name: "Alpha", task_count: 3 }), card("b", { name: "Zeta", task_count: 9 })], true);
+  view.setConnection("live");
+  assert.ok(root.ownerDocument.activeElement === root.querySelectorAll("a")[1], "focus stays on the Zeta card");
 });
 
 test("a card's name holding markup renders as text", () => {

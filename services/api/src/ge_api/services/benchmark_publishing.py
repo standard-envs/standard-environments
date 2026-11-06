@@ -91,5 +91,8 @@ async def set_listed(
         )
     )
     await session.flush()
+    # Review (PR 1529, persist the first refresh), kept: a start that fails after this
+    # commit loses the ask, as score_projection's PR 1381 note records; the admin sees
+    # no refresh time on the listing and presses List again, which asks once more.
     request_rebuilds(session, [("benchmark", benchmark_id)])
     return benchmark

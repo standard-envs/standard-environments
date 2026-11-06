@@ -26,13 +26,18 @@ from ge_api.db.tables import (
     RunGroup,
     Trial,
 )
+from ge_api.profile_schemas import ProfileWrite
+from ge_api.routers.custom_benchmarks import benchmark_fields
+from ge_api.schemas import CustomBenchmarkWrite
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_listed
 from ge_api.services.custom_benchmarks import (
     PUBLISHED_LOCKED,
     CustomBenchmarkNotFound,
     append_forks,
+    update_custom_benchmark,
 )
+from ge_api.services.profile import save_profile
 from ge_api.services.public_benchmarks import refresh_listed
 from ge_api.testing import as_user, worker_sessions
 from ge_core.ports.identity import Principal, Role
@@ -693,6 +698,45 @@ async def test_listing_it_again_asks_for_another_pass(client, session, users) ->
     session.sync_session.info.pop(REBUILD_KEY, None)
     await set_listed(
         session, Principal(user_id=ADMIN, role=Role.ADMIN), benchmark_id, listed=True
+    )
+    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+
+
+async def test_renaming_a_listed_benchmark_asks_for_a_pass(
+    client, session, users
+) -> None:
+    """The card and leaderboard show the name, which no score change rewrites; an
+    unlisted rename asks nothing."""
+    benchmark_id = UUID(str(await _published_setup(session, client)))
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+
+    async def rename(name: str) -> None:
+        """Save the fields under *name*, as the PATCH route does before it commits."""
+        body = CustomBenchmarkWrite(**{**BODY, "name": name})
+        await update_custom_benchmark(
+            session, admin, benchmark_id, benchmark_fields(body)
+        )
+
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await rename("renamed")
+    assert not session.sync_session.info.get(REBUILD_KEY)
+    await set_listed(session, admin, benchmark_id, listed=True)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await rename("renamed again")
+    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+
+
+async def test_an_owner_renaming_themselves_asks_for_their_listings_pass(
+    client, session, users
+) -> None:
+    """The card shows its owner's name, which a profile save changes."""
+    benchmark_id = UUID(str(await _published_setup(session, client)))
+    await set_listed(
+        session, Principal(user_id=ADMIN, role=Role.ADMIN), benchmark_id, listed=True
+    )
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await save_profile(
+        session, OWNER, ProfileWrite(first_name="Ada", last_name="Lovelace")
     )
     assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
 

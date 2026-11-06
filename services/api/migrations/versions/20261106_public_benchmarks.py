@@ -9,17 +9,27 @@ down_revision = "d4f7a1c93e2b"
 branch_labels = None
 depends_on = None
 
-#: A public query may never read a stored page row, so its flag reaches the page here.
+#: The status part's only writer once a pass creates it, as no public query reads a
+#: stored page row; an upsert, so it waits for a pass creating the part meanwhile.
 STATUS = """
 CREATE OR REPLACE FUNCTION public_benchmark_status() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+  target uuid;
+  flag boolean := false;
 BEGIN
-  UPDATE public_benchmark_parts p
-     SET value = jsonb_build_object('updating', NEW.scores_updating)
+  IF TG_OP = 'DELETE' THEN
+    target := OLD.settings_id;
+  ELSE
+    target := NEW.settings_id;
+    flag := NEW.scores_updating;
+  END IF;
+  INSERT INTO public_benchmark_parts AS p (listing_id, part, digest, value)
+  SELECT l.listing_id, 'status', 'flag', jsonb_build_object('updating', flag)
     FROM public_benchmarks l
-   WHERE l.settings_id = NEW.settings_id
-     AND p.listing_id = l.listing_id
-     AND p.part = 'status';
+   WHERE l.settings_id = target
+  ON CONFLICT (listing_id, part) DO UPDATE SET value = EXCLUDED.value
+   WHERE p.value IS DISTINCT FROM EXCLUDED.value;
   RETURN NULL;
 END $$
 """
@@ -94,10 +104,20 @@ def upgrade() -> None:
         EXECUTE FUNCTION public_benchmark_status()
         """
     )
+    # A page with no groups deletes its row and a later page inserts it again.
+    op.execute(
+        """
+        CREATE TRIGGER public_benchmark_status_row
+        AFTER INSERT OR DELETE ON analyze_model_stats
+        FOR EACH ROW
+        EXECUTE FUNCTION public_benchmark_status()
+        """
+    )
 
 
 def downgrade() -> None:
     """Drop the trigger and both tables; a listing can be made again."""
+    op.execute("DROP TRIGGER public_benchmark_status_row ON analyze_model_stats")
     op.execute("DROP TRIGGER public_benchmark_status ON analyze_model_stats")
     op.execute("DROP FUNCTION public_benchmark_status()")
     op.drop_table("public_benchmark_parts")

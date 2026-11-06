@@ -5,8 +5,10 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import CustomBenchmark
 from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import PersonNameRead, ProfileWrite
+from ge_api.services.custom_benchmarks import refresh_listings
 
 
 async def read_profile(session: AsyncSession, user_id: str) -> User | None:
@@ -30,11 +32,16 @@ async def save_profile(
     # Security check, 2026-10-07: the leaderboard route also answers a caller with no
     # user, but production's only way in is the web, whose bridge answers 401 without
     # a session (ADR-0010). Re-opening visitor reads would make saved names public.
+    before = await session.scalar(
+        sa.select(User.display_name).where(User.user_id == user_id)
+    )
     await session.execute(
         sa.update(User)
         .where(User.user_id == user_id)
         .values(**profile.model_dump(), display_name=name)
     )
+    if before != name:
+        await refresh_listings(session, CustomBenchmark.owner_id == user_id)
     return await read_profile(session, user_id)
 
 

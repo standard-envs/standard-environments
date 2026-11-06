@@ -80,7 +80,8 @@ LEADERBOARD = "leaderboard"
 STATUS = "status"
 TASKS = "tasks"
 RUNS = "runs"
-#: The status part's digest: the trigger rewrites its value, so nothing compares it.
+#: The status part's digest, the literal the migration's trigger writes too; nothing
+#: compares it.
 _STATUS_DIGEST = "flag"
 #: The orders the page can pick: its sortable columns and the one pass@k it shows.
 _SHOWN_ORDERS = frozenset({*COLUMNS, "pass@1"})
@@ -466,8 +467,8 @@ async def _store(
 
 
 async def _store_status(session: AsyncSession, listing: PublicBenchmark) -> None:
-    """Bring the status part level with the flag, read inside the write so a flip that
-    committed during the pass stands; an unchanged value writes no row."""
+    """Create the status part from the flag once; the stats trigger writes it after
+    that, so a pass's older read never lands over a flip committed while it ran."""
     updating = sa.func.coalesce(
         sa.select(AnalyzeModelStats.scores_updating)
         .where(AnalyzeModelStats.settings_id == listing.settings_id)
@@ -481,11 +482,7 @@ async def _store_status(session: AsyncSession, listing: PublicBenchmark) -> None
         value=sa.func.jsonb_build_object("updating", updating),
     )
     await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["listing_id", "part"],
-            set_={"value": statement.excluded.value},
-            where=_PARTS.c.value.is_distinct_from(statement.excluded.value),
-        )
+        statement.on_conflict_do_nothing(index_elements=["listing_id", "part"])
     )
 
 

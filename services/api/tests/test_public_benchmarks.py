@@ -3,12 +3,14 @@ hold nothing else, and are rewritten only when their content changed."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import _scored
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -61,6 +63,18 @@ async def _listed(session, rewards=REWARDS):
     session.add(listing)
     await session.flush()
     return listing, benchmark, tasks, group
+
+
+async def _users(session) -> None:
+    """The principals the shared fixtures write rows for, in a database of its own."""
+    session.add_all(
+        [
+            User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"),
+            User(user_id=STRANGER, role=Role.CONTRIBUTOR, display_name="Stranger"),
+            User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"),
+        ]
+    )
+    await session.flush()
 
 
 async def _parts(session, listing) -> dict[str, dict]:
@@ -206,17 +220,60 @@ async def test_activity_a_visitor_cannot_see_writes_no_part(session, users):
     assert sorted(after.tuples().all()) == rows
 
 
-async def test_a_pass_repairs_a_status_the_trigger_missed(session, users):
-    """A stored page dropped and rebuilt fires no update, so each pass converges."""
+async def test_a_page_dropped_and_rebuilt_moves_the_status(session, users):
+    """A model page with no groups drops its row and a later one inserts it again; the
+    page's flag follows both, since a pass no longer writes it."""
     listing, *_ = await _listed(session)
     await _refresh(session, listing)
+    where = {"settings": listing.settings_id}
     await session.execute(
-        sa.update(PublicBenchmarkPart)
-        .where(PublicBenchmarkPart.part == "status")
-        .values(content={"updating": True})
+        sa.text(
+            "CREATE TEMP TABLE kept ON COMMIT DROP AS SELECT * FROM analyze_model_stats"
+            " WHERE settings_id = :settings"
+        ),
+        where,
     )
-    await _refresh(session, listing)
+    await session.execute(sa.text("UPDATE kept SET scores_updating = true"))
+    drop = sa.text("DELETE FROM analyze_model_stats WHERE settings_id = :settings")
+    await session.execute(drop, where)
+    await session.execute(sa.text("INSERT INTO analyze_model_stats SELECT * FROM kept"))
+    assert (await _parts(session, listing))["status"] == {"updating": True}
+    await session.execute(drop, where)
     assert (await _parts(session, listing))["status"] == {"updating": False}
+
+
+async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine):
+    """A pass read the flag before a flip committed: the flip's value stands, where the
+    pass once wrote its own older read over it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, *_ = await _listed(seed)
+        await _refresh(seed, listing)
+        await seed.commit()
+    flip = sa.text(
+        "UPDATE analyze_model_stats SET scores_updating = :flag"
+        " WHERE settings_id = :settings"
+    )
+    async with factory() as reset:
+        # Committing the seed marks its scores, which sets the flag: clear it first.
+        await reset.execute(flip, {"flag": False, "settings": listing.settings_id})
+        await reset.commit()
+        assert (await _parts(reset, listing))["status"] == {"updating": False}
+    async with factory() as flipper, factory() as passing, factory() as watcher:
+        await flipper.execute(flip, {"flag": True, "settings": listing.settings_id})
+        pid = await passing.scalar(sa.text("SELECT pg_backend_pid()"))
+        mine = await passing.get(PublicBenchmark, listing.listing_id)
+        racing = asyncio.create_task(public_benchmarks._store_status(passing, mine))
+        while not racing.done() and not await watcher.scalar(
+            sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pid}
+        ):
+            await asyncio.sleep(0.01)
+        await flipper.commit()
+        await racing
+        await passing.commit()
+    async with factory() as reader:
+        assert (await _parts(reader, listing))["status"] == {"updating": True}
 
 
 async def test_a_draft_revision_run_appears_nowhere_and_moves_nothing(session, users):

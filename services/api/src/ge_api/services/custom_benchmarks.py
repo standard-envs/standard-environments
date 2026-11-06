@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.db.tables.identity import User
+from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.benchmark_access import (
     benchmark_access,
     benchmark_grant,
@@ -494,6 +495,7 @@ async def update_custom_benchmark(
     require_live(benchmark)
     require_unpublished(benchmark, principal)
     valid = validate_fields(fields)
+    renamed = benchmark.name != valid.name
     benchmark.name = valid.name
     benchmark.description = valid.description
     benchmark.domain_keys = list(valid.domain_keys)
@@ -503,7 +505,26 @@ async def update_custom_benchmark(
     benchmark.tags = list(valid.tags)
     benchmark.updated_at = datetime.now(UTC)
     await _flush_named(session)
+    if renamed:
+        await refresh_listings(session, CustomBenchmark.benchmark_id == benchmark_id)
     return benchmark
+
+
+async def refresh_listings(
+    session: AsyncSession, where: sa.ColumnElement[bool]
+) -> None:
+    """Ask for a pass over each listing whose benchmark *where* picks: its card copies
+    the benchmark's and its owner's names, which no score change rewrites."""
+    listed = await session.scalars(
+        sa.select(PublicBenchmark.benchmark_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == PublicBenchmark.benchmark_id,
+        )
+        .where(where)
+    )
+    if owners := [("benchmark", benchmark_id) for benchmark_id in listed]:
+        request_rebuilds(session, owners)
 
 
 async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:

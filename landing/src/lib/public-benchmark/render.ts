@@ -262,6 +262,7 @@ function benchmarkCard(doc: Document, row: StoredPart): HTMLAnchorElement {
     ...(card.owner ? [el(doc, "span", "cardOwner", `by ${card.owner}`)] : []),
     el(doc, "span", "cardCount", taskCount(card.task_count)));
   link.href = `/benchmarks/?listing=${row.listingId}`;
+  link.dataset.focus = `card:${row.listingId}`;
   return link;
 }
 
@@ -278,7 +279,7 @@ export function mountCards(root: HTMLElement) {
   function render(): void {
     showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? CONNECTING : cards.length ? "" : "No benchmark is listed right now.");
     const shown = [...(cards ?? [])].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name));
-    list.replaceChildren(...shown.map(row => benchmarkCard(doc, row)));
+    redraw(list, ...shown.map(row => benchmarkCard(doc, row)));
   }
 
   render();

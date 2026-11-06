@@ -72,6 +72,9 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   served: {queries: typeof queries; kinds: ReadKind[]} = {queries, kinds: READ_KINDS}): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
+  // Review (PR 1529, rate-limit anonymous client groups), kept: the owner chose the existing
+  // Zero, with a 50-visitor production load test deciding any limit (plan R18); a limit would
+  // sit at the edge, as the threat model's Public Benchmarks page entry records.
   if (!bearer?.startsWith('Bearer ')) return handlePublicRequest(request);
   const text = await readRequestBody(request);
   if (text === null) return Response.json({error: 'Request too large'}, {status: 413});
