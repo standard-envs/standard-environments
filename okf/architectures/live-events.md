@@ -11,6 +11,7 @@ tags:
 timestamp: "2026-11-03T12:00:00Z"
 status: draft
 sources:
+  - resource: "scripts/polling_guard/bindings.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
@@ -33,6 +34,7 @@ sources:
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
 covers:
+  - "scripts/polling_guard/bindings.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
@@ -411,6 +413,13 @@ This is a scoped inventory of source blocks read at this checkout, not an exhaus
 repository scan. The numbers keep the original group references; the earlier site,
 test-sleep and gate-time estimates were not verified and are omitted. This document
 change does not report a runtime conversion.
+
+`scripts/polling_guard/bindings.py` provides AST-only Python scope and timing-alias
+tracking for a staged guard. It does not scan the repository or report polling sites.
+Its bounded lexical hints can miss candidates or report false positives; manual review
+is required, and a lack of hints does not prove that polling is absent. Named-expression
+results assigned to an outer target and annotated-assignment annotation effects can
+execute but are outside the helper's hints and require manual review.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
