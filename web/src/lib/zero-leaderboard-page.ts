@@ -151,6 +151,8 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       const row = rowFor(args, value);
       setSnapshot((previous) => {
         // A row that was shown and is gone (revoked, or a rebuild moved its id) stays until the next re-check.
+        // Review finding (PR 1525, a revoked row stays for ROW_HOLD_MS) stands as decided: the two cases look
+        // alike here, only a row this viewer already rendered stays, and nothing new reaches them (PR rules box).
         if (previous?.key === key && !row && previous.row) return { ...previous, held: true };
         return { key, zero, row, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
@@ -196,15 +198,17 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const following = revision === null && live.page === undefined;
   const at = following ? live.updatedAt : undefined;
   const flagged = following && !!live.row && (live.row.scoresUpdating || live.row.scoresStale);
-  const [seen, setSeen] = useState({ key, at, flagged, changedAt: 0, first: false, cleared: 0 });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, cleared: seen.key === key ? seen.cleared : 0 });
-  // A pass that changed no number keeps the stamp, so its cleared flag is what retires a page's "updating" line.
-  else if (seen.flagged !== flagged) setSeen({ ...seen, flagged, cleared: seen.cleared + (seen.flagged ? 1 : 0) });
+  const stale = following && !!live.row?.scoresStale;
+  const [seen, setSeen] = useState({ key, at, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
+  // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
+  // and raise its stale warning; an "updating" mark alone reads nothing.
+  else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || (stale && !seen.stale) ? 1 : 0) });
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
-  const cleared = seen.key === key ? seen.cleared : 0;
-  useEffect(/** Re-read the REST page once per cleared flag. */ () => {
-    if (cleared) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
-  }, [cleared, key, client]);
+  const flagReads = seen.key === key ? seen.flagReads : 0;
+  useEffect(/** Re-read the REST page once per cleared flag or new stale mark. */ () => {
+    if (flagReads) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [flagReads, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
     if (!changedAt) return undefined;
     const queryKey = JSON.parse(key) as QueryKey;

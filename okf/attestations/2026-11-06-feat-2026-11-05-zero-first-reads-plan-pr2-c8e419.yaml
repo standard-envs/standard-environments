@@ -63,3 +63,10 @@
   status: pass
   method: "Read the REST-followed page paragraph and the rebuild paragraph against useRestFollowsStoredRow and the drain's run_finished ask."
   details: "A REST-followed page also re-reads once when a pass that changed no number clears a flag, and a run's last job ends the 30 s wait."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T09:44:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the useRestFollowsStoredRow paragraph against web/src/lib/zero-leaderboard-page.ts on this branch; the rest of the note was not re-read for this change."
+  details: "A failed pass that sets scores_stale now re-reads a REST-followed page once; an updating mark alone still reads nothing."

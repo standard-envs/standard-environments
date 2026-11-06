@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from typing import Any
 
 LIVE_CHANNEL = "ge_live_changes"
+QUEUE_CHANNEL = "ge_worker_queues"
 
 
 async def wait_for_change(

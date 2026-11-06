@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-cli-listing-review"
+  at: "2026-11-05T23:13:55Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing inventory and worker-loop test passage against the SQL trigger, listing consumer, and existing-row notification barrier test. The UPDATE-trigger counterfactual timed out at the notice and the event and migration checks passed. Other inventory entries and note sections were not reverified."
+  details: "Corrected the former schedule inventory entry and documented the isolated existing-row notification test."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-cli-listing-review"
+  at: "2026-11-05T23:13:55Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing inventory and worker-loop test passage against the SQL trigger, listing consumer, and existing-row notification barrier test. The UPDATE-trigger counterfactual timed out at the notice and the event and migration checks passed. Other inventory entries and note sections were not reverified."
+  details: "Corrected the former schedule inventory entry and documented the isolated existing-row notification test."

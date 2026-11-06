@@ -106,6 +106,23 @@ it("re-reads a page Zero cannot cut once when a pass that changed no number clea
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
 
+it.each([["updating", { scoresUpdating: true }], ["quiet", {}]])(
+  "re-reads a page Zero cannot cut once when a failed pass turns a %s page stale", /** The stamp stays, so only the flag can carry the warning. */ (_name, before) => {
+    const replica = pageReplica((args) => pageRow(args, before));
+    synced.zero = replica;
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    /** Wire the follower as the leaderboard panels do. */
+    function Follower() {
+      useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+      return null;
+    }
+    render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => replica.publish((args) => pageRow(args, { scoresStale: true })));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
 it("re-reads REST once when the first stored row arrives after REST answered a page Zero cannot cut", () => {
   const replica = pageReplica(() => undefined);
   synced.zero = replica;
