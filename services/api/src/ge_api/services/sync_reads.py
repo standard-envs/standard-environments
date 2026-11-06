@@ -37,6 +37,7 @@ from ge_api.services.analyze_stats import (
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.dataset_groups import readable_group
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
 from ge_api.services.run_groups import evidence_readable_group_ids, group_list_filters
@@ -394,6 +395,24 @@ async def readable_pages(
         session, [UUID(page["page_id"]) for page in allowed if page["page_id"]]
     )
     return allowed
+
+
+async def authorize(
+    session: AsyncSession, subject: str, body: SyncAuthorizationRequest
+) -> dict[str, Any] | None:
+    """What *subject* may read now of what *body* asks, or None for an identity no
+    longer active. The principal is read without locks: this writes nothing, and the
+    next re-check sees a tombstone that lands meanwhile."""
+    principal = await DatabasePrincipalRepository.read_principal(session, subject)
+    if principal is None:
+        return None
+    allowed = await readable_resources(session, principal, body.resources)
+    allowed += await readable_group_lists(session, principal, body.group_lists)
+    return {
+        "user_id": principal.user_id,
+        "allowed": [resource.model_dump(mode="json") for resource in allowed],
+        "pages": await readable_pages(session, principal, body.pages),
+    }
 
 
 async def _analysis_grants(
