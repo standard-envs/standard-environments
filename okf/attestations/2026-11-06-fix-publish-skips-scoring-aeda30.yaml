@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-06T13:13:21Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes against project_pending, drain and skip_unscored in score_projection.py; did not read the rest of either note."
+  details: "Added skip_unscored: family-wide-only queue rows of families with no trial or stored score row are dropped before projection."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-06T13:13:21Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes against project_pending, drain and skip_unscored in score_projection.py; did not read the rest of either note."
+  details: "Added skip_unscored: family-wide-only queue rows of families with no trial or stored score row are dropped before projection."

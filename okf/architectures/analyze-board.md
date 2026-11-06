@@ -140,7 +140,9 @@ the commit (see "Marks and the rebuild"). The writers:
   family-wide row or a gone or purged job also asks for the rebuild right after the commit
   (`_removes`), so nobody reads a removed trial on a stale board, and such a change
   projects in its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass) project queued families and mark the same way.
+  start-up pass) project queued families and mark the same way. Both first drop the rows of
+  a family with only family-wide rows and no trial or stored score row (`skip_unscored`),
+  so a new benchmark's publish marks no board.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
   a group with no board gets a placeholder row (no document, only its mark) so the page has
