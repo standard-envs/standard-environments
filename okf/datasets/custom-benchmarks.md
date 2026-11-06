@@ -349,8 +349,10 @@ answers 409 for a benchmark that is not published, not live, or has no saved mod
 non-admin 404 as `set_published` does. Pressing List on the benchmark already listed changes nothing but asks for
 another refresh. Renaming a listed benchmark, or its owner saving a new profile name, asks for one too
 (`refresh_listings`), since the card copies both names and no score change rewrites them; a classifier run that
-changes a member's domain or capability asks for the same, for the task list. Member edits already ask through
-`mark_member_boards`. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
+changes a member's domain or capability asks for the same, for the task list, and a dataset publication asks every
+listing for one, since it can become a listed fork's nearest source. Member edits already ask through
+`mark_member_boards`. A `ge-ingest` command starts no workflow, so it refreshes the listings its commits asked for
+itself, before it exits (`_refresh_asked_listings`), which the controlled-taxonomy backfill needs. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 
 `/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,

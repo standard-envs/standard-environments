@@ -226,3 +226,10 @@
   status: pass
   method: "Read the refresh-order sentences in both notes against services/worker/src/ge_worker/analyze_rebuild.py (AnalyzeRebuildActivities.rebuild) and its tests; the rest of each note was not re-read."
   details: "Review round 5: the listing refresh runs in a finally after the watched-group check, so a failing launch no longer skips it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:58:42Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph against harbor_dataset_publish.py (_publish_locked), cli.py (_main, _ask_after_command, _refresh_asked_listings), db/background.py (drain_beside) and controlled_taxonomy.py; the rest of the note was not re-read."
+  details: "Review round 6: a dataset publication asks every listing for a pass, and a ge-ingest command refreshes the listings its commits asked for before it exits, since a CLI starts no workflow."

@@ -23,6 +23,11 @@ def run_beside(start: Callable[[], Awaitable[None]], what: str) -> None:
     task.add_done_callback(_running.discard)
 
 
+async def drain_beside() -> None:
+    """Wait for the background starts still running, before a short process ends."""
+    await asyncio.gather(*_running, return_exceptions=True)
+
+
 async def _run(start: Callable[[], Awaitable[None]], what: str) -> None:
     """Await *start*, keeping its failure out of the writer."""
     try:

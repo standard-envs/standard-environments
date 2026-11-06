@@ -10,6 +10,10 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from harbor_dataset_test_support import publisher_factory as publisher_factory
+from harbor_dataset_test_support import valid_storage
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import _scored
 from test_custom_benchmark_rounds_api import (
@@ -366,6 +370,18 @@ async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
         )
         assert task.domain != before
         assert session.sync_session.info.get(REBUILD_KEY) == asked
+
+
+async def test_a_dataset_publication_asks_every_listing_for_a_pass(
+    session, users, publisher_factory, canonical_import
+):
+    """A publication can become a listed fork's nearest source, which the task list
+    names, so its commit asks each listing for a pass."""
+    listing, *_ = await _listed(session)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    report = await publisher_factory(valid_storage()).publish(canonical_import)
+    assert report.status == "accepted"
+    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 
 async def test_a_draft_revision_run_appears_nowhere_and_moves_nothing(session, users):

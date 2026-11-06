@@ -114,6 +114,7 @@ from ge_api.services.controlled_taxonomy import (
     persist_controlled_taxonomy,
     require_controlled_taxonomy_evidence,
 )
+from ge_api.services.custom_benchmarks import refresh_listings
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -1281,6 +1282,8 @@ class PostgresDatasetPublisher:
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         await mark_dataset_boards(session, dataset.dataset_id)
+        # A publication can become any listed fork's nearest source, which pages name.
+        await refresh_listings(session, sa.true())
         return dataset.dataset_id
 
     async def _update_license_locked(

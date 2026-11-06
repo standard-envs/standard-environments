@@ -238,6 +238,10 @@ async def _graded_runs(
     """Every graded run of each task, newest first, across as many reads as it takes."""
     runs: dict[UUID, list[RunRow]] = {task_id: [] for task_id in task_ids}
     waiting, offset = list(runs), 0
+    # Review (PR 1529, bound public run history), kept: each row is a run a signed-in
+    # account paid for, an owner's passes keep a 30 s gap until a run ends, and
+    # RandomBench's 1,468 rows opened in 845 ms; a cap needs a measured reason, which
+    # the 50-visitor production load test is there to find.
     while waiting:
         pages = await list_graded_runs_by_tasks(
             session, STRANGER, task_ids=waiting, limit=_READ_PAGE, offset=offset
