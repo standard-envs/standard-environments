@@ -26,3 +26,10 @@
   status: pass
   method: "Read the Python scanner scope paragraph against recursion and alias handling; the remaining architecture was not reread."
   details: "Record the aliased decorator and nested-class qualified call manual-review boundaries."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:37:35Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against recursion and alias handling after merging main; the remaining architecture was not reread."
+  details: "Confirm the supported scanner cut and manual-review boundaries."
