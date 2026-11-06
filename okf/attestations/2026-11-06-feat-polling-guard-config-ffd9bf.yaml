@@ -61,3 +61,10 @@
   status: pass
   method: "Read configuration scope and scanner against systemd timer and calendar documentation, Compose cadence fields, Terraform heredoc syntax, and focused controls; JSON and drop-in formats remain manual."
   details: "Retain literal scheduler and startup cadence, timer resets, and fixed-date deadline exclusions."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T15:09:26Z"
+  kind: reread
+  status: pass
+  method: "Read the merged runbook against published parent scope and the Config scanner, reconciled contract tests, and source-audited dispatcher, live-events and Zero ledger rows."
+  details: "Integrate the published Shell parent with safe YAML composition and the Config scope and cadence fixes."

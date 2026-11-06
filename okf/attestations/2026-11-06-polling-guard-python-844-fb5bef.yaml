@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python-844"
+  at: "2026-11-06T13:23:53Z"
+  kind: reread
+  status: pass
+  method: "Compared 22 changed main runtime Python files against the scanner, verified inventory equality and retained the single migration head."

@@ -12,6 +12,7 @@ from scripts.polling_guard.javascript import (
     JAVASCRIPT_SUFFIXES,
     astro_code,
     mask_javascript,
+    mask_jsx_text,
 )
 from scripts.polling_guard.python import scan_python
 
@@ -55,6 +56,10 @@ def mask_shell(source: str) -> str:
             if char == quote:
                 quote = ""
         elif char in {"'", '"'}:
+            literal = re.match(r"(['\"])((?:/[^\s'\"]*/)?sleep)\1", source[offset:])
+            if literal:
+                start = offset + 1
+                masked[start : start + len(literal[2])] = literal[2]
             quote = char
         # Parameter operators such as `${value#prefix}` are not comment starts.
         elif char == "#" and (offset == 0 or source[offset - 1] in " \t\r\n;()&|"):
@@ -94,12 +99,12 @@ def mask_heredocs(source: str) -> str:
     """Mask here-document data while retaining unquoted command substitutions."""
     lines = source.splitlines(keepends=True)
     result: list[str] = []
-    pending: list[tuple[str, bool, bool]] = []
+    pending: list[tuple[str, bool, bool, bool]] = []
     index = 0
     while index < len(lines):
         line = lines[index]
         if pending:
-            delimiter, quoted, strip_tabs = pending.pop(0)
+            delimiter, quoted, strip_tabs, executable = pending.pop(0)
             body: list[str] = []
             while index < len(lines):
                 line = lines[index]
@@ -110,7 +115,9 @@ def mask_heredocs(source: str) -> str:
                 body.append(line)
             content = "".join(body)
             result.append(
-                "".join("\n" if char == "\n" else " " for char in content)
+                content
+                if executable
+                else "".join("\n" if char == "\n" else " " for char in content)
                 if quoted
                 else heredoc_expansions(content)
             )
@@ -121,13 +128,26 @@ def mask_heredocs(source: str) -> str:
             index += 1
             continue
         visible = mask_shell("".join(result))[-len(line) :]
+        arithmetic = []
+        for start in re.finditer(r"\(\(", visible):
+            if arithmetic and start.start() < arithmetic[-1][1]:
+                continue
+            end = closing(visible, start.start(), "(", ")")
+            arithmetic.append((start.start(), end + 1))
         for match in re.finditer(r"(?<!<)<<-?(?!<)", visible):
+            if any(start <= match.start() < end for start, end in arithmetic):
+                continue
             word = re.match(
                 r"[ \t]*(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\1(?=[ \t\r\n;&|<>()]|$)",
                 line[match.end() :],
             )
             if word:
-                pending.append((word[2], bool(word[1]), match[0].endswith("-")))
+                executable = bool(
+                    re.search(r"(?:^|[;&|]\s*)(?:ba)?sh\s*$", visible[: match.start()])
+                )
+                pending.append(
+                    (word[2], bool(word[1]), match[0].endswith("-"), executable)
+                )
         index += 1
     return "".join(result)
 
@@ -157,68 +177,71 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
                 )
             chunks[-1].append(line)
     shell = "".join(mask_shell("".join(chunk)) for chunk in chunks)
-    while function := re.search(r"\b(?:function\s+)?([\w-]+)\s*\(\s*\)\s*\{", shell):
+    # Dynamic names and indirect helper chains require manual review.
+    helpers: dict[str, Counter[Site]] = {}
+    pattern = r"\b(?:(?:function\s+)?([\w-]+)\s*\(\s*\)|function\s+([\w-]+))\s*\{"
+    while function := re.search(pattern, shell):
         start = function.end() - 1
         end = closing(shell, start, "{", "}")
         if end == len(shell):
             break
-        sites.update(
-            shell_sites(path, shell[start + 1 : end], f"{symbol}.{function[1]}")
+        name = function[1] or function[2]
+        body = shell[start + 1 : end]
+        function_owner = f"{symbol}.{name}"
+        own = shell_sites(path, body, function_owner)
+        sites.update(own)
+        helpers[name] = (
+            shell_sites(path, f"while :; do {body}; done", function_owner) - own
         )
         shell = (
             shell[: function.start()]
             + re.sub(r"[^\n]", " ", shell[function.start() : end + 1])
             + shell[end + 1 :]
         )
-    shell = re.sub(
-        r"\b((?:while|until)\s+(?:/[^\s;]*/)?sleep[^\n;]*)\n(\s*do\b)",
-        r"\1; \2",
-        shell,
-    )
-    for line in shell.splitlines():
-        command = True
-        command_options = False
-        for token in re.finditer(
-            r"(for\s*\(\([^\n]*?\)\)\s*;?\s*do\b|"
-            r"\b(?:while|until|for|select)\b[^;\n]*;\s*do\b|"
-            r"\bdo\b)|\b(?:done|sleep)\b|[;&|(){}]|[^\s;&|()]+",
-            line,
-        ):
-            word = token[0].strip()
-            if word in {";", "&", "|", "(", ")", "{", "}"}:
-                command = True
-                command_options = False
-                continue
-            if not command:
-                continue
-            if command_options and word in {"-v", "-V"}:
-                command = False
-                continue
-            if word == "command":
-                command_options = True
-            elif not word.startswith("-"):
-                command_options = False
-            command = (
-                bool(token[1])
-                or word in {"then", "else", "command", "env", "time"}
-                or word.startswith("-")
-                or bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", word))
-            )
-            if token[1]:
-                depth += 1
-                if re.match(r"(?:while|until)\s+(?:/[^\s;]*/)?sleep(?:\s|;)", word):
-                    sites[Site(path, owner, "shell-loop-sleep")] += 1
-            elif word == "done":
-                depth = max(0, depth - 1)
-            elif word.rsplit("/", 1)[-1] == "sleep" and depth:
-                sites[Site(path, owner, "shell-loop-sleep")] += 1
+    shell = re.sub(r"\\\n", " ", shell)
+    called: set[str] = set()
+    command = True
+    command_options = False
+    for token in re.finditer(r"for\s*\(\([^\n]*?\)\)|[\n;&|(){}]|[^\s;&|(){}]+", shell):
+        word = token[0]
+        if word in {"\n", ";", "&", "|", "(", ")", "{", "}"}:
+            command = True
+            command_options = False
+            continue
+        if not command:
+            continue
+        if command_options and word in {"-v", "-V"}:
+            command = False
+            continue
+        if word == "command":
+            command_options = True
+        elif not word.startswith("-"):
+            command_options = False
+        if word in {"while", "until", "for", "select"} or word.startswith("for "):
+            depth += 1
+            command = word in {"while", "until"}
+            continue
+        if word == "done":
+            depth = max(0, depth - 1)
+        elif word.rsplit("/", 1)[-1] == "sleep" and depth:
+            sites[Site(path, owner, "shell-loop-sleep")] += 1
+        elif depth and word in helpers:
+            called.add(word)
+        command = (
+            word in {"do", "then", "else", "command", "env", "time", "!"}
+            or word.startswith("-")
+            or bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", word))
+        )
+    for name in called:
+        sites.update(helpers[name])
     return sites
 
 
 def docker_shell_sites(path: str, source: str) -> Counter[Site]:
     """Scan shell-form Docker commands without reading exec-form arguments."""
     sites: Counter[Site] = Counter()
-    source = re.sub(r"\\\s*\n", " ", source)
+    source = re.sub(r"(?m)^[ \t]*#[^\n]*\n", "", source)
+    source = re.sub(r"\\[ \t]*\n", " ", source)
     lines = iter(source.splitlines())
     for line in lines:
         heredoc = re.match(
@@ -232,8 +255,10 @@ def docker_shell_sites(path: str, source: str) -> Counter[Site]:
                 if (item.lstrip("\t") if heredoc[2] else item) == heredoc[4]:
                     break
                 body.append(item)
-            if heredoc[1].strip():
-                command = "\n".join([line, *body, heredoc[4]])
+            prefix = re.sub(r"(?:^|\s)--[\w-]+=[^\s]+", "", heredoc[1]).strip()
+            if prefix:
+                command_prefix = re.sub(r"\s*RUN\s+", "", line, count=1, flags=re.I)
+                command = "\n".join([command_prefix, *body, heredoc[4]])
             else:
                 command = "\n".join(body)
             sites.update(shell_sites(path, command))
@@ -265,7 +290,7 @@ def scan_shell(path: str, source: str) -> Counter[Site]:
     if file.suffix in JAVASCRIPT_SUFFIXES | {".astro"}:
         code = astro_code(source) if file.suffix == ".astro" else source
         return javascript_template_shell_sites(
-            path, mask_javascript(code, strings=False)
+            path, mask_javascript(mask_jsx_text(code), strings=False)
         )
     if file.name == "Dockerfile" or file.name.endswith(".Dockerfile"):
         return docker_shell_sites(path, source)

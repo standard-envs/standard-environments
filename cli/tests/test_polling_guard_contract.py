@@ -24,6 +24,17 @@ def test_new_and_increased_sites_fail_and_removal_retires_the_allowance() -> Non
     )
 
 
+def test_same_owner_wait_replacement_requires_code_review() -> None:
+    """The count contract cannot distinguish a same-kind wait replacement."""
+    path = "scripts/example.py"
+    before = policy.scan_source(path, "def work():\n while retry():\n  time.sleep(1)\n")
+    after = policy.scan_source(
+        path, "def work():\n while unchanged():\n  time.sleep(1)\n"
+    )
+    assert before == after
+    assert not policy.violations(after, dict(before))
+
+
 @pytest.mark.parametrize("category", ["retry", "blocking", "outstanding"])
 def test_purpose_categories_are_explicit_and_do_not_exempt_new_sites(
     tmp_path: Path, category: str
@@ -145,6 +156,24 @@ def test_duplicate_rows_and_unsupported_version_are_rejected(tmp_path):
     path.write_text(json.dumps({"version": 2, "sites": [row]}))
     with pytest.raises(ValueError, match="unsupported polling policy version"):
         policy.read_policy(path)
+
+
+def test_invalid_policy_path_escapes_terminal_controls(tmp_path):
+    """Malformed policy paths cannot inject terminal controls into errors."""
+    row = dict(
+        path="bad/\x1b[2J.py",
+        symbol="poll",
+        kind="loop-sleep",
+        count=1,
+        category="outstanding",
+        reason="Candidate under review.",
+    )
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "sites": [row]}))
+    with pytest.raises(ValueError) as error:
+        policy.read_policy(path)
+    assert "\x1b" not in str(error.value)
+    assert r"\u001b" in str(error.value)
 
 
 @pytest.mark.parametrize("version", [True, 1.0])

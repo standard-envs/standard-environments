@@ -126,8 +126,9 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
         ):
             raise ValueError(f"invalid polling policy row: {site}")
         if not runtime_source(site.path) or any(char in site.path for char in "*?["):
+            safe_path = json.dumps(site.path, ensure_ascii=True)
             raise ValueError(
-                f"policy paths must name a supported runtime file: {site.path}"
+                f"policy paths must name a supported runtime file: {safe_path}"
             )
         seen.add(site)
         if site_language(site) == language:
@@ -136,7 +137,7 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
 
 
 def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
-    """Report new, increased and removed sites against reviewed counts."""
+    """Compare owner counts; equal-count edits still need code review."""
 
     def printable(value: str) -> str:
         """Escape terminal controls in source-derived identity fields."""

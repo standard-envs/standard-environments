@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard-shell"
+  at: "2026-11-06T14:49:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the full runbook against the composed Python, JavaScript and shell scanners, language routing and ledger. Checked literal loop conditions, arithmetic shifts, direct helper calls, shell heredocs, Docker instructions and JSX text; dynamic and indirect shell forms remain manual review."

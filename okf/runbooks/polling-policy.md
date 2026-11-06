@@ -42,17 +42,31 @@ excluded; callback timers inside loops and direct self-rescheduling remain
 candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
 not proof that an implementation avoids polling.
+Generator body aliases are resolved syntactically, not at later consumption.
 Armed signal timers with nonzero recurring intervals are also candidates.
 
 JavaScript candidates include intervals, direct recursive timeouts, loop waits and
 enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
-comments. Simple unbraced loop bodies and generic arrow owners are recognized.
-Deferred callbacks do not inherit the loop that registers them; Promise executors
-and directly invoked arrows run immediately. This lexical scan does not parse
-complex unbraced control statements or indirect recursion. The configuration
-selection owns non-Python settings, including retained Zero authorization settings.
+comments. Paired JSX text is masked, while brace expressions remain executable.
+Simple unbraced loop bodies, repeated loop headers, generic owners, optional timer
+calls and direct recursive calls are recognized. Class and object names qualify
+method owners; class-qualified self-calls require a static method, and bounded
+nested destructuring is recognized in parameters. Deferred callbacks do not inherit the registering
+loop; Promise executors, directly invoked functions and callbacks on array literals
+run immediately. Unknown callback receivers, complex unbraced statements, indirect
+recursion, dynamic bindings and complex JSX require manual review. Shorthand query
+intervals in object values are candidates unless an adjacent constant is visibly
+disabled; method-form options are candidates, while arguments and destructuring only
+read an option. Literal Astro script types follow browser JavaScript and module
+types; dynamic types remain candidates for review. Complex type annotations,
+bindings and parameter nesting remain manual review. The configuration selection
+owns non-Python settings, including retained Zero authorization settings.
+
+Explicit `addEventListener` callbacks do not inherit an enclosing owner's direct
+recursion. Other deferred callbacks can contain retry cycles, so their relationship
+to an enclosing owner remains a candidate for manual review.
 
 `--language shell` selects shell loops in shell scripts, extensionless shell hooks,
 Makefiles and shell-form Docker RUN/CMD/ENTRYPOINT instructions, including bare
@@ -60,17 +74,21 @@ RUN heredoc scripts. It also selects
 non-docstring Python literals with their function owner and JavaScript template
 literals with an embedded-shell owner, excluding comments and Astro HTML text.
 Python/JavaScript language selections keep their own syntax candidates separate.
-Quoted data, shell arithmetic and exec-form Docker arguments are excluded.
-Command substitutions retain their executable loops. Here-document bodies with
-literal identifier delimiters are data, except `$()` expansions in unquoted bodies.
-Backtick expansions and other delimiter forms require manual review. Shell commands
-fed to another program through a Docker heredoc remain data. Decoded TOML/YAML
-commands and deployment schedules belong to the configuration selection.
+Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
+command substitutions retain their executable loops. Here-document bodies with
+literal identifier delimiters are data, except `$()` expansions in unquoted bodies
+and bodies directly passed to literal `sh` or `bash` commands. Direct local helper
+calls from loops include their waits under the helper owner; indirect call chains,
+dynamic command names, backtick expansions and other delimiters require manual review.
+Shell commands fed to another program through a Docker heredoc remain data.
+Docker instruction options and continued comment lines follow the instruction parser.
+Decoded TOML/YAML commands and deployment schedules belong to the configuration selection.
 
 `--language config` selects non-Python settings, decoded TOML tasks and YAML
 workflow/Compose commands, Terraform `.tf` scheduler resources, `.timer`
 systemd units, and Compose and Docker health probes. YAML is composed as nodes
-without constructing objects; recursive aliases stop at a cycle, and unparseable YAML stops the check.
+without constructing objects; recursive aliases stop at a cycle, and unparseable
+YAML stops the check.
 Literal workflow Python runs use the Python scanner, and shell commands are
 isolated from YAML metadata; workflow expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
