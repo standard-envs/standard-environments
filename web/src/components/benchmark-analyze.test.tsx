@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
-import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
+import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, launchOptionsKey, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
 import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
@@ -1270,4 +1270,14 @@ it("writes no baseline into a private benchmark's URL when a row is ticked", asy
   await user.click(screen.getByRole("checkbox", { name: labelFor(BOARD_READ.board.configurations[1]) }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(2));
   expect(new URLSearchParams(window.location.search).has("baseline")).toBe(false);
+});
+
+it("reads the launch options under the key its Analyze controls share", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { userId, role } = identityStore.PRESETS.admin;
+  client.setQueryData(launchOptionsKey(userId, role), { plugin: "run-analysis", version: "0.6.0", targets: [], refusal: null });
+  vi.mocked(fetchAnalysisLaunchOptions).mockClear();
+  mount("custom", client, identityStore.PRESETS.admin);
+  await screen.findByRole("button", { name: "+ Add run group" });
+  expect(fetchAnalysisLaunchOptions).not.toHaveBeenCalled();
 });

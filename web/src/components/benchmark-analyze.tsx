@@ -22,7 +22,7 @@ import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
-import { analyzedTarget, fetchAnalyses, fetchAnalysis, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
+import { analyzedTarget, fetchAnalyses, fetchAnalysis, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroup, fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
@@ -37,7 +37,7 @@ import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
 import { replaceUrl } from "@/lib/url-view";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
-import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
+import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
 
@@ -616,7 +616,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
   // Rows ticked on pages not loaded yet still count as selected.
   const selectionCount = unresolvedSelection ? selected.length : available.length;
-  const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
+  const options = useQuery(launchOptionsQuery(identity.userId, identity.role));
 
   // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
   const chosen = analyzeRows ? flat.filter((c) => c.id === viewedId).map(withOwner)
