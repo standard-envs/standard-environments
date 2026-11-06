@@ -1,4 +1,4 @@
-"""Live job stage: a run whose placement or wait moves notifies `job_stage:<id>`.
+"""Live job stage: a run's stage, cancel request or error moving sends `job_stage:<id>`.
 
 Revises: 5e1c7a90d2b4
 """
@@ -10,9 +10,9 @@ down_revision = "5e1c7a90d2b4"
 branch_labels = None
 depends_on = None
 
-#: The columns a run's stage chip derives from; Zero carries its status, so a status
-#: move alone sends nothing here and costs a run list no read.
-STAGE_COLUMNS = ("external_ref", "wait_reason")
+#: The columns an active run row reads from REST: its stage chip's inputs, its cancel
+#: request and its error line. Zero carries status, so a status move sends nothing here.
+STAGE_COLUMNS = ("external_ref", "wait_reason", "cancel_requested_at", "last_error")
 
 
 def upgrade() -> None:

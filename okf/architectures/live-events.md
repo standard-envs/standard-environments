@@ -213,7 +213,7 @@ nothing sends nothing.
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
-| `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's placement or wait moving |
+| `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request or error moving |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |

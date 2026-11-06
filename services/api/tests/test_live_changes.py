@@ -435,6 +435,15 @@ async def test_a_run_list_hears_a_stage_move_but_not_a_status_move(
         await writer.commit()
         assert (await _sent(writer, heard)).count(stage) == 1
 
+        # An active row also shows a cancel request and its last error from REST.
+        await writer.execute(update.values(cancel_requested_at=sa.func.now()))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        await writer.execute(update.values(last_error="waiting for Temporal"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
 
 def test_a_run_lists_columns_are_ones_a_listed_row_hears() -> None:
     """`user_runs` narrows `job:` and `run_group:`, so a column it names that they miss
