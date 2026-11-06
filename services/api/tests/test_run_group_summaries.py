@@ -584,6 +584,42 @@ async def test_a_draft_delete_moves_the_row_of_a_group_that_ran_it(
     assert 1 not in {child.draft_revision_sequence for child in stored.children}
 
 
+async def test_eval_aggregates_come_in_one_order_whatever_the_rows_arrive_in(
+    client, session, users
+) -> None:
+    """The stored digest covers the aggregate list, so its order must not follow the
+    query plan: a reordered list rewrote 39 production rows with nothing changed."""
+    dataset_id, tasks = await _benchmark(session, count=4)
+    tasks.sort(key=lambda task: task.task_id, reverse=True)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="aggregate-order"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    children = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for job_id in sorted(children, reverse=True):
+        _set_state(await session.get(JobSubmission, job_id), RunStatus.SUCCEEDED)
+        session.add(
+            Job(
+                job_id=job_id,
+                n_total_trials=1,
+                n_completed_trials=1,
+                harbor_payload={
+                    "stats": {"evals": {"e": {"metrics": [{"reward": 0.5}]}}}
+                },
+            )
+        )
+    await session.flush()
+
+    [read] = await _run_group_reads(session, (await session.get(RunGroup, group_id),))
+
+    order = [(row.task_id, row.job_id, row.eval_name) for row in read.harbor_aggregates]
+    assert len(order) == len(tasks)
+    assert order == sorted(order)
+
+
 async def test_an_ask_for_a_deleted_group_clears(session) -> None:
     """Group deletes ask too, and the row they asked about is gone with the group."""
     group_id = uuid4()

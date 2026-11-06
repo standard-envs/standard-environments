@@ -45,7 +45,7 @@ FIRST_BACKOFF_SECONDS = 1.0
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 1
+CALCULATION_VERSION = 2
 
 
 def _without_prose(schema: Any) -> Any:
