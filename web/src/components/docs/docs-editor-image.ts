@@ -8,6 +8,7 @@ export const docsEditorImageSpec: typeof image = {
   ...image,
   implementation: {
     ...image.implementation,
+    /** Render a native image node with shared load admission. */
     render(block, editor) {
       const src = docsImageUrl(block.props.url);
       let release: (() => void) | undefined;
@@ -20,7 +21,7 @@ export const docsEditorImageSpec: typeof image = {
         get(target, property) {
           if (property !== "resolveFileUrl") return Reflect.get(target, property, target);
           return /** Wait for a shared slot before BlockNote sets its image source. */ () => {
-            const ready = new Promise<string>((resolve) => {
+            const ready = new Promise<string>(/** Resolve only when the shared queue admits this image. */ (resolve) => {
               if (!src || block.props.showPreview === false) return;
               release = reserveImageLoad(/** Release the native renderer once admitted. */ () => resolve(src));
             });
