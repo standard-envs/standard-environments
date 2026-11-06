@@ -486,17 +486,22 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
         lines = [f"Check a benchmark run's suggestions {where}. Its report is in `{out}`.", "",
                  f"1. If `{out}/briefs/suggestion-check.md` exists, read it and do exactly what it says.",
                  f"2. Run `{finish}`, which writes the final report. If any of its `problems` start with",
-                 "   `suggestion-check.json:`, rewrite that suggestion without the leak. The reports above",
-                 f"   it are built from its words, so run `python3 {s}/ra_report.py groups --out {out} --json`,",
+                 "   `suggestion-check.json:`, rewrite that suggestion without the leak. If any end with",
+                 "   `built from older task analyses`, a capability group's report is out of date. Either way",
+                 f"   the reports must be rebuilt, so run `python3 {s}/ra_report.py groups --out {out} --json`,",
                  f"   `python3 {s}/ra_report.py master --out {out} --json` and",
-                 f"   `python3 {s}/ra_report.py check --out {out} --json` in turn, follow each brief they",
-                 "   return as in step 1 and run the finish command again, once."]  # fmt: skip
+                 f"   `python3 {s}/ra_report.py check --out {out} --json` in turn, following each brief as in",
+                 "   step 1 before the next command, and run the finish command again, once."]  # fmt: skip
     elif step["kind"] == "master":
         lines = [f"Write the master summary of a benchmark run {where}. Its capability groups are",
                  f"analyzed in `{out}`.", "",
                  f"1. Read `{out}/briefs/master.md` and do exactly what it says.",
-                 f"2. Run `{finish}`. If any of its `problems` start with `SUMMARY.md:`, fix the",
-                 "   summary as they say and run it again, once."]  # fmt: skip
+                 f"2. Run `{finish}`. If any of its `problems` end with `built from older task analyses`, a",
+                 f"   capability group's report is out of date: run `python3 {s}/ra_report.py groups --out {out} --json`",
+                 f"   and follow each brief it returns as in step 1, then run `python3 {s}/ra_report.py master --out {out}",
+                 "   --json` and follow its brief the same way, and run the finish command again, once.",
+                 "3. If any `problems` then start with `SUMMARY.md:`, fix the summary as they say and run",
+                 "   the finish command again, once."]  # fmt: skip
     else:
         lines = [f"Analyze your share of a benchmark run's tasks {where}. The run is fetched and",
                  f"planned in `{out}`.", "",
@@ -508,7 +513,9 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
             lines.append(f"3. Run `{finish}`, which writes `results.csv`.")
         for number, c in enumerate(step["reports"], 3):
             lines += [f"{number}. Run `python3 {s}/ra_report.py groups --out {out} --capability {c} --json`. If it",
-                      "   returns a brief, read it and do exactly what it says."]  # fmt: skip
+                      "   returns a brief, read it, do exactly what it says and run the command again: a task",
+                      "   analysis changed since that brief leaves its reports out of date. Stop when it",
+                      "   returns no brief, after two briefs at most."]  # fmt: skip
     return "\n".join([*lines, "", RULES.format(out=out)]) + "\n"
 
 
@@ -672,9 +679,9 @@ export LITELLM_LOCAL_MODEL_COST_MAP=True
 
 {_code_review_generator().CODEX_LOGIN_SH}
 
-# Judges run only for a report that passed the plugin's own check (finish.py scores any other 0.0
-# without a call). The evidence judge opens run files, so the run must pick an agent backend.
-if python3 -c 'import json, sys; sys.exit(0 if json.load(open("/logs/artifacts/check.json")).get("passed") else 1)' 2>/dev/null; then
+# Judges run only when there is a report (finish.py scores a trial without one 0.0, with no call).
+# The evidence judge opens run files, so the run must pick an agent backend.
+if [ -f /logs/artifacts/report/SUMMARY.md ]; then
   . /tests/judge_prelude.sh
   case "$REWARDKIT_JUDGE" in
     claude-code|codex|agy|fx) ;;
@@ -893,7 +900,7 @@ memory_mb = {g["memory_mb"]}
 storage_mb = {g["storage_mb"]}
 
 # The app's record and check: the report files the plugin records, then its prepare_check and
-# check from an untouched copy of the skill. A report that fails scores 0.0 without a judge.
+# check from an untouched copy of the skill. A report that fails is still judged, with `check` 0.
 [[steps.verifier.collect]]
 service = "main"
 command = {_s(collect)}
@@ -955,7 +962,8 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
   check reruns the skill's whole plan on a copy of the report folder and passes when none of its
   own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`{last}`): the report files the plugin records, then its own `prepare_check` and
-  `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
+  `check` from an untouched skill copy, recorded as `check` beside the reward. Any report goes to
+  the judges, and a trial with no report scores 0.0 without one.
 - **Grader** (`steps/{last}/tests/`, separate): a weighted mean of {weights}, from
   `rubric/criteria.toml`{rows}; each hazard found lowers the hazards dimension by its share{" (the hidden criteria are in the judges' shared workspace, for the hazards judge)" if keyed else ""}.
   The trial reward is this step's (`final`).

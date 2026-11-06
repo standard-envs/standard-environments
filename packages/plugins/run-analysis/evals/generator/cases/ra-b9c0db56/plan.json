@@ -29,6 +29,6 @@
  "master_agents": 1,
  "mode": "job",
  "plan_inputs": "sha256:f496af5f116b443c09ec3479791be36437042afb25e51b4707806f0199fbec9e",
- "plan_producer": "run-analysis@0.16.0",
+ "plan_producer": "run-analysis@0.17.0",
  "total_agents": 4
 }
