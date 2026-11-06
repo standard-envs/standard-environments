@@ -7,24 +7,57 @@ const SECTIONS = [
   { key: "community", href: "/benchmarks/custom", label: "Community" },
 ] as const;
 
+/** Library, the published suites, or Community, the custom benchmarks an admin published. */
+export type BenchmarkSection = (typeof SECTIONS)[number]["key"];
+
+const FRAME = "inline-flex rounded-md border border-border bg-panel p-0.5";
+
+/** One section's look, picked or not; the page links and the in-place switch share it. */
+function sectionClass(picked: boolean) {
+  return cn(
+    "rounded px-3 py-1 font-mono text-[11.5px]",
+    picked ? "bg-accent-dim text-accent" : "text-faint hover:bg-elev hover:text-muted",
+  );
+}
+
 /** Switches between the Library's published suites and Community Benchmarks, the
     custom benchmarks an admin published. */
-export function BenchmarkSections({ current }: { current: (typeof SECTIONS)[number]["key"] }) {
+export function BenchmarkSections({ current }: { current: BenchmarkSection }) {
   return (
-    <nav aria-label="Benchmark sections" className="inline-flex rounded-md border border-border bg-panel p-0.5">
+    <nav aria-label="Benchmark sections" className={FRAME}>
       {SECTIONS.map(({ key, href, label }) => (
-        <Link
-          key={key}
-          href={href}
-          aria-current={current === key ? "page" : undefined}
-          className={cn(
-            "rounded px-3 py-1 font-mono text-[11.5px]",
-            current === key ? "bg-accent-dim text-accent" : "text-faint hover:bg-elev hover:text-muted",
-          )}
-        >
+        <Link key={key} href={href} aria-current={current === key ? "page" : undefined} className={sectionClass(current === key)}>
           {label}
         </Link>
       ))}
     </nav>
+  );
+}
+
+/** The same two sections switched in place, for a form that must not leave the page. */
+export function BenchmarkSectionSwitch({
+  current,
+  onChange,
+  disabled,
+}: {
+  current: BenchmarkSection;
+  onChange: (section: BenchmarkSection) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div role="group" aria-label="Benchmark section" className={FRAME}>
+      {SECTIONS.map(({ key, label }) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={current === key}
+          disabled={disabled}
+          className={sectionClass(current === key)}
+          onClick={() => onChange(key)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -26,6 +26,7 @@ from ge_api import custom_benchmark_limits
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
+    CampaignTask,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
@@ -109,6 +110,7 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
+from ge_api.services.task_access import is_published
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import (
     complete_grade,
@@ -691,6 +693,7 @@ async def _select_custom_tasks(
     principal: Principal,
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
+    pinned_to: UUID | None = None,
 ) -> TaskSelection:
     """Retain the full membership digest and snapshot while checking selected tasks.
     Refuse any selected non-member or task without current execution authority."""
@@ -701,6 +704,10 @@ async def _select_custom_tasks(
             session, principal, benchmark_id, for_share=True, launch=True
         )
         require_live(benchmark)
+        # A campaign launches only on a published benchmark. An admin may run a private
+        # one, so this check under the lock is what refuses a start after an unpublish.
+        if pinned_to is not None and not is_published(benchmark):
+            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
     except CustomBenchmarkConflict as exc:
@@ -708,9 +715,9 @@ async def _select_custom_tasks(
     # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
     # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
     # and the principal chose no size cap on a custom benchmark.
-    records = (
-        await session.execute(
-            sa.select(CustomBenchmarkTask, Task, runnable_to(principal))
+    if pinned_to is None:
+        query = (
+            sa.select(CustomBenchmarkTask.ordinal, Task, runnable_to(principal))
             .join(
                 Task,
                 sa.and_(
@@ -721,10 +728,19 @@ async def _select_custom_tasks(
             .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
             .order_by(CustomBenchmarkTask.ordinal.asc())
         )
-    ).all()
-    members = tuple(
-        SelectedTask(membership.ordinal, task) for membership, task, _ in records
-    )
+    else:
+        # Review finding shown invalid: removing a member leaves a live campaign's
+        # pin, by the principal's rule that an edit reaches the next campaign. Its join
+        # passed `campaign_readable`, the grant to run them; unpublishing ends the
+        # campaign, and the publication check above refuses any launch after it.
+        query = (
+            sa.select(CampaignTask.ordinal, Task, sa.true())
+            .join(Task, Task.task_id == CampaignTask.task_id)
+            .where(CampaignTask.campaign_id == pinned_to)
+            .order_by(CampaignTask.ordinal.asc())
+        )
+    records = (await session.execute(query)).all()
+    members = tuple(SelectedTask(ordinal, task) for ordinal, task, _ in records)
     # Execution rights gate the selection without shrinking the source snapshot.
     runnable_ids = {task.task_id for _, task, runnable in records if runnable}
     rows = tuple(
@@ -841,8 +857,11 @@ async def select_tasks(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
+    *,
+    campaign_id: UUID | None = None,
 ) -> TaskSelection:
-    """The source digest, selected tasks, total and private membership snapshot."""
+    """The source digest, selected tasks, total and private membership snapshot; a
+    campaign's join on a custom benchmark selects from the campaign's pinned members."""
     selected_ids = (
         set(body.selection.task_ids)
         if isinstance(body.selection, RunGroupSubsetSelection)
@@ -850,7 +869,7 @@ async def select_tasks(
     )
     if body.custom_benchmark_id is not None:
         return await _select_custom_tasks(
-            session, principal, body.custom_benchmark_id, selected_ids
+            session, principal, body.custom_benchmark_id, selected_ids, campaign_id
         )
     found = await session.execute(
         sa.select(CanonicalDatasetPublication, Dataset)
@@ -999,8 +1018,11 @@ async def prepare_run_group(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
+    *,
+    campaign_id: UUID | None = None,
 ) -> PreparedRunGroup:
-    """Freeze selected launch inputs and review contracts for one idempotent group."""
+    """Freeze selected launch inputs and review contracts for one idempotent group;
+    *campaign_id* is the server-set campaign a join launches for."""
     digest = request_intent_digest(body)
     scope = json.dumps(
         ["run-group", principal.user_id, body.idempotency_key], separators=(",", ":")
@@ -1029,7 +1051,7 @@ async def prepare_run_group(
             existing.group_id, (), None, existing.request_digest, True, 0
         )
 
-    selection = await select_tasks(session, principal, body)
+    selection = await select_tasks(session, principal, body, campaign_id=campaign_id)
     review_bindings = await launch_review_bindings(
         session, body.custom_benchmark_id, [row.task for row in selection.tasks]
     )
