@@ -1,4 +1,5 @@
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
+import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -1936,8 +1937,13 @@ it("renders the ready synced leaderboard while the groups summary and page GETs 
   expect(screen.getByText(/Calculated /)).toBeInTheDocument();
   expect(screen.getByText("Loading comparison groups…")).toBeInTheDocument();
   expect(leaderboardApi.fetchBenchmarkLeaderboard).not.toHaveBeenCalled();
+  vi.useFakeTimers();
   act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  act(() => { vi.advanceTimersByTime(1); });
   expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
@@ -1954,8 +1960,13 @@ it("ignores a late pre-revocation detail response and waits for fresh REST autho
   renderDetail("leaderboard");
   await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
   expect(replica.requests).toHaveLength(1);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS - 1); });
+  expect(detail).toHaveBeenCalledTimes(1);
+  act(() => { vi.advanceTimersByTime(1); });
   await waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
+  vi.useRealTimers();
   await act(async () => { oldResponse(customBenchmark({ name: "Stale private response", canEdit: true, canShare: true })); });
   expect(screen.queryByRole("heading", { name: "Stale private response" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();

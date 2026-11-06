@@ -275,7 +275,7 @@ async def test_task_policy_commit_invalidates_model_metadata_and_live_scope(
     assert previous_row["evidence"]
     requested = []
 
-    def record(owners):
+    def record(owners, _run_finished=()):
         """Record the production commit's owner workflow request."""
         requested.extend(owners)
 
@@ -337,6 +337,22 @@ async def test_regrade_marks_model_page_and_refreshes_prepared_result(session, u
     assert (await setup_page(session, settings))["items"][0][
         "mean_score"
     ] == pytest.approx(0.3)
+
+
+async def test_a_pass_over_an_unchanged_model_page_moves_no_stamp(session, users):
+    """A model page keeps its stamp when its numbers did not move, as a group does."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings, _ = await _settings(session, benchmark, tasks)
+    await drain_score_queue(session)
+    before = (await stored_setup(session, settings)).computed_at
+    assert await leaderboard_model_refresh.mark_model_group_settings(
+        session, "benchmark", benchmark.benchmark_id
+    )
+    await session.flush()
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    assert not (await _current(session, settings)).dirty
+    assert (await stored_setup(session, settings)).computed_at == before
 
 
 async def test_repeated_marks_leave_one_discoverable_owner(session, users):
