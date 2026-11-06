@@ -104,6 +104,8 @@ prove current runtime coverage of every changed file. A missing link stops the
 push before checks start; add an affected test that imports or reads the source.
 Empty initializers also require links: adding or
 removing one can change package resolution.
+The polling guard shares its runtime input classifier with the gate, so runtime and
+deployment inputs select the guard without treating example paths as source readers.
 
 Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-guard-selection"
+  at: "2026-11-06T01:35:46Z"
+  kind: reread
+  status: pass
+  method: "Read the affected-surface selection paragraphs against polling_runtime_source, _shared_guard_readers and _suites_naming, and checked the worker and landing selection regressions. Other runbook sections were not reverified."
+  details: "The gate selects the polling guard from the shared runtime classifier and does not treat unrelated examples as source readers."
