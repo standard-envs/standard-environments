@@ -54,6 +54,53 @@ def _unavailable(detail: str) -> UsageRead:
     return UsageRead(UsageStatus.UNAVAILABLE, detail)
 
 
+async def _secret_for_read(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    secret_ref: str,
+    http: httpx.AsyncClient,
+) -> str | UsageRead:
+    """Refresh a sign-in that is expired now, then load the secret the read sends."""
+    try:
+        refreshed = await refresh_subscription_credential_if_due(
+            session,
+            store,
+            credential_id=credential_id,
+            user_id=user_id,
+            within=timedelta(0),
+            http=http,
+        )
+    except OAuthRefreshRefused:
+        await session.rollback()
+        return _unavailable("The sign-in needs to be connected again.")
+    except (OAuthRefreshUnavailable, CredentialUnusable):
+        await session.rollback()
+        return _unavailable("The sign-in could not be refreshed.")
+    except Exception:
+        # A vault failure while refreshing is this sign-in, not the click.
+        await session.rollback()
+        return _unavailable("The sign-in could not be refreshed.")
+    if refreshed is not None:
+        secret_ref = refreshed.secret_ref
+    else:
+        # Another request may have rotated it while this one waited.
+        secret_ref = (
+            await read_credential(session, credential_id=credential_id, user_id=user_id)
+        ).secret_ref
+    # The lock is transaction-scoped, including when nothing was published.
+    await session.commit()
+    try:
+        return await store.get(secret_ref)
+    except SecretNotFound:
+        return _unavailable("The stored credential could not be read.")
+    except Exception:
+        # A KMS failure is this credential's row. It must not fail the click.
+        return _unavailable("The stored credential could not be read.")
+
+
 async def check_credential_usage(
     session: AsyncSession,
     store: SecretStore,
@@ -78,7 +125,14 @@ async def check_credential_usage(
     # The list read is done. End it before any secret load or provider call.
     await session.commit()
     prepared: list[
-        tuple[UUID, CredentialProvider, CredentialKind, str | None, UsageRead | None]
+        tuple[
+            UUID,
+            CredentialProvider,
+            CredentialKind,
+            str | None,
+            UsageRead | None,
+            str | None,
+        ]
     ] = []
     for credential_id, provider, kind, secret_ref in subjects:
         if (provider, kind) not in USAGE_READERS:
@@ -89,67 +143,14 @@ async def check_credential_usage(
                     kind,
                     None,
                     unsupported_usage(provider, kind),
+                    None,
                 )
             )
             continue
         if (provider, kind) in REFRESHABLE:
-            try:
-                refreshed = await refresh_subscription_credential_if_due(
-                    session,
-                    store,
-                    credential_id=credential_id,
-                    user_id=user_id,
-                    within=timedelta(0),
-                    http=http,
-                )
-            except OAuthRefreshRefused:
-                await session.rollback()
-                prepared.append(
-                    (
-                        credential_id,
-                        provider,
-                        kind,
-                        None,
-                        _unavailable("The sign-in needs to be connected again."),
-                    )
-                )
-                continue
-            except (OAuthRefreshUnavailable, CredentialUnusable):
-                await session.rollback()
-                prepared.append(
-                    (
-                        credential_id,
-                        provider,
-                        kind,
-                        None,
-                        _unavailable("The sign-in could not be refreshed."),
-                    )
-                )
-                continue
-            except Exception:
-                # A vault failure while refreshing is this sign-in, not the click.
-                await session.rollback()
-                prepared.append(
-                    (
-                        credential_id,
-                        provider,
-                        kind,
-                        None,
-                        _unavailable("The sign-in could not be refreshed."),
-                    )
-                )
-                continue
-            if refreshed is not None:
-                secret_ref = refreshed.secret_ref
-            else:
-                # Another request may have rotated it while this one waited.
-                secret_ref = (
-                    await read_credential(
-                        session, credential_id=credential_id, user_id=user_id
-                    )
-                ).secret_ref
-            # The lock is transaction-scoped, including when nothing was published.
-            await session.commit()
+            # The due check runs in this credential's read slot, not here.
+            prepared.append((credential_id, provider, kind, None, None, secret_ref))
+            continue
         try:
             secret = await store.get(secret_ref)
         except SecretNotFound:
@@ -160,6 +161,7 @@ async def check_credential_usage(
                     kind,
                     None,
                     _unavailable("The stored credential could not be read."),
+                    None,
                 )
             )
             continue
@@ -172,25 +174,45 @@ async def check_credential_usage(
                     kind,
                     None,
                     _unavailable("The stored credential could not be read."),
+                    None,
                 )
             )
             continue
-        prepared.append((credential_id, provider, kind, secret, None))
+        prepared.append((credential_id, provider, kind, secret, None, None))
 
     semaphore = asyncio.Semaphore(USAGE_FANOUT)
+    session_gate = asyncio.Lock()
 
     async def one(
         item: tuple[
-            UUID, CredentialProvider, CredentialKind, str | None, UsageRead | None
+            UUID,
+            CredentialProvider,
+            CredentialKind,
+            str | None,
+            UsageRead | None,
+            str | None,
         ],
     ) -> CredentialUsageReport:
         """One credential's report, after the fan-out slot opens for a real read."""
-        credential_id, provider, kind, secret, preset = item
+        credential_id, provider, kind, secret, preset, secret_ref = item
         if preset is not None:
             read = preset
         else:
-            assert secret is not None
             async with semaphore:
+                if secret_ref is not None:
+                    async with session_gate:
+                        loaded = await _secret_for_read(
+                            session,
+                            store,
+                            credential_id=credential_id,
+                            user_id=user_id,
+                            secret_ref=secret_ref,
+                            http=http,
+                        )
+                    if isinstance(loaded, UsageRead):
+                        return CredentialUsageReport(credential_id, loaded, moment)
+                    secret = loaded
+                assert secret is not None
                 try:
                     read = await read_usage(provider, kind, secret, http=http)
                 except Exception:

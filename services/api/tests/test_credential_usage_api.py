@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import dataclasses
 import json
@@ -359,6 +360,75 @@ async def test_a_fresh_sign_in_is_rechecked_when_the_click_reaches_it(
 
     assert response.status_code == 200, response.text
     assert seen == [timedelta(0)]
+
+
+async def test_a_sign_in_is_rechecked_inside_its_read_slot(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second sign-in is rechecked only after the first read has started."""
+    del no_provider_validation
+    order: list[str] = []
+    release = asyncio.Event()
+
+    async def refresh(session, store, **kwargs):
+        """Record the recheck. The second one runs while the first read waits."""
+        del session, store, kwargs
+        order.append("refresh")
+        if order.count("refresh") == 2:
+            release.set()
+        return None
+
+    async def read(provider, kind, secret, *, http):
+        """Hold the first read open until the other sign-in has been rechecked."""
+        del provider, kind, secret, http
+        order.append("read")
+        if order.count("read") == 1:
+            await release.wait()
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_usage.refresh_subscription_credential_if_due",
+        refresh,
+    )
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    first = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            kind="oauth_subscription",
+            label="codex one",
+            secret=OPENAI,
+        ),
+        headers=owner,
+    )
+    second = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="xai",
+            kind="oauth_subscription",
+            label="grok one",
+            secret=GROK,
+        ),
+        headers=owner,
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+
+    response = await asyncio.wait_for(
+        client.post("/settings/credentials/usage", headers=owner),
+        timeout=5,
+    )
+
+    assert response.status_code == 200, response.text
+    assert order[0] == "refresh"
+    assert order[1] == "read"
+    assert order.count("refresh") == 2
 
 
 async def test_an_api_key_commits_the_list_before_its_read(
