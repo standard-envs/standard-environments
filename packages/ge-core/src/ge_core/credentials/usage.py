@@ -539,7 +539,7 @@ class _AnthropicSdkUnavailable(Exception):
     """The Agent SDK turn failed for a reason other than the sign-in."""
 
 
-def _sdk_auth_failure(error: BaseException) -> bool:
+def _sdk_auth_failure(error: object) -> bool:
     """Whether the SDK named an authentication refusal."""
     return getattr(error, "api_error_status", None) in (401, 403)
 
