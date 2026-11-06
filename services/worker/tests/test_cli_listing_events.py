@@ -1,0 +1,432 @@
+"""Committed requests and actual leases drive the existing CLI listing writer."""
+
+import asyncio
+import json
+import time
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import sqlalchemy as sa
+import test_cli_model_listing as listing_doubles
+from test_cli_model_listing import (
+    FakeCli,
+    _agy,
+    _agy_listing,
+    _deps,
+)
+
+from ge_api.db.tables import User, UserCliModels
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.user_cli_models import read_listing, request_listing
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
+from ge_worker import cli_model_listing as listing
+
+http = listing_doubles.http
+sessions = listing_doubles.sessions
+store = listing_doubles.store
+
+
+@pytest.fixture
+async def queue(isolated_engine, sessions, store, tmp_path, http, monkeypatch):
+    """Run the real SQL listener and writer with the recorded CLI test double."""
+    wakes = WorkerWakes()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+    credential = await _agy(sessions, store, request=False)
+    state = SimpleNamespace(
+        wakes=wakes,
+        deps=deps,
+        cli=cli,
+        credential=credential,
+        stop=asyncio.Event(),
+        idle=asyncio.Queue(),
+        completed=asyncio.Queue(),
+        notices=asyncio.Queue(),
+        running=None,
+        reads=0,
+        connections=0,
+    )
+    original_wait = listing._wait_for_listing_change
+
+    async def waiting(changed, stop, delay):
+        """Expose each wait after its database session has closed."""
+        if not state.allow_held_connection:
+            assert state.connections == 0
+        token = object()
+        state.wait_token = token
+        state.waiting = True
+        state.wait_changed = changed
+        state.wait_delay = delay
+        state.idle.put_nowait((delay, token, changed))
+        try:
+            await original_wait(changed, stop, delay)
+        finally:
+            state.waiting = False
+
+    async def drain():
+        """Call the production sweep with the same fake CLI used by its tests."""
+        assert listing.LISTING_QUEUE_SUBJECT in wakes._waiters
+        result = await listing.run_listing_sweep(deps, limit=2)
+        if result:
+            state.completed.put_nowait(time.perf_counter())
+        return result
+
+    def received(*args):
+        """Route private notifications and expose their commit timing."""
+        state.notices.put_nowait(args[-1])
+        wakes.receive(*args)
+
+    def executed(_connection, _cursor, statement, *_args):
+        """Count listing reads so an idle interval can prove no repeated queries."""
+        if statement.lstrip().startswith("SELECT") and "user_cli_models" in statement:
+            state.reads += 1
+
+    def checked_out(*_args):
+        """Count active fixture-engine connections independently of SQL dispatch."""
+        state.connections += 1
+
+    def checked_in(*_args):
+        """Release the count when each session returns its connection."""
+        state.connections -= 1
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", waiting)
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", executed)
+    sa.event.listen(isolated_engine.sync_engine, "checkout", checked_out)
+    sa.event.listen(isolated_engine.sync_engine, "checkin", checked_in)
+    state.allow_held_connection = False
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={QUEUE_CHANNEL: received},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    state.listener = listener
+    await listener.start()
+    assert listener.connected
+    wakes.resync()
+
+    def start():
+        """Subscribe before the consumer's first durable read."""
+        state.running = asyncio.create_task(
+            listing.run_listing_consumer(sessions, drain, state.stop)
+        )
+
+    state.start = start
+    try:
+        yield state
+    finally:
+        state.stop.set()
+        if state.running is not None:
+            await asyncio.wait_for(state.running, 3)
+        await listener.close()
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", executed)
+        sa.event.remove(isolated_engine.sync_engine, "checkout", checked_out)
+        sa.event.remove(isolated_engine.sync_engine, "checkin", checked_in)
+
+
+async def enqueue(queue):
+    """Commit one real request and return the local post-commit timestamp."""
+    async with queue.deps.sessions() as session, session.begin():
+        await request_listing(
+            session,
+            user_id="lister",
+            harness="antigravity-cli",
+            credential_id=queue.credential,
+            version="1.2.14",
+        )
+    return time.perf_counter()
+
+
+async def idle(queue):
+    """Wait through any queued wake until the consumer has an indefinite wait."""
+    while True:
+        delay, token, changed = await asyncio.wait_for(queue.idle.get(), 2)
+        await asyncio.sleep(0)
+        if (
+            delay is None
+            and queue.waiting
+            and queue.wait_token is token
+            and not changed.is_set()
+        ):
+            return
+
+
+async def test_startup_drains_pre_subscription_requests(queue):
+    """Durable requests committed before consumer registration still finish."""
+    await enqueue(queue)
+    queue.start()
+    await asyncio.wait_for(queue.completed.get(), 2)
+    await idle(queue)
+    async with queue.deps.sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    assert row.requested == []
+    assert (
+        row.versions["1.2.14"][str(queue.credential)]["models"][0]["id"]
+        == "gemini-3.8-flash"
+    )
+    assert queue.cli.calls == ["antigravity-cli"]
+
+
+async def test_committed_requests_wake_with_data_parity_and_no_idle_reads(
+    queue, monkeypatch
+):
+    """Committed notices drive claims before the guarded writer proceeds."""
+    claimed = asyncio.Queue()
+    release = asyncio.Event()
+    original = listing._list_one
+
+    async def list_after_claim(deps, claim):
+        """Expose the real claim before allowing the existing CLI writer to run."""
+        claimed.put_nowait(claim)
+        await release.wait()
+        return await original(deps, claim)
+
+    monkeypatch.setattr(listing, "_list_one", list_after_claim)
+    queue.start()
+    await idle(queue)
+    latencies = []
+    outputs = []
+    try:
+        for _ in range(3):
+            for _ in range(queue.notices.qsize()):
+                queue.notices.get_nowait()
+            release.clear()
+            async with asyncio.timeout(10):
+                committed = await enqueue(queue)
+                assert await queue.notices.get() == listing.LISTING_QUEUE_SUBJECT
+                claim = await claimed.get()
+                assert claim.credential_id == queue.credential
+                assert queue.completed.empty()
+                release.set()
+                completed = await queue.completed.get()
+            latencies.append((completed - committed) * 1000)
+            await idle(queue)
+            async with queue.deps.sessions() as session:
+                row = await read_listing(
+                    session, user_id="lister", harness="antigravity-cli"
+                )
+            assert row.requested == []
+            outputs.append(row.versions["1.2.14"][str(queue.credential)]["models"])
+    finally:
+        release.set()
+    assert outputs[0] == outputs[1] == outputs[2]
+    reads = queue.reads
+    assert queue.waiting and queue.wait_delay is None
+    assert not queue.wait_changed.is_set()
+    queue.wakes.receive(None, 0, QUEUE_CHANNEL, "queue:other")
+    assert queue.waiting and not queue.wait_changed.is_set()
+    assert queue.reads == reads
+    assert queue.cli.calls == ["antigravity-cli"] * 3
+    print(
+        "CLI_EVENT_RESULTS="
+        + json.dumps(
+            {
+                "request_to_writer_ms": latencies,
+                "idle_listing_reads": queue.reads - reads,
+            }
+        )
+    )
+
+
+async def test_request_commit_and_rollback_notifications(queue):
+    """Only a committed SQL request change wakes the private queue."""
+    async with queue.deps.sessions() as session:
+        await request_listing(
+            session,
+            user_id="lister",
+            harness="antigravity-cli",
+            credential_id=queue.credential,
+            version="1.2.14",
+        )
+        assert queue.notices.empty()
+        await session.rollback()
+    assert queue.notices.empty()
+    await enqueue(queue)
+    assert (
+        await asyncio.wait_for(queue.notices.get(), 2) == listing.LISTING_QUEUE_SUBJECT
+    )
+    async with queue.deps.sessions() as session, session.begin():
+        await session.execute(sa.update(UserCliModels).values(versions={"fixture": {}}))
+    async with queue.deps.sessions() as session, session.begin():
+        await session.execute(
+            sa.text("SELECT pg_notify('ge_worker_queues', 'barrier')")
+        )
+    assert await asyncio.wait_for(queue.notices.get(), 2) == "barrier"
+    assert queue.notices.empty()
+    async with queue.deps.sessions() as session, session.begin():
+        await session.execute(sa.delete(UserCliModels))
+    assert (
+        await asyncio.wait_for(queue.notices.get(), 2) == listing.LISTING_QUEUE_SUBJECT
+    )
+
+
+async def test_existing_idle_row_request_update_wakes_and_claims(queue, monkeypatch):
+    """A request on an existing idle row wakes the listener and is claimed."""
+    await enqueue(queue)
+    queue.start()
+    await asyncio.wait_for(queue.completed.get(), 2)
+
+    # PostgreSQL delivers this committed marker after the earlier row notices.
+    async with queue.deps.sessions() as session, session.begin():
+        await session.execute(
+            sa.text("SELECT pg_notify('ge_worker_queues', 'barrier')")
+        )
+    while await asyncio.wait_for(queue.notices.get(), 2) != "barrier":
+        pass
+    await idle(queue)
+    assert queue.notices.empty()
+    async with queue.deps.sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+        assert row is not None and row.requested == []
+
+    claimed = asyncio.Queue()
+    release = asyncio.Event()
+    original = listing._list_one
+
+    async def hold_claim(deps, claim):
+        """Keep the writer from producing its own notice until the claim is seen."""
+        claimed.put_nowait(claim)
+        await release.wait()
+        return await original(deps, claim)
+
+    monkeypatch.setattr(listing, "_list_one", hold_claim)
+    try:
+        await enqueue(queue)
+        assert (
+            await asyncio.wait_for(queue.notices.get(), 2)
+            == listing.LISTING_QUEUE_SUBJECT
+        )
+        claim = await asyncio.wait_for(claimed.get(), 2)
+        assert claim.credential_id == queue.credential
+    finally:
+        release.set()
+    await asyncio.wait_for(queue.completed.get(), 2)
+
+
+async def test_disconnect_waits_without_reads_and_reconnect_drains(queue, monkeypatch):
+    """Reconnect recovers a request committed while all notifications were lost."""
+    queue.start()
+    await idle(queue)
+    from ge_api.services import task_share_invalidation as invalidation
+
+    reconnect = asyncio.Event()
+    connect = invalidation.connect_one
+
+    async def connect_after_gap(*args, **kwargs):
+        """Keep the real listener disconnected until the missed request commits."""
+        await reconnect.wait()
+        return await connect(*args, **kwargs)
+
+    monkeypatch.setattr(invalidation, "connect_one", connect_after_gap)
+    queue.listener._connection.terminate()
+    await idle(queue)
+    assert not queue.wakes.available
+    reads = queue.reads
+    queue.wakes.disconnect()
+    await idle(queue)
+    assert queue.reads == reads
+    await enqueue(queue)
+    reads = queue.reads
+    assert not queue.wakes.available
+    assert queue.waiting and queue.wait_delay is None
+    assert not queue.wait_changed.is_set()
+    assert queue.reads == reads
+    assert not queue.cli.calls
+    reconnect.set()
+    await asyncio.wait_for(queue.completed.get(), 2)
+    assert queue.cli.calls == ["antigravity-cli"]
+
+
+async def test_request_during_final_snapshot_is_not_lost(queue, monkeypatch):
+    """A commit between the last snapshot and wait remains an actionable event."""
+    original = listing.next_listing_delay
+    inserted = False
+
+    async def snapshot(session):
+        """Write immediately after the empty durable snapshot, before its wait."""
+        nonlocal inserted
+        delay = await original(session)
+        if not inserted:
+            inserted = True
+            await enqueue(queue)
+            await asyncio.wait_for(queue.notices.get(), 2)
+        return delay
+
+    monkeypatch.setattr(listing, "next_listing_delay", snapshot)
+    queue.start()
+    await asyncio.wait_for(queue.completed.get(), 2)
+    assert queue.cli.calls == ["antigravity-cli"]
+
+
+async def test_duplicate_notices_cannot_duplicate_a_completed_listing(queue):
+    """Repeated delivery changes no completed request or saved result."""
+    await enqueue(queue)
+    queue.start()
+    await asyncio.wait_for(queue.completed.get(), 2)
+    await idle(queue)
+    for _ in range(3):
+        queue.wakes.receive(None, 0, QUEUE_CHANNEL, listing.LISTING_QUEUE_SUBJECT)
+    await idle(queue)
+    assert queue.cli.calls == ["antigravity-cli"]
+
+
+async def test_actual_lease_deadline_retries_without_another_write(queue, monkeypatch):
+    """A crashed listing retains the two-attempt contract without periodic sweeps."""
+    original = listing._list_one
+    attempts = []
+
+    async def list_one(deps, claim):
+        """Fail the first claimed operation before running the existing writer."""
+        attempts.append(claim.attempts)
+        if claim.attempts == 1:
+            raise RuntimeError("simulated process failure")
+        return await original(deps, claim)
+
+    monkeypatch.setattr(listing, "_list_one", list_one)
+    monkeypatch.setattr(listing, "LISTING_LEASE", timedelta(seconds=0.2))
+    await enqueue(queue)
+    queue.start()
+    await asyncio.wait_for(queue.completed.get(), 2)
+    await idle(queue)
+    assert attempts == [1, 2]
+    assert queue.cli.calls == ["antigravity-cli"]
+
+
+async def test_two_failed_leases_retire_request_without_cli_call(queue, monkeypatch):
+    """An exhausted request becomes listing_timed_out and then waits indefinitely."""
+    monkeypatch.setattr(
+        listing, "_list_one", AsyncMock(side_effect=RuntimeError("lost"))
+    )
+    monkeypatch.setattr(listing, "LISTING_LEASE", timedelta(seconds=0.1))
+    await enqueue(queue)
+    queue.start()
+    await idle(queue)
+    async with queue.deps.sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    assert row.requested == []
+    assert (
+        row.versions["1.2.14"][str(queue.credential)]["reason"] == "listing_timed_out"
+    )
+    assert listing._list_one.await_count == 2
+    assert not queue.cli.calls
+
+
+@pytest.mark.parametrize("locked", [User, UserCliModels])
+async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, locked):
+    """A principal or request lock cannot cause a zero-deadline busy loop."""
+    await enqueue(queue)
+    queue.allow_held_connection = True
+    async with queue.deps.sessions() as holder:
+        await holder.execute(sa.select(locked).with_for_update(key_share=True))
+        queue.start()
+        delay, _, _ = await asyncio.wait_for(queue.idle.get(), 2)
+        assert delay == 1.0
+        assert not queue.cli.calls
+        await holder.rollback()
+    await asyncio.wait_for(queue.completed.get(), 2)
+    assert queue.cli.calls == ["antigravity-cli"]

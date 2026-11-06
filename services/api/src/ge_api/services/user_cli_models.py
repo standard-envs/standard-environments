@@ -12,8 +12,10 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.clock import database_now
+from ge_api.db.tables.identity import User
 from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -23,6 +25,7 @@ __all__ = [
     "ListingClaim",
     "claim_listings",
     "drop_credential_listings",
+    "next_listing_delay",
     "read_listing",
     "record_listing",
     "request_listing",
@@ -208,27 +211,99 @@ async def claim_listings(
     limit: int,
     max_attempts: int = 2,
 ) -> list[ListingClaim]:
-    """Lease up to `limit` waiting requests, oldest rows first, skipping rows another
-    sweep holds; a request whose `max_attempts` leases all expired is retired."""
+    """Lease one request per principal with no active lease, up to `limit`."""
+    now = await database_now(session)
+    candidate = aliased(UserCliModels, name="candidate")
+    eligible = (
+        sa.select(
+            candidate.user_id,
+            candidate.harness,
+            candidate.updated_at,
+            sa.func.row_number()
+            .over(
+                partition_by=candidate.user_id,
+                order_by=(candidate.updated_at, candidate.harness),
+            )
+            .label("position"),
+        )
+        .where(candidate.requested != sa.text("'[]'::jsonb"))
+        .where(
+            sa.text("""EXISTS (
+                SELECT 1 FROM jsonb_array_elements(candidate.requested) request
+                WHERE (request->>'claimed_until')::timestamptz IS NULL
+                OR (request->>'claimed_until')::timestamptz <= :listing_now
+            )""").bindparams(
+                sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
+            )
+        )
+        .where(
+            sa.text("""NOT EXISTS (
+                SELECT 1 FROM user_cli_models held,
+                LATERAL jsonb_array_elements(held.requested) active
+                WHERE held.user_id = candidate.user_id
+                AND (active->>'claimed_until')::timestamptz > :listing_now
+            )""").bindparams(
+                sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
+            )
+        )
+        .subquery()
+    )
+    # Lock principals before a fresh snapshot; the ranked query can go stale.
+    # NO KEY UPDATE leaves foreign-key checks for new CLI rows unblocked.
+    principals = list(
+        await session.scalars(
+            sa.select(User.user_id)
+            .join(
+                eligible,
+                sa.and_(User.user_id == eligible.c.user_id, eligible.c.position == 1),
+            )
+            .order_by(eligible.c.updated_at, User.user_id, eligible.c.harness)
+            .limit(limit)
+            .with_for_update(of=User, key_share=True, skip_locked=True)
+        )
+    )
+    if not principals:
+        return []
+    now = await database_now(session)
     rows = list(
         await session.scalars(
             sa.select(UserCliModels)
-            .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
-            .order_by(UserCliModels.updated_at)
+            .join(
+                eligible,
+                sa.and_(
+                    UserCliModels.user_id == eligible.c.user_id,
+                    UserCliModels.harness == eligible.c.harness,
+                    eligible.c.position == 1,
+                ),
+            )
+            .where(UserCliModels.user_id.in_(principals))
+            .order_by(
+                UserCliModels.updated_at, UserCliModels.user_id, UserCliModels.harness
+            )
             .limit(limit)
-            .with_for_update(skip_locked=True)
+            .with_for_update(of=UserCliModels, skip_locked=True)
+            .params(listing_now=now)
             .execution_options(populate_existing=True)
         )
     )
-    now = await database_now(session)
     claims: list[ListingClaim] = []
     for row in rows:
+        # A concurrent writer may commit after the query's snapshot but before its lock.
+        if any(
+            request["claimed_until"] is not None
+            and datetime.fromisoformat(request["claimed_until"]) > now
+            for request in row.requested
+        ):
+            continue
         kept: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
+        claimed_row = False
         for request in row.requested:
             leased = request["claimed_until"]
-            if len(claims) >= limit or (
-                leased is not None and datetime.fromisoformat(leased) > now
+            if (
+                claimed_row
+                or len(claims) >= limit
+                or (leased is not None and datetime.fromisoformat(leased) > now)
             ):
                 kept.append(request)
             elif request["attempts"] >= max_attempts:
@@ -251,6 +326,7 @@ async def claim_listings(
                         attempts=attempts,
                     )
                 )
+                claimed_row = True
         versions = dict(row.versions)
         for request in failed:
             last = _kept_list(versions, request["version"], request["credential_id"])
@@ -274,6 +350,33 @@ async def claim_listings(
             row.updated_at = now
     await session.flush()
     return claims
+
+
+async def next_listing_delay(session: AsyncSession) -> float | None:
+    """Read the earliest pending request's lease deadline; contention must retry."""
+    deadline = sa.literal_column(
+        "COALESCE((SELECT max((active->>'claimed_until')::timestamptz) "
+        "FROM user_cli_models held, "
+        "LATERAL jsonb_array_elements(held.requested) active "
+        "WHERE held.user_id = user_cli_models.user_id "
+        "AND (active->>'claimed_until')::timestamptz > clock_timestamp()), "
+        "(SELECT min(COALESCE((request->>'claimed_until')::timestamptz, "
+        "clock_timestamp())) FROM "
+        "jsonb_array_elements(user_cli_models.requested) request))",
+        type_=sa.DateTime(timezone=True),
+    )
+    delay = await session.scalar(
+        sa.select(sa.extract("epoch", deadline - sa.func.clock_timestamp()))
+        .select_from(UserCliModels)
+        .join(User, User.user_id == UserCliModels.user_id)
+        .where(UserCliModels.requested != sa.text("'[]'::jsonb"))
+        .order_by(deadline, UserCliModels.user_id, UserCliModels.harness)
+        .limit(1)
+        # NOWAIT backs off on locked principals or requests; SKIP LOCKED
+        # misses an unchanged unlock, while a plain read spins.
+        .with_for_update(of=(User, UserCliModels), key_share=True, nowait=True)
+    )
+    return max(0.0, float(delay)) if delay is not None else None
 
 
 async def drop_credential_listings(

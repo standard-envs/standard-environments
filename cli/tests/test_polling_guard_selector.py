@@ -1,0 +1,144 @@
+"""Select nested script-package readers without generic name matches."""
+
+import subprocess
+
+import pytest
+
+from scripts import coverage_map
+from scripts import run_touched_tests as gate
+
+
+@pytest.mark.parametrize("name", ["python", "common", "__init__"])
+def test_nested_script_names_do_not_select_unrelated_generic_text(monkeypatch, name):
+    """A nested basename alone is not a file reference."""
+    path = f"scripts/polling_guard/{name}.py"
+    monkeypatch.setattr(
+        gate,
+        "_suite_texts",
+        lambda _root: (
+            (
+                "cli/tests/test_unrelated.py",
+                f'def test_note():\n    label = "{name}"\n',
+            ),
+            ("cli/tests/test_exact.py", f'def test_path():\n    path = "{path}"\n'),
+        ),
+    )
+    assert gate._suites_naming(path) == ["cli/tests/test_exact.py"]
+
+
+def test_direct_script_keeps_its_bare_name_reader(monkeypatch):
+    """Existing direct script references still select their named tests."""
+    monkeypatch.setattr(
+        gate,
+        "_suite_texts",
+        lambda _root: (
+            ("cli/tests/test_tool.py", 'def test_tool():\n    command = "tool"\n'),
+        ),
+    )
+    assert gate._suites_naming("scripts/tool.py") == ["cli/tests/test_tool.py"]
+    assert gate._dotted_names("scripts/tool.py") == ["tool", "scripts.tool"]
+    assert gate._dotted_names("services/api/scripts/rebuild.py") == [
+        "rebuild",
+        "scripts.rebuild",
+    ]
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("scripts/polling_guard/python.py", ["scripts.polling_guard.python"]),
+        ("scripts/polling_guard/common.py", ["scripts.polling_guard.common"]),
+        ("scripts/polling_guard/__init__.py", ["scripts.polling_guard"]),
+    ],
+)
+def test_nested_scripts_have_canonical_import_names(path, expected):
+    """Nested modules and package initializers resolve by their full names."""
+    assert gate._dotted_names(path) == expected
+
+
+def test_nested_package_keeps_direct_relative_and_new_test_readers(
+    tmp_path, monkeypatch
+):
+    """AST imports and a new cross-suite reader remain selected without text matches."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    files = {
+        "scripts/polling_guard/__init__.py": "",
+        "scripts/polling_guard/python.py": "VALUE = 1\n",
+        "scripts/polling_guard/consumer.py": "from .python import VALUE\n",
+        "cli/tests/test_direct.py": "from scripts.polling_guard import python\n",
+        "services/worker/tests/test_relative.py": (
+            "from scripts.polling_guard.consumer import VALUE\n"
+        ),
+        "cli/tests/test_unrelated.py": "# python common __init__\n",
+    }
+    for path, content in files.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    monkeypatch.chdir(tmp_path)
+    recorded = coverage_map.CoverageMap(
+        commit=commit,
+        recorded="2026-11-06T00:00:00+00:00",
+        files={
+            "scripts/polling_guard/consumer.py": (
+                "services/worker/tests/test_relative.py",
+            )
+        },
+    )
+    readers = gate._readers_by_import("scripts/polling_guard/python.py", recorded)
+    assert set(readers) == {
+        "cli/tests/test_direct.py",
+        "services/worker/tests/test_relative.py",
+    }
+    package_readers = gate._readers_by_import(
+        "scripts/polling_guard/__init__.py", recorded
+    )
+    assert {
+        "cli/tests/test_direct.py",
+        "services/worker/tests/test_relative.py",
+    } <= set(package_readers)
+    assert "cli/tests/test_unrelated.py" not in package_readers
+
+    new = tmp_path / "services/worker/tests/test_new.py"
+    new.write_text("from scripts.polling_guard.python import VALUE\n")
+    subprocess.run(["git", "add", str(new)], cwd=tmp_path, check=True)
+    gate._suite_texts.cache_clear()
+    gate._tracked_python_files.cache_clear()
+    gate._module_files.cache_clear()
+    gate._package_map.cache_clear()
+    gate._test_module_imports.cache_clear()
+    gate._module_importers.cache_clear()
+    gate._import_names.cache_clear()
+    gate._importers.cache_clear()
+    readers = gate._readers_by_import("scripts/polling_guard/python.py", recorded)
+    assert "services/worker/tests/test_new.py" in readers
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
+    mapped = gate.mapped_readers(
+        "scripts/polling_guard/python.py",
+        reader_lookup=lambda _: ["cli/tests/test_direct.py"],
+    )
+    assert mapped == ["cli/tests/test_direct.py", "services/worker/tests/test_new.py"]

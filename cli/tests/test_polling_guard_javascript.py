@@ -129,6 +129,59 @@ def test_javascript_block_loop_forms(header, call, kind):
     )
 
 
+@pytest.mark.parametrize("header", ["while (pending())", "for (const item of items)"])
+@pytest.mark.parametrize(
+    "call,kind", [("sleep(1)", "loop-sleep"), ("setTimeout(read, 1)", "loop-timeout")]
+)
+def test_javascript_unbraced_loop_body(header, call, kind):
+    """A simple unbraced loop repeats its direct wait but not the next statement."""
+    source = f"{header} {call}; setTimeout(done, 1);"
+    assert javascript.scan_javascript("scripts/example.mjs", source) == Counter(
+        {Site("scripts/example.mjs", "<module>", kind): 1}
+    )
+
+
+def test_expression_callback_does_not_inherit_registration_loop():
+    """Only a deferred callback's own loop can repeat its one-shot timer."""
+    source = (
+        'for (const b of buttons) { b.addEventListener("click", '
+        "() => setTimeout(reset, delay(1, 2))); setTimeout(next, 1); }"
+    )
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "<module>", "loop-timeout"): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "const poll = async <T>(state: T) => { setTimeout(() => poll(state), 1); };",
+        "const poll = <T>(state: T) => setTimeout(() => poll(state), 1);",
+    ],
+)
+def test_generic_arrow_owns_direct_recursive_timeout(source):
+    """Type parameters do not hide the owner of its own recurring callback."""
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "poll", "recursive-timeout"): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "new Promise(resolve => setTimeout(resolve, 1))",
+        "(() => setTimeout(read, 1))()",
+        "(() => { setTimeout(read, 1); })()",
+    ],
+)
+def test_immediate_expression_callbacks_keep_loop_scope(body):
+    """Promise executors and invoked arrows run within the enclosing loop."""
+    source = f"while (pending()) {{ {body}; }}"
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "<module>", "loop-timeout"): 1}
+    )
+
+
 @pytest.mark.parametrize(
     "callback,count",
     [

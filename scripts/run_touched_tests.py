@@ -456,7 +456,7 @@ def _suites_naming(path: str) -> list[str]:
     names = {path, " / ".join(f'"{part}"' for part in parts)}
     if len(parts) == 1:
         names.add(f'"{path}"')
-    if path.startswith("scripts/"):
+    if len(parts) == 2 and parts[0] == "scripts":
         names.add(Path(path).stem)
     parents = (
         {str(Path(path).parent), " / ".join(f'"{part}"' for part in parts[:-1])}
@@ -477,18 +477,23 @@ def _suites_naming(path: str) -> list[str]:
 
 
 def _dotted_names(path: str) -> list[str]:
-    """The names *path* is imported by: its dotted name under `src/`, and a `scripts/`
-    file also by its bare name; none for a file that is neither."""
+    """Resolve src modules and scripts packages; only direct scripts have bare names."""
     parts = Path(path).with_suffix("").parts
-    script = len(parts) >= 2 and parts[-2] == "scripts"
-    if "src" in parts[:-1]:
-        dotted = parts[parts.index("src") + 1 :]
-    elif script:
+    script = len(parts) >= 2 and parts[0] == "scripts"
+    direct_script = len(parts) >= 2 and parts[-2] == "scripts"
+    if script:
+        dotted = parts
+    elif direct_script:
         dotted = parts[-2:]
+    elif "src" in parts[:-1]:
+        dotted = parts[parts.index("src") + 1 :]
     else:
         return []
     dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-    return [*([parts[-1]] if script else []), *([".".join(dotted)] if dotted else [])]
+    return [
+        *([parts[-1]] if direct_script else []),
+        *([".".join(dotted)] if dotted else []),
+    ]
 
 
 @functools.cache
@@ -503,8 +508,7 @@ def _tracked_python_files(tree: str) -> tuple[str, ...]:
 
 @functools.cache
 def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
-    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
-    name; a name two files share (a script and its eval snapshot) maps to both."""
+    """Map tracked dotted modules and direct scripts' bare aliases to their files."""
     modules: dict[str, list[str]] = {}
     for path in _tracked_python_files(tree):
         for name in _dotted_names(path):

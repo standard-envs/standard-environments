@@ -1,0 +1,70 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: reread
+  status: pass
+  method: "Read the worker listener, CLI listing, schedule and startup passages against WorkerWakes, the queue trigger, user_cli_models claim/deadline queries, run_listing_consumer, worker serve, list_cli_models and ensure_schedules. Existing credential and listing writer paths were read; their existing focused regressions pass. Browser events, job dispatch, other schedules, production delivery and the rest of these notes were not re-verified."
+  details: "Committed private queue notices replace the CLI listing Schedule; enabled control workers drain on startup and reconnect, retaining actual lease deadlines and failure backoff."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: reread
+  status: pass
+  method: "Read the worker listener, CLI listing, schedule and startup passages against WorkerWakes, the queue trigger, user_cli_models claim/deadline queries, run_listing_consumer, worker serve, list_cli_models and ensure_schedules. Existing credential and listing writer paths were read; their existing focused regressions pass. Browser events, job dispatch, other schedules, production delivery and the rest of these notes were not re-verified."
+  details: "Committed private queue notices replace the CLI listing Schedule; enabled control workers drain on startup and reconnect, retaining actual lease deadlines and failure backoff."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: reread
+  status: pass
+  method: "Read the worker listener, CLI listing, schedule and startup passages against WorkerWakes, the queue trigger, user_cli_models claim/deadline queries, run_listing_consumer, worker serve, list_cli_models and ensure_schedules. Existing credential and listing writer paths were read; their existing focused regressions pass. Browser events, job dispatch, other schedules, production delivery and the rest of these notes were not re-verified."
+  details: "Committed private queue notices replace the CLI listing Schedule; enabled control workers drain on startup and reconnect, retaining actual lease deadlines and failure backoff."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: reread
+  status: pass
+  method: "Read the worker listener, CLI listing, schedule and startup passages against WorkerWakes, the queue trigger, user_cli_models claim/deadline queries, run_listing_consumer, worker serve, list_cli_models and ensure_schedules. Existing credential and listing writer paths were read; their existing focused regressions pass. Browser events, job dispatch, other schedules, production delivery and the rest of these notes were not re-verified."
+  details: "Committed private queue notices replace the CLI listing Schedule; enabled control workers drain on startup and reconnect, retaining actual lease deadlines and failure backoff."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, CLI listing, Schedules and Temporal references. These notes were named by the runtime schema-head or Temporal-note dependency; their remaining bodies were not read. The CLI queue migration changes no job admission, Skill2Env, Task QA or identity behavior."
+  details: "Dependency-only coverage for the runtime schema head and CLI consumer documentation."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, CLI listing, Schedules and Temporal references. These notes were named by the runtime schema-head or Temporal-note dependency; their remaining bodies were not read. The CLI queue migration changes no job admission, Skill2Env, Task QA or identity behavior."
+  details: "Dependency-only coverage for the runtime schema head and CLI consumer documentation."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, CLI listing, Schedules and Temporal references. These notes were named by the runtime schema-head or Temporal-note dependency; their remaining bodies were not read. The CLI queue migration changes no job admission, Skill2Env, Task QA or identity behavior."
+  details: "Dependency-only coverage for the runtime schema head and CLI consumer documentation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, CLI listing, Schedules and Temporal references. These notes were named by the runtime schema-head or Temporal-note dependency; their remaining bodies were not read. The CLI queue migration changes no job admission, Skill2Env, Task QA or identity behavior."
+  details: "Dependency-only coverage for the runtime schema head and CLI consumer documentation."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/polling-cli-listing"
+  at: "2026-11-05T18:58:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched schema_revision, ALEMBIC_HEAD, CLI listing, Schedules and Temporal references. These notes were named by the runtime schema-head or Temporal-note dependency; their remaining bodies were not read. The CLI queue migration changes no job admission, Skill2Env, Task QA or identity behavior."
+  details: "Dependency-only coverage for the runtime schema head and CLI consumer documentation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-listing-review"
+  at: "2026-11-05T19:57:54Z"
+  kind: reread
+  status: pass
+  method: "Read only the CLI listing paragraph against next_listing_delay, run_listing_consumer and test_locked_ready_request_uses_failure_backoff_then_recovers. The consumer closes the helper session before waiting; the existing exact real-PostgreSQL lock regression passed again. Display counterfactuals separately confirmed the same plain-read and SKIP LOCKED deadline failure modes. Credential writers, browser paths, schedules and remaining note bodies were not re-verified."
+  details: "Retained NOWAIT because the real row-lock test verifies bounded failure recovery after an unchanged unlock; a read without that failure can spin at zero delay or sleep without a future notice. Added only an evidence comment and scoped note text."
