@@ -82,3 +82,10 @@
   status: pass
   method: "Read the changed configuration selection passage against config.py, focused Config and contract tests, and the tracked composite action; did not re-read the other language sections."
   details: "Record executable workflow and composite steps, bounded Bash export declarations, and dotenv assignment spacing."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T18:43:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose command and entrypoint passage against config.py, the Config and contract tests, and offline Compose argv normalization; did not re-read other language sections."
+  details: "Document literal scalar and list entrypoint argument precedence."

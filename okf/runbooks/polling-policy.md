@@ -93,7 +93,8 @@ Literal workflow job steps and composite action steps use their selected shell;
 Python runs use the Python scanner. Other YAML `run` fields remain data. Workflow
 expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
-Literal Compose shell entrypoints supply their own script before command arguments.
+Literal scalar and list Compose entrypoints are combined with command arguments;
+an entrypoint's own shell script takes precedence over those arguments.
 Shell setting candidates require an assignment or export position, including Bash
 declarations with `-x` and combined `-rx`, `-xr`, `-gx` or `-xg`. Other declaration
 option forms require manual review. Dotenv settings allow spaces around `=`; JavaScript

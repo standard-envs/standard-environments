@@ -869,6 +869,13 @@ def test_systemd_empty_assignment_resets_all_timer_types(reset):
         ("[sh, -c, 'while :; do sleep 5; done']", None, 1),
         ("[sh, -c, 'echo ready']", "['while :; do sleep 5; done']", 0),
         ("[echo, -c]", "['while :; do sleep 5; done']", 0),
+        ("/bin/sh", "['-c', 'while :; do sleep 5; done']", 1),
+        ("sh -c", "['while :; do sleep 5; done']", 1),
+        ("sh -c 'while :; do sleep 5; done'", None, 1),
+        ("sh -c 'echo ready'", "['while :; do sleep 5; done']", 0),
+        ("/bin/echo", "['-c', 'while :; do sleep 5; done']", 0),
+        ("[echo]", "[sh, -c, 'while :; do sleep 5; done']", 0),
+        ("[sh]", "[-ec, 'while :; do sleep 5; done']", 1),
     ],
 )
 def test_compose_entrypoint_shell_script(entry, command, expected):

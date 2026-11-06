@@ -86,18 +86,21 @@ def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | 
             args.append(value)
     else:
         args = []
-    entry = (
-        [yaml_scalar(item) for item in entrypoint.value]
-        if isinstance(entrypoint, yaml.SequenceNode)
-        else []
-    )
-    if (
-        len(entry) >= 2
-        and entry[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
-        and entry[1] is not None
-        and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", entry[1])
-    ):
-        return entry[2] if len(entry) >= 3 else args[0] if args else None
+    if isinstance(entrypoint, yaml.ScalarNode):
+        try:
+            entry = shlex.split(entrypoint.value, comments=True)
+        except ValueError:
+            return None
+    elif isinstance(entrypoint, yaml.SequenceNode):
+        entry = []
+        for item in entrypoint.value:
+            value = yaml_scalar(item)
+            if value is None:
+                return None
+            entry.append(value)
+    else:
+        entry = []
+    args = entry + args
     if (
         len(args) >= 3
         and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
