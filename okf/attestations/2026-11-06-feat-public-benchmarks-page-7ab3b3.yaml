@@ -513,3 +513,94 @@
   status: unknown
   method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
   details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:15:51Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-ingest sentence of the listing asks paragraph against cli._refresh_asked_listings (rebuild_owner then refresh_listed) and ge_worker.analyze_rebuild.AnalyzeRebuildActivities.rebuild; the rest of the note was not re-read."
+  details: "Review round 14: the CLI's pass rebuilds the benchmark's marked boards before refreshing its listing, as the worker's pass does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:34Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark-pass paragraph (lines 836-840) against ge_worker.analyze_rebuild.AnalyzeRebuildActivities.rebuild and cli._refresh_asked_listings: a pass still rebuilds the boards and ends with refresh_listed; the rest of the note was not re-read."
+  details: "Review round 14: the CLI's substitute pass now also rebuilds the marked boards before the listing refresh; the worker pass this note describes is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."

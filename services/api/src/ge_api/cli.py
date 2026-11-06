@@ -74,7 +74,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
-from ge_api.services.analyze_rebuild import set_rebuild_starter
+from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
@@ -5255,11 +5255,12 @@ async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None
 
 
 async def _refresh_asked_listings() -> None:
-    """Refresh each public listing this command's commits asked a pass for: a listing
-    keeps no mark to recover by, so a dropped ask would leave its page stale."""
+    """Run each benchmark pass this command's commits asked for, as the worker's does:
+    rebuild the marked boards the listing reads, then refresh the listing."""
     await drain_beside()
     for owner in sorted(_asked_passes):
         try:
+            await rebuild_owner(get_sessionmaker(), "benchmark", owner)
             await refresh_listed(get_sessionmaker(), owner)
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
             # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:

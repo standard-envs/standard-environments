@@ -358,8 +358,9 @@ changes a member's domain or capability asks for the same, for the task list, an
 listing for one, since it can become a listed fork's nearest source. Publishing or unpublishing a benchmark, and archiving or deleting a
 published one, asks every listing too (`publication_changed`): a published benchmark's groups lend their runs to every account
 (`shared_group`), so they reach any listing holding the same tasks and leave it when the benchmark closes. Member edits already ask through
-`mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). A `ge-ingest` command starts no workflow, so it refreshes the listings its commits asked for
-itself, before it exits (`_refresh_asked_listings`), which the controlled-taxonomy backfill needs. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
+`mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). A `ge-ingest` command starts no workflow, so it runs the passes its commits asked for itself, before
+it exits (`_refresh_asked_listings`), as the worker's pass does: it rebuilds the benchmark's marked boards,
+which the listing's leaderboard reads, then refreshes the listing. The controlled-taxonomy backfill needs this. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 
 `/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,
