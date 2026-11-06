@@ -178,6 +178,7 @@ def test_inventory_honors_python_source_encoding_cookie(tmp_path):
     path.write_bytes(source.encode("latin-1"))
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     assert sum(policy.inventory(tmp_path).values()) == 1
+    assert policy.inventory(tmp_path, language="shell") == Counter()
 
 
 def test_python_inventory_excludes_untracked_and_other_languages(tmp_path):
@@ -260,7 +261,10 @@ def test_python_inventory_cli_check_exit_status(tmp_path):
         "scripts/polling_policy.py",
         "scripts/polling_guard/__init__.py",
         "scripts/polling_guard/common.py",
+        "scripts/polling_guard/config.py",
+        "scripts/polling_guard/javascript.py",
         "scripts/polling_guard/python.py",
+        "scripts/polling_guard/shell.py",
     ):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
