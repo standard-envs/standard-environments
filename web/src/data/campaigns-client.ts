@@ -378,6 +378,8 @@ export async function launchCampaignRange(input: {
   readonly toOrdinal: number;
   /** A join claims at most this many: the count its form showed. */
   readonly maxTasks?: number;
+  /** A start that fires at once; later pieces join an open campaign, which runs them. */
+  readonly runImmediately?: boolean;
   readonly idempotencyKey: string;
   readonly run: SubmitRunGroupInput["run"];
 }): Promise<CampaignRangeResult> {
@@ -397,6 +399,7 @@ export async function launchCampaignRange(input: {
           ? await launchPiece(`${API_BASE_URL}/campaigns`, {
               ...range,
               dataset_id: "datasetId" in input.target ? input.target.datasetId : undefined,
+              ...(input.runImmediately ? { run_immediately: true } : {}),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,

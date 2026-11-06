@@ -317,59 +317,55 @@ async def test_a_scored_trial_finishes_its_task_in_that_commit(
     assert campaign.status == "open"
 
 
-async def test_a_regrade_cannot_leave_the_judge_a_campaign_locked(
+async def test_a_regrade_may_take_another_named_judge(
     client, session, users, fake_catalogs
 ) -> None:
-    """One person's regrade could hold the whole team's result, so until it publishes a
-    counted one keeps the campaign's judge; a grade added beside it replaces nothing."""
-    started, jobs = await _campaign(client, session, fake_catalogs)
+    """Each pledge brings its own judge, so a counted regrade may change it; a CLI judge
+    with no named model is still refused, since its trial would carry no record."""
+    _, jobs = await _campaign(client, session, fake_catalogs)
     trial = await _land(session, jobs[0], reward=0.25)
     url = f"/trials/{trial.trial_id}/retry-grading"
 
-    refused = await client.post(url, json=OTHER_JUDGE, headers=as_user(USER))
+    moved = await client.post(url, json=OTHER_JUDGE, headers=as_user(USER))
+    assert moved.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+    unnamed = {"env": {"REWARDKIT_JUDGE": "claude-code"}}
+    refused = await client.post(url, json=unnamed, headers=as_user(USER))
     assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
-
-    same = await client.post(url, json={}, headers=as_user(USER))
-    assert same.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
-
-    beside = {**OTHER_JUDGE, "purpose": "additional"}
-    added = await client.post(url, json=beside, headers=as_user(USER))
-    assert added.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
-
-    campaign = await _fresh_campaign(session, started)
-    campaign.published_at = FINISHED
-    await session.commit()
-    published = await client.post(url, json=OTHER_JUDGE, headers=as_user(USER))
-    assert published.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+    assert refused.json()["detail"] == "a campaign needs a named judge model"
 
 
 async def test_a_regrade_lock_holds_after_the_cell_moves_to_the_regrade_job(
     client, session, users, fake_catalogs
 ) -> None:
     """A finished regrade moves the cell's job, so the lock finds its campaign from the
-    agent job's run group, and a second regrade cannot leave the locked judge."""
+    agent job's run group, and a second regrade cannot leave the locked lane."""
     started, jobs = await _campaign(client, session, fake_catalogs)
     original = await _land(session, jobs[0], reward=0.25)
     regrade = await _grading(session, jobs[0], original)
     await _land(session, regrade, reward=0.75)
     [first, _] = await _cells(session, started["campaign_id"])
     assert first.job_id == regrade.job_id
+    campaign = await _fresh_campaign(session, started)
 
-    refused = await client.post(
-        f"/trials/{original.trial_id}/retry-grading",
-        json=OTHER_JUDGE,
-        headers=as_user(USER),
+    refusal = await campaign_regrade_refusal(
+        session, jobs[0].job_id, OTHER_JUDGE["env"], "other"
     )
 
-    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+    assert refusal == CAMPAIGN_REGRADE_LOCKED
+    assert (
+        await campaign_regrade_refusal(
+            session, jobs[0].job_id, OTHER_JUDGE["env"], campaign.setup["lane"]
+        )
+        is None
+    )
 
 
-async def test_a_regrade_of_an_added_grade_cannot_make_its_judge_count(
+async def test_a_regrade_of_an_added_grade_may_make_its_judge_count(
     client, session, users, fake_catalogs
 ) -> None:
-    """A regrade with no picks inherits the requested grade's judge, so the lock reads
-    what would run: a judge added beside the count cannot become the count."""
+    """A regrade with no picks inherits the requested grade's judge; a named judge added
+    beside the count may now become it, since the judge is the pledger's own."""
     _, jobs = await _campaign(client, session, fake_catalogs)
     original = await _land(session, jobs[0], reward=0.25)
     added = await _grading(
@@ -381,37 +377,35 @@ async def test_a_regrade_of_an_added_grade_cannot_make_its_judge_count(
     )
     graded = await _land(session, added, reward=0.75)
 
-    refused = await client.post(
+    response = await client.post(
         f"/trials/{graded.trial_id}/retry-grading", json={}, headers=as_user(USER)
     )
 
-    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+    assert response.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
 
 
 async def test_a_regrade_of_a_trial_its_cell_gave_back_is_not_locked(
     client, session, users, fake_catalogs
 ) -> None:
     """A returned task no longer rests on that trial, so regrading it cannot hold the
-    campaign's result, and nothing locks it."""
+    campaign's result, and nothing locks it, the lane included."""
     started, jobs = await _campaign(client, session, fake_catalogs)
-    trial = await _land(session, jobs[0], reward=0.25, configured=False)
+    await _land(session, jobs[0], reward=0.25, configured=False)
     [first, _] = await _cells(session, started["campaign_id"])
     assert (first.state, first.group_id) == ("open", None)
 
-    response = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading",
-        json=OTHER_JUDGE,
-        headers=as_user(USER),
+    refusal = await campaign_regrade_refusal(
+        session, jobs[0].job_id, {"REWARDKIT_JUDGE": "claude-code"}, "other"
     )
 
-    assert response.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+    assert refusal is None
 
 
-async def test_a_regrade_naming_the_judge_alone_drops_the_locked_model(
+async def test_a_counted_regrade_keeps_a_named_judge(
     client, session, users, fake_catalogs
 ) -> None:
-    """A named judge is the whole selection, so the same judge with no model is another
-    one, and it would leave the trial with no evaluation record."""
+    """A named judge is the whole selection, so the same CLI with no model, or a
+    self-hosted judge, is refused; any named judge, or the trial's own, may grade it."""
     started, jobs = await _campaign(client, session, fake_catalogs)
     trial = await _land(session, jobs[0], reward=0.25)
     campaign = await _fresh_campaign(session, started)
@@ -423,29 +417,32 @@ async def test_a_regrade_naming_the_judge_alone_drops_the_locked_model(
     await session.commit()
     url = f"/trials/{trial.trial_id}/retry-grading"
 
-    for moved in ({"REWARDKIT_JUDGE": "claude-code"}, OTHER_JUDGE["env"]):
-        refused = await client.post(url, json={"env": moved}, headers=as_user(USER))
-        assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+    unnamed = await client.post(
+        url, json={"env": {"REWARDKIT_JUDGE": "claude-code"}}, headers=as_user(USER)
+    )
+    assert unnamed.json()["detail"] == "a campaign needs a named judge model"
 
+    refusals = {
+        CAMPAIGN_REGRADE_LOCKED,
+        "a campaign needs a named judge model",
+        "a campaign cannot use a self-hosted judge",
+    }
     model = {"REWARDKIT_MODEL": "claude-opus-5-5"}
-    merged = await client.post(url, json={"env": model}, headers=as_user(USER))
-    assert merged.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
-
-    for same in (locked, None):
-        kept = await client.post(url, json={"env": same}, headers=as_user(USER))
-        assert kept.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+    for named in (OTHER_JUDGE["env"], model, locked, None):
+        kept = await client.post(url, json={"env": named}, headers=as_user(USER))
+        assert kept.json().get("detail") not in refusals
 
 
 async def test_a_regrade_cannot_leave_the_lane_a_campaign_locked(
     client, session, users, fake_catalogs
 ) -> None:
-    """The lane is locked with the judge, and its own lane and judge stay open to it."""
+    """The lane holds until the campaign publishes, whichever named judge grades."""
     started, jobs = await _campaign(client, session, fake_catalogs)
     await _land(session, jobs[0], reward=0.25)
     campaign = await _fresh_campaign(session, started)
     lane = campaign.setup["lane"]
 
-    judge = campaign.setup["judge"]
+    judge = OTHER_JUDGE["env"]
     assert await campaign_regrade_refusal(session, jobs[0].job_id, judge, "other") == (
         CAMPAIGN_REGRADE_LOCKED
     )

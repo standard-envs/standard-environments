@@ -95,6 +95,7 @@ from ge_api.services.endpoints import (
     owned_alias_facts,
     self_hosted_route_refusal,
 )
+from ge_api.services.evaluation_config import campaign_judge_refusal
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
@@ -241,7 +242,7 @@ JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
 #: Why another user's grading of a run offers no Retry: a replace is the run owner's.
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
 #: Why a counted regrade cannot leave the setup of a campaign that has not published.
-CAMPAIGN_REGRADE_LOCKED = "a campaign keeps its judge and lane until it publishes"
+CAMPAIGN_REGRADE_LOCKED = "a campaign keeps its lane until it publishes"
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
@@ -1751,8 +1752,8 @@ async def campaign_regrade_refusal(
     judge: Mapping[str, str],
     lane: str | None,
 ) -> str | None:
-    """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run: a
-    cell its run group still holds stays locked while the campaign can still publish."""
+    """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run while
+    the campaign can still publish: its cell keeps the lane and a named judge."""
     setup = await session.scalar(
         sa.select(Campaign.setup)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
@@ -1774,8 +1775,9 @@ async def campaign_regrade_refusal(
     )
     if setup is None:
         return None
-    moved = judge != setup["judge"] or lane != setup["lane"]
-    return CAMPAIGN_REGRADE_LOCKED if moved else None
+    if lane != setup["lane"]:
+        return CAMPAIGN_REGRADE_LOCKED
+    return campaign_judge_refusal(judge)
 
 
 async def retry_grading_job(

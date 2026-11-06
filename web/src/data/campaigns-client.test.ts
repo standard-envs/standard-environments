@@ -109,6 +109,24 @@ describe("launchCampaignRange", () => {
     expect(bodies(fetcher)[0]).toMatchObject({ dataset_id: DATASET, from_ordinal: 0 });
   });
 
+  it("asks to run immediately on the start piece only, since later pieces join an open campaign", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { datasetId: DATASET },
+      fromOrdinal: 0,
+      toOrdinal: 599,
+      idempotencyKey: "key",
+      run: RUN,
+      runImmediately: true,
+    });
+
+    const [start, join] = bodies(fetcher);
+    expect(start).toMatchObject({ dataset_id: DATASET, run_immediately: true });
+    expect(join).not.toHaveProperty("run_immediately");
+  });
+
   it("reports how far a range got when the next piece is refused", async () => {
     const claims = claimingFetch();
     const fetcher = vi.fn(async (url: string, init: RequestInit) =>
