@@ -354,3 +354,173 @@ def test_outbound_snapshot_exposes_committed_poll_and_preserves_caller(
         git("diff", "--cached"),
     )
     assert os.environ["PYTHONPATH"] == str(policy.ROOT)
+
+
+def test_missing_inventory_guard_rejects_runtime_change(tmp_path, monkeypatch):
+    """An active policy cannot silently skip its deleted inventory test."""
+    policy_file = tmp_path / "scripts/polling_policy.py"
+    policy_file.parent.mkdir(parents=True)
+    policy_file.touch()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    source = tmp_path / "services/example/job.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("VALUE = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "without guard",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    source.write_text("VALUE = 2\n")
+    monkeypatch.chdir(tmp_path)
+    for path in ("services/example/job.py", run_touched_tests.POLLING_GUARD):
+        with pytest.raises(ValueError, match="polling inventory guard.*missing"):
+            run_touched_tests.execute_groups([path], [(sha, [path])], gate=True)
+    assert source.read_text() == "VALUE = 2\n"
+
+
+def test_catalog_selects_recorded_and_mcp_folder_readers_only(tmp_path, monkeypatch):
+    """Catalog routing keeps real readers without unrelated catalog labels."""
+    path = "catalog/mcp/clock/server.py"
+    guard = "cli/tests/test_polling_guard_inventory.py"
+    mapped = "cli/tests/test_recorded.py"
+    reader = "cli/tests/test_mcp_reader.py"
+    unrelated = "cli/tests/test_unrelated.py"
+    for name in (guard, mapped, reader, unrelated):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        run_touched_tests,
+        "_suite_texts",
+        lambda _root: [
+            (reader, 'root = "catalog/mcp"'),
+            (unrelated, 'scope = "catalog"'),
+        ],
+    )
+    monkeypatch.setattr(
+        run_touched_tests,
+        "coverage_map",
+        lambda: run_touched_tests.CoverageMap(
+            commit="unused", recorded="2026-11-06", files={path: (mapped,)}
+        ),
+    )
+    roots, _, unknown = run_touched_tests._touched_surfaces([path])
+    assert {guard, mapped, reader} <= set(roots)
+    assert unrelated not in roots
+    assert not unknown
+
+
+def test_dirty_caller_classifier_does_not_hide_outbound_poll(tmp_path):
+    """Use the committed classifier even if the caller edited its own copy."""
+    import os
+    import shutil
+    import sys
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    root = policy.ROOT
+    for name in (
+        "run_touched_tests.py",
+        "coverage_map.py",
+        "import_cache.py",
+        "suite_lock.py",
+        "polling_policy.py",
+    ):
+        target = tmp_path / "scripts" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(root / "scripts" / name, target)
+    for name in ("lanes", "polling_guard"):
+        shutil.copytree(
+            root / "scripts" / name,
+            tmp_path / "scripts" / name,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    (tmp_path / ".gitignore").write_text("__pycache__/\n")
+    (tmp_path / "scripts/polling_policy.json").write_text('{"version":1,"sites":[]}')
+    guard = tmp_path / "cli/tests/test_polling_guard_inventory.py"
+    guard.parent.mkdir(parents=True)
+    guard.touch()
+    source = tmp_path / "services/x/job.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("import time\nwhile True: time.sleep(1)\n")
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run(
+        [
+            *git,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "outbound",
+        ],
+        check=True,
+    )
+    sha = subprocess.run(
+        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    common = tmp_path / "scripts/polling_guard/common.py"
+    original = common.read_text()
+    text = original.replace(
+        '    """Classify runtime inputs; each scanner selects its supported types."""',
+        '    """Classify runtime inputs; each scanner selects its supported types."""'
+        "\n    return False",
+    )
+    assert text != original
+    common.write_text(text)
+    before = common.read_bytes()
+    before_index = subprocess.run(
+        [*git, "diff", "--cached"], capture_output=True, check=True
+    ).stdout
+    driver = """from scripts import run_touched_tests as gate
+import subprocess, sys
+path = "services/x/job.py"
+def run(_paths):
+    '''Run the admitted inventory against the outbound source.'''
+    assert gate.POLLING_GUARD in gate._shared_guard_readers(path)
+    result = subprocess.run(
+        [sys.executable, "scripts/polling_policy.py", "--language", "all"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 1 and path in result.stdout
+gate.execute_gate = run
+gate.execute_groups([path], [(sys.argv[1], [path])], gate=True)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", driver, sha],
+        cwd=tmp_path,
+        env=os.environ | {"PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert common.read_bytes() == before
+    assert (
+        subprocess.run(
+            [*git, "diff", "--cached"], capture_output=True, check=True
+        ).stdout
+        == before_index
+    )

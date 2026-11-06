@@ -531,8 +531,10 @@ def test_javascript_cli_check_exit_status(tmp_path):
         "polling_policy.py",
         "polling_guard/__init__.py",
         "polling_guard/common.py",
+        "polling_guard/config.py",
         "polling_guard/python.py",
         "polling_guard/javascript.py",
+        "polling_guard/shell.py",
     ):
         target = tmp_path / "scripts" / name
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -7,6 +7,7 @@ tags: [runbook, testing, polling]
 sources:
   - "scripts/polling_policy.py"
   - "scripts/polling_policy.json"
+  - "scripts/run_touched_tests.py"
   - "scripts/polling_guard/common.py"
   - "scripts/polling_guard/python.py"
   - "scripts/polling_guard/javascript.py"
@@ -17,6 +18,7 @@ sources:
   - "cli/tests/test_polling_guard_javascript.py"
   - "cli/tests/test_polling_guard_python.py"
   - "cli/tests/test_polling_guard_contract.py"
+  - "cli/tests/test_polling_guard_inventory.py"
 ---
 
 This guard scans indexed runtime files in the selected domains and compares
@@ -29,8 +31,9 @@ removed sites require a reviewed ledger change.
 
 The pre-push gate selects the whole-inventory test for admitted runtime and
 configuration changes and the scanner component tests for their own readers.
-It checks each outbound committed tree, including when the caller has local edits.
-The shell scanner
+It loads the runtime classifier from each outbound committed tree when present.
+Deleting the inventory test, or changing runtime while it is missing and the policy
+is present, fails the gate. The shell scanner
 checks Python string literals under their owner; docstrings are excluded.
 A matching row does not approve an outstanding polling implementation. Reasons identify removal debt,
 retry, expiry, resource sampling, event batching, security or blocking work.

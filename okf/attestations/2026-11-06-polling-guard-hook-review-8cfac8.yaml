@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-hook"
+  at: "2026-11-06T11:48:01Z"
+  kind: reread
+  status: pass
+  method: "Read the changed guard admission, missing-test and classifier statements against run_touched_tests.py; checked the declared sources. Other sections were not re-read."

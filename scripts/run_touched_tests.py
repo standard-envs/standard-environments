@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -67,9 +68,10 @@ SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 TOOLING = Path(__file__).resolve().parent
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
+POLLING_GUARD = "cli/tests/test_polling_guard_inventory.py"
 # Slash-free guard patterns match basenames; polling uses its runtime classifier.
 SHARED_GUARD_INPUTS = {
-    "cli/tests/test_polling_guard_inventory.py": (
+    POLLING_GUARD: (
         "scripts/polling_policy.py",
         "scripts/polling_policy.json",
         "scripts/polling_guard/*.py",
@@ -127,9 +129,7 @@ SHARED_GUARD_INPUTS = {
 
 
 # Exact scanner inputs also constrain example-string matches in reader discovery.
-SHARED_GUARD_SCANNERS = {
-    "cli/tests/test_polling_guard_inventory.py": polling_runtime_source
-}
+SHARED_GUARD_SCANNERS = {POLLING_GUARD: polling_runtime_source}
 
 
 def test_kind(path: str) -> str | None:
@@ -448,7 +448,7 @@ def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _folder_readers(path: str) -> list[str]:
+def _folder_readers(path: str, *, min_depth: int = 1) -> list[str]:
     """Test files naming a folder above *path* as a whole (`"infra"`, `"infra/x/"`,
     `ROOT / "infra"`), not one of the other files in it."""
     patterns = [
@@ -458,6 +458,7 @@ def _folder_readers(path: str) -> list[str]:
             r'(?!\s*/\s*")'
         )
         for folder in list(Path(path).parents)[:-1]
+        if len(folder.parts) >= min_depth
     ]
     found = [
         reached
@@ -1216,7 +1217,7 @@ def _touched_surfaces(
             python_roots.extend(_folder_readers(path))
         elif path.startswith("catalog/mcp/"):
             python_roots.extend(_suites_naming(path))
-            python_roots.extend(_folder_readers(path))
+            python_roots.extend(_folder_readers(path, min_depth=2))
             python_roots.extend(recorded_readers(path))
         elif path.startswith("ramp-up/public/media/"):
             # The tour's capture scripts run by hand with no suite of their own, so
@@ -1379,9 +1380,17 @@ def _working_directory(path: Path) -> Iterator[None]:
     """Use the outbound tree for child imports and restore the environment."""
     previous = Path.cwd()
     pythonpath = os.environ.get("PYTHONPATH")
+    previous_scanner = SHARED_GUARD_SCANNERS[POLLING_GUARD]
+    common = path / "scripts/polling_guard/common.py"
+    if common.is_file():
+        SHARED_GUARD_SCANNERS[POLLING_GUARD] = runpy.run_path(str(common))[
+            "runtime_source"
+        ]
     sources = [path, path / "cli/src"]
     sources.extend(sorted(path.glob("packages/*/src")))
     sources.extend(sorted(path.glob("services/*/src")))
+    # The gate already executes the pushed Makefile and selected tests.
+    # It does not sandbox untrusted checkouts, including Python startup hooks.
     os.environ["PYTHONPATH"] = os.pathsep.join(
         [
             *(str(source) for source in sources if source.is_dir()),
@@ -1393,6 +1402,7 @@ def _working_directory(path: Path) -> Iterator[None]:
         yield
     finally:
         os.chdir(previous)
+        SHARED_GUARD_SCANNERS[POLLING_GUARD] = previous_scanner
         if pythonpath is None:
             os.environ.pop("PYTHONPATH", None)
         else:
@@ -1480,6 +1490,13 @@ def execute_gate(
     paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
 ) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
+    scanner = SHARED_GUARD_SCANNERS[POLLING_GUARD]
+    if not Path(POLLING_GUARD).is_file() and (
+        POLLING_GUARD in paths
+        or Path("scripts/polling_policy.py").is_file()
+        and any(map(scanner, paths))
+    ):
+        raise ValueError("pre-push: polling inventory guard is missing")
     roots, web, unknown = (
         touched_surfaces(paths, changes=changes) if changes else touched_surfaces(paths)
     )
