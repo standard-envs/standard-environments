@@ -96,13 +96,19 @@ def read_policy(path: Path) -> dict[Site, int]:
 
 def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
     """Report new, increased and removed sites against reviewed counts."""
+
+    def printable(value: str) -> str:
+        """Escape terminal controls in source-derived identity fields."""
+        return json.dumps(value, ensure_ascii=True)[1:-1]
+
     errors = []
     for site in sorted(sites.keys() | policy.keys()):
         expected = policy.get(site, 0)
         actual = sites[site]
         if actual != expected:
             errors.append(
-                f"{site.path}:{site.symbol} [{site.kind}]: "
+                f"{printable(site.path)}:{printable(site.symbol)} "
+                f"[{printable(site.kind)}]: "
                 f"found {actual}, recorded {expected}"
             )
     return errors

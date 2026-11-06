@@ -118,6 +118,63 @@ def test_reassignment_replaces_a_module_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+def test_annotated_reassignment_replaces_a_timing_alias():
+    """A value-bearing annotated assignment replaces the imported timer."""
+    source = (
+        "from time import sleep as pause\n"
+        "pause: object = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("loop", ["for item in callbacks:", "while enabled:"])
+def test_zero_iteration_loop_preserves_possible_prior_alias(loop):
+    """A loop body may not execute before a deferred lookup."""
+    source = (
+        "from time import sleep as pause\n"
+        f"{loop}\n pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_import_inside_loop_can_reach_following_poll():
+    """An executed loop can make a timing import available afterward."""
+    source = (
+        "for item in items:\n from time import sleep as pause\nwhile True:\n pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("pattern", ["pause", "[pause]", "{'key': pause}", "[*pause]"])
+def test_match_capture_shadows_import_inside_function(pattern):
+    """Pattern captures bind function-local names rather than module imports."""
+    source = (
+        "from time import sleep as pause\n"
+        f"def poll(value):\n match value:\n  case {pattern}:\n   pass\n"
+        " while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_match_cases_preserve_possible_timing_imports():
+    """Exclusive match cases retain a timer from any viable branch."""
+    source = (
+        "def poll(value):\n match value:\n"
+        "  case 1:\n   from time import sleep as pause\n"
+        "  case _:\n   pause = print\n"
+        " while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_immediately_called_lambda_inherits_enclosing_loop():
+    """Only an immediately invoked lambda runs in the surrounding loop."""
+    source = "for item in items:\n (lambda: time.sleep(1))()\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
 @pytest.mark.parametrize("target", ["callbacks[pause]", "callbacks.attribute"])
 def test_assignment_target_reads_do_not_rebind_timing_alias(target):
     """Subscript and attribute targets do not bind names used to address them."""
@@ -498,6 +555,20 @@ def test_watchfiles_values_match_installed_dependency(value, monkeypatch):
     ) is _default_force_polling(None)
 
 
+@pytest.mark.parametrize("platform_default", [False, True])
+def test_empty_watchfiles_setting_keeps_platform_dependent_candidate(
+    platform_default, monkeypatch
+):
+    """An empty setting defers to the platform, so it cannot be ruled out."""
+    import importlib
+
+    watchfiles = importlib.import_module("watchfiles.main")
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "")
+    monkeypatch.setattr(watchfiles, "_auto_force_polling", lambda: platform_default)
+    assert watchfiles._default_force_polling(None) is platform_default
+    assert policy.scan_source("scripts/example.py", 'WATCHFILES_FORCE_POLLING = ""\n')
+
+
 @pytest.mark.parametrize(
     "source,count",
     [
@@ -521,6 +592,13 @@ def test_watchfiles_values_match_installed_dependency(value, monkeypatch):
         ("class Watch:\n def tick(this):\n  loop.call_later(5, this.tick)\n", 1),
         ("def poll(poll):\n time.sleep(1)\n poll()\n", 0),
         ("def poll():\n time.sleep(1)\n poll()\n", 1),
+        ("class Watch:\n def tick(self):\n  time.sleep(1)\n  self.tick()\n", 1),
+        (
+            "class Watch:\n @classmethod\n def tick(cls):\n"
+            "  time.sleep(1)\n  cls.tick()\n",
+            1,
+        ),
+        ("class Watch:\n def tick(self):\n  time.sleep(1)\n  other.tick()\n", 0),
         (
             "class Watch:\n @staticmethod\n def tick():\n"
             "  time.sleep(1)\n  Watch.tick()\n",
