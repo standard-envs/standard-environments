@@ -14,7 +14,7 @@ vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
 let opening: "custom" | null = "custom";
-vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(), fetchModelGroupDefault: async () => opening }));
+vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(), fetchModelGroupDefault: async () => ({ audience: opening, settings_ids: {} }) }));
 vi.mock("@/data/task-qa-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/task-qa-client")>(), qaRequest: async () => inventory() }));
 const context: QaContext = {
   group_ids: [],

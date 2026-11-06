@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ from test_analysis_deletion_api import _analysis
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
-from ge_api.db.tables import CustomBenchmark, JobSubmission, User
+from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup, User
 from ge_api.routers import live as live_router
 from ge_api.services import live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
@@ -38,13 +39,23 @@ MIGRATION = (
 )
 
 
-def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The migration's table registry, read from the migration itself."""
-    spec = importlib.util.spec_from_file_location("live_changes_migration", MIGRATION)
+USER_RUNS_MIGRATION = (
+    Path(__file__).parents[1] / "migrations/versions/20261106_live_user_runs.py"
+)
+
+
+def _registry(migration: Path, name: str) -> Any:
+    """A migration's table registry, read from the migration itself."""
+    spec = importlib.util.spec_from_file_location(migration.stem, migration)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.LIVE_TABLES
+    return getattr(module, name)
+
+
+def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The live tables and the columns each one's subjects hear."""
+    return _registry(MIGRATION, "LIVE_TABLES")
 
 
 @asynccontextmanager
@@ -60,6 +71,16 @@ async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
 
         await raw.add_listener(LIVE_CHANNEL, hear)
         yield heard
+
+
+async def _sent(writer: AsyncSession, heard: asyncio.Queue[str]) -> list[str]:
+    """What the writes committed so far sent, up to a marker sent after them."""
+    await writer.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "end")))
+    await writer.commit()
+    sent: list[str] = []
+    while (subject := await asyncio.wait_for(heard.get(), timeout=5)) != "end":
+        sent.append(subject)
+    return sent
 
 
 def _job(owner: str) -> JobSubmission:
@@ -341,8 +362,105 @@ async def test_a_purge_names_its_job_and_owner(isolated_engine):
                 .values(purged_at=sa.func.now())
             )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
-        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
+        assert subjects == {f"job:{job.job_id}", "user:owner", "user_runs:owner"}
+
+
+async def test_a_run_list_hears_a_run_appear_finish_and_go(isolated_engine) -> None:
+    """`user_runs` fires once for each change a run list shows, and stays silent as a
+    job moves in between: that is the job's own subject."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(update.values(status=RunStatus.RUNNING))
+        await writer.execute(update.values(wait_reason="capacity"))
+        await writer.commit()
+        moved = await _sent(writer, heard)
+        assert f"job:{job.job_id}" in moved
+        assert "user_runs:owner" not in moved
+
+        await writer.execute(
+            update.values(status=RunStatus.SUCCEEDED, finished_at=sa.func.now())
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(update.values(purged_at=sa.func.now()))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job.job_id)
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+
+def test_a_run_lists_columns_are_ones_a_listed_row_hears() -> None:
+    """`user_runs` narrows `job:` and `run_group:`, so a column it names that they miss
+    would change a list while a row on it heard nothing."""
+    live = {table: set(columns) for table, _select, columns in _live_tables()}
+    for table, columns in _registry(USER_RUNS_MIGRATION, "USER_RUN_TABLES"):
+        assert set(columns) <= live[table], table
+
+
+async def test_a_job_that_is_no_run_leaves_run_lists_alone(isolated_engine) -> None:
+    """A run list reads harbor runs only, so an image build stays silent throughout."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    job.kind = "image_build"
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+        await writer.execute(update.values(finished_at=sa.func.now()))
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+        await writer.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job.job_id)
+        )
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+
+async def test_a_run_list_hears_a_group_appear_shrink_and_go(isolated_engine) -> None:
+    """A settled group has no `run_group:` subscription, so a task deletion that shrinks
+    it reaches an open list through `user_runs`, after its runs' own commit."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        group = await _custom_run_group(writer, "owner")
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(
+            sa.update(RunGroup)
+            .where(RunGroup.group_id == group.group_id)
+            .values(selected_task_count=2, planned_trial_count=2)
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(
+            sa.delete(RunGroup).where(RunGroup.group_id == group.group_id)
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
 
 
 async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
@@ -452,6 +570,8 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
             f"job:{theirs.job_id}",
             f"user:{users['contributor']}",
             f"user:{users['reviewer']}",
+            f"user_runs:{users['contributor']}",
+            f"user_runs:{users['reviewer']}",
             "scores",
             "pipelines",
             "community",
@@ -464,6 +584,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
     assert allowed == {
         f"job:{mine.job_id}",
         f"user:{users['contributor']}",
+        f"user_runs:{users['contributor']}",
         "scores",
         "pipelines",
         "community",
