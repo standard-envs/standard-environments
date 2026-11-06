@@ -136,6 +136,7 @@ def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
 
 def yaml_sites(path: str, source: str) -> Counter[Site]:
     """Scan safely composed YAML nodes and stop recursive aliases at their path."""
+    # A cron trigger alone does not prove polling; inspect the job's reads.
     sites: Counter[Site] = Counter()
     compose = bool(re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path))
 
@@ -379,6 +380,7 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
             ):
                 if config_enabled(name, match[1]):
                     sites[Site(path, name, "polling-config")] += 1
+    # Setting identities aggregate counts, so value-only edits need manual review.
     literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
     for name in CONFIG_NAMES:
         for match in re.finditer(
