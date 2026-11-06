@@ -95,9 +95,16 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
 /** A run in flight moves; the surface that shows it waits on its job to change. */
 // Review note: the set changes, and the stream reopens with one authorization read, only
 // when a run enters or leaves the active list, which re-reads that list anyway. Run rows
-// carry no submitter, so the viewer's own jobs cannot be dropped in favour of `user:`.
+// carry no submitter, so the viewer's own jobs cannot be dropped in favour of `user_runs:`.
 function activeJobSubjects(page: RunPage | null | undefined): (string | null)[] {
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status)).map((run) => liveSubject.job(run.jobId));
+}
+
+/** The subject that says a list changed: a run moving adds a row to a list filtered to an active
+ *  status and reorders one sorted by status, which `user_runs:` leaves out. */
+function runListSubject(devUserId: string, query: RunQuery) {
+  const moves = query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
+  return moves ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
 }
 
 /** One page of the viewer's runs, re-read when their runs change or a listed active run
@@ -120,13 +127,13 @@ export function useRuns(
     placeholderData: (previous) => previous,
     enabled: options.enabled,
   });
-  // The viewer's new and changed runs, plus any listed run of someone else still moving.
-  useLiveSubjects([options.enabled !== false && liveSubject.user(devUserId), ...activeJobSubjects(runs.data)], queryKey);
+  // The viewer's runs appearing, finishing or going, plus each listed run still moving.
+  useLiveSubjects([options.enabled !== false && runListSubject(devUserId, query), ...activeJobSubjects(runs.data)], queryKey);
   return runs;
 }
 
 /** Fetch expanded tasks together while their view is active; `live` re-reads them as the
- *  viewer's runs change and, while scores are being stored, when that drain lands. */
+ *  viewer's runs finish or go and, while scores are being stored, when that drain lands. */
 export function useTaskRunBatch(
   devUserId: string,
   taskIds: readonly string[],
@@ -142,12 +149,12 @@ export function useTaskRunBatch(
     enabled,
   });
   const updating = [...(batch.data?.values() ?? [])].some((page) => page.scoresUpdating);
-  useLiveSubjects([enabled && options.live && liveSubject.user(devUserId),
+  useLiveSubjects([enabled && options.live && liveSubject.userRuns(devUserId),
     enabled && options.live && updating && liveSubject.scores], queryKey);
   return batch;
 }
 
-/** The viewer's queued and running runs, re-read on their own changes and on each listed run still moving. */
+/** The viewer's queued and running runs, re-read as runs start or end and on each listed run still moving. */
 export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
   const queryKey = runKeys.active(devUserId, query);
   // An empty active list is exactly the state a new run interrupts: it waits on the
@@ -158,7 +165,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
       (await fetchActiveRuns(query, signal)) ?? null,
     placeholderData: (previous) => previous,
   });
-  useLiveSubjects([liveSubject.user(devUserId), ...activeJobSubjects(active.data)], queryKey);
+  useLiveSubjects([runListSubject(devUserId, query), ...activeJobSubjects(active.data)], queryKey);
   return active;
 }
 

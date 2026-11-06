@@ -1126,7 +1126,7 @@ three are eligible, as are unstamped and `legacy_unverified` rows; only a
 cancelled (`absent`) trial is left out (`counted_evidence`).
 
 While the benchmark Tasks view is visible, membership grade counts and the open
-graded-results pages re-read when the viewer's runs change (a `user:` live event), and,
+graded-results pages re-read when the viewer's runs finish or go (a `user_runs:` live event), and,
 while scores are being stored, when that drain lands (`scores`), including initially empty
 results. This opt-in listening stops while Tasks is hidden or unmounted; hidden history
 also pauses older-page refresh and continuation reads. Taxonomy, corpus and other

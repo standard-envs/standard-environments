@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 import { taskPageHref } from "@/lib/task-links";
 
 import {
@@ -378,12 +378,12 @@ export function CompletedRunsTable({
                 {showTask ? (
                   <td className="px-3 py-2">
                     {row.taskId ? (
-                      <Link
+                      <RowLink
                         href={taskPageHref(row.taskId)}
                         className="whitespace-nowrap underline"
                       >
                         {row.org ? `${row.org}/` : ""}{row.taskName ?? row.taskId}
-                      </Link>
+                      </RowLink>
                     ) : row.taskName ?? "—"}
                   </td>
                 ) : null}
@@ -441,10 +441,10 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2">
                   {child ? <div className="flex flex-col items-start gap-1">
-                      {detailsState === "available" ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
+                      {detailsState === "available" ? <RowLink href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</RowLink> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
                       {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
                     </div> : <div className="flex flex-col items-start gap-1">
-                      {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
+                      {trialIds.length === 1 && trialIds[0] ? <RowLink href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</RowLink> : null}
                       {!grouped ? <RunDeleteMenu run={first} /> : null}
                     </div>}
                 </td>

@@ -3,7 +3,7 @@
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
@@ -485,13 +485,13 @@ function GroupRow({
         >
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
           <div className="mt-1">
-            <Link
+            <RowLink
               href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
               aria-label={`run group ${group.groupId}`}
               className="hover:underline"
             >
               open durable group
-            </Link>
+            </RowLink>
           </div>
           <div className="mt-2 grid gap-1.5">
             <span>
@@ -545,12 +545,12 @@ function GroupRow({
                         className="flex flex-wrap gap-2 text-muted"
                         aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
                       >
-                        <Link
+                        <RowLink
                           href={`/tasks/${aggregate.taskId}`}
                           className="hover:underline"
                         >
                           {taskLabel(aggregate.taskId)}
-                        </Link>
+                        </RowLink>
                         <span>{aggregate.evalName}</span>
                         <span>job {aggregate.jobId.slice(0, 8)}</span>
                       </div>
@@ -851,20 +851,20 @@ function GroupRow({
           <ul className="grid gap-1">
             {group.children.map((child) => (
               <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
-                <Link href={`/tasks/${child.taskId}`} className="hover:underline">
+                <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
                   {taskLabel(child.taskId)}
-                </Link>
+                </RowLink>
                 {child.currentJobId === null ? (
-                  <Link href={`/tasks/${child.taskId}`} className="hover:underline">
+                  <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
                     executions of {child.jobId.slice(0, 8)}
-                  </Link>
+                  </RowLink>
                 ) : (
-                  <Link
+                  <RowLink
                     href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
                     className="hover:underline"
                   >
                     job {child.currentJobId.slice(0, 8)}
-                  </Link>
+                  </RowLink>
                 )}
                 <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
                   {child.stage ?? child.status}
@@ -914,20 +914,20 @@ function GroupRow({
                           {execution.isCurrent ? "current" : "replaced"} · {execution.status}
                         </Chip>
                         <span>
-                          <Link
+                          <RowLink
                             href={`/tasks/${execution.taskId}`}
                             className="hover:underline"
                           >
                             {taskLabel(execution.taskId)}
-                          </Link>{" "}
+                          </RowLink>{" "}
                           · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                         </span>
-                        <Link
+                        <RowLink
                           href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
                           className="hover:underline"
                         >
                           job {execution.jobId.slice(0, 8)}
-                        </Link>
+                        </RowLink>
                         {outcomeSummary(execution.jobOutcomes) === "" ? null : (
                           <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
                             {outcomeSummary(execution.jobOutcomes)}

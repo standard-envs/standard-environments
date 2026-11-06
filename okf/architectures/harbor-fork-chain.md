@@ -334,3 +334,34 @@ disabled verifier, nvm installs under `$HOME/.nvm`, codex npm cache and stdin st
 elements that do not expire). PR 59 adds `declared-workdir-created`: a workdir the image lacks
 is made mode 777 so a non-root agent can write it, retried after a failed mkdir. It also adds
 `codex-auth-diagnostic`, which logs auth.json presence and age, never values.
+
+## 2026-11-05 pin move for agy and Grok on tasks that change their own container
+
+The pin moved from `1ce49a2d` to `1924151c`, the head of `patched/v0.24.0` after harbor-patches PR
+78 merged. The WildAWM fork `844f1c-d9-m1` failed all ten of its agy and Grok trials for three
+independent reasons, while codex passed. All three fixes are in Harbor, and the task is unchanged.
+
+`agy-cli-adapter`: WildAWM maps `github.com` to a local site, so the pinned agy download inside the
+container got a clean 404 from a fake GitHub. Harbor now probes the container's platform, downloads
+the release on the host, checks its digest, uploads the archive and unpacks it as the agent, so a
+task's network and clock cannot affect the install.
+
+`setup-clear-task-preload`: setup commands inherited a task's `LD_PRELOAD`, so on WildAWM's frozen
+clock apt refused Debian's Release file and curl refused every real certificate. `SETUP_EXEC_ENV`
+clears it for `base.setup()`'s coreutils step and for agy's and Grok's install steps, and the
+agent's own run keeps it. A task's `[environment.env]` sits below per-exec env in both layouts, and
+a task cannot reach the scoped `AgentConfig.env`.
+
+`agy-mcp-stdio-relay`: agy waits for the optional GET stream before a URL server counts as
+connected, and fastapi-mcp's buffering handler sends nothing on it, so trials hung on `MCP: 9
+server(s) still connecting`. agy compiles in `disableStandaloneSse` but no setting reaches it.
+Harbor now places `agy_mcp_relay.py` in the container and names it as a stdio server for every
+`streamable-http` server under agy, on every task. It opens no GET and answers every request. Legacy
+`sse` servers stay URL servers, and an image with no `python3` keeps the URL with a warning. A
+server's own notifications outside a POST reply do not reach agy.
+
+The relay and the setup clear are held by `test_the_pin_reaches_agy_url_servers_through_the_post_only_relay`
+and `test_the_pin_runs_setup_clear_of_a_task_preload` in `packages/ge-core/tests/test_harbor_pin.py`,
+so a later replay that loses either fails at the pin move. Grok's MCP connection on this task is
+unverified: with an invalid key the run stops at sign-in, so the first run with a real key will
+show it.
