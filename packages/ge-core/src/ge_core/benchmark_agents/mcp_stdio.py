@@ -644,8 +644,12 @@ def _start(config_path: Path, socket_path: Path, status_path: Path) -> int:
         category = status.get("error") if isinstance(status, dict) else None
         if notice != b"E" or category not in SAFE_ERRORS:
             category = "helper_lifecycle_failure"
-        if notice != b"E":
-            _signal_group(process.pid, signal.SIGTERM)
+        if notice != b"E" and process.poll() is None:
+            try:
+                _signal_group(process.pid, signal.SIGTERM)
+            except PermissionError:
+                if process.poll() is None:
+                    raise
         waiter = threading.Thread(target=process.wait, daemon=True)
         with contextlib.suppress(RuntimeError):
             waiter.start()

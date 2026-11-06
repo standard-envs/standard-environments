@@ -61,7 +61,9 @@ def test_start_waits_for_ready_event_without_repeated_reads(
     entered = threading.Event()
     release = threading.Event()
     calls = []
+    reads = []
     real_sleep = time.sleep
+    real_exists, real_read = Path.exists, Path.read_text
 
     def count_sleep(delay):
         """Record parent startup sleeps without changing their behavior."""
@@ -75,15 +77,30 @@ def test_start_waits_for_ready_event_without_repeated_reads(
             release.wait(4)
             stream.write("x")
 
+    def exists(path):
+        """Count status existence reads while startup waits."""
+        if path == status:
+            reads.append("exists")
+        return real_exists(path)
+
+    def read(path, *args, **kwargs):
+        """Count status content reads while startup waits."""
+        if path == status:
+            reads.append("read")
+        return real_read(path, *args, **kwargs)
+
     thread = threading.Thread(target=open_gate, daemon=True)
     thread.start()
     monkeypatch.setattr(helper.time, "sleep", count_sleep)
+    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(Path, "read_text", read)
     timer = threading.Timer(0.2, release.set)
     timer.start()
     try:
         assert helper._start(config, socket, status) == 0
         assert entered.is_set()
         assert json.loads(capsys.readouterr().out) == {"ok": True, "result": None}
+        assert reads == ["read"]
         state = json.loads(status.read_text())
         assert state["ready"] and not state["starting"]
         assert (
@@ -152,6 +169,10 @@ def test_start_consumes_bounded_notice(
         """Stand in for the child after emitting an immediate startup outcome."""
 
         pid = 12345
+
+        def poll(self):
+            """Keep the fake child alive until signaled."""
+            return None
 
         def wait(self):
             """Record no output and return immediately."""
