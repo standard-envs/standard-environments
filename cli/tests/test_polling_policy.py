@@ -1010,7 +1010,10 @@ def test_anonymous_function_callbacks_are_deferred(function):
 @pytest.mark.parametrize("executor", ["function(resolve)", "(resolve) =>"])
 def test_promise_executor_inherits_loop_scope(executor):
     """A Promise executor runs immediately within its enclosing loop."""
-    source = f"while (pending()) {{ await new Promise({executor} {{ setTimeout(resolve, 1); }}); }}"
+    source = (
+        f"while (pending()) {{ await new Promise({executor} "
+        "{ setTimeout(resolve, 1); }); }"
+    )
     assert sum(policy.scan_source("web/src/example.ts", source).values()) == 1
 
 
