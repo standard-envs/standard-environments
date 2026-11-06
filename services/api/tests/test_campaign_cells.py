@@ -38,6 +38,10 @@ EVIDENCE = {"_ge_evidence_authority": "batch_attested"}
 OTHER_JUDGE = {
     "env": {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-opus-5-5"}
 }
+#: The check after the campaign's: these trials keep no agent result, so a regrade
+#: the campaign admits stops here, and any other refusal fails the test.
+PAST_THE_CAMPAIGN = "retained trial has no successful agent result"
+SELF_HOSTED_JUDGE = {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}
 #: A job with a registry failure the automatic scheduler may still replace.
 RETRYABLE = {
     "failure_stage": "agent",
@@ -327,7 +331,7 @@ async def test_a_regrade_may_take_another_named_judge(
     url = f"/trials/{trial.trial_id}/retry-grading"
 
     moved = await client.post(url, json=OTHER_JUDGE, headers=as_user(USER))
-    assert moved.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+    assert moved.json()["detail"] == PAST_THE_CAMPAIGN, moved.text
 
     unnamed = {"env": {"REWARDKIT_JUDGE": "claude-code"}}
     refused = await client.post(url, json=unnamed, headers=as_user(USER))
@@ -381,7 +385,7 @@ async def test_a_regrade_of_an_added_grade_may_make_its_judge_count(
         f"/trials/{graded.trial_id}/retry-grading", json={}, headers=as_user(USER)
     )
 
-    assert response.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+    assert response.json()["detail"] == PAST_THE_CAMPAIGN, response.text
 
 
 async def test_a_regrade_of_a_trial_its_cell_gave_back_is_not_locked(
@@ -421,16 +425,16 @@ async def test_a_counted_regrade_keeps_a_named_judge(
         url, json={"env": {"REWARDKIT_JUDGE": "claude-code"}}, headers=as_user(USER)
     )
     assert unnamed.json()["detail"] == "a campaign needs a named judge model"
+    hosted = await client.post(
+        url, json={"env": SELF_HOSTED_JUDGE}, headers=as_user(USER)
+    )
+    assert hosted.status_code == 409, hosted.text
+    assert hosted.json()["detail"] == "a campaign cannot use a self-hosted judge"
 
-    refusals = {
-        CAMPAIGN_REGRADE_LOCKED,
-        "a campaign needs a named judge model",
-        "a campaign cannot use a self-hosted judge",
-    }
     model = {"REWARDKIT_MODEL": "claude-opus-5-5"}
     for named in (OTHER_JUDGE["env"], model, locked, None):
         kept = await client.post(url, json={"env": named}, headers=as_user(USER))
-        assert kept.json().get("detail") not in refusals
+        assert kept.json()["detail"] == PAST_THE_CAMPAIGN, kept.text
 
 
 async def test_a_regrade_cannot_leave_the_lane_a_campaign_locked(
