@@ -9,7 +9,7 @@ const SETTINGS = "11111111-0000-4000-8000-0000000000cc";
 
 /** Match persisted unavailable settings or a new unsaved setup with visible replacement tasks. */
 function settings(existing: boolean) {
-  return { settings_id: existing ? SETTINGS : null, version: "v1", task_ids: [] as string[], groups: [], unavailable: existing, editable: true, archived: false,
+  return { settings_id: existing ? SETTINGS : null, version: "v1", task_ids: [] as string[], groups: [], unavailable: existing, editable: true, archived: false, task_count: 2,
     tasks: [{ task_id: ID, task_name: "Task A", org: "ge", versions: [1] }, { task_id: SECOND, task_name: "Task B", org: "ge", versions: [1] }],
     task_versions: [1], harness_versions: {}, models: [] };
 }
@@ -29,7 +29,7 @@ it.each([
       const body = JSON.parse(init.body as string); writes.push(body);
       live = { ...live, task_ids: body.task_ids, unavailable: false, settings_id: SETTINGS };
     }
-    return new Response(JSON.stringify(url.includes("/settings") ? live : { items: [], total: 0, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [] }));
+    return new Response(JSON.stringify(/\/(settings|summary)/.test(url) ? live : { items: [], total: 0, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [] }));
   });
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -37,7 +37,7 @@ it.each([
   client.setQueryData(standardKey, { task_ids: [ID] });
   render(<QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} isAdmin standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Edit shared tasks" }));
-  const editor = screen.getByRole("region", { name: "Model group tasks" });
+  const editor = await screen.findByRole("region", { name: "Model group tasks" });
   if (existing) {
     expect(screen.getByText("Shared tasks: 0 selected")).toBeInTheDocument();
     expect(within(editor).getByLabelText("Task A")).not.toBeChecked();

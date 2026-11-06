@@ -1,0 +1,7 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-stale-ownership"
+  at: "2026-11-06T03:29:21Z"
+  kind: reread
+  status: pass
+  method: "Read the image-build listener-loss passage against the post-loss job refresh, StaleRun fence and retry handler. Removed only the fence to verify the replacement-owner and changed-status regressions fail; both passed with it restored. Other note sections and deployment were not reverified."
+  details: "A stale image-build activity cannot acknowledge or retry after its job owner or running state changes."

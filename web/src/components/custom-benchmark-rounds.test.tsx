@@ -139,7 +139,7 @@ it("re-reads when the viewer's runs change, so the first score appears", async (
 
     await vi.advanceTimersByTimeAsync(120_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    emitChange(["user:dev-contributor"]);
+    emitChange(["user_runs:dev-contributor"]);
 
     expect(await screen.findByRole("table", { name: "Run scores" })).toBeInTheDocument();
   } finally {

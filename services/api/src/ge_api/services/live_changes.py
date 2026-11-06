@@ -33,19 +33,22 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 
-#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its `REST_READS`
-#: read, `self` only the viewer's own id, `open` names no row, `owner` the owner alone.
-LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "owner"]] = {
+#: `sync` and `rest` follow their read rules; `self`, `open`, `operator`, and
+#: `owner` admit the viewer, all viewers, Admin or Dev, and the owner respectively.
+LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator", "owner"]] = {
     "job": "sync",
     "trial": "sync",
     "run_group": "sync",
     "analysis": "rest",
     "user": "self",
+    "user_runs": "self",
     "endpoints": "self",
     "listings": "self",
     "repo_imports": "self",
     "skill2env": "self",
     "scores": "open",
+    "docs": "open",
+    "docs_drafts": "operator",
     "pipelines": "open",
     "community": "open",
     "activity": "owner",
@@ -87,6 +90,7 @@ async def readable_subjects(
         if (
             (rule == "open" and not key)
             or (rule == "self" and key == principal.user_id)
+            or (rule == "operator" and not key and principal.is_admin)
             or (rule == "owner" and not key and principal.is_owner)
         ):
             allowed.add(subject)
@@ -111,6 +115,33 @@ async def readable_subjects(
     return frozenset(allowed)
 
 
+def privileged_subjects(subjects: Iterable[str]) -> frozenset[str]:
+    """Select owner and operator subjects from the shared registry."""
+    return frozenset(
+        subject
+        for subject in subjects
+        if LIVE_KINDS.get(subject.partition(":")[0]) in {"operator", "owner"}
+    )
+
+
+async def refresh_privileged_subjects(
+    session: AsyncSession,
+    principal: Principal,
+    subjects: frozenset[str],
+    resolve: Callable[[str], Awaitable[Principal | None]],
+) -> frozenset[str] | None:
+    """Revalidate privileged subjects on events; None revokes all subscriptions."""
+    privileged = privileged_subjects(subjects)
+    if not privileged:
+        return subjects
+    current = await resolve(principal.user_id)
+    if current is None:
+        return None
+    return (subjects - privileged) | await readable_subjects(
+        session, current, privileged
+    )
+
+
 @dataclass(eq=False)
 class LiveStream:
     """One open stream: its subjects, what changed since its last frame, its wake."""
@@ -119,13 +150,15 @@ class LiveStream:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     changed: set[str] = field(default_factory=set)
     resync: bool = False
+    heartbeat: bool = False
 
-    def take(self) -> tuple[list[str], bool]:
-        """Return and clear the subjects changed and the resync mark since last take."""
-        changed, resync = sorted(self.changed), self.resync
+    def take(self) -> tuple[list[str], bool, bool]:
+        """Return and clear changed subjects, resync and timer heartbeat intent."""
+        changed, resync, heartbeat = sorted(self.changed), self.resync, self.heartbeat
         self.changed.clear()
         self.resync = False
-        return changed, resync
+        self.heartbeat = False
+        return changed, resync, heartbeat
 
 
 class LiveWakes:
@@ -149,7 +182,7 @@ class LiveWakes:
             yield stream
         finally:
             self._streams.discard(stream)
-            for subject in subjects:
+            for subject in stream.subjects:
                 listening = self._by_subject[subject]
                 listening.discard(stream)
                 if not listening:
@@ -157,6 +190,16 @@ class LiveWakes:
             if not self._streams and self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
+
+    def restrict(self, stream: LiveStream, subjects: frozenset[str]) -> None:
+        """Remove revoked subjects and pending changes without waking the stream."""
+        for subject in stream.subjects - subjects:
+            listening = self._by_subject[subject]
+            listening.discard(stream)
+            if not listening:
+                del self._by_subject[subject]
+        stream.subjects &= subjects
+        stream.changed.intersection_update(stream.subjects)
 
     def notify(self, subject: str) -> None:
         """Mark the subject changed on every stream that subscribed to it."""
@@ -173,6 +216,7 @@ class LiveWakes:
     def wake_all(self) -> None:
         """Wake every open stream so a quiet one sends its heartbeat."""
         for stream in self._streams:
+            stream.heartbeat = True
             stream.wake.set()
 
     async def _wake_on_timer(self) -> None:

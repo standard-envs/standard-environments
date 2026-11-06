@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-stack-navigation"
+  at: "2026-11-05T22:41:02Z"
+  kind: reread
+  status: pass
+  method: "Read the following section against docs-context, docs-targets, reader, dock, run setup, Task QA and focused tests; applied ce-noslop to added prose. Browser and deployed behavior were not checked."

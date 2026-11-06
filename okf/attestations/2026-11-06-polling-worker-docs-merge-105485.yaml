@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-docs-merge"
+  at: "2026-11-06T01:26:56Z"
+  kind: reread
+  status: pass
+  method: "Read the subject registry and worker suspension paragraphs against the combined live_changes and worker_wakes code and both migration files. Checked the docs and user notifications share only their channel; other sections and deployment were not reverified."
+  details: "Worker revision 6b8e2a41c9f0 follows docs revision 09c37f5a812d; the subject and worker wake behavior is unchanged."

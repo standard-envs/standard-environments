@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contract-round"
+  at: "2026-11-06T01:54:46Z"
+  kind: reread
+  status: pass
+  method: "Read content contracts against PageIn and ProposalIn, the pinned BlockNote 0.56.0 schema and focused input tests; downstream routes and browser behavior were not tested here."
+  details: "Reject incompatible block properties, overlapping table cells and empty new-page targets; clarify the earlier downstream-service context."

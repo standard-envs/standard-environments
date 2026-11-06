@@ -1346,3 +1346,197 @@ async def test_listener_loss_after_real_compose_spawn_charges_the_attempt(
         streams = list_live_streams(Path(job.output_dir), job.job_id)
         assert len(streams) == 1
         assert streams[0].state is LiveStreamState.FAILED
+
+
+@pytest.mark.parametrize("cause", ["cancel", "suspension"])
+async def test_committed_cancel_wins_listener_loss_on_last_attempt(
+    session, users, tmp_path, monkeypatch, cause
+) -> None:
+    """Committed cancellation or suspension wins after listener loss."""
+    from ge_worker import service as worker_service
+
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    observed = asyncio.Event()
+
+    class ObservedWakes(WorkerWakes):
+        """Expose the first completed cancellation snapshot."""
+
+        async def wait_until(self, subjects, ready):
+            """Signal after the short read closes and before waiting for a notice."""
+
+            async def observed_read():
+                """Expose the completed read to the test."""
+                value = await ready()
+                observed.set()
+                return value
+
+            await super().wait_until(subjects, observed_read)
+
+    wakes = ObservedWakes()
+    wakes.resync()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
+    spawn = asyncio.create_subprocess_exec
+    processes = []
+
+    async def start_child(*argv, **kwargs):
+        """Run a real child until listener loss stops it."""
+        assert argv[0] == "docker"
+        process = await spawn(
+            sys.executable, "-c", "import time; time.sleep(30)", **kwargs
+        )
+        processes.append(process)
+        return process
+
+    which = shutil.which
+    monkeypatch.setattr(
+        image_compose.shutil,
+        "which",
+        lambda name: sys.executable if name == "docker" else which(name),
+    )
+    monkeypatch.setattr(image_compose.asyncio, "create_subprocess_exec", start_child)
+    service, _ = _service(session, tmp_path, max_attempts=1)
+    running = asyncio.create_task(drive(service))
+    try:
+        await asyncio.wait_for(observed.wait(), 10)
+        if cause == "cancel":
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(cancel_requested_at=datetime.now(UTC))
+            )
+        else:
+            await session.execute(
+                sa.update(User)
+                .where(User.user_id == job.submitted_by)
+                .values(is_active=False)
+            )
+        await session.commit()
+        wakes.disconnect()
+        assert await asyncio.wait_for(running, 10) == 1
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    await session.refresh(job)
+    await session.refresh(row)
+    assert len(processes) == 1 and processes[0].returncode is not None
+    assert job.status is RunStatus.CANCELLED
+    assert job.attempts == 1
+    assert row.status is ImageBuildStatus.PENDING
+    assert row.build_error is None
+    streams = list_live_streams(Path(job.output_dir), job.job_id)
+    assert len(streams) == 1
+    assert streams[0].state is LiveStreamState.CANCELLED
+
+
+async def test_listener_loss_refresh_fences_concurrent_job_updates(
+    isolated_engine, tmp_path, monkeypatch
+) -> None:
+    """The actual listener-loss refresh blocks a concurrent non-key update."""
+    from ge_api.services.worker_wakes import WorkerWakesUnavailable
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    statements = []
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Record SQL emitted by the real refresh."""
+        statements.append(statement.upper())
+
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", capture)
+    async with factory() as session:
+        session.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await session.flush()
+        _, _, job = await _pending_spec_and_job(session)
+        await session.commit()
+        claimed = await claim(session, kinds=[IMAGE_BUILD_KIND])
+        assert claimed is not None
+        await session.commit()
+        locked = asyncio.Event()
+        release = asyncio.Event()
+        refresh = session.refresh
+
+        async def observed_refresh(instance, **kwargs):
+            """Pause after the production locking refresh returns."""
+            await refresh(instance, **kwargs)
+            if kwargs.get("with_for_update"):
+                locked.set()
+                await release.wait()
+
+        async def disconnected(_spec, *, progress=None, wait_cancelled=None):
+            """Enter the listener-loss recovery path."""
+            raise WorkerWakesUnavailable("listener disconnected")
+
+        monkeypatch.setattr(session, "refresh", observed_refresh)
+        monkeypatch.setattr(image_compose, "compose_build_spec", disconnected)
+        service, _ = _service(session, tmp_path)
+        running = asyncio.create_task(
+            service.claim_and_launch(session, claimed_job=claimed)
+        )
+        try:
+            await asyncio.wait_for(locked.wait(), 10)
+            async with factory() as competitor:
+                await competitor.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+                key_check = await competitor.scalar(
+                    sa.select(JobSubmission.job_id)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .with_for_update(read=True, key_share=True)
+                )
+                assert key_check == job.job_id
+                with pytest.raises(sa.exc.DBAPIError) as blocked:
+                    await competitor.execute(
+                        sa.update(JobSubmission)
+                        .where(JobSubmission.job_id == job.job_id)
+                        .values(workflow_run_id="replacement-run")
+                    )
+                assert blocked.value.orig.sqlstate == "55P03"
+            assert any("FOR NO KEY UPDATE" in sql for sql in statements)
+        finally:
+            release.set()
+            await asyncio.wait_for(running, 10)
+
+
+@pytest.mark.parametrize("replacement", ["owner", "status"])
+async def test_listener_loss_cannot_ack_a_stale_image_build(
+    session, users, tmp_path, monkeypatch, replacement
+) -> None:
+    """Listener loss leaves a replacement run or changed job state untouched."""
+    from ge_api.services.worker_wakes import WorkerWakesUnavailable
+
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    await session.commit()
+    claimed = await claim(session, kinds=[IMAGE_BUILD_KIND])
+    assert claimed is not None
+    await session.commit()
+    original_run = claimed.workflow_run_id
+    assert original_run is not None
+
+    async def compose(_spec, *, progress=None, wait_cancelled=None):
+        """Replace ownership or status before the listener-loss path refreshes."""
+        changes = (
+            {"workflow_run_id": "replacement-run"}
+            if replacement == "owner"
+            else {"status": RunStatus.PENDING}
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .values(**changes)
+        )
+        await session.commit()
+        raise WorkerWakesUnavailable("listener disconnected")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose)
+    service, _ = _service(session, tmp_path, max_attempts=1)
+    with pytest.raises(store.StaleRun):
+        await service.claim_and_launch(session, claimed_job=claimed)
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.workflow_run_id == (
+        "replacement-run" if replacement == "owner" else original_run
+    )
+    assert job.status is (
+        RunStatus.RUNNING if replacement == "owner" else RunStatus.PENDING
+    )
+    assert job.attempts == 1
+    assert job.last_error is None
+    assert row.status is ImageBuildStatus.PENDING
+    assert row.build_error is None

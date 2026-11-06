@@ -1,0 +1,46 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T20:10:13Z"
+  kind: reread
+  status: pass
+  method: "Read both architecture notes against docs table models, both migrations, runtime head and live_changes subject admission; no docs API or UI exists in this foundation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T20:10:13Z"
+  kind: reread
+  status: pass
+  method: "Read both architecture notes against docs table models, both migrations, runtime head and live_changes subject admission; no docs API or UI exists in this foundation."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T20:23:53Z"
+  kind: reread
+  status: pass
+  method: "Reread note against composite comment revision and proposal base ownership constraints in models and initial migration; confirmed nullable new-page control and red cross-page insertion proofs."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T21:48:47Z"
+  kind: reread
+  status: pass
+  method: "Reread both notes against the consolidated creation migration, ownership and publication constraints, OLD/NEW notification rules, operator registry, stream refresh and identity-provider seam; inspected all new operator authorization tests. Integrated main70381ab19, reparented the docs head aftercbcb6d8445ff, and verified89focused tests, mypy8files, Ruff, unchanged OpenAPI and strict OKF/impact. The original preview and production were not changed."
+  details: "The unreleased docs schema now has one creation migration; open operator subscriptions revoke current account access without private timing frames or polling."
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T21:48:47Z"
+  kind: reread
+  status: pass
+  method: "Reread both notes against the consolidated creation migration, ownership and publication constraints, OLD/NEW notification rules, operator registry, stream refresh and identity-provider seam; inspected all new operator authorization tests. Integrated main70381ab19, reparented the docs head aftercbcb6d8445ff, and verified89focused tests, mypy8files, Ruff, unchanged OpenAPI and strict OKF/impact. The original preview and production were not changed."
+  details: "The unreleased docs schema now has one creation migration; open operator subscriptions revoke current account access without private timing frames or polling."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T22:35:58Z"
+  kind: reread
+  status: pass
+  method: "Reread the final persistence and live-event notes against proposal status/result/rejection constraints, explicit heartbeat intent and copied-header authentication with original-account binding. Inspected runtime tests and the current provider authentication path. The two affected suites passed 42 and 75 tests, and final integrated Ruff, formatting, mypy on nine files, OpenAPI, strict OKF and impact checks passed after the main-policy merge."
+  details: "Legacy repeating PR monitoring is disarmed under current repository policy; only explicit one-shot review snapshots are used. Downstream implementation is now prepared as a full Terra-owned PR stack, with merges kept in dependency order."
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-docs-foundation"
+  at: "2026-11-05T22:35:58Z"
+  kind: reread
+  status: pass
+  method: "Reread the final persistence and live-event notes against proposal status/result/rejection constraints, explicit heartbeat intent and copied-header authentication with original-account binding. Inspected runtime tests and the current provider authentication path. The two affected suites passed 42 and 75 tests, and final integrated Ruff, formatting, mypy on nine files, OpenAPI, strict OKF and impact checks passed after the main-policy merge."
+  details: "Legacy repeating PR monitoring is disarmed under current repository policy; only explicit one-shot review snapshots are used. Downstream implementation is now prepared as a full Terra-owned PR stack, with merges kept in dependency order."

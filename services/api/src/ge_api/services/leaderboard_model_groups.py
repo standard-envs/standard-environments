@@ -25,6 +25,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelRow,
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
+    LeaderboardModelSummary,
     ModelGroupAudience,
     ModelIdentity,
 )
@@ -44,13 +45,14 @@ from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_leaderboard import community_scope, creator_scope
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
-    benchmark_group_evidence,
+    benchmark_evidence,
     benchmark_member_families,
     classify_executions,
     group_evidence,
+    harness_choices,
     merge_original_configurations,
     mixed_label,
-    observed_harness_choices,
+    observed_configurations,
     projected_configuration_id,
     selected_family_rows,
     visible_benchmark_group_tasks,
@@ -137,11 +139,9 @@ async def model_group_context(
     """Load one authorized evidence source and the independent saved definitions."""
     if owner.benchmark is not None:
         assert owner.principal is not None
-        evidence, slots, _runs = await benchmark_group_evidence(
-            session, owner.benchmark, owner.principal
-        )
+        evidence = benchmark_evidence(owner.benchmark, owner.principal)
         tasks = await visible_benchmark_group_tasks(
-            session, owner.benchmark, owner.principal, slots
+            session, owner.benchmark, owner.principal
         )
         members: frozenset[tuple[str, str]] | None = await benchmark_member_families(
             session, owner.benchmark
@@ -188,6 +188,20 @@ async def model_group_context(
         if value is not None
     ]
     return ModelGroupContext(owner, evidence, tasks, row, groups, members)
+
+
+async def saved_setup_ids(
+    session: AsyncSession, owners: Mapping[ModelGroupAudience, ModelGroupOwner]
+) -> dict[ModelGroupAudience, UUID]:
+    """Each audience's saved setup, held groups or not; one with none is left out."""
+    ids: dict[ModelGroupAudience, UUID] = {}
+    for audience, owner in owners.items():
+        setup = await session.scalar(
+            sa.select(LeaderboardModelSettings.id).where(owner.holds())
+        )
+        if setup is not None:
+            ids[audience] = setup
+    return ids
 
 
 async def default_audience(
@@ -283,15 +297,43 @@ def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
     )
 
 
-async def read_model_settings(
-    session: AsyncSession, context: ModelGroupContext
-) -> LeaderboardModelSettingsRead:
-    """Read the saved setup and choices from the same authorized evidence source."""
+def _newest_tasks(context: ModelGroupContext) -> dict[tuple[str, str], Task]:
+    """Each visible task family's newest version the viewer may read."""
     families: dict[tuple[str, str], Task] = {}
     for task in context.tasks:
         key = (task.org, task.name)
         if key not in families or task.version > families[key].version:
             families[key] = task
+    return families
+
+
+def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:
+    """Read the saved setup and its task count; the evidence CTE is never run here."""
+    families = _newest_tasks(context)
+    unavailable = False
+    try:
+        selected = _families(context, _definition(context))
+    except BenchmarkRevisionNotFound:
+        selected = {}
+        unavailable = True
+    return LeaderboardModelSummary(
+        settings_id=context.row.id if context.row else None,
+        version=_version(context),
+        task_ids=[families[key].task_id for key in selected],
+        groups=context.groups,
+        archived=context.owner.benchmark is not None
+        and context.owner.benchmark.archived_at is not None,
+        editable=context.owner.editable(),
+        unavailable=unavailable,
+        task_count=len(families),
+    )
+
+
+async def read_model_settings(
+    session: AsyncSession, context: ModelGroupContext
+) -> LeaderboardModelSettingsRead:
+    """Read the saved setup and choices from the same authorized evidence source."""
+    families = _newest_tasks(context)
     versions: dict[tuple[str, str], set[int]] = defaultdict(set)
     if families:
         family_rows = selected_family_rows({key: "" for key in families})
@@ -317,38 +359,18 @@ async def read_model_settings(
         )
         for key, task in families.items()
     ]
-    harnesses, _models = await observed_harness_choices(session, context.evidence)
-    config = context.evidence.c.config
+    configurations = await observed_configurations(session, context.evidence)
+    harnesses, _models = harness_choices(configurations)
     identities = [
         ModelIdentity(model_provider=p, model_name=m, reasoning_effort=r)
-        for p, m, r in await session.execute(
-            sa.select(
-                config["model_provider"].astext,
-                config["model_name"].astext,
-                config["reasoning_effort"].astext,
-            ).distinct()
-        )
+        for p, m, r in {
+            (c.model_provider, c.model_name, c.reasoning_effort) for c in configurations
+        }
         if p and m
     ]
     identities.sort(key=_model_identity_key)
-    definition = _definition(context)
-    unavailable = False
-    try:
-        selected = _families(context, definition)
-    except BenchmarkRevisionNotFound:
-        selected = {}
-        unavailable = True
-    aliases = {key: task.task_id for key, task in families.items()}
-    selected_ids = [aliases[key] for key in selected]
     return LeaderboardModelSettingsRead(
-        settings_id=context.row.id if context.row else None,
-        version=_version(context),
-        task_ids=selected_ids,
-        groups=context.groups,
-        archived=context.owner.benchmark is not None
-        and context.owner.benchmark.archived_at is not None,
-        editable=context.owner.editable(),
-        unavailable=unavailable,
+        **dict(read_model_summary(context)),
         tasks=tasks,
         task_versions=sorted({v for task in tasks for v in task.versions}),
         harness_versions=harnesses,

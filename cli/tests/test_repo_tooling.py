@@ -24,6 +24,15 @@ import yaml
 
 from ge_okf.graph import GRAPH_EXPORTS
 
+#: Tooling files shared by every synthetic pre-push repository.
+HOOK_TOOLING_FILES = (
+    "run_touched_tests.py",
+    "coverage_map.py",
+    "import_cache.py",
+    "review_receipt.py",
+    "suite_lock.py",
+)
+
 
 def _load_suite_lock():
     path = Path(__file__).parents[2] / "scripts" / "suite_lock.py"
@@ -685,6 +694,22 @@ def _gate_run(tmp_path: Path, *targets: str) -> str:
     )
 
 
+def _without_guard_completion(command: list[str]) -> list[str]:
+    """Normalize only the fresh completion assignment, retaining exact target checks."""
+    if command[0] != "make":
+        return command
+    assignments = [
+        arg for arg in command if arg.startswith("GE_PRE_PUSH_TEMP_GUARD_DONE=")
+    ]
+    assert len(assignments) <= 1
+    for assignment in assignments:
+        completion = Path(assignment.split("=", 1)[1])
+        assert completion.is_absolute()
+        assert completion.parent.name.startswith("ge-prepush-contracts-")
+        assert not completion.parent.exists()
+    return [arg for arg in command if arg not in assignments]
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],
@@ -711,6 +736,7 @@ def _hook_make_calls_for_change(
     base_file_text: dict[str, str] | None = None,
     empty_input: bool = False,
 ) -> tuple[list[str], str]:
+    """Build a pushed repository with the real hook's tooling dependencies."""
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -724,12 +750,7 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    for script in (
-        "run_touched_tests.py",
-        "coverage_map.py",
-        "review_receipt.py",
-        "suite_lock.py",
-    ):
+    for script in HOOK_TOOLING_FILES:
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
@@ -909,7 +930,10 @@ def _hook_make_calls_for_change(
             timeout=5,
         )
     raw_calls = (
-        [json.loads(line) for line in command_log.read_text().splitlines()]
+        [
+            _without_guard_completion(json.loads(line))
+            for line in command_log.read_text().splitlines()
+        ]
         if command_log.exists()
         else []
     )
@@ -1407,7 +1431,7 @@ def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
         append_paths=("scripts/run_touched_tests.py",),
         capture_all=True,
     )
-    assert calls[0] == "make <contracts> <lint-py> <type-py> <lint-web>"
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
     assert "<cli/tests>" in calls[-1]
 
 
@@ -1724,12 +1748,7 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in (
-        "run_touched_tests.py",
-        "coverage_map.py",
-        "review_receipt.py",
-        "suite_lock.py",
-    ):
+    for script in HOOK_TOOLING_FILES:
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     repo = tmp_path / "repo"
@@ -1862,12 +1881,7 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in (
-        "run_touched_tests.py",
-        "coverage_map.py",
-        "review_receipt.py",
-        "suite_lock.py",
-    ):
+    for script in HOOK_TOOLING_FILES:
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
@@ -1907,9 +1921,12 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     )
 
     assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines() == [
-        "contracts",
-        f"-f {tooling / 'Makefile'} contracts",
+    assert [
+        _without_guard_completion(["make", *shlex.split(line)])
+        for line in log.read_text().splitlines()
+    ] == [
+        ["make", "contracts"],
+        ["make", "-f", str(tooling / "Makefile"), "contracts"],
     ]
 
 

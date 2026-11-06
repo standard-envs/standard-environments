@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
 import type { TrialOutcomeCounts, VoidTrial } from "@/data/run-groups-client";
@@ -21,9 +21,9 @@ export function VoidTrialLinks({ trials }: { readonly trials: readonly VoidTrial
     <ul aria-label="Void trials" className="grid gap-0.5 text-[10.5px]">
       {trials.map((trial) => (
         <li key={trial.trialId} className="flex flex-wrap gap-2">
-          <Link href={`/trials/${trial.trialId}`} className="text-warn hover:underline">
+          <RowLink href={`/trials/${trial.trialId}`} className="text-warn hover:underline">
             {trial.outcome} trial {trial.trialId.slice(0, 8)}
-          </Link>
+          </RowLink>
           <span className="text-muted">{trial.exceptionType ?? "no exception recorded"}</span>
           {trial.rerun ? <span className="text-faint">rerun started</span> : null}
           {trial.regraded ? <span className="text-faint">regraded</span> : null}

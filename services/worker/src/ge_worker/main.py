@@ -149,6 +149,7 @@ async def serve(settings: WorkerSettings) -> None:
         )
         await listener.start()
         if listener.connected:
+            # Initial connect skips reconnect callbacks; the wake test covers it.
             worker_wakes.resync()
         # One control worker per deployment, on any host: two race on Studio loads.
         if "control" in queues:

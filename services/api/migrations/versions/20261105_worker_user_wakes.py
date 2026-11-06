@@ -3,13 +3,15 @@
 from alembic import op
 
 revision = "6b8e2a41c9f0"
-down_revision = "acc71bf3f720"
+down_revision = "8494e917aa03"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
     """Notify the existing user subject when the owner's active flag commits."""
+    # The shipped LIVE_TABLES migration cannot add triggers to existing databases;
+    # its generated insert/delete trigger is also unnecessary for suspension wakes.
     op.execute("""
         CREATE FUNCTION live_change_users() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN

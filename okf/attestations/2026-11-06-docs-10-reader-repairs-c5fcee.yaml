@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-reader-repairs"
+  at: "2026-11-06T02:32:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged reader and block navigation; ran 93 focused tests, reproduced the historical-slug anchor defect and verified 22 contribution tests after the fix, plus scoped ESLint and TypeScript."
+  details: "Preserved canonical and alias passage selection, nested discussion controls and the updated reader follow behavior."

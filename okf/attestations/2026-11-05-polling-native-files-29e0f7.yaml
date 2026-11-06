@@ -1,0 +1,105 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T17:26:09Z"
+  kind: reread
+  status: pass
+  method: "Read only the VM live-publication section, run-submission relay pointer and AGY blocker, and Task QA mailbox paragraph against current vm.py and restored AGY mailbox code. The rest of each note was not re-read. Baselines were measured after the draft by executing preserved main source 84272b6d03f577d52bb2fa690b6f604ec20ec65e; strict preimplementation performance verification is unverified."
+  details: "VM/native focused tests: 7 passed; scoped Ruff, vm.py mypy and uv lock --check pass. Three Mac repetitions: 2 to 0 idle scans per 2.15 seconds; all 26 relayed steps equal with the fallback transcript clock fixed. Actual Linux Recommended watcher create/rename/content/log/exclusion probe passed in execution ge-native-mailbox-probe-20261105-qg9bs, whose later AGY transport step failed. Barrier execution ge-native-mailbox-probe-20261105-vcl7b proved no host-response event in the child second wait; response became readable after its two-second test deadline (2.0775 seconds). AGY code/tests/helper changes reverted. Logs retained under .notes/native-files; disposable Cloud Run job deleted. Image dependency closure exported and checked; no rebuilt image or deployed Harbor phase is claimed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T17:26:09Z"
+  kind: reread
+  status: pass
+  method: "Read only the VM live-publication section, run-submission relay pointer and AGY blocker, and Task QA mailbox paragraph against current vm.py and restored AGY mailbox code. The rest of each note was not re-read. Baselines were measured after the draft by executing preserved main source 84272b6d03f577d52bb2fa690b6f604ec20ec65e; strict preimplementation performance verification is unverified."
+  details: "VM/native focused tests: 7 passed; scoped Ruff, vm.py mypy and uv lock --check pass. Three Mac repetitions: 2 to 0 idle scans per 2.15 seconds; all 26 relayed steps equal with the fallback transcript clock fixed. Actual Linux Recommended watcher create/rename/content/log/exclusion probe passed in execution ge-native-mailbox-probe-20261105-qg9bs, whose later AGY transport step failed. Barrier execution ge-native-mailbox-probe-20261105-vcl7b proved no host-response event in the child second wait; response became readable after its two-second test deadline (2.0775 seconds). AGY code/tests/helper changes reverted. Logs retained under .notes/native-files; disposable Cloud Run job deleted. Image dependency closure exported and checked; no rebuilt image or deployed Harbor phase is claimed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T17:26:09Z"
+  kind: reread
+  status: pass
+  method: "Read only the VM live-publication section, run-submission relay pointer and AGY blocker, and Task QA mailbox paragraph against current vm.py and restored AGY mailbox code. The rest of each note was not re-read. Baselines were measured after the draft by executing preserved main source 84272b6d03f577d52bb2fa690b6f604ec20ec65e; strict preimplementation performance verification is unverified."
+  details: "VM/native focused tests: 7 passed; scoped Ruff, vm.py mypy and uv lock --check pass. Three Mac repetitions: 2 to 0 idle scans per 2.15 seconds; all 26 relayed steps equal with the fallback transcript clock fixed. Actual Linux Recommended watcher create/rename/content/log/exclusion probe passed in execution ge-native-mailbox-probe-20261105-qg9bs, whose later AGY transport step failed. Barrier execution ge-native-mailbox-probe-20261105-vcl7b proved no host-response event in the child second wait; response became readable after its two-second test deadline (2.0775 seconds). AGY code/tests/helper changes reverted. Logs retained under .notes/native-files; disposable Cloud Run job deleted. Image dependency closure exported and checked; no rebuilt image or deployed Harbor phase is claimed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T19:57:22Z"
+  kind: reread
+  status: pass
+  method: "Read the VM publication paragraph against vm.py, TrialWatcher.watch_job, NativeTailResult and LiveTrialPublisher.drain; the remainder of the note was not re-read. Reviewed native race, raw/Codex burst, unfinished-turn and runtime-failure regression output."
+  details: "Current input drains before the next native wait; fully read unfinished turns stop projecting until another event. Native parent-stat/subscription races retry safely. Ninety-three directly affected tests and four-source mypy plus scoped Ruff passed; no new hosted or deployed evidence."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T20:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body text for watchfiles, native publication, mailbox, ge-core, uv.lock and AGY and inspected the matching lines; the rest of these notes was not re-read. This branch adds the already-locked watchfiles version to the ge-core runtime dependency closure and changes VM publication; Harbor pins, WorkOS setup, Pants behavior and the retained AGY mailbox transport are unchanged."
+  details: "Full-branch impact names these notes through task-qa, ge-core pyproject and uv.lock; no security, Pants or other whole-note verification is claimed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T21:15:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the Live publication from the agent VM section against VmLivePublication.tick/run, TrialWatcher.watch_job and LiveTrialPublisher drain/tail handoff. Other sections were not re-read. Applied ce-noslop to added comments, docstrings and documentation."
+  details: "Local trial failures are reported after siblings finish and successful relay output flushes before failure-only backoff. Newly committed exhausted agent cursors receive one verifier handoff; pending Codex input still waits for an event. Three original-source red cases, fourteen focused candidate cases, scoped Ruff and three-source mypy recorded; no new provider or deployed evidence."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T22:35:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM publication section against VmLivePublication, TrialWatcher and LiveTrialPublisher drain and fallback; the rest of the note was not re-read."
+  details: "Explicitly mark strict preimplementation performance verification unverified. Post-draft comparisons retain their recorded scope; startup and one-wake raw, Codex and no-rollout fallback cases pass, including an empty first bounded chunk."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-06T01:04:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Live publication from the agent VM section against VmLivePublication, TrialWatcher, LiveRelayPush, and run_phase; the rest of the note was not re-read. Applied ce-noslop to added prose."
+  details: "Transient discovery and relay reads retry, cancellation joins the watcher before relay and cleanup, and source events coalesce for one second. The local repeated Codex append experiment measured 42 to 4 total writes and 20 to 1 batch writes with 20 equal ordered messages; OS cache and hosted latency were not controlled. Strict preimplementation verification of the original draft remains unverified."

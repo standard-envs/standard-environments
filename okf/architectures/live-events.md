@@ -14,7 +14,11 @@ sources:
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
+  - resource: "packages/ge-core/src/ge_core/ports/identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/worker/src/ge_worker/schedules.py"
   - resource: "services/worker/src/ge_worker/workflows/dispatcher.py"
@@ -33,11 +37,19 @@ covers:
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
+  - "services/api/tests/test_live_operator_authorization.py"
+  - "services/api/tests/test_live_changes.py"
+  - "packages/ge-core/src/ge_core/ports/identity.py"
+  - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
+  - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/lib/api-transport.ts"
+  - "web/src/lib/api-transport.test.ts"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/eslint.config.mjs"
   - "services/api/src/ge_api/routers/trials.py"
@@ -136,11 +148,14 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
   heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
   A hidden tab holds no stream; showing it reopens the stream and re-reads once.
-- A stream carries only subject names ("this changed"), never data. Access is checked once,
-  when the tab subscribes, with the read rules Zero and REST use (`sync_reads`). A subject
-  the viewer may not read is dropped from the stream without an error, so that page simply
-  hears nothing for it; every re-read still goes through REST, so a viewer who loses access
-  gets the REST refusal on the next read. A per-user subject is only ever the viewer's own.
+- A stream carries only subject names ("this changed"), never data. Resource access is
+  checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
+  Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
+  demotion removes them from the open stream. An operator-bearing stream whose identity
+  becomes inactive, deleted or tombstoned loses all subscriptions. Revocation discards
+  private notices silently, leaving the existing
+  heartbeat cadence intact so a frame or connection closure cannot reveal private write
+  timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.
 - The run launcher reads lane readiness when it opens, on window focus, and on submit, and
   the API still refuses a launch on a lane that is not ready.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
@@ -176,20 +191,38 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
-migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
-(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
+columns gets only the insert-and-delete trigger. The standalone migration `cbcb6d8445ff`
+sends `community` from `custom_benchmarks` only for a row that is or was public
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
+migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
+worker's `users` function and update trigger described below.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
+| `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
+| `docs` | none | any signed-in viewer: publication and public contributions |
+| `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
+`user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
+`job_submissions`, for harbor runs only, and `run_groups`, on an update of `finished_at` or `purged_at` in the first, and
+on the second's five `LIVE_TABLES` columns: a settled group has no `run_group:` subscription, and
+a task deletion shrinks a group in a commit after its runs have gone. Run lists subscribe to it,
+and keep `job:` or `run_group:` subjects for rows still moving, so a list re-reads at most once
+per finished run plus once per move of a row it shows. A list filtered to an active status or
+sorted by status stays on `user`: a run starting adds a row to the first and reorders the second,
+which `user_runs` leaves out and a listed job cannot announce for a row off the page. `finished_at` is the last write of a run's
+end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
+only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
+it listens only while its gate is active.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
@@ -200,7 +233,7 @@ skill2env generation's in-flight work is its job's row, so its `stage` wakes not
 `PLUGIN_USE_SOURCES`, so a later source needs its triggers in its own migration. The 20261103
 subject functions are left as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
 one notice. `activity` names no row, so the owner check its REST read makes
-(`/admin/activity`) is also made at subscribe.
+(`/admin/activity`) is also made at subscribe and revalidated on changed batches or resync.
 
 ## API: one stream per tab
 
@@ -209,8 +242,40 @@ listener calls `live_wakes.resync` after a reconnect (notices may have been lost
 down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
-subjects it kept, then one `data:` frame per batch of changed subjects. After a frame it holds
-`BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
+subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
+come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
+headers before ready and each changed batch or resync. One credential check runs at a time;
+additional private wakes coalesce and are checked again before delivery.
+The returned account must match the original viewer, and subjects can only be removed from
+the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
+local dev-header simulation still uses its effective fixture role. A revoked or expired
+stream cannot regain subjects; it needs a new connection with fresh credentials.
+
+This uses the same credential and account policy as a fresh request. The API receives
+Authorization or development identity headers; the web bridge turns a browser's AuthKit
+session into an Authorization bearer before forwarding. API-key authentication may update
+its usage timestamp once per five minutes. OIDC verifies JWT signature and expiry with
+cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may
+update signed email or recover missing WorkOS profile fields under its five-minute claim
+cooldown. Streams do not refresh browser credentials or ask WorkOS whether a session was
+logged out; fresh-request authentication does not introspect remote session state either.
+An unavailable signing-key discovery fails ordinary authentication closed. On an already
+admitted stream it remains distinct from an invalid credential: private notices wait while
+one check retries after failure-only backoff (30 seconds, doubling to at most 120 seconds).
+The heartbeat and admitted public notices continue independently of that check. Public
+notices on a stream admitted with privileged subjects first check that its account is active;
+they do not wait for credential discovery. If initial privileged verification is slow,
+the stream can first announce only the public subjects, then announce the verified full set.
+Revoked subjects and queued changes leave `LiveWakes` together. Each stream snapshots
+changed subjects, resync and shared-timer heartbeat intent separately. A private notice
+queued during account lookup may leave a stale wake after revocation, but only explicit
+heartbeat intent emits a heartbeat; pending public changes, resync and timer intent survive.
+Ordinary public-only streams and heartbeats perform no principal lookup after admission.
+A route regression disables authentication after admission and verifies public ready,
+change and resync frames still arrive. A stream that loses
+all subjects stays open for opaque heartbeats. After a data frame it holds
+`BATCH_SECONDS` before the next data frame so a burst of writes is one re-read; heartbeats
+remain independent of that one-shot batch wait. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
 runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
@@ -230,10 +295,12 @@ Each Docker subprocess races completion, that cancellation wait and its deadline
 Cancellation stops the process group during base checks, builds and certification.
 Before composition, a listener availability check defers an unstarted build without
 charging its launch attempt. Listener loss or worker shutdown during a Docker wait
-stops and reaps the subprocess, then uses the charged attempt's normal retry budget.
-An exhausted attempt fails both the job and its build spec; the original start time
-is retained. Reconnection subscribes every channel before enabling retries to read
-fresh state, including changes committed while the listener was disconnected.
+stops and reaps the subprocess. The worker locks the job and checks committed cancellation
+and owner suspension; either cancels the job and leaves the shared spec pending.
+Otherwise the charged attempt uses its normal retry budget. An exhausted attempt fails
+both the job and its build spec; the original start time is retained. Reconnection
+subscribes every channel before enabling retries to read fresh state, including changes
+committed while the listener was disconnected.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
 
@@ -241,13 +308,21 @@ for later work; Zero's authorization timers remain unchanged.
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
-invalidates that key when one changes; falsy subjects subscribe to nothing, which is how a
+re-reads that key when one changes, through one gate per key, held only while a re-read runs or
+waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
+heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
 pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
+
+For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
+verified access token's `exp` with one deadline independent of private writes. A fresh
+stream request passes through AuthKit again; the browser re-reads after reconnection.
+The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
+development-identity, other API requests and other streams retain their existing lifetime.
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
@@ -331,8 +406,10 @@ authorization and durable evidence rules.
    subject events. CLI model listing has its own 30 s schedule.
    Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
    through the durable awaiter; the remaining waiters still need conversion.
-7. `packages/ge-core/src/ge_core/live/vm.py` rescans Harbor output before publishing
-   live deltas. The Batch runner sets this `live_poll_seconds` interval to 1 s.
+7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
+   before its initial Harbor snapshot, drains each changed transcript and takes a final
+   snapshot at completion. Successful publication waits for an event; only failure arms
+   retry backoff. The AGY mailbox boundary below remains separate.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
    Linux Cloud Run gVisor probe showed that host writes do
@@ -468,5 +545,15 @@ contention proof.
 
 The list records source owners and removal gates, not test or runtime totals. Rule 11 in
 `CLAUDE.md` defines the permitted waits for failure backoff, leases and heartbeats,
+one-shot deadlines and expiry, after-event batching and safety sampling.
 one-shot deadlines and expiry, after-event batching and safety sampling. Inventory taken
 at SE `origin/main` 409cd8376 (2026-11-05). Parked by Dave; no PRs, no code.
+
+## Documentation changes
+
+Documentation tables notify the shared `docs` reader subject after a publication
+or public contribution commits. Private draft writes notify `docs_drafts`, admitted
+only for Admin and Dev operators, with event-driven revalidation for open subscriptions.
+Comment events follow their stored, immutable
+audience, so publication does not expose a draft-created thread. Both subjects reuse
+the tab's existing SSE stream. The page API is now available; the reader is a later layer.

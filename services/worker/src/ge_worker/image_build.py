@@ -462,7 +462,20 @@ async def process_image_build(
                 wait_cancelled=wait_cancelled,
             )
         except WorkerWakesUnavailable as exc:
-            # The cancellation wait runs after _run has spawned its child.
+            # key_share without read=True emits FOR NO KEY UPDATE: it fences writes
+            # while allowing foreign-key references to the job.
+            await session.refresh(
+                job,
+                attribute_names=["workflow_run_id", "status", "cancel_requested_at"],
+                with_for_update={"key_share": True},
+            )
+            if job.workflow_run_id != run_id or job.status is not RunStatus.RUNNING:
+                raise store.StaleRun(
+                    f"image_build job {job.job_id} changed run after listener loss"
+                ) from None
+            if job.cancel_requested_at is not None or await cancel_requested():
+                await store.ack(session, job, status=RunStatus.CANCELLED)
+                return LiveStreamState.CANCELLED
             raise ImageBuildJobError(f"WorkerWakesUnavailable: {exc}") from exc
         if result.spec.digest != row.spec_digest:
             raise ImageBuildJobError(

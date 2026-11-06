@@ -1,0 +1,17 @@
+.docs-editor .bn-container {
+  --bn-colors-editor-background: var(--background);
+  --bn-colors-editor-text: var(--foreground);
+  --bn-font-family: inherit;
+}
+
+.docs-editor .bn-editor {
+  padding-inline: 40px 16px;
+  min-height: 55vh;
+}
+
+.docs-editor .bn-container [role="dialog"],
+.bn-suggestion-menu,
+.bn-toolbar,
+.bn-menu-dropdown {
+  z-index: 100;
+}
