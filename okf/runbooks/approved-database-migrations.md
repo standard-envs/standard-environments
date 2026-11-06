@@ -20,6 +20,9 @@ sources:
 covers:
   - ".github/workflows/migrate-database.yml"
   - "infra/control-plane/dev/github_migrations.tf"
+  - "infra/main-vm/require-migration-head.sh"
+  - "packages/ge-core/tests/test_migration_head_guard.py"
+  - "packages/ge-core/tests/test_migration_ci_query.py"
 verified:
   by: "migrate-in-process-fixes"
   at: "2026-09-30T23:13:43Z"
@@ -61,7 +64,9 @@ who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job r
 any other actor, ref, or rerun. `infra/main-vm/require-migration-head.sh` rechecks that the commit is `main`, or one
 `main` has moved past whose migrations versions tree, schema revision and Zero publication
 list (`services/zero/publication.json`) still match `main`'s (GitHub queued runs 15-30 minutes on 2026-10-19 while later merges landed), and
-requires a successful push-triggered CI run for the exact SHA, before loading the private
+selects the newest completed push-triggered CI run for the exact SHA and `main` branch
+from returned metadata, requiring success without the optional API status filter,
+before loading the private
 dependency credential or installing dependencies, again immediately before authenticating
 to GCP, and once more before upgrading. A newer migration on `main` refuses the run and
 is applied by its own commit's run. A merge's release waits on
