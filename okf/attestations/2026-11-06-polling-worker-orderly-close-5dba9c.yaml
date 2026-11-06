@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-orderly-close"
+  at: "2026-11-06T07:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read listener shutdown and worker wake routing against the real listener and fake connection regression; other sections and deployment were not reverified."
+  details: "Orderly close explicitly disconnects subscribed waiters before removing the termination listener."

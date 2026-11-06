@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python-main"
+  at: "2026-11-06T09:00:51Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the Python-only inventory and ledger against merged Worker changes; other syntax and automatic gate integration were not reviewed."
+  details: "Worker replaced image-compose cancellation polling; the reviewed Python inventory now has 104 identities and 113 occurrences."
