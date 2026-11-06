@@ -64,7 +64,7 @@ def yaml_run_commands(source: str) -> str:
             value = scalar[1]
             if value.startswith('"'):
                 with contextlib.suppress(json.JSONDecodeError):
-                    value = json.loads(value)
+                    value = json.JSONDecoder().raw_decode(value)[0]
             elif value.startswith("'") and value.endswith("'"):
                 value = value[1:-1].replace("''", "'")
             with contextlib.suppress(ValueError):
@@ -72,7 +72,7 @@ def yaml_run_commands(source: str) -> str:
                 if (
                     len(args) >= 3
                     and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
-                    and args[1] == "-c"
+                    and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", args[1])
                 ):
                     lines.append(args[2] + "\n")
                     continue
@@ -220,6 +220,18 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
         return sites
     lines = source.splitlines()
     for index, line in enumerate(lines):
+        flow = re.fullmatch(r"\s*healthcheck:\s*\{(.*)\}\s*(?:#.*)?", line)
+        if flow:
+            fields = dict(
+                re.findall(r"\b(test|interval|disable):\s*(\[[^]]*\]|[^,}]+)", flow[1])
+            )
+            test = fields.get("test", "").strip()
+            disabled = fields.get("disable", "").strip().lower() == "true"
+            none = re.fullmatch(r"\[\s*(['\"]?)NONE\1\s*\]", test, re.I)
+            if test and not disabled and not none:
+                symbol = f"healthcheck[{fields.get('interval', '30s').strip()};{test}]"
+                sites[Site(path, symbol, "healthcheck")] += 1
+            continue
         match = re.fullmatch(r"(\s*)healthcheck:\s*(?:#.*)?", line)
         if not match:
             continue
@@ -282,14 +294,21 @@ def terraform_sites(path: str, source: str) -> Counter[Site]:
     return sites
 
 
-def configuration_source(source: str, *, javascript: bool) -> str:
+def configuration_source(source: str, *, javascript: bool, suffix: str) -> str:
     """Ignore comments while retaining quoted deployment values."""
     if javascript:
         return mask_javascript(source, strings=False)
+    comments = r"#[^\n]*"
+    if suffix == ".tf":
+        comments += r"|//[^\n]*|/\*[\s\S]*?\*/"
+    elif suffix == ".timer":
+        comments += r"|(?m:^\s*;[^\n]*)"
     return re.sub(
-        r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|#[^\n]*",
+        r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|" + comments,
         lambda match: (
-            re.sub(r"[^\n]", " ", match[0]) if match[0].startswith("#") else match[0]
+            match[0]
+            if match[0].startswith(("'", '"'))
+            else re.sub(r"[^\n]", " ", match[0])
         ),
         source,
     )
@@ -347,34 +366,51 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
         commands = toml_commands(source)
         if commands != [source]:
             config_source += "\n" + "\n".join(commands)
-    config = configuration_source(config_source, javascript=javascript)
+    config = configuration_source(config_source, javascript=javascript, suffix=suffix)
     code = mask_javascript(source) if javascript else config
     if suffix in {".yaml", ".yml", ".toml", ".tf"}:
         code = mask_configuration_strings(config)
-    elif suffix == ".sh" or not suffix:
+    elif suffix == ".sh" or not suffix or suffix == ".Dockerfile":
         code = mask_shell(config)
     if javascript:
         config = mask_types(config, code)
         code = mask_types(code, code)
+    literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
     for name in CONFIG_NAMES:
         for match in re.finditer(
-            rf"\b{re.escape(name)}['\"]?\s*(?::|=(?!=))\s*['\"]?([^\s,'\";}}]+)", config
+            rf"\b{re.escape(name)}['\"]?\s*(?::|=(?!=))\s*" + literal, config
         ):
+            value = next(group for group in match.groups() if group is not None)
             if code[
                 match.start() : match.start() + len(name)
-            ] == name and config_enabled(name, match[1]):
+            ] == name and config_enabled(name, value):
                 sites[Site(path, name, "polling-config")] += 1
         for match in re.finditer(
-            rf"\bname:\s*['\"]?{re.escape(name)}['\"]?\s*\n\s*value:\s*['\"]?([^\s,'\";}}]+)",
+            rf"\bname:\s*['\"]?{re.escape(name)}['\"]?\s*\n\s*value:\s*" + literal,
             config,
         ):
+            value = next(group for group in match.groups() if group is not None)
             if code[match.start() : match.start() + 5] == "name:" and config_enabled(
-                name, match[1]
+                name, value
             ):
                 sites[Site(path, name, "polling-config")] += 1
-        for match in re.finditer(
-            rf"(?im)^\s*ENV\s+{re.escape(name)}\s+['\"]?([^\s,'\";}}]+)", config
-        ):
-            if config_enabled(name, match[1]):
-                sites[Site(path, name, "polling-config")] += 1
+        if Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
+            for match in re.finditer(
+                rf"(?im)^[ \t]*ENV[ \t]+{re.escape(name)}[ \t]+" + literal, config
+            ):
+                value = next(group for group in match.groups() if group is not None)
+                if code[
+                    match.start() : match.start() + len(match[0].lstrip())
+                ].lstrip().startswith("ENV") and config_enabled(name, value):
+                    sites[Site(path, name, "polling-config")] += 1
+        if javascript:
+            for match in re.finditer(
+                rf"\bprocess\.env\[['\"]{re.escape(name)}['\"]\]\s*=(?!=)\s*" + literal,
+                config,
+            ):
+                value = next(group for group in match.groups() if group is not None)
+                if code[
+                    match.start() : match.start() + len("process.env")
+                ] == "process.env" and config_enabled(name, value):
+                    sites[Site(path, name, "polling-config")] += 1
     return sites

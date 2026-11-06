@@ -453,6 +453,15 @@ def test_compose_candidates_fail_real_cli_without_ledger_rows(tmp_path):
     )
     clean = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert clean.returncode == 0, clean.stdout + clean.stderr
+    compose.write_text(
+        'services:\n  web:\n    environment:\n      WATCHFILES_FORCE_POLLING: "false "\n'
+        "    healthcheck: {test: [CMD, curl, /ready], interval: 5s}\n"
+        "    command: bash -ec 'while true; do sleep 5; done'\n"
+    )
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1
+    for candidate in ("WATCHFILES_FORCE_POLLING", "healthcheck", "shell-loop-sleep"):
+        assert candidate in result.stdout
 
 
 def test_workflow_metadata_cannot_change_heredoc_shell_parsing():
@@ -496,3 +505,72 @@ def test_compose_multiline_shell_command_list():
         "        while :; do sleep 1; done\n"
     )
     assert sum(configuration_sites("infra/compose.yaml", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "path,source,count",
+    [
+        ("mise.toml", '[env]\nWATCHFILES_FORCE_POLLING = ""\n', 1),
+        ("infra/job.yaml", 'WATCHFILES_FORCE_POLLING: "false "\n', 1),
+        ("infra/job.yaml", 'WATCHFILES_FORCE_POLLING: " true "\n', 1),
+        ("infra/job.yaml", 'WATCHFILES_FORCE_POLLING: "false"\n', 0),
+        ("images/demo/Dockerfile", 'ENV WATCHFILES_FORCE_POLLING ""\n', 1),
+        ("images/demo/dev.Dockerfile", 'RUN echo "WATCHFILES_FORCE_POLLING=true"\n', 0),
+        (
+            "scripts/demo.js",
+            "const help = `\nENV WATCHFILES_FORCE_POLLING true\n`;\n",
+            0,
+        ),
+        ("scripts/demo.js", 'process.env["WATCHFILES_FORCE_POLLING"] = "true";\n', 1),
+        (
+            "infra/demo.tf",
+            "// WATCHFILES_FORCE_POLLING=true\n/* WATCHFILES_FORCE_POLLING=true */\n",
+            0,
+        ),
+        ("infra/demo.timer", "; WATCHFILES_FORCE_POLLING=true\n", 0),
+    ],
+)
+def test_reviewed_literal_settings_and_comments(path, source, count):
+    """Settings use full literal values while examples and comments stay inert."""
+    assert sum(configuration_sites(path, source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "command,count",
+    [
+        ("bash -ec 'while true; do sleep 5; done'", 1),
+        ("\"sh -c 'while true; do sleep 5; done'\" # worker", 1),
+        ('["sh", "-c", "while true; do sleep 5; done"]', 1),
+        ('["sh", "-c", "echo ready"]', 0),
+    ],
+)
+def test_compose_shell_invocation_forms(command, count):
+    """Scalar and array shell invocations retain executable scripts."""
+    assert (
+        sum(
+            configuration_sites(
+                "infra/compose.yaml", f"services:\n  web:\n    command: {command}\n"
+            ).values()
+        )
+        == count
+    )
+
+
+@pytest.mark.parametrize(
+    "health,count",
+    [
+        ("{test: [CMD, curl, /ready], interval: 5s}", 1),
+        ("{test: [NONE], interval: 5s}", 0),
+        ("{test: [CMD, curl, /ready], disable: true}", 0),
+    ],
+)
+def test_compose_flow_healthcheck(health, count):
+    """Flow healthcheck mappings retain actual probes and disabled controls."""
+    assert (
+        sum(
+            configuration_sites(
+                "infra/compose.yaml", f"services:\n  web:\n    healthcheck: {health}\n"
+            ).values()
+        )
+        == count
+    )

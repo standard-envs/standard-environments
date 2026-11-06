@@ -26,3 +26,10 @@
   status: pass
   method: "Read the YAML command extraction and runbook against workflow heredoc and Compose shell-entrypoint controls, including the real identity-sync ledger row; compared all four inventories."
   details: "Separate workflow command blocks from YAML metadata before shell parsing while preserving recognized Compose commands."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T12:27:38Z"
+  kind: reread
+  status: pass
+  method: "Read the configuration scanner and runbook against Docker Compose config output, installed watchfiles default logic, Terraform and timer comment controls, and literal JavaScript environment and Dockerfile tests; compared all four inventories."
+  details: "Recognize supported literal settings, shell commands and flow healthchecks while masking format comments and examples."

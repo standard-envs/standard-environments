@@ -69,8 +69,9 @@ commands and deployment schedules belong to the configuration selection.
 YAML run/Compose commands, Terraform scheduler resources, repeating systemd timers
 and Compose health probes. Quoted Compose environment-list assignments and scalar
 `sh -c` commands are decoded; quoted descriptions do not enable settings. Actual
-quoted keys and executable command substitutions remain visible. YAML shell
-commands are scanned separately from metadata and each other. Disabled probes
+quoted keys, literal JavaScript environment assignments and executable command
+substitutions remain visible. YAML shell commands are scanned separately from
+metadata and each other. Compose flow healthchecks are counted; disabled probes
 are excluded. Each schedule/probe identity retains its cadence so changing
 it requires review. These are syntax candidates: state-checking timers remain
 outstanding debt, while resource sampling and isolated proof controls retain
