@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-cli-review"
+  at: "2026-11-05T20:58:10Z"
+  kind: reread
+  status: pass
+  method: "Read only the CLI listing consumer and verification paragraphs against the real request producer, event-test fixture, notice/claim barriers and existing listing writer. A controlled 600 ms hermetic operation delay fails the original 500 ms budget and passes the revised ten-second request deadline; data parity and no-idle-read assertions remain. Other worker flows, provider behavior, deployment and the rest of the note were not re-verified."
+  details: "Test synchronization now observes the committed notice and real claim before writer release; production deadlines and architecture are unchanged."

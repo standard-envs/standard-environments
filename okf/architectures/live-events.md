@@ -46,6 +46,7 @@ covers:
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
+  - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
   - "web/src/lib/api-transport.ts"
@@ -304,6 +305,22 @@ committed while the listener was disconnected.
 There is no idle state timer or new reconcile in this path. Other worker waits remain
 for later work; Zero's authorization timers remain unchanged.
 
+The same worker listener also subscribes to private `ge_worker_queues` notices.
+The CLI listing consumer registers `queue:cli-model-listing` before reading its
+durable JSON requests and drains again after reconnect. Its SQL trigger notifies
+inserts, deletions and changes to `requested`, including lease claims and results.
+The browser listener does not subscribe to this channel. Only an enabled control
+worker runs listings; its original writer still checks the credential and secret
+before saving. Each batch leases at most one request per principal and waits for
+that principal's active leases to end before claiming another. Claimers lock the
+principal before taking a fresh eligibility snapshot. Empty queues wait
+for a notice, reconnect or shutdown; blocked requests wait for their principal's
+latest active lease expiry, and failed database operations back off.
+The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
+ready request into bounded failure recovery. A plain read would repeatedly schedule
+zero delay; skipping the row would wait indefinitely after an unchanged unlock,
+which emits no notice.
+
 ## Browser: one EventSource, many queries
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
@@ -403,7 +420,8 @@ authorization and durable evidence rules.
 6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
    image and image-publication state remains pending; job status and cancellation reads
    are also repeated by other worker activities. Image-build cancellation now waits on
-   subject events. CLI model listing has its own 30 s schedule.
+   subject events. CLI model listing drains on committed queue notices and reconnect,
+   with actual lease deadlines and failure backoff in place of its former schedule.
    Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
    through the durable awaiter; the remaining waiters still need conversion.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications

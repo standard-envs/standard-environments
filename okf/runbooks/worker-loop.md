@@ -402,10 +402,7 @@ namespace, and on the control queue it creates or updates the Schedules
 (`schedules.housekeeping`; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
 disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
-`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the 30-second
-`cli-model-listing`, which claims users' requested model lists only where
-`GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM, and runs at most
-`GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) a pass, and the five-minute `round-registry`,
+`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
 which records complete community rounds under stored ids) and starts the dispatcher. The API
 starts each repository import's `RepoImportWorkflow` on the import queue, which reads the import's
 task folders one activity each (`okf/architectures/repo-imports.md`); the control worker only
@@ -415,6 +412,24 @@ verifier image parity, and takes an instance lock on the host queue when it serv
 gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the log. The control
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
+
+The control worker runs the CLI listing consumer only where
+`GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM. It subscribes to the private
+`ge_worker_queues` channel before reading durable requests, drains at startup and
+listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
+(2) claims per pass through the existing writer. Committed inserts, deletions and
+`requested` changes wake it, including credential replacement, claims and results.
+An empty queue holds no database session or timer. Pending leases wake at their
+earliest actual expiry; database failures and row contention back off from one to
+30 seconds. Claims keep ten-minute leases, two attempts and existing credential
+refresh and write fences. Startup removes the retired `cli-model-listing`
+Schedule; its activity method remains for old workflow histories. No stored-model
+TTL scan is added, and the dispatcher's full-pass timer remains pending conversion.
+CLI queue integration checks observe the committed notice and real claim before
+releasing the writer. An existing-row request test drains earlier notices through
+a committed marker before checking the request update's notice and claim. One
+ten-second test deadline stays below the retired
+30-second cadence without imposing a subsecond CLI completion requirement.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. New histories call `job_prepare_once` for one look at the

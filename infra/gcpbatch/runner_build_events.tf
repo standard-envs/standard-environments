@@ -55,6 +55,8 @@ resource "google_pubsub_topic_iam_member" "cloud_build_publishes_events" {
   member = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
 }
 
+# A non-default build identity needs publisher on its custom topic.
+# The grant is host-scoped; the subscriber bounds untrusted hint work.
 resource "google_pubsub_topic_iam_member" "runner_build_publishes_events" {
   for_each = var.runner_build_event_instances
   topic    = google_pubsub_topic.runner_build_events[each.key].name
