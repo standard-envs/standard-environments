@@ -522,6 +522,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Each caller's orgs, and their own email among the members.
         or path == "/orgs"
         or path.startswith("/orgs/")
+        or path == "/docs"
+        or path.startswith("/docs/")
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {

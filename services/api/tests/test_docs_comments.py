@@ -101,6 +101,75 @@ async def test_comments_preserve_earlier_text_and_hide_private_threads(client, u
     assert unresolved["total"] == 1
 
 
+@pytest.mark.parametrize(
+    ("original", "changed", "start", "status"),
+    [
+        ("alpha beta", "alpha  beta", 6, "earlier"),
+        ("alpha  beta", "alpha beta", 7, "earlier"),
+        ("alpha beta", "alpha beta  ", 6, "current"),
+    ],
+)
+async def test_whitespace_edits_preserve_only_valid_selection_offsets(
+    client, users, original, changed, start, status
+):
+    """Whitespace changes cannot make a stale quote offset appear current."""
+    page = await create(client, blocks=[block(original)])
+    await publish(client, page)
+    selected = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "block_id": "intro",
+            "quote": "beta",
+            "start": start,
+            "end": start + 4,
+            "body": "Selected",
+        },
+    )
+    assert selected.status_code == 200, selected.text
+    block_comment = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "block_id": "intro",
+            "body": "Whole block",
+        },
+    )
+    assert block_comment.status_code == 200, block_comment.text
+    updated = await edit(client, page, blocks=[block(changed)])
+    await publish(client, updated)
+    response = await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    by_body = {item["body"]: item for item in response.json()["items"]}
+    assert by_body["Selected"]["anchor_status"] == status
+    assert by_body["Selected"]["original_text"] == original
+    assert by_body["Selected"]["start"] == start
+    assert by_body["Whole block"]["anchor_status"] == "current"
+
+
+async def test_queue_uses_each_pages_own_current_revision(client, users):
+    """An operator queue compares each thread with its own page's draft."""
+    first = await create(client, slug="first", blocks=[block("First text")])
+    second = await create(client, slug="second", blocks=[block("Second text")])
+    for page in (first, second):
+        response = await client.post(
+            f"/docs/pages/{page['id']}/comments",
+            headers=ADMIN,
+            json={
+                "revision_id": page["revision_id"],
+                "block_id": "intro",
+                "body": page["slug"],
+            },
+        )
+        assert response.status_code == 200, response.text
+    await edit(client, first, blocks=[block("Changed first text")])
+    result = await client.get("/docs/comments", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    status = {item["body"]: item["anchor_status"] for item in result.json()["items"]}
+    assert status == {"first": "earlier", "second": "current"}
+
+
 async def test_comment_anchor_tampering_is_refused(client, users):
     """Cross-page replies and fabricated text selections never become valid anchors."""
     page = await create(client)
@@ -302,8 +371,8 @@ async def test_private_thread_decisions_only_notify_operators_after_publish(
             await asyncio.wait_for(heard.get(), 0.1)
 
 
-async def test_reply_parent_lookup_uses_identity_map(client, users, session):
-    """Two parent get calls reuse one loaded instance and issue only one SELECT."""
+async def test_reply_parent_read_stays_within_sql_budget(client, users, session):
+    """Reply parent admission issues only one parent SELECT."""
     page = await create(client)
     await publish(client, page)
     comment = await client.post(

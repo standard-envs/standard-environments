@@ -197,7 +197,7 @@ describe("LiveEvents", () => {
     }
   });
 
-  it("re-reads after EventSource reconnects and resumes change delivery", async () => {
+  it("re-reads after EventSource reconnects and resumes change delivery", /** Check reconnect invalidation and subsequent events. */ async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["docs_drafts"], ["docs", "drafts"]);
     await tick();

@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-discussion-review"
+  at: "2026-11-05T23:35:02Z"
+  kind: reread
+  status: pass
+  method: "Read discussion admission, anchors, revision cache and tests against this note. Two whitespace regressions failed before the fix; 10 focused API tests passed after. A 254893-byte, 100-comment local ASGI/Postgres probe fell from 47.40 ms to 19.46 ms warm median, with original response parity. Ruff and mypy passed; live provider behavior was not exercised."
