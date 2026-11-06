@@ -73,7 +73,7 @@ non-docstring Python literals with their function owner and JavaScript template
 literals with an embedded-shell owner, excluding comments and Astro HTML text.
 Python/JavaScript language selections keep their own syntax candidates separate.
 Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
-command substitutions retain their executable loops. Here-document bodies with
+`$()` command substitutions retain their executable loops. Here-document bodies with
 literal identifier delimiters are data, except `$()` expansions in unquoted bodies
 and bodies passed to literal `sh` or `bash` reading stdin with supported short
 options. Script-file and `-c` inputs remain outside that heredoc recognition.
@@ -82,4 +82,6 @@ Direct local helper calls from loops include their waits under the helper owner;
 dynamic command names, backtick expansions and other delimiters require manual review.
 Shell commands fed to another program through a Docker heredoc remain data.
 Docker instruction options and continued comment lines follow the instruction parser.
+Dockerfiles with custom escape directives require manual review; only backslash
+continuations are joined.
 Decoded TOML/YAML commands and deployment schedules arrive with the configuration stage.

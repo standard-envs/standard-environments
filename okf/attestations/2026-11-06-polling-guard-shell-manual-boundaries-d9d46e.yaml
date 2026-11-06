@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-shell"
+  at: "2026-11-06T18:15:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Shell grammar paragraph against shell_sites, mask_shell and docker_shell_sites; other policy sections and language scanners were not re-read."
+  details: "Documented the existing manual-review boundary for custom Docker escape directives."

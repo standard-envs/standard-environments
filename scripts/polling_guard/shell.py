@@ -19,6 +19,7 @@ from scripts.polling_guard.python import scan_python
 
 def mask_shell(source: str) -> str:
     """Mask quoted data and comments while retaining `$()` command substitutions."""
+    # Backtick substitutions execute, but their grammar requires manual review.
     masked = ["\n" if char == "\n" else " " for char in source]
     quote = ""
     parentheses = 0
@@ -245,6 +246,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
 
 def docker_shell_sites(path: str, source: str) -> Counter[Site]:
     """Scan shell-form Docker commands without reading exec-form arguments."""
+    # Custom Docker escape directives require manual review; only backslash is joined.
     sites: Counter[Site] = Counter()
     source = re.sub(r"(?m)^[ \t]*#[^\n]*\n", "", source)
     source = re.sub(r"\\[ \t]*\n", " ", source)

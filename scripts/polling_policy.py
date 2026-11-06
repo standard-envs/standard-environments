@@ -27,6 +27,7 @@ POLICY = ROOT / "scripts/polling_policy.json"
 LANGUAGE_SUFFIXES = {
     "python": {".py"},
     "javascript": JAVASCRIPT_SUFFIXES | {".astro"},
+    # YAML/TOML commands belong to the configuration stage, avoiding duplicate counts.
     "shell": JAVASCRIPT_SUFFIXES | {".py", ".astro", ".sh", ".Dockerfile", ""},
 }
 CATEGORIES = {
