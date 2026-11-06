@@ -4,12 +4,15 @@ import asyncio
 import math
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from ge_core.live.vm import _AsyncTreeChanges, _NativeTreeChanges
+from ge_core.adapters.local_runner import _runner_state_event
+from ge_core.filesystem_events import _AsyncTreeChanges, _NativeTreeChanges
+from ge_core.live.vm import _live_source_event
 
 
 def test_native_roots_tolerate_a_stale_exists_result(
@@ -33,7 +36,7 @@ def test_native_roots_tolerate_a_stale_exists_result(
 
 def test_native_subscribe_retries_a_removed_root(tmp_path: Path, monkeypatch) -> None:
     """A native subscription racing a rename retries against the surviving ancestor."""
-    from ge_core.live import vm
+    from ge_core import filesystem_events as vm
 
     root = tmp_path / "parent"
     root.mkdir()
@@ -82,6 +85,48 @@ def _native_ready(changes: _NativeTreeChanges, marker: Path) -> None:
             return
 
 
+def test_runner_state_watch_filters_logs_and_observes_atomic_receipt(
+    tmp_path: Path,
+) -> None:
+    """Ignore output churn while retaining receipt and runtime handoff events."""
+    job = tmp_path / "job"
+    job.mkdir()
+    changes = _NativeTreeChanges([job], predicate=partial(_runner_state_event, job))
+    try:
+        _native_ready(changes, job / "native-ready")
+        (job / "harbor.log").write_text("output")
+        assert changes.wait(0.1) == set()
+        staged = job / ".exit_code.123.tmp"
+        staged.write_text("0")
+        staged.replace(job / "exit_code")
+        assert changes.wait(2)
+        assert (job / "exit_code").read_text() == "0"
+        _native_ready(changes, job / "native-ready-again")
+        job.rename(tmp_path / "retired")
+        job.mkdir()
+        assert changes.wait(2)
+        staged = job / ".runtime.json.next.tmp"
+        staged.write_text("new identity")
+        staged.replace(job / "runtime.json")
+        assert changes.wait(2)
+    finally:
+        changes.close()
+
+
+def test_runner_state_watch_accepts_a_live_named_work_parent(tmp_path: Path) -> None:
+    """A configured work directory named .ge-live still receives receipts."""
+    job = tmp_path / ".ge-live" / "job"
+    job.mkdir(parents=True)
+    changes = _NativeTreeChanges([job], predicate=partial(_runner_state_event, job))
+    try:
+        _native_ready(changes, job / "native-ready")
+        receipt = job / "exit_code"
+        receipt.write_text("0")
+        assert receipt in changes.wait(2)
+    finally:
+        changes.close()
+
+
 def test_native_changes_follow_creation_replacement_and_content(tmp_path: Path) -> None:
     """An absent target remains watched as its parents and source files appear."""
     output = tmp_path / "jobs" / "output"
@@ -120,7 +165,7 @@ def test_native_changes_exclude_generated_live_files(tmp_path: Path) -> None:
     generated.mkdir()
     source = generated / "steps.jsonl"
     source.write_text("")
-    changes = _NativeTreeChanges([tmp_path / "output"])
+    changes = _NativeTreeChanges([tmp_path / "output"], predicate=_live_source_event)
     try:
         changes.wait(0.05)
         source.write_text("generated preview")

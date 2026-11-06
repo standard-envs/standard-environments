@@ -1,0 +1,73 @@
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T09:33:18Z"
+  kind: reread
+  status: pass
+  method: "Read the lane contract table and VM completion paragraph against run_phase, native watcher filtering, LocalHarborRunner cancellation/status, and SourceTokenChannel._maintain; remaining note sections were not reverified."
+  details: "Batch phases and local cancellation wake on native state changes; group liveness sampling and cancellation deadline retain existing authority. Other provider and adopted-process paths were not reverified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T07:54:47Z"
+  kind: reread
+  status: pass
+  method: "Read only the private expiring-file source-token paragraph against SourceTokenChannel._maintain and run_phase; searched polling references but did not reverify the rest of this runbook."
+  details: "Token renewal failure wakes the VM phase after retirement is attempted; unlink errors propagate."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T09:33:18Z"
+  kind: reread
+  status: pass
+  method: "Read only the VM file-notification and local-cancellation inventory entries against the changed watcher and LocalHarborRunner._cancel_sync; remaining sections were not reverified."
+  details: "Local cancellation waits for native state changes or its existing deadline; adopted-process reconciliation remains separate."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T09:33:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched and inspected the VM live-publication paragraph against the optional watcher filter; the default publication subscription is unchanged and the rest of the note was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-05T16:33:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T14:31:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch VM completion paragraph against the one-shot launch-intent expiry wake and authoritative status path; other sections were not reread."
+  details: "A backward wall-clock adjustment preserves the future launch-intent deadline without periodic receipt reads."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T15:04:19Z"
+  kind: reread
+  status: pass
+  method: "Read the VM live-publication and local-runner notification entries against the shared watcher and caller predicates; the other sections were not reread."
+  details: "Live-preview exclusion belongs to the publisher, leaving configured runner work paths observable."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T15:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch VM completion paragraph against the coalesced runtime-handoff and expiry wake; other sections were not reread."
+  details: "A runtime handoff sharing an expiry wake retains its group-exit observer."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T15:49:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch VM completion paragraph against watcher-failure cancellation, Stop and terminal-result handling; other sections were not reread."
+  details: "A watcher-initiated cancelled phase is failed with an observer reason while user Stop and winning results retain their outcomes."

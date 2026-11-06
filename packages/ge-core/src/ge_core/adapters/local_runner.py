@@ -44,6 +44,7 @@ import time
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import Any, cast
@@ -54,6 +55,7 @@ from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
 from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
+from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -87,6 +89,7 @@ from ge_core.harbor.task_env import (
     verifier_fills,
 )
 from ge_core.harbor_runtime import (
+    LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
     abandon_owned_launch_intent,
     read_runtime_record,
@@ -142,6 +145,21 @@ _SERVICE_CHANNEL_FILE = "service-channel.json"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
+
+
+def _runner_state_event(job_dir: Path, path: Path) -> bool:
+    """Accept handoff and receipt changes, excluding Harbor output and logs."""
+    if path == job_dir or path in job_dir.parents:
+        return True
+    if path.parent != job_dir:
+        return False
+    names = (_EXIT_CODE_FILE, _RUNTIME_STATE_FILE, _HANDLE_FILE, _CANCEL_REQUESTED_FILE)
+    return path.name in names or any(
+        path.name.startswith(f".{name}.") and path.name.endswith(".tmp")
+        for name in names
+    )
+
+
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
@@ -360,7 +378,7 @@ class LocalHarborRunner:
         harbor_bin: str = "harbor",
         environment: str = "docker",
         n_concurrent_trials: int | None = None,
-        launch_intent_timeout_seconds: float = 30.0,
+        launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS,
         assume_egress_kernel_support: bool = False,
         source_image_builds: bool = False,
         source_build_images: dict[str, str] | None = None,
@@ -451,7 +469,10 @@ class LocalHarborRunner:
         """Where Harbor writes `result.json`: `<jobs_dir>/<job_name>`."""
         return self.job_dir(job_id) / _JOBS_SUBDIR / str(job_id)
 
-    def _runtime_state_sync(self, job_id: UUID) -> RuntimeState:
+    def _runtime_state_sync(
+        self, job_id: UUID, *, supervisor_exited: bool = False
+    ) -> RuntimeState:
+        """Check runtime liveness with optional proof that the supervisor was reaped."""
         job_dir = self.job_dir(job_id)
         # The trusted supervisor publishes this only after its Harbor group is
         # fully reaped. It also covers failures before the runtime wrapper was
@@ -470,7 +491,11 @@ class LocalHarborRunner:
                 runtime_path,
                 launch_intent_timeout_seconds=self._launch_intent_timeout_seconds,
             )
-            if state is RuntimeState.UNKNOWN:
+            if state is RuntimeState.UNKNOWN and supervisor_exited:
+                staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
+                if not staged_runtime and abandon_owned_launch_intent(runtime_path):
+                    return RuntimeState.INACTIVE
+            elif state is RuntimeState.UNKNOWN:
                 # A test-double or supervisor that died before claiming the
                 # nonce can leave launcher-owned intent beside a durable dead
                 # supervisor handle. Only the exact owner process may retire
@@ -517,7 +542,7 @@ class LocalHarborRunner:
                     supervisor_pid = int(handle.external_ref)
                 except ValueError:
                     return RuntimeState.UNKNOWN
-                if _pid_alive(supervisor_pid):
+                if not supervisor_exited and _pid_alive(supervisor_pid):
                     return RuntimeState.ACTIVE
                 # With no published or staged runtime record, this supervisor
                 # died before the write-before-exec boundary. `_status_sync`
@@ -1755,7 +1780,10 @@ class LocalHarborRunner:
             if fd >= 0:
                 os.close(fd)
 
-    def _status_sync(self, handle: RunHandle) -> RunHandle:
+    def _status_sync(
+        self, handle: RunHandle, *, supervisor_exited: bool = False
+    ) -> RunHandle:
+        """Read the receipt and runtime fences before classifying the supervisor."""
         persisted = self.read_handle(handle.job_id) or handle
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
@@ -1791,7 +1819,11 @@ class LocalHarborRunner:
             self._retire_completed_runtime_record(handle.job_id)
             return persisted
 
-        runtime_state = self._runtime_state_sync(handle.job_id)
+        runtime_state = (
+            self._runtime_state_sync(handle.job_id, supervisor_exited=True)
+            if supervisor_exited
+            else self._runtime_state_sync(handle.job_id)
+        )
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(
                 update={"status": RunStatus.RUNNING, "finished_at": None, "error": None}
@@ -1804,7 +1836,11 @@ class LocalHarborRunner:
             self._retire_completed_runtime_record(handle.job_id)
             return persisted
 
-        if persisted.external_ref and _pid_alive(int(persisted.external_ref)):
+        if (
+            persisted.external_ref
+            and not supervisor_exited
+            and _pid_alive(int(persisted.external_ref))
+        ):
             persisted.status = RunStatus.RUNNING
             return persisted
 
@@ -1825,9 +1861,34 @@ class LocalHarborRunner:
     async def status(self, handle: RunHandle) -> RunHandle:
         return await asyncio.to_thread(self._status_sync, handle)
 
+    async def _status_after_supervisor_exit(self, handle: RunHandle) -> RunHandle:
+        """Use the owned Popen's reaper event instead of its reusable numeric PID."""
+        return await asyncio.to_thread(
+            self._status_sync, handle, supervisor_exited=True
+        )
+
     # -- cancel ----------------------------------------------------------
 
     def _cancel_sync(self, handle: RunHandle) -> RunHandle:
+        """Arm native receipt observation before requesting cancellation."""
+        job_dir = self.job_dir(handle.job_id)
+        changes: _NativeTreeChanges | None = None
+        try:
+            changes = _NativeTreeChanges(
+                [job_dir], predicate=partial(_runner_state_event, job_dir)
+            )
+        except (OSError, RuntimeError):
+            logger.warning("native cancellation watcher unavailable", exc_info=True)
+        try:
+            return self._cancel_observed(handle, changes)
+        finally:
+            if changes is not None:
+                changes.close()
+
+    def _cancel_observed(
+        self, handle: RunHandle, changes: _NativeTreeChanges | None
+    ) -> RunHandle:
+        """Request cancellation, then wait for a receipt or the existing deadline."""
         persisted = self._status_sync(handle)
         if persisted.status in (
             RunStatus.SUCCEEDED,
@@ -1862,9 +1923,44 @@ class LocalHarborRunner:
         # that proof does not arrive so the worker retries fail-closed.
         deadline = time.monotonic() + 6.0
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
-        while not exit_code_path.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        if exit_code_path.exists():
+        observed = False
+        check_receipt = True
+        retry = 0.05
+        replacements: list[_NativeTreeChanges] = []
+        try:
+            while True:
+                if check_receipt and exit_code_path.exists():
+                    observed = True
+                    break
+                check_receipt = False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    observed = exit_code_path.exists()
+                    break
+                if changes is None:
+                    try:
+                        job_dir = self.job_dir(handle.job_id)
+                        changes = _NativeTreeChanges(
+                            [job_dir],
+                            predicate=partial(_runner_state_event, job_dir),
+                        )
+                        replacements.append(changes)
+                        check_receipt = True
+                    except (OSError, RuntimeError):
+                        time.sleep(min(retry, remaining))
+                        retry = min(retry * 2, 1.0)
+                    continue
+                try:
+                    check_receipt = bool(changes.wait(remaining))
+                    retry = 0.05
+                except (OSError, RuntimeError):
+                    changes = None
+                    time.sleep(min(retry, max(0, deadline - time.monotonic())))
+                    retry = min(retry * 2, 1.0)
+        finally:
+            for observer in replacements:
+                observer.close()
+        if observed:
             code = _read_exit_code(exit_code_path)
             if code != 128 + signal.SIGTERM:
                 return self._status_sync(persisted)
