@@ -1346,3 +1346,83 @@ async def test_listener_loss_after_real_compose_spawn_charges_the_attempt(
         streams = list_live_streams(Path(job.output_dir), job.job_id)
         assert len(streams) == 1
         assert streams[0].state is LiveStreamState.FAILED
+
+
+@pytest.mark.parametrize("cause", ["cancel", "suspension"])
+async def test_committed_cancel_wins_listener_loss_on_last_attempt(
+    session, users, tmp_path, monkeypatch, cause
+) -> None:
+    """Committed cancellation or suspension wins after listener loss."""
+    from ge_worker import service as worker_service
+
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    observed = asyncio.Event()
+
+    class ObservedWakes(WorkerWakes):
+        """Expose the first completed cancellation snapshot."""
+
+        async def wait_until(self, subjects, ready):
+            """Signal after the short read closes and before waiting for a notice."""
+
+            async def observed_read():
+                """Expose the completed read to the test."""
+                value = await ready()
+                observed.set()
+                return value
+
+            await super().wait_until(subjects, observed_read)
+
+    wakes = ObservedWakes()
+    wakes.resync()
+    monkeypatch.setattr(worker_service, "worker_wakes", wakes)
+    spawn = asyncio.create_subprocess_exec
+    processes = []
+
+    async def start_child(*argv, **kwargs):
+        """Run a real child until listener loss stops it."""
+        assert argv[0] == "docker"
+        process = await spawn(
+            sys.executable, "-c", "import time; time.sleep(30)", **kwargs
+        )
+        processes.append(process)
+        return process
+
+    which = shutil.which
+    monkeypatch.setattr(
+        image_compose.shutil,
+        "which",
+        lambda name: sys.executable if name == "docker" else which(name),
+    )
+    monkeypatch.setattr(image_compose.asyncio, "create_subprocess_exec", start_child)
+    service, _ = _service(session, tmp_path, max_attempts=1)
+    running = asyncio.create_task(drive(service))
+    try:
+        await asyncio.wait_for(observed.wait(), 10)
+        if cause == "cancel":
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(cancel_requested_at=datetime.now(UTC))
+            )
+        else:
+            await session.execute(
+                sa.update(User)
+                .where(User.user_id == job.submitted_by)
+                .values(is_active=False)
+            )
+        await session.commit()
+        wakes.disconnect()
+        assert await asyncio.wait_for(running, 10) == 1
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    await session.refresh(job)
+    await session.refresh(row)
+    assert len(processes) == 1 and processes[0].returncode is not None
+    assert job.status is RunStatus.CANCELLED
+    assert job.attempts == 1
+    assert row.status is ImageBuildStatus.PENDING
+    assert row.build_error is None
+    streams = list_live_streams(Path(job.output_dir), job.job_id)
+    assert len(streams) == 1
+    assert streams[0].state is LiveStreamState.CANCELLED
