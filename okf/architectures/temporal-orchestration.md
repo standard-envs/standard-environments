@@ -614,9 +614,7 @@ signer database access. The [worker runbook](../runbooks/worker-loop.md) records
 the recovery budget, deadlines and producer-first rollout.
 Cancellation of an uncertain create first looks for the exact accepted build
 without depending on subscriber availability, then keeps its existing uncertainty
-wait if still absent. The signer retains at most 4,096 recent notice keys for
-deduplication; eviction can only cause another authoritative snapshot, never
-another create. Signer Cloud Build settings, the recovery topic and the event
+wait if still absent. Signer Cloud Build settings, the recovery topic and the event
 stack's `project_id` must name the same project.
 Contract changes fetch reviewed source into build scratch without updating the
 signer application. Rare signer updates use an attended installer with readiness

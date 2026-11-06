@@ -76,9 +76,7 @@ The deadline makes a final provider read before cancelling unfinished work.
 Cancellation with an uncertain create acknowledgement first checks Cloud Build
 directly, even while the subscriber is down. If the build is still absent, the
 existing uncertainty wait and deadline lookup remain; it never authorizes a
-second create. Duplicate tracking retains at most 4,096 recent notice keys,
-including notices received before an owner registers. An evicted duplicate can
-wake another authoritative snapshot; it cannot create or identify a build.
+second create. Duplicate hints cannot authorize or identify a build.
 
 1. Apply the existing `infra/temporal/provision.sh` before granting controller
    impersonation. It creates the separate proxy user and installs the metadata
