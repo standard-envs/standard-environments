@@ -258,6 +258,59 @@ async def test_committed_suspension_wakes_after_releasing_read_session(
         await listener.close()
 
 
+async def test_orderly_listener_close_interrupts_subscribed_worker_wait(
+    monkeypatch,
+) -> None:
+    """Closing the real listener wakes waiters before removing its connection."""
+
+    class CloseObservedConnection(_FakeListenerConnection):
+        """Assert close cannot rely on a termination callback."""
+
+        async def close(self) -> None:
+            """Close after the listener has removed its termination callback."""
+            assert not self.termination_listeners
+            await super().close()
+
+    connection = CloseObservedConnection()
+
+    async def connect(*_args, **_kwargs):
+        """Supply the listener's dedicated fake connection."""
+        return connection
+
+    monkeypatch.setattr(invalidation_module, "connect_one", connect)
+    wakes = WorkerWakes()
+    listener = TaskShareAuthorizationListener(
+        "unused",
+        TrialStreamAuthorizationCache(),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    snapshot = asyncio.Event()
+
+    async def ready() -> bool:
+        """Signal the completed read after the waiter is registered."""
+        snapshot.set()
+        return False
+
+    await listener.start()
+    wakes.resync()
+    running = asyncio.create_task(wakes.wait_until(["job:one"], ready))
+    try:
+        await asyncio.wait_for(snapshot.wait(), 2)
+        assert wakes._waiters["job:one"]
+        await listener.close()
+        assert connection.closed
+        with pytest.raises(WorkerWakesUnavailable):
+            await asyncio.wait_for(running, 2)
+        assert not wakes._waiters
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        if not listener.closed:
+            await listener.close()
+
+
 async def test_listener_disconnect_interrupts_active_child(monkeypatch) -> None:
     """A terminated LISTEN connection stops Docker so the activity can retry."""
     connection = _FakeListenerConnection()
