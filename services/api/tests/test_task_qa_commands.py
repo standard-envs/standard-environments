@@ -1,8 +1,10 @@
 """Command wake durability, authorization and quiet-stream database boundaries."""
 
 import asyncio
+import importlib.util
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -21,6 +23,17 @@ from ge_api.services.task_share_invalidation import TaskShareAuthorizationListen
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.testing import as_user
 from ge_core.ports.identity import Role
+
+
+def test_command_migration_follows_display_revision():
+    """The command migration follows the display queue migration in the stack."""
+    path = Path("services/api/migrations/versions/20261105_task_qa_commands.py")
+    spec = importlib.util.spec_from_file_location("task_qa_command_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.revision == "51d4f9a07c32"
+    assert migration.down_revision == "5dc8b3a74e90"
 
 
 @pytest.fixture
