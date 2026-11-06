@@ -77,6 +77,8 @@ covers:
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - "services/orchestrator/tests/test_runner_build_executor.py"
+  - "services/orchestrator/tests/test_runner_build_executor_events.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "scripts/bake_batch_boot_image.py"
