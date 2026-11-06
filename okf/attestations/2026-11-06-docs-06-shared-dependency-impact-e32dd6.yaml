@@ -1,0 +1,35 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T04:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the manifest and shared client diff; the lockfile carries the renderer dependencies. These existing notes were named by shared-file coverage and were not reread."
+  details: "The manifest adds pinned DOMPurify and Mermaid dependencies; the shared error parser accepts the Documentation subject without changing its existing subjects."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T04:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the manifest and shared client diff; the lockfile carries the renderer dependencies. These existing notes were named by shared-file coverage and were not reread."
+  details: "The manifest adds pinned DOMPurify and Mermaid dependencies; the shared error parser accepts the Documentation subject without changing its existing subjects."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T04:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the manifest and shared client diff; the lockfile carries the renderer dependencies. These existing notes were named by shared-file coverage and were not reread."
+  details: "The manifest adds pinned DOMPurify and Mermaid dependencies; the shared error parser accepts the Documentation subject without changing its existing subjects."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T04:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the manifest and shared client diff; the lockfile carries the renderer dependencies. These existing notes were named by shared-file coverage and were not reread."
+  details: "The manifest adds pinned DOMPurify and Mermaid dependencies; the shared error parser accepts the Documentation subject without changing its existing subjects."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T04:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the manifest and shared client diff; the lockfile carries the renderer dependencies. These existing notes were named by shared-file coverage and were not reread."
+  details: "The manifest adds pinned DOMPurify and Mermaid dependencies; the shared error parser accepts the Documentation subject without changing its existing subjects."
