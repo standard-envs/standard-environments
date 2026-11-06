@@ -2198,7 +2198,14 @@ async def _run_group_reads(
                     trial_outcomes.c.no_answer.is_(True),
                 )
             ),
-        ).group_by(
+        )
+        .group_by(
+            trial_outcomes.c.group_id,
+            trial_outcomes.c.task_id,
+            trial_outcomes.c.job_id,
+        )
+        # A child's void trials join across its jobs in this order (see retained_jobs).
+        .order_by(
             trial_outcomes.c.group_id,
             trial_outcomes.c.task_id,
             trial_outcomes.c.job_id,

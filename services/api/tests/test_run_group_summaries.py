@@ -14,7 +14,7 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
 from test_custom_benchmark_rounds_api import _slot_revision
-from test_group_void_rerun import _api_trial, _group_with_voids
+from test_group_void_rerun import _api_trial, _group_with_voids, _rerun
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -618,6 +618,42 @@ async def test_eval_aggregates_come_in_one_order_whatever_the_rows_arrive_in(
     order = [(row.task_id, row.job_id, row.eval_name) for row in read.harbor_aggregates]
     assert len(order) == len(tasks)
     assert order == sorted(order)
+
+
+async def test_void_trials_come_in_one_order_across_a_childs_jobs(
+    client, session, users
+) -> None:
+    """A rerun spreads a child over replacement jobs; its void trials join across them
+    in job order, not the order the outcome counts' hash aggregate emits."""
+    group_id, _job, task, _trials = await _group_with_voids(
+        client, session, key="void-order", voids=4
+    )
+    created = await _rerun(client, group_id, "void-order-1")
+    assert created.status_code == 202, created.text
+    trial_jobs: dict[UUID, UUID] = {}
+    for index, job_id in enumerate(created.json()["replacement_job_ids"]):
+        _set_state(await session.get(JobSubmission, UUID(job_id)), RunStatus.SUCCEEDED)
+        session.add(
+            Job(
+                job_id=UUID(job_id),
+                n_total_trials=1,
+                n_completed_trials=1,
+                harbor_payload={},
+            )
+        )
+        trial = _api_trial(UUID(job_id), task, 20 + index, void=True)
+        trial_jobs[trial.trial_id] = trial.job_id
+        session.add(trial)
+    await session.flush()
+    # Production's generic plans aggregate by hash; a small test table would sort.
+    await session.execute(sa.text("SET LOCAL enable_sort = off"))
+
+    [read] = await _run_group_reads(session, (await session.get(RunGroup, group_id),))
+
+    (child,) = read.children
+    jobs = [trial_jobs[void.trial_id] for void in child.void_trials]
+    assert len(jobs) == 4
+    assert jobs == sorted(jobs)
 
 
 async def test_an_ask_for_a_deleted_group_clears(session) -> None:
