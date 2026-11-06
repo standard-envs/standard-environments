@@ -333,3 +333,26 @@ def test_annotation_expression_binds_timing_alias() -> None:
     assert aliases(
         "import time as clock\ndef f(x: (pause := clock.sleep)):\n    pass"
     ) == {"clock": "time", "pause": "time.sleep"}
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["enabled and (clock := object())", "(clock := object()) if enabled else 0"],
+)
+def test_conditional_expression_preserves_possible_alias(expression: str) -> None:
+    """An expression branch can leave an earlier alias untouched."""
+    assert aliases("import time as clock\nresult = " + expression) == {"clock": "time"}
+
+
+def test_generator_body_is_deferred() -> None:
+    """Only the outer iterable is evaluated when constructing a generator."""
+    assert aliases(
+        "import time as clock\ngen = ((clock := object()) for item in items)"
+    ) == {"clock": "time"}
+
+
+def test_comprehension_masks_target_and_preserves_outer_alias() -> None:
+    """Comprehension targets cannot resolve as imports from the outer scope."""
+    assert aliases(
+        "import time as clock\nfuncs = [(pause := clock.sleep) for clock in clocks]"
+    ) == {"clock": "time"}
