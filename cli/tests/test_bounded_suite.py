@@ -653,6 +653,33 @@ def test_a_waiting_run_gets_the_lock_between_chunks(tmp_path: Path) -> None:
     assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1"}
 
 
+def test_each_admitted_turn_runs_a_chunk_before_honoring_another_waiter(
+    tmp_path: Path,
+) -> None:
+    """A previous holder immediately requeues, so every new turn must make progress."""
+    handed: list[set[str]] = []
+
+    class Requeued:
+        """Keep the previous holder queued during every admitted turn."""
+
+        def queued(self) -> bool:
+            """The previous holder wants the lock back immediately."""
+            return True
+
+        def step_aside(self) -> None:
+            """Reject a handoff that did not complete new chunk work this turn."""
+            finished = {path.name for path in tmp_path.glob("ran_*")}
+            assert len(finished) == len(handed) + 1
+            handed.append(finished)
+
+    ran = "import pathlib\npathlib.Path({!r}, 'ran_{}').write_text('')\n"
+    ran += "\n\ndef test_ran():\n    pass\n"
+    files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(3)}
+    assert _run(tmp_path, files, lock=Requeued()) == 0
+    assert handed == [{"ran_0"}, {"ran_0", "ran_1"}]
+    assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1", "ran_2"}
+
+
 def test_the_suite_lock_holder_sees_a_queued_run_and_lets_it_go_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

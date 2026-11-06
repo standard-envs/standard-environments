@@ -418,6 +418,7 @@ def run(
     free = list(range(budget.lanes))
     codes: set[int] = set()
     fatal = started = 0
+    turn_started = False
     over: set[int] = set()
     stop = threading.Event()
     if share := environment.get(SHARE):
@@ -430,7 +431,9 @@ def run(
         try:
             stops.take()
             while pending or running:
-                stepping = lock is not None and not fatal and lock.queued()
+                stepping = (
+                    lock is not None and turn_started and not fatal and lock.queued()
+                )
                 while pending and free and not fatal and not stepping:
                     lane = free.pop(0)
                     chunk = pending.pop(0)
@@ -450,10 +453,12 @@ def run(
                             start_new_session=True,
                         )
                         running[process.pid] = (process, lane, chunk, log)
+                        turn_started = True
                 if not running:
                     if not (stepping and lock is not None):
                         break
                     lock.step_aside()
+                    turn_started = False
                     continue
                 pid, status = os.wait()
                 if pid not in running:

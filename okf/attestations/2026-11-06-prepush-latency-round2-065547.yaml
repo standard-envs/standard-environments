@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Impact named this note through live-events.md; searched its live-event references and did not reread or verify the in-app docs implementation."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T17:32:46Z"
+  kind: reread
+  status: pass
+  method: "Compared the four locked Makefile recipes and existing unlocked-target regression assertions with the runbook wording in review finding 4494862570; unchanged sections not reverified."
+  details: "Name only test-py, test-api, test-worker and test-orchestrator as runner-managed host-lock commands."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T17:45:18Z"
+  kind: reread
+  status: pass
+  method: "Read the turn_started admission/reset rule and unchanged child-drain loop against the deterministic requeue regression, native handoff traces and corrected four-target Makefile wording; unchanged watcher sections not reverified."
+  details: "Document progress in every admitted turn, preventing lock handoff without test work; Mac focused and real PostgreSQL invalidation checks passed."

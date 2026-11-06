@@ -153,9 +153,11 @@ An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrenc
 1 GB memory and one-core allowance.
 Invalid caps fail before execution, and a cap above the budget cannot add lanes.
 The bounded runner's `--suite-lock` mode acquires the host lock after resource
-setup and target expansion. Gates and `make test-*` commands use this mode and
-hand the lock to a queued run after every active chunk has ended. No test
-processes from the two runs overlap. The recording uses the same handoff.
+setup and target expansion. Gates and `make test-py`, `test-api`, `test-worker`,
+and `test-orchestrator` use this mode and hand the lock to a queued run after
+every active chunk has ended. No test processes from the two runs overlap.
+Each admitted turn starts a batch before yielding again, so requeued holders
+cannot exchange the lock without running tests. The recording uses the same handoff.
 The clone admission lock still spans its entire gate, so this handoff helps
 waiting host-suite commands and other clones, not pushes queued in that clone.
 The default budget is unchanged. A chunk never

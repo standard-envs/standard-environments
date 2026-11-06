@@ -58,7 +58,7 @@ def test_unrelated_sessions_do_not_dispatch_share_invalidation(commit):
     "wrapped", [False, True], ids=["async-session", "suite-session"]
 )
 async def test_share_invalidation_preserves_session_transaction_lifecycle(
-    monkeypatch, scope, commit, nested_commit, wrapped
+    isolated_engine, monkeypatch, scope, commit, nested_commit, wrapped
 ):
     """Deduplicate session listeners and retain flags until each outer boundary."""
     cache = TrialStreamAuthorizationCache(ttl_seconds=60)
@@ -69,11 +69,11 @@ async def test_share_invalidation_preserves_session_transaction_lifecycle(
     messages = []
 
     async def publish(_session, message):
-        """Record notification payloads without requiring a PostgreSQL connection."""
+        """Record notification payloads independently of replica delivery."""
         messages.append(message)
 
     monkeypatch.setattr(invalidation, "_publish_invalidation", publish)
-    async with AsyncSession() as session:
+    async with AsyncSession(isolated_engine) as session:
         request_session = SuiteSession(session) if wrapped else session
 
         async def invalidate():
