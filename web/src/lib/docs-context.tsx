@@ -31,9 +31,11 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const select = useCallback(/** Select a guide and write its location to history. */ (slug: string, blockId?: string) => {
     setSelection({ slug, blockId }); setOpen(true);
     const url = new URL(window.location.href);
-    url.hash = "";
+    if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", slug);
-    if (blockId) url.searchParams.set("docsBlock", blockId); else url.searchParams.delete("docsBlock");
+    if (blockId) url.searchParams.set("docsBlock", blockId);
+    else if (url.hash) url.searchParams.set("docsBlock", "");
+    else url.searchParams.delete("docsBlock");
     window.history.pushState(null, "", url);
   }, [setOpen]);
   useEffect(/** Restore the selected passage on navigation. */ () => {
@@ -44,7 +46,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (slug !== null) {
         let hash = "";
         try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
-        setSelection({ slug, blockId: url.searchParams.get("docsBlock") || hash || undefined }); updateOpen(true);
+        const blockId = url.searchParams.has("docsBlock") ? url.searchParams.get("docsBlock") || undefined : hash || undefined;
+        setSelection({ slug, blockId }); updateOpen(true);
       }
       else if (event?.type === "popstate") {
         setSelection({ slug: "" });
@@ -54,6 +57,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       } else if (open && selection.slug) {
         url.searchParams.set("docs", selection.slug);
         if (selection.blockId) url.searchParams.set("docsBlock", selection.blockId);
+        else if (url.hash) url.searchParams.set("docsBlock", "");
         window.history.replaceState(null, "", url);
       }
       initialized.current = true;

@@ -131,3 +131,16 @@ it("keeps the selected guide in the URL after app navigation", /** Preserve the 
   expect(params.get("docsBlock")).toBe("intro");
   expect(params.get("tab")).toBe("credentials");
 });
+
+it("preserves a workspace fragment while selecting a guide", /** Keep the app's fragment distinct from a documentation passage. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks#workspace-panel");
+  const view = openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "Custom guide" }));
+  expect(window.location.hash).toBe("#workspace-panel");
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("");
+  view.unmount();
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:");
+  expect(screen.getByTestId("retained-passage")).not.toHaveTextContent("workspace-panel");
+});

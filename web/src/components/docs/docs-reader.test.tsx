@@ -123,7 +123,7 @@ it("resets the reader scroll when a historical slug resolves to a current guide"
 });
 
 it("preserves workspace query parameters in section links", /** Keep modified-click destinations in the same app view. */ async () => {
-  window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter");
+  window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter#workspace-one");
   mount();
   const link = await screen.findByRole("link", { name: "First section" });
   const url = new URL(link.getAttribute("href")!, window.location.href);
@@ -131,6 +131,9 @@ it("preserves workspace query parameters in section links", /** Keep modified-cl
   expect(url.searchParams.get("issue")).toBe("case");
   expect(url.searchParams.get("q")).toBe("filter");
   expect(url.searchParams.get("docsBlock")).toBe("section");
+  expect(url.hash).toBe("#workspace-one");
+  act(/** Signal an app fragment change. */ () => { window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter#workspace-two"); fireEvent(window, new HashChangeEvent("hashchange")); });
+  expect(new URL(link.getAttribute("href")!, window.location.href).hash).toBe("#workspace-two");
 });
 
 it("does not report an empty catalog when hierarchy loading fails", /** Distinguish an outage from an empty published catalog. */ async () => {

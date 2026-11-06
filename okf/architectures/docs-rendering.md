@@ -55,6 +55,6 @@ hierarchy reordering while it remains published. Definitive access errors hide
 stale cached content. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments; choosing a different
-guide clears an inherited fragment; app navigation retains a selected guide in
-the URL. The reader uses its
+guide clears an inherited documentation fragment while preserving an app-owned
+fragment; app navigation retains a selected guide in the URL. The reader uses its
 own paper palette and receives published live updates.
