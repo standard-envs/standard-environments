@@ -185,6 +185,8 @@ def _table_columns(rows: list[dict[str, Any]]) -> int:
             columns = max(columns, end)
             column = end
         occupied = [max(0, remaining - 1) for remaining in occupied]
+    if any(occupied):
+        raise ValueError("table rowspans cannot extend beyond the final row")
     return columns
 
 
