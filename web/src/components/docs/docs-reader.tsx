@@ -69,8 +69,14 @@ export function DocsReader({ slug }: { slug?: string }) {
   const scrolledSlug = useRef<string | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
+  const [knownTree, setKnownTree] = useState<DocsPageSummary[] | undefined>();
+  const [defaultSlug, setDefaultSlug] = useState<string | undefined>();
+  if (tree.data && tree.data !== knownTree) {
+    setKnownTree(tree.data);
+    if (!tree.data.some(/** Keep the previously inferred guide if it still exists. */ (item) => item.slug === defaultSlug)) setDefaultSlug(tree.data[0]?.slug);
+  }
   useLiveSubjects(["docs"], treeKey);
-  const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the guide already selected in the dock. */ (item) => item.slug === docs.slug)?.slug ?? tree.data[0]?.slug : undefined);
+  const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the guide already selected in the dock. */ (item) => item.slug === docs.slug)?.slug ?? tree.data.find(/** Preserve the inferred guide across hierarchy refreshes. */ (item) => item.slug === defaultSlug)?.slug ?? tree.data[0]?.slug : undefined);
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);

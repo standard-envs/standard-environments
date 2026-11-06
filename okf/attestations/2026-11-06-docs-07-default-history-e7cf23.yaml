@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T01:58:16Z"
+  kind: reread
+  status: pass
+  method: "Read default-guide retention and URL selection against implementation. Reordering and stale-fragment regressions failed before the changes; 24 focused reader and integration tests pass. No browser acceptance is attested."

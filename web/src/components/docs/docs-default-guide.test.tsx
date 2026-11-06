@@ -279,3 +279,14 @@ it("cancels a followed target when following is disabled before metadata arrives
   expect(new URL(window.location.href).searchParams.get("docs")).toBe("custom-guide");
   expect(screen.getByRole("heading", { name: "Custom guide" })).toBeVisible();
 });
+
+it("clears an inherited fragment when another guide is selected", /** Avoid restoring an old passage for a newly selected guide. */ async () => {
+  const second = { ...metadata, id: "second", slug: "second", title: "Second guide", position: 1 };
+  requests.pages.mockResolvedValue({ items: [metadata, second], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(/** Return the selected guide. */ async (slug: string) => slug === "second" ? { ...second, blocks: [] } : guide);
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide#intro");
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "Second guide" }));
+  await screen.findByRole("heading", { name: "Second guide" });
+  expect(window.location.hash).toBe("");
+});

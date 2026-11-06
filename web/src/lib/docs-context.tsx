@@ -85,6 +85,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
     setOpen(true);
     const url = new URL(window.location.href);
+    url.hash = "";
     url.searchParams.set("docs", pageSlug);
     if (blockId) url.searchParams.set("docsBlock", blockId);
     else url.searchParams.delete("docsBlock");
