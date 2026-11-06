@@ -54,3 +54,10 @@
   status: pass
   method: "Reread the Python scanner scope paragraph against comprehension and alias-state handling; the remaining architecture was not reread."
   details: "Document comprehension assignment-expression outer-alias effects as a manual boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T21:27:42Z"
+  kind: reread
+  status: pass
+  method: "Reread the merged Python scanner scope paragraph against comprehension, recursion and alias handling; the remaining architecture was not reread."
+  details: "Confirm bounded scanner behavior and manual-review limits after merging main."
