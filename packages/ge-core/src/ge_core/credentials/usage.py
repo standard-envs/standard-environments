@@ -276,6 +276,23 @@ def _anthropic_detail(rejected: bool, overage: object, reason: object) -> str:
     return _PLAN_HIT
 
 
+def _apply_unified_windows(by_label: dict[str, UsageWindow], unified: object) -> None:
+    """Fill plan chips from per-window fractions when the top-level one is absent."""
+    if not isinstance(unified, Mapping):
+        return
+    for kind, window in unified.items():
+        label = _SDK_WINDOW_LABELS.get(kind) if isinstance(kind, str) else None
+        if label is None or not isinstance(window, Mapping):
+            continue
+        percents = _percent(_fraction_percent(window.get("utilization")))
+        if percents is None:
+            continue
+        used, remaining = percents
+        by_label[label] = UsageWindow(
+            label, used, remaining, _reset_moment(window.get("resets_at"))
+        )
+
+
 def parse_anthropic_rate_limits(events: object) -> UsageRead:
     """Agent SDK rate-limit events. `utilization` is the fraction already used."""
     if not isinstance(events, list):
@@ -303,11 +320,12 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
         if percents is None:
             # A later status with no fraction withdraws the earlier percent.
             by_label.pop(label, None)
-            continue
-        used, remaining = percents
-        by_label[label] = UsageWindow(
-            label, used, remaining, _reset_moment(event.get("resets_at"))
-        )
+        else:
+            used, remaining = percents
+            by_label[label] = UsageWindow(
+                label, used, remaining, _reset_moment(event.get("resets_at"))
+            )
+        _apply_unified_windows(by_label, event.get("unified_windows"))
     overage_window = by_label.get("overage")
     if overage_window is not None and overage_window.resets_at is None:
         reset = _reset_moment(latest_overage_reset)
@@ -852,6 +870,25 @@ def _sdk_field(value: object) -> object:
     return value
 
 
+def _unified_windows(raw: object) -> dict[str, Mapping[str, object]]:
+    """Known plan windows carried when the top-level fraction is omitted."""
+    if not isinstance(raw, Mapping):
+        return {}
+    windows = raw.get("unifiedWindows")
+    if not isinstance(windows, Mapping):
+        return {}
+    found: dict[str, Mapping[str, object]] = {}
+    for kind in _SDK_WINDOW_LABELS:
+        window = windows.get(kind)
+        if not isinstance(window, Mapping):
+            continue
+        found[kind] = {
+            "utilization": _sdk_field(window.get("utilization")),
+            "resets_at": _sdk_field(window.get("resetsAt")),
+        }
+    return found
+
+
 def _rate_limit_event(message: object) -> Mapping[str, object] | None:
     """One Agent SDK rate-limit event, or None for any other message."""
     info = getattr(message, "rate_limit_info", None)
@@ -867,6 +904,7 @@ def _rate_limit_event(message: object) -> Mapping[str, object] | None:
         "overage_disabled_reason": _sdk_field(
             getattr(info, "overage_disabled_reason", None)
         ),
+        "unified_windows": _unified_windows(getattr(info, "raw", None)),
     }
 
 

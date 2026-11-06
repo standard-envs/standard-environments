@@ -114,6 +114,30 @@ def test_model_windows_and_overage_are_their_own_chips() -> None:
     assert "5h" not in by_label
 
 
+def test_unified_windows_fill_a_plan_that_omitted_the_fraction() -> None:
+    """Below the warning threshold the per-window fractions are still the allowance."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "status": "allowed",
+                "utilization": None,
+                "unified_windows": {
+                    "five_hour": {"utilization": 0.24, "resets_at": 1788465600},
+                    "seven_day": {"utilization": 0.13, "resets_at": 1789005600},
+                    "not_a_window": {"utilization": 0.5, "resets_at": 1},
+                },
+            }
+        ]
+    )
+    by_label = {window.label: window for window in read.windows}
+    assert read.detail == ""
+    assert by_label["5h"].remaining_percent == 76
+    assert by_label["week"].remaining_percent == 87
+    assert by_label["5h"].resets_at == datetime.fromtimestamp(1788465600, UTC)
+    assert "not_a_window" not in by_label
+
+
 def test_a_plan_that_omits_the_fraction_says_so() -> None:
     """A missing utilization fraction is not zero and not a refusal."""
     read = parse_anthropic_rate_limits(
@@ -1497,6 +1521,43 @@ def test_an_overage_window_uses_the_overage_reset_when_it_has_none() -> None:
     )
     assert read.windows[0].label == "overage"
     assert read.windows[0].resets_at == datetime.fromtimestamp(1762966799, UTC)
+
+
+def test_unified_windows_on_the_sdk_event_are_kept() -> None:
+    """The raw unified windows survive the projection, and the rest of raw does not."""
+    extra = "x" * (_MAX_SDK_FIELD + 1)
+
+    class _Info:
+        """A rate-limit payload whose fractions live under raw.unifiedWindows."""
+
+        status = "allowed"
+        rate_limit_type = "five_hour"
+        utilization = None
+        resets_at = None
+        overage_status = None
+        overage_resets_at = None
+        overage_disabled_reason = None
+        raw = {
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.24, "resetsAt": 1788465600},
+                "seven_day": {"utilization": 0.13, "resetsAt": 1789005600},
+            },
+            "ignored": extra,
+        }
+
+    class _Message:
+        """The Agent SDK message that carries that payload."""
+
+        rate_limit_info = _Info()
+
+    event = _rate_limit_event(_Message())
+    assert event is not None
+    windows = event["unified_windows"]
+    assert isinstance(windows, dict)
+    assert windows["five_hour"]["utilization"] == 0.24
+    assert extra not in str(event)
+    read = parse_anthropic_rate_limits([event])
+    assert {window.label for window in read.windows} == {"5h", "week"}
 
 
 def test_a_long_overage_reason_is_not_kept() -> None:
