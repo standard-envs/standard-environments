@@ -11,6 +11,8 @@ sources:
   - "cli/tests/test_gate_check_reuse.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
+  - "scripts/run_zero_tests.py"
+  - "cli/tests/test_zero_node_checks.py"
   - "scripts/import_cache.py"
   - "scripts/coverage_map.py"
   - "scripts/lanes/bounded_suite.py"
@@ -117,7 +119,9 @@ Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
 Both names keep their normal readers, and every reader supporting rename admission
 is included in the selected execution. Python tooling includes named, child-Python
-and recorded/import readers; the CLI suite is its fallback when none are found.
+and recorded/import readers; the CLI suite is its fallback when none are found. Zero changes run its npm lockfile install, type check and
+serial tests. The tests use a disposable migrated local `ge_test` database under
+the shared suite lock; the helper must come from the pushed checkout.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no

@@ -1006,8 +1006,24 @@ def _shared_guard_readers(path: str) -> list[str]:
 # from the repository root, that check everything under it. The next one is a row.
 NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     "landing/": (
+        ("pnpm", "--dir", "landing", "install", "--frozen-lockfile"),
         ("pnpm", "--dir", "landing", "run", "check"),
         ("pnpm", "--dir", "landing", "test"),
+    ),
+    "services/zero/": (
+        ("npm", "--prefix", "services/zero", "ci"),
+        ("npm", "--prefix", "services/zero", "run", "type-check"),
+        (
+            "uv",
+            "run",
+            "python",
+            "scripts/suite_lock.py",
+            "--",
+            "uv",
+            "run",
+            "python",
+            "scripts/run_zero_tests.py",
+        ),
     ),
 }
 
@@ -1036,8 +1052,6 @@ def run_node_packages(paths: list[str]) -> None:
 
     Always installs: an existing node_modules may predate the lockfile being checked."""
     for prefix in node_packages(paths):
-        directory = prefix.rstrip("/")
-        run(["pnpm", "--dir", directory, "install", "--frozen-lockfile"])
         for command in NODE_PACKAGES[prefix]:
             run(list(command))
 

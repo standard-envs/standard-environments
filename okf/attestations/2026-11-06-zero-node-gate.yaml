@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:22:28Z"
+  kind: reread
+  status: pass
+  method: "Read the Node registry, suite lock, Zero wrapper and focused selector and isolation controls against the added paragraph. The npm suite ran against a disposable local migrated database."
+  details: "The paragraph covers Zero package ownership and its isolated serial tests; it does not attest the rest of the runbook."
