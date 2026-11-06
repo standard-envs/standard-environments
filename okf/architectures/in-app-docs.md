@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "In-app documentation persistence"
-description: "Schema and live-event foundation for later documentation APIs and readers."
+description: "Documentation persistence, live events, and the page and image API."
 resource: "services/api/src/ge_api/db/tables/docs.py"
 status: draft
 tags: [architecture, api, database, documentation]
@@ -98,6 +98,10 @@ uploaded documentation assets. Snapshots reject dangling contextual targets and 
 the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
 envelope. Backslashes and protocol-relative links are rejected. Comment selections require
 a quote with paired, ordered offsets; page, block and inherited reply anchors remain valid.
+Selections name a nonempty block and quote; replies supply only their parent anchor.
+Offsets fit the database integer columns, and block proposals cannot set page positions.
+Image and divider blocks cannot hide inline text; table header counts fit the actual
+row and column grid, including merged cells and rowspans.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
@@ -114,8 +118,9 @@ byte, frame and decoded-pixel limits. The image upload route bounds the request 
 Image uploads acquire the existing per-user upload slot before consuming their bodies.
 Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
 and history responses expose their fields in OpenAPI. Image authorization releases its
-database connection before a CAS read; four image reads can run per API process at once,
-and cancellation does not free a slot until the storage worker finishes.
+database connection before a CAS read; four image responses can run per API process at
+once. They hold admission through 64 KiB chunked delivery, and a cancelled read keeps
+its slot until the storage worker finishes.
 Readers can fetch an image only when a published snapshot references it; responses use
 private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.

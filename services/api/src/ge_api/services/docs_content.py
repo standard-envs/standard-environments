@@ -21,6 +21,7 @@ from pydantic import (
 IMAGE_PATH = re.compile(r"^/api/ge/docs/images/([a-f0-9]{64})$")
 SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 RESERVED_SLUGS = frozenset({"new"})
+MAX_COMMENT_OFFSET = 2_147_483_647
 COLORS = frozenset(
     {
         "default",
@@ -157,6 +158,26 @@ def inline_text(content: Any) -> str:
     return "".join(text)
 
 
+def _table_columns(rows: list[dict[str, Any]]) -> int:
+    """Count grid columns, including merged cells and earlier rowspans."""
+    occupied: list[int] = []
+    columns = 0
+    for row in rows:
+        column = 0
+        for cell in row["cells"]:
+            while column < len(occupied) and occupied[column] > 0:
+                column += 1
+            props = {} if isinstance(cell, list) else cell.get("props", {})
+            end = column + props.get("colspan", 1)
+            occupied.extend([0] * max(0, end - len(occupied)))
+            for slot in range(column, end):
+                occupied[slot] = max(occupied[slot], props.get("rowspan", 1))
+            columns = max(columns, end)
+            column = end
+        occupied = [max(0, remaining - 1) for remaining in occupied]
+    return columns
+
+
 def table_text(content: Any) -> str:
     """Validate bounded BlockNote tables and collect their cell text for search."""
     if (
@@ -226,6 +247,10 @@ def table_text(content: Any) -> str:
                     continue
                 raise ValueError("unsupported cell property")
             text.append(inline_text(cell.get("content", [])))
+    if content.get("headerRows", 0) > len(rows) or content.get(
+        "headerCols", 0
+    ) > _table_columns(rows):
+        raise ValueError("table headers exceed its dimensions")
     return "\n".join(text)
 
 
@@ -356,6 +381,9 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 raise ValueError("unsupported block property")
             if block["type"] == "table":
                 table_text(block.get("content"))
+            elif block["type"] in {"image", "divider"}:
+                if block.get("content", []) != []:
+                    raise ValueError("non-text blocks cannot contain inline text")
             else:
                 inline_text(block.get("content", []))
             if block["type"] == "image" and not IMAGE_PATH.fullmatch(
@@ -427,10 +455,10 @@ class DocsCommentIn(Input):
     """A page thread, block anchor, or reply pinned to exactly one revision."""
 
     revision_id: UUID
-    block_id: str | None = Field(default=None, max_length=100)
-    quote: str | None = Field(default=None, max_length=10_000)
-    start: int | None = Field(default=None, ge=0)
-    end: int | None = Field(default=None, ge=0)
+    block_id: str | None = Field(default=None, min_length=1, max_length=100)
+    quote: str | None = Field(default=None, min_length=1, max_length=10_000)
+    start: int | None = Field(default=None, ge=0, le=MAX_COMMENT_OFFSET)
+    end: int | None = Field(default=None, ge=0, le=MAX_COMMENT_OFFSET)
     body: str = Field(min_length=1, max_length=10_000)
     parent_id: UUID | None = None
 
@@ -455,6 +483,13 @@ class DocsCommentIn(Input):
             )
         ):
             raise ValueError("selection offsets must form an ordered range")
+        if self.quote is not None and self.block_id is None:
+            raise ValueError("a selection requires a block")
+        if self.parent_id is not None and any(
+            value is not None
+            for value in (self.block_id, self.quote, self.start, self.end)
+        ):
+            raise ValueError("replies inherit their parent anchor")
         return self
 
 
@@ -505,6 +540,7 @@ class ProposalIn(Input):
             or self.title
             or self.slug
             or self.parent_id
+            or self.position != 0
         ):
             raise ValueError("block proposals require page, revision and target only")
         return self
