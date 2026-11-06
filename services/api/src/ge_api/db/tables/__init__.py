@@ -519,6 +519,7 @@ __all__ = [
     "ValidityGateResult",
     "ValidityGateRun",
     "WatchedGroup",
+    "ZeroPublicationRevision",
 ]
 
 from ge_api.db.tables.leaderboard_model_groups import (
@@ -564,3 +565,4 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
+from ge_api.db.tables.zero_publication import ZeroPublicationRevision

@@ -1,0 +1,134 @@
+"""Check the Zero node gate's database isolation and source boundary."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "run_zero_tests", ROOT / "scripts/run_zero_tests.py"
+)
+assert SPEC and SPEC.loader
+wrapper = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(wrapper)
+
+
+def test_zero_wrapper_uses_owned_database_and_restores_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The test subprocess receives the temporary URL while cleanup always runs."""
+    from ge_api import testing
+
+    calls: list[object] = []
+
+    @contextmanager
+    def database(dsn: str, *, purpose: str):
+        """Record database creation and disposal around the subprocess."""
+        calls.append((dsn, purpose, os.environ["GE_API_CLOUD_SQL_INSTANCE"]))
+        try:
+            yield "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_isolated"
+        finally:
+            calls.append("dropped")
+
+    def run(command, *, cwd, env, check):
+        """Capture the child command and its isolated environment."""
+        calls.append(
+            (
+                command,
+                cwd,
+                env["ZERO_TEST_DATABASE_URL"],
+                env["GE_API_CLOUD_SQL_INSTANCE"],
+                check,
+            )
+        )
+
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost/ge_test_owned"
+    )
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", "original")
+    monkeypatch.setattr(testing, "temporary_migrated_database", database)
+    monkeypatch.setattr(wrapper.subprocess, "run", run)
+    wrapper.run_tests()
+    assert calls == [
+        ("postgresql+asyncpg://ge:ge@localhost/ge_test_owned", "zero-node-gate", ""),
+        (
+            ["npm", "--prefix", "services/zero", "test"],
+            ROOT,
+            "postgresql://ge:ge@localhost:5432/ge_test_isolated",
+            "",
+            True,
+        ),
+        "dropped",
+    ]
+    assert os.environ["GE_API_CLOUD_SQL_INSTANCE"] == "original"
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://ge:ge@example.com/ge_test_x",
+        "postgresql://ge:ge@localhost/production",
+        "postgresql://ge:ge@localhost/ge_test_owned?host=remote.example",
+    ],
+)
+def test_zero_wrapper_rejects_nonlocal_or_nontest_database(
+    monkeypatch: pytest.MonkeyPatch, dsn: str
+) -> None:
+    """Reject remote and non-test targets before importing database helpers."""
+    monkeypatch.setenv("GE_API_TEST_DATABASE_URL", dsn)
+    with pytest.raises(ValueError, match="local ge_test"):
+        wrapper.run_tests()
+
+
+def test_zero_wrapper_rejects_import_from_another_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An already imported foreign helper cannot service a pushed-tree gate."""
+    foreign = ModuleType("ge_api")
+    foreign.testing = ModuleType("ge_api.testing")
+    foreign.testing.__file__ = "/other-checkout/ge_api/testing.py"
+    monkeypatch.setitem(sys.modules, "ge_api", foreign)
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL", "postgresql://ge:ge@localhost/ge_test_owned"
+    )
+    with pytest.raises(RuntimeError, match="outside the pushed tree"):
+        wrapper.run_tests()
+
+
+def test_zero_wrapper_restores_environment_and_drops_database_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing npm test still drops its database and restores the environment."""
+    from ge_api import testing
+
+    dropped: list[bool] = []
+
+    @contextmanager
+    def database(dsn: str, *, purpose: str):
+        """Record whether the failing test releases its database."""
+        try:
+            yield "postgresql://ge:ge@localhost/ge_test_owned"
+        finally:
+            dropped.append(True)
+
+    def fail(*args, **kwargs):
+        """Simulate a failing test subprocess."""
+        raise RuntimeError("npm failed")
+
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL", "postgresql://ge:ge@localhost/ge_test_owned"
+    )
+    monkeypatch.delenv("GE_API_CLOUD_SQL_INSTANCE", raising=False)
+    monkeypatch.setattr(testing, "temporary_migrated_database", database)
+    monkeypatch.setattr(wrapper.subprocess, "run", fail)
+    with pytest.raises(RuntimeError, match="npm failed"):
+        wrapper.run_tests()
+    assert dropped == [True]
+    assert "GE_API_CLOUD_SQL_INSTANCE" not in os.environ

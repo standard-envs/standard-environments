@@ -8,6 +8,8 @@ the merge that adds it.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -16,6 +18,7 @@ import sqlalchemy as sa
 #: services/api/src/ge_api/db/ -> the repository root.
 REPO_ROOT = Path(__file__).resolve().parents[5]
 PUBLICATION_FILE = REPO_ROOT / "services" / "zero" / "publication.json"
+PUBLICATION_CHANNEL = "ge_zero_publication_changed"
 
 
 class PublishedTable(TypedDict):
@@ -53,6 +56,60 @@ def published(connection: sa.Connection, publication: str) -> dict[str, list[str
         {"name": publication},
     )
     return {table: sorted(columns) for table, columns in rows}
+
+
+def notify(connection: sa.Connection, publication: str) -> None:
+    """Advance durable history and queue a wake in the caller's DDL transaction."""
+    # Earlier migration transactions can commit before the revision table exists.
+    if connection.scalar(
+        sa.text("SELECT to_regclass('public.zero_publication_revisions')")
+    ):
+        connection.execute(
+            sa.text(
+                "INSERT INTO public.zero_publication_revisions (name, generation) "
+                "VALUES (:publication, 1) ON CONFLICT (name) DO UPDATE "
+                "SET generation = zero_publication_revisions.generation + 1"
+            ),
+            {"publication": publication},
+        )
+    connection.execute(
+        sa.text("SELECT pg_notify(:channel, :publication)"),
+        {"channel": PUBLICATION_CHANNEL, "publication": publication},
+    )
+
+
+@contextmanager
+def publication_notifications(
+    connection: sa.Connection, publication: str | None = None
+) -> Iterator[Callable[[], None]]:
+    """Register before the replay guard; arm the fingerprint after the migration lock.
+    Notify before each real commit, including one preceding an autocommit block."""
+    name = publication or load_document()["publication"]
+    before: dict[str, list[str]] | None = None
+
+    def arm() -> None:
+        """Take the first snapshot only after the caller holds its migration lock."""
+        nonlocal before
+        before = published(connection, name)
+
+    def before_commit(current: sa.Connection) -> None:
+        """Compare before the replay guard marks COMMIT started; failures can retry."""
+        nonlocal before
+        if (
+            before is None
+            or current.get_execution_options().get("isolation_level") == "AUTOCOMMIT"
+        ):
+            return
+        after = published(current, name)
+        if after != before:
+            notify(current, name)
+        before = after
+
+    sa.event.listen(connection, "commit", before_commit)
+    try:
+        yield arm
+    finally:
+        sa.event.remove(connection, "commit", before_commit)
 
 
 def grant_statements(document: PublicationDocument, login: str) -> list[str]:
@@ -131,7 +188,14 @@ def converge(
     revokes = revoke_statements(connection, document, login)
     for statement in [*revokes, *grant_statements(document, login)]:
         connection.execute(sa.text(statement))
+    connection.execute(
+        sa.text(
+            "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
+            f"TO {quote(login)}"
+        )
+    )
     if published(connection, name) == wanted:
         return f"publication {name} already lists {len(wanted)} tables"
     connection.execute(sa.text(set_table_statement(document)))
+    notify(connection, name)
     return f"publication {name} now lists {len(wanted)} tables"

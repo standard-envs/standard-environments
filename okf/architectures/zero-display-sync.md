@@ -17,6 +17,9 @@ sources:
   - resource: "infra/zero/bootstrap.sql"
   - resource: "infra/control-plane/dev/zero.tf"
 covers:
+  - "services/api/src/ge_api/db/zero_publication.py"
+  - "services/api/src/ge_api/db/tables/zero_publication.py"
+  - "services/api/migrations/versions/20261106_zero_publication_revision.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/sync_reads.py"
@@ -122,7 +125,32 @@ Analyze boards (2026-10-28) are published from `analyze_board_parts` (`board_id,
 
 Measured on 2026-10-28 with zero-cache 1.10.0, Postgres 18 (`wal_level=logical`), retransform and revalidate intervals of 5 s and a 422 KB page row: one client got its first row in 40 ms; 10 clients on the row in a median of 82 ms (max 82) and 50 clients in a median of 240 ms (max 291), each receiving about 0.41 MB; a refresh reached 1, 10 and 50 clients in 21 ms, a median of 65 ms and a median of 125 ms (max 221) after its commit, every client received it. An id removed from the allow list left the client after 4000, 4001 and 4003 ms. With the permission endpoint down the cached rows stayed (25 s later still shown), an empty list removed the row at once when the endpoint returned, and an endpoint answering 401 for 15 s left the rows in the local store with the connection in `needs-auth`, which the hook treats as no page. Zero's docs (auth, queries, release notes 1.10) state that results stay current through logical replication and that a 401 or 403 from the query endpoint disconnects; they are silent on endpoint failures, row size and many clients, which are the measurements above.
 
-A schema change ships with its merge (2026-10-25). `services/zero/publication.json`, generated from `schema.ts` by `npm run publication` and checked by a test, is the one list of published tables and columns, plus `zero_server_db_login`, the Zero server's database login that is granted them. The Migrate job runs `ge_api.db.zero_publication.converge` after Alembic as the migrator: column grants, then one `ALTER PUBLICATION ... SET TABLE` only when the publication differs; with no publication it does nothing, and any failure is a warning annotation that never fails the job. Build images and Deploy build a `zero` image. zero-cache serves every older client but refuses a newer one (1.10's sync protocol v52 against 1.9), so it is never older than the web it serves (2026-10-26, #1195). A forward release runs `infra/zero/set-zero-release.sh` before the main VM: it writes `zero.json` with a new `attempt` to the release bucket and waits for the Zero VM's `ge-zero-release.sh` to report `running <image> attempt <id>` for that attempt, so a report from before it (a rollback's, or one written before a reboot) cannot release the web. It reads the report every 10 seconds, because Compute Engine allows 10 guest-attribute queries a minute per VM and may drop an attribute being written past that. That poller swaps the image and restores the old one if the new one will not start; the digest is then skipped until a newer release or a new attempt (a Deploy rerun writes one). A forward release fails, and the web stays on the previous release, when it names no Zero image, the swap fails, or no report comes within 10 minutes. A failed Zero build only warns, in Build images and in Deploy: with Zero on its empty ref is what holds the web, and with Zero off (`ge-zero-instance` empty) nothing needs the image. A rollback releases the web first and then writes `zero.json`, which only warns. The version is stated once: `web/package.json`, `services/zero/package.json` and the Dockerfile's base tag must agree (`cli/tests/test_aikido_dependency_floors.py`), and Dependabot bumps both npm pins in one pull request. The base tag moves in that pull request by hand: Dependabot watches no Docker tag here, because GHCR gives it no publish date to apply the 14-day cooldown to (2026-10-26, #1204). services/zero's postgres pin is the exact version `@rocicorp/zero` depends on, held by the same test, and Dependabot leaves it to the Zero bump. The tfvars `zero_image` is the first-boot default only. The launcher fingerprints `pg_publication_tables` at start and every 60 seconds against `published.fingerprint` beside the replica, because Zero 1.10 compares publication names only (`change-source.js` checkAndUpdateUpstream) and without event triggers, which the Zero login cannot create on Cloud SQL, only halts on a changed table set when a relation message arrives; a difference deletes the replica or exits for a Docker restart. In the browser, `SchemaVersionNotSupported`, `VersionNotSupported` and `NewClientGroup` drop the replica for REST and retry after 30 seconds instead of Zero's default page reload. Rehearsed 2026-10-25 on a local `wal_level=logical` `ge_test` database with the login as a plain REPLICATION role (degraded mode, as Cloud SQL): after `converge` added `analysis_files`, the launcher exited at its next recheck and the restart rebuilt the replica with 11 tables.
+A schema change ships with its merge (2026-10-25). `services/zero/publication.json`, generated from `schema.ts` by `npm run publication` and checked by a test, is the one list of published tables and columns, plus `zero_server_db_login`, the Zero server's database login that is granted them. The Migrate job runs `ge_api.db.zero_publication.converge` after Alembic as the migrator: column grants, then one `ALTER PUBLICATION ... SET TABLE` only when the publication differs; with no publication it does nothing, and any failure is a warning annotation that never fails the job. Build images and Deploy build a `zero` image. zero-cache serves every older client but refuses a newer one (1.10's sync protocol v52 against 1.9), so it is never older than the web it serves (2026-10-26, #1195). A forward release runs `infra/zero/set-zero-release.sh` before the main VM: it writes `zero.json` with a new `attempt` to the release bucket and waits for the Zero VM's `ge-zero-release.sh` to report `running <image> attempt <id>` for that attempt, so a report from before it (a rollback's, or one written before a reboot) cannot release the web. It reads the report every 10 seconds, because Compute Engine allows 10 guest-attribute queries a minute per VM and may drop an attribute being written past that. That poller swaps the image and restores the old one if the new one will not start; the digest is then skipped until a newer release or a new attempt (a Deploy rerun writes one). A forward release fails, and the web stays on the previous release, when it names no Zero image, the swap fails, or no report comes within 10 minutes. A failed Zero build only warns, in Build images and in Deploy: with Zero on its empty ref is what holds the web, and with Zero off (`ge-zero-instance` empty) nothing needs the image. A rollback releases the web first and then writes `zero.json`, which only warns. The version is stated once: `web/package.json`, `services/zero/package.json` and the Dockerfile's base tag must agree (`cli/tests/test_aikido_dependency_floors.py`), and Dependabot bumps both npm pins in one pull request. The base tag moves in that pull request by hand: Dependabot watches no Docker tag here, because GHCR gives it no publish date to apply the 14-day cooldown to (2026-10-26, #1204). services/zero's postgres pin is the exact version `@rocicorp/zero` depends on, held by the same test, and Dependabot leaves it to the Zero bump. The tfvars `zero_image` is the first-boot default only. The launcher subscribes to `ge_zero_publication_changed` before its first `pg_publication_tables` fingerprint and reads again on committed publication notifications or listener reconnect, with no periodic publication read. It compares the table/column fingerprint and durable publication generation against `published.fingerprint` beside the replica: a difference deletes the replica at startup or exits for a Docker restart while running. Zero compares publication names only (`change-source.js` checkAndUpdateUpstream), and the Zero login cannot create Cloud SQL event triggers. In the browser, `SchemaVersionNotSupported`, `VersionNotSupported` and `NewClientGroup` drop the replica for REST and retry after 30 seconds instead of Zero's default page reload. Rehearsed 2026-10-25 on a local `wal_level=logical` `ge_test` database with the login as a plain REPLICATION role (degraded mode, as Cloud SQL): after `converge` added `analysis_files`, the launcher exited at its next recheck and the restart rebuilt the replica with 11 tables.
+
+Publication notifications (2026-11-05) use the pinned `postgres` client's persistent
+LISTEN connection through the launcher's existing Cloud SQL connector. Startup drains
+notifications received while its first fingerprint is in flight; reconnect subscribes
+before reading durable state again. Reads are serialized and wakes during a read cause
+another snapshot. A failed read stops the launcher for its existing container restart,
+and shutdown closes the listener before connector sockets. The five-second authorization
+revalidation and retransform timers retain their security behavior.
+
+`zero_publication.converge` advances a per-publication generation and queues NOTIFY with
+its ALTER; bootstrap does both with CREATE/ALTER. For an existing publication, the marker
+migration grants the configured Zero login SELECT on the generation name and value; a
+failed grant fails the migration. If the publication is absent, bootstrap grants its
+chosen login later. A missing row or privilege fails startup. The marker combines that
+generation with the fingerprint, so an A→B→A change invalidates the old replica even
+after disconnect. A legacy fingerprint resets once. Alembic also compares the same
+publication fingerprint before each transaction commits, because table DDL can change a
+whole-table publication's columns even when converge subsequently returns "already lists".
+That callback is registered before the migration replay guard and armed after the existing
+advisory lock. A commit before an autocommit block delivers its notification even if a
+later migration operation fails. Existing autocommit blocks change enums or indexes,
+which do not change this fingerprint. Publication-affecting DDL must run transactionally
+under this hook. Administrative DDL outside these writers must increment the matching
+generation and queue `pg_notify('ge_zero_publication_changed', 'ge_zero_display')` in
+its DDL transaction. No global DDL event trigger or new service is installed.
 
 The bootstrap contract now checks every table in `publication.json` (sixteen on 2026-11-02: `analyze_board_parts` since 2026-10-28, `campaigns` and `campaign_tasks` since 2026-10-31, `improvement_issues` since 2026-11-01), the eleven published columns of `analyze_group_stats` and the runtime role's matching SELECT grants; `GE_ZERO_TEST_ADMIN_USER` can select an existing local test administrator without changing the default `ge` user. The runtime schema constant (`ALEMBIC_HEAD` in `ge_api/db/schema_revision.py`) tracks the single Alembic head.
 
@@ -191,12 +219,13 @@ socket to be open before disablement and closed before its own expiry. This barr
 belongs only to the proof. The warm fixed-token fixture fails if setup misses
 its verified deadline; it does not promise acceptance under arbitrary host load.
 
-The production launcher still uses its five-second authorization checks and
-60-second publication fingerprint check. The fixture revision changes every
+The launcher retains its five-second authorization checks; publication
+fingerprints follow committed notifications and listener reconnect. The fixture
+revision changes every
 client group and is not a production invalidation design: production must target
 affected subjects/resources without resetting unrelated benchmarks. Python expiry
 metadata must cover token refresh and demotion, which the fixed-token proof does
-not exercise. Durable demanded-owner Analyze rebuild retries and committed
-publication notifications with startup/reconnect fingerprints remain required
-before removal.
+not exercise. Durable demanded-owner Analyze rebuild retries remain required
+before removal, as does hosted acceptance of the implemented publication notifications
+and startup/reconnect fingerprints.
 The experiment does not verify Cloud SQL, Linux runtime images or browser delivery.
