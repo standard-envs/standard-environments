@@ -7,6 +7,7 @@ from ge_api.performance import record_user
 from ge_api.services.sync_reads import (
     SyncAuthorizationRequest,
     issue_token,
+    readable_group_lists,
     readable_pages,
     readable_resources,
     token_subject,
@@ -41,6 +42,7 @@ async def authorize(
         raise HTTPException(401, "replicated read identity is no longer active")
     record_user(principal.user_id)
     allowed = await readable_resources(session, principal, body.resources)
+    allowed += await readable_group_lists(session, principal, body.group_lists)
     response.headers["Cache-Control"] = "no-store"
     return {
         "user_id": principal.user_id,

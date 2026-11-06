@@ -10,7 +10,7 @@ from uuid import UUID
 import jwt
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.schemas import require_one_task_source
 from ge_api.services import signed_tokens
 from ge_api.services.analyses import (
     analysis_facts,
@@ -37,7 +38,7 @@ from ge_api.services.analyze_stats import (
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
-from ge_api.services.run_groups import evidence_readable_group_ids
+from ge_api.services.run_groups import evidence_readable_group_ids, group_list_filters
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
 from ge_api.services.task_access import visible_to
@@ -53,6 +54,7 @@ ResourceKind = Literal[
     "trial",
     "job",
     "run_group",
+    "run_group_list",
     "analysis",
     "analysis_evidence",
     "analyze_board",
@@ -103,6 +105,23 @@ class ModelPageSelection(BaseModel):
         return {"settingsId": str(self.settings_id), "owner": self.owner}
 
 
+class GroupListSelection(BaseModel):
+    """A source whose run group list a viewer asks to read: exactly one of a dataset
+    and a custom benchmark."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "GroupListSelection":
+        """Refuse a selection naming both sources or neither, as the REST list does."""
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        return self
+
+
 class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
@@ -110,6 +129,7 @@ class SyncAuthorizationRequest(BaseModel):
     pages: list[PageSelection | ModelPageSelection] = Field(
         default_factory=list, max_length=8
     )
+    group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=8)
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -276,6 +296,26 @@ async def readable_resources(
     # A board on a screen with a mark asks for its owner's rebuild: the next pass
     # asks again if this start was lost, and a running rebuild joins the ask.
     await start_marked(session, [r.id for r in allowed if r.kind == "analyze_board"])
+    return allowed
+
+
+async def readable_group_lists(
+    session: AsyncSession,
+    principal: Principal,
+    lists: list[GroupListSelection],
+) -> list[SyncResource]:
+    """Each asked source's run groups the viewer may list, by the REST list's rule;
+    granted as `run_group_list`, so no single-group read widens."""
+    allowed: list[SyncResource] = []
+    for selection in lists:
+        ids = await session.scalars(
+            sa.select(RunGroup.group_id).where(
+                *group_list_filters(
+                    principal, selection.dataset_id, selection.custom_benchmark_id
+                )
+            )
+        )
+        allowed.extend(SyncResource(kind="run_group_list", id=i) for i in ids)
     return allowed
 
 

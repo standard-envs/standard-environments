@@ -377,3 +377,30 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
     requireScalar((await other.json()).queries[0].ast, 'page_id', 'IN', []);
   });
 }
+
+test('a source list forwards its selection and filters to the endpoint\'s list grant, 300 ids included', async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000aa';
+  const listed = Array.from({length: 300}, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  let forwarded: unknown;
+  const response = await handleRequest(request('runGroups.forSource', {datasetId}), 'https://api.example.test',
+    async (_input, init) => {
+      forwarded = JSON.parse(String(init?.body));
+      // A single-group grant must not widen the list: only `run_group_list` fills it.
+      return Response.json({user_id: 'verified-account', pages: [],
+        allowed: [...listed.map(id => ({kind: 'run_group_list', id})), {kind: 'run_group', id: deniedId}]});
+    });
+  assert.equal(response.status, 200);
+  assert.deepEqual(forwarded, {resources: [], group_lists: [{datasetId}]});
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'run_group_summaries');
+  requireScalar(ast, 'dataset_id', '=', datasetId);
+  requireAuthorization(ast, 'group_id', 'run_group_list', listed);
+});
+
+test('a source list naming both sources, or neither, is refused before authorization', async () => {
+  for (const args of [{}, {datasetId: taskId, customBenchmarkId: taskId}]) {
+    const response = await handleRequest(request('runGroups.forSource', args), 'https://api.example.test',
+      async () => assert.fail('authorization must not be called'));
+    assert.equal(response.status, 400);
+  }
+});

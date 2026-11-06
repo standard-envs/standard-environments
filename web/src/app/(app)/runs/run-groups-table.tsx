@@ -268,7 +268,7 @@ export function RunGroupsTable({
 
 /** One group's row; `selected` ticks its checkbox and `onSelect` reports a tick to the table's selection. */
 function GroupRow({
-  group,
+  group: listed,
   owner,
   ownersSettled,
   devUserId,
@@ -291,7 +291,7 @@ function GroupRow({
   const { capabilities } = useIdentity();
   // Owners keep lifecycle control over retained runs after execution access changes.
   // Run again and agent retries use the server's current-source permissions.
-  const mayControl = group.submittedBy === devUserId || capabilities.isAdmin;
+  const mayControl = listed.submittedBy === devUserId || capabilities.isAdmin;
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
@@ -300,7 +300,10 @@ function GroupRow({
     null,
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
-  const hasNonterminalChild = group.children.some((child) =>
+  // A row from the replica carries no children, so an expanded one reads them over REST.
+  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
+  const group = listed.summaryFacts && detail.data ? detail.data : listed;
+  const hasNonterminalChild = group.summaryFacts?.hasNonterminalChild ?? group.children.some((child) =>
     isActiveRunStatus(child.status),
   );
   /** Each child's org/name by task id; metrics and lineage rows name tasks of this group. */

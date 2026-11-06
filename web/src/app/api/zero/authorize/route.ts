@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
-import { pageSelection } from "../../../../../../services/zero/src/queries";
+import { groupListArgs, pageSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
@@ -9,10 +9,12 @@ const requestSchema = z.object({
   // The kinds a query names, from the registry the Zero handler fills its lists by.
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),
   pages: z.array(pageSelection).max(8).optional(),
+  // A source's run group list, answered by the REST list's rule.
+  group_lists: z.array(groupListArgs).max(8).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/** Forward only the dedicated sync token and bounded resource and stored-page selections to Python's authoritative verifier. */
+/** Forward only the dedicated sync token and bounded resource, stored-page and group-list selections to Python's authoritative verifier. */
 export async function POST(request: Request): Promise<Response> {
   const authorization = request.headers.get("authorization");
   if (!authorization || authorization.length > 8192 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)) {

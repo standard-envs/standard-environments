@@ -507,10 +507,14 @@ export interface RunGroup {
     /** Seconds from the read until the oldest mark ages out; absent from an older API. */
     readonly expiresInSeconds?: number;
   } | null;
+  /** Set on a group read from its stored Zero row, which carries no children: the two facts
+   *  a collapsed row would otherwise derive from them. */
+  readonly summaryFacts?: { readonly hasNonterminalChild: boolean; readonly hasAnalyzableSlots: boolean };
 }
 
 /** False only when every slot was cancelled, no retained trial completed and no slot was retried. */
-export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children">): boolean {
+export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children" | "summaryFacts">): boolean {
+  if (group.summaryFacts) return group.summaryFacts.hasAnalyzableSlots;
   const p = group.progress;
   // `progress` folds each task's current executions into one status (cancelled outranks succeeded),
   // so completed trials and retried slots, whose earlier attempts stay in the lineage, are read separately.
@@ -786,6 +790,57 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
           expiresInSeconds: wire.stockout.expires_in_seconds,
         }
       : null,
+  };
+}
+
+const storedSummarySchema = z.object({
+  has_nonterminal_child: z.boolean(),
+  has_analyzable_slots: z.boolean(),
+  stockout: z
+    .object({
+      machine_type: z.string(),
+      region: z.string(),
+      marks: z.array(z.object({ zone: z.string(), observed_at: z.string() })),
+      ttl_seconds: z.number(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
+}).passthrough();
+
+/** The marks still alive at *now* (ms), reported as observed: `stockout_read` in the API. */
+function agedStockout(stockout: NonNullable<z.infer<typeof storedSummarySchema>["stockout"]>, now: number) {
+  const ttl = stockout.ttl_seconds * 1000;
+  const live = stockout.marks
+    .filter((mark) => Date.parse(mark.observed_at) + ttl > now)
+    .sort((a, b) => (a.zone < b.zone ? -1 : a.zone > b.zone ? 1 : 0));
+  if (!live.length) return null;
+  const seen = live.map((mark) => Date.parse(mark.observed_at));
+  return {
+    machine_type: stockout.machine_type,
+    region: stockout.region,
+    zones: live.map((mark) => mark.zone),
+    last_seen_at: live[seen.indexOf(Math.max(...seen))].observed_at,
+    expires_in_seconds: (Math.min(...seen) + ttl - now) / 1000,
+  };
+}
+
+/** A group from its stored Zero row as of *now* (ms): no children, the stockout aged as REST
+ *  ages it; null when the row does not parse, so REST answers instead. */
+export function fromStoredSummary(summary: unknown, now: number): RunGroup | null {
+  const stored = storedSummarySchema.safeParse(summary);
+  if (!stored.success) return null;
+  const { stockout, has_nonterminal_child, has_analyzable_slots, ...rest } = stored.data;
+  const wire = groupWireSchema.safeParse({
+    ...rest,
+    children: [],
+    harbor_aggregates: [],
+    stockout: stockout && agedStockout(stockout, now),
+  });
+  if (!wire.success) return null;
+  return {
+    ...fromWire(wire.data),
+    summaryFacts: { hasNonterminalChild: has_nonterminal_child, hasAnalyzableSlots: has_analyzable_slots },
   };
 }
 

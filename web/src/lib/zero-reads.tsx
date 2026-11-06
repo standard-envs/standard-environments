@@ -265,6 +265,21 @@ export function useZeroCampaignTasks(campaignId: string | undefined, enabled: bo
   return useZeroRows(campaignId, openCampaignTasks, pickCampaignTask, enabled);
 }
 
+/** One source's stored run group row: its id and the summary REST rebuilds a group from. */
+export type ZeroRunGroupRow = { groupId: string; summary: unknown };
+/** The replica view of one source's stored group rows, keyed by the source's kind and id. */
+const openRunGroupList = (zero: Zero<Schema>, key: string) => {
+  const [kind, id] = JSON.parse(key) as [string, string];
+  return zero.materialize(queries.runGroups.forSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: 60 }) as FileView;
+};
+/** A stored group row copied off the live row. */
+const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow => ({ groupId, summary });
+
+/** Every stored group row of a source in the REST list's order; REST answers while the replica has none. */
+export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled);
+}
+
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */
 export function useInvalidateZeroReadClient() {
   return useContext(ZeroReadInvalidationContext);

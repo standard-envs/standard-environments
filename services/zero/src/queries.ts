@@ -28,6 +28,10 @@ export const normalizedPage = (page: PageSelection): PageSelection => 'settingsI
   : {benchmarkId: page.benchmarkId.toLowerCase(), groupId: page.groupId?.toLowerCase() ?? null, partitionId: page.partitionId};
 /** The one key that identifies a stored page selection, whatever case its ids were written in. */
 export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
+/** A source whose run group list a viewer reads: exactly one of a dataset and a custom benchmark. */
+export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), z.object({customBenchmarkId: z.uuid()}).strict()]);
+/** Each list query, answered per source by the permission endpoint rather than by named ids. */
+export const LIST_QUERIES: Record<string, true> = {'runGroups.forSource': true};
 const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
@@ -109,5 +113,12 @@ export const queries = defineQueries({
       .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
     viewport: defineQuery(z.object({groupIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.runGroups.where('groupId', 'IN', args.groupIds)
       .where('groupId', 'IN', ctx.allowedGroups ?? args.groupIds).limit(100)),
+    // A source's stored group rows in the REST list's order; the viewer pages them in the client.
+    forSource: defineQuery(groupListArgs, ({args, ctx}) => {
+      const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
+        : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
+      // A client evaluates without the server's list; the server always passes it, empty when nothing is listed.
+      return ctx.listedGroups ? rows.where('groupId', 'IN', ctx.listedGroups) : rows;
+    }),
   },
 });

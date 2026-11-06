@@ -1,9 +1,11 @@
 import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
 import {
+  fromStoredSummary,
   fetchRunGroup,
   fetchRunGroupCohort,
   fetchRunGroupLaneReadiness,
@@ -12,25 +14,54 @@ import {
   fetchRunGroups,
   sourceKey,
   type BenchmarkSource,
+  type RunGroup,
   type RunGroupLane,
+  type RunGroupPage,
 } from "./run-groups-client";
 
-/** One page of a source's run groups, re-read on the viewer's own changes and on each listed group still working. */
+/** One page of a source's run groups: the replica's stored rows paged here once they arrive,
+ *  else REST re-read on the viewer's own changes and on each listed group still working. */
 export function useRunGroups(
   devUserId: string,
   source: BenchmarkSource,
   page: { readonly limit: number; readonly offset: number },
-) {
+): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
   const query = runGroupsQuery(devUserId, source, page);
-  const groups = useQuery(query);
+  const stored = useStoredRunGroupPage(useZeroRunGroupList(source, true), page);
+  const groups = useQuery({ ...query, enabled: stored === undefined });
+  const rest = stored === undefined ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
   // still working changes under its own subject, whoever launched it.
-  useLiveSubjects([
+  useLiveSubjects(stored === undefined ? [
     liveSubject.userRuns(devUserId),
-    ...(groups.data?.items ?? []).filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
-  ], query.queryKey);
-  useReadWhenStockoutsLapse(groups.data?.items ?? [], groups.dataUpdatedAt, query.queryKey);
-  return groups;
+    ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
+  ] : [], query.queryKey);
+  useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
+  return stored === undefined ? { data: groups.data, error: groups.error } : { data: stored, error: null };
+}
+
+/** One page of a source's stored replica rows, in REST's order, with stockouts aged on a clock
+ *  that moves once at the soonest mark's expiry; undefined until rows arrive or if one will not parse. */
+function useStoredRunGroupPage(
+  rows: readonly ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | undefined,
+  page: { readonly limit: number; readonly offset: number },
+): RunGroupPage | undefined {
+  const [now, setNow] = useState(() => Date.now());
+  const all = useMemo(() => {
+    if (!Array.isArray(rows)) return undefined;
+    const groups = rows.map((row) => fromStoredSummary(row.summary, now));
+    return groups.every((group): group is RunGroup => group !== null) ? groups : undefined;
+  }, [rows, now]);
+  const soonest = Math.min(...(all ?? []).flatMap(({ stockout }) => stockout?.expiresInSeconds ?? []));
+  const deadline = Number.isFinite(soonest) ? now + soonest * 1000 : undefined;
+  useEffect(() => {
+    if (deadline === undefined) return undefined;
+    // One re-derivation at a deadline the row states, never repeated: a mark lapses with no write.
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  if (!all) return undefined;
+  return { items: all.slice(page.offset, page.offset + page.limit), total: all.length, limit: page.limit, offset: page.offset };
 }
 
 /** Re-read once when the soonest stockout mark in a read ages out, which no write announces. */

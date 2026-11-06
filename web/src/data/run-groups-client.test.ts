@@ -13,6 +13,9 @@ import {
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
+  fromStoredSummary,
+  fromWire,
+  groupWireSchema,
   hasAnalyzableSlots,
   retryRunGroupFailures,
   sourceHref,
@@ -22,6 +25,7 @@ import {
   type RunGroupChild,
   type RunGroupProgress,
 } from "./run-groups-client";
+import { GROUP_ID, groupWire } from "@/app/(app)/runs/run-groups.test-support";
 import { apiUrl } from "./test-support";
 
 const GROUP_ID = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -1131,4 +1135,37 @@ it("offers a group for analysis unless every slot was cancelled and no attempt e
   // A failed slot was retried and the replacement cancelled: the earlier attempt is still in the lineage.
   expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", "a2"), child("b", "b")]))).toBe(true);
   expect(hasAnalyzableSlots(group(progress(1, 1), attempts(1), [child("a", "a")]))).toBe(true);
+});
+
+/** A stored row's summary as `_parts` writes it: the list item less `children` and
+ *  `harbor_aggregates`, the two collapsed facts, and a stockout of marks and their life. */
+function storedSummary(stockout: unknown = null) {
+  const summary: Record<string, unknown> = { ...groupWire({ stockout: null }) };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  return { ...summary, stockout, has_nonterminal_child: true, has_analyzable_slots: false };
+}
+
+it("reads a stored row as the list item REST returns, with its collapsed facts and no children", () => {
+  const listed = fromWire(groupWireSchema.parse(groupWire({ stockout: null })));
+  const stored = fromStoredSummary(storedSummary(), Date.parse("2026-11-06T15:00:00Z"));
+
+  expect(stored).toEqual({ ...listed, children: [], harborAggregates: [], summaryFacts: { hasNonterminalChild: true, hasAnalyzableSlots: false } });
+  expect(hasAnalyzableSlots(stored!)).toBe(false);
+});
+
+it("ages a stored stockout's marks on the reader's clock as the API's stockout_read does", () => {
+  const stockout = { machine_type: "n2-standard-4", region: "us-central1", ttl_seconds: 600,
+    marks: [{ zone: "us-central1-b", observed_at: "2026-11-06T15:00:00Z" }, { zone: "us-central1-a", observed_at: "2026-11-06T15:05:00Z" }] };
+  const at = (iso: string) => fromStoredSummary(storedSummary(stockout), Date.parse(iso))?.stockout;
+
+  expect(at("2026-11-06T15:06:00Z")).toEqual({ machineType: "n2-standard-4", region: "us-central1",
+    zones: ["us-central1-a", "us-central1-b"], lastSeenAt: "2026-11-06T15:05:00Z", expiresInSeconds: 240 });
+  expect(at("2026-11-06T15:11:00Z")?.zones).toEqual(["us-central1-a"]);
+  expect(at("2026-11-06T15:16:00Z")).toBeNull();
+});
+
+it("gives REST the read when a stored row will not parse", () => {
+  expect(fromStoredSummary({ ...storedSummary(), progress: "broken" }, 0)).toBeNull();
+  expect(fromStoredSummary({ group_id: GROUP_ID }, 0)).toBeNull();
 });

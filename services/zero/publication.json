@@ -137,6 +137,16 @@
       ]
     },
     {
+      "table": "run_group_summaries",
+      "columns": [
+        "created_at",
+        "custom_benchmark_id",
+        "dataset_id",
+        "group_id",
+        "summary"
+      ]
+    },
+    {
       "table": "run_groups",
       "columns": [
         "cancel_requested_at",
