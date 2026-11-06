@@ -229,10 +229,11 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
             UsageWindow(label, used, remaining, _reset_moment(event.get("resets_at")))
         )
         seen.add(label)
+    detail = "This plan's limit was hit." if rejected else ""
     if windows:
-        return UsageRead(UsageStatus.OK, "", tuple(windows))
+        return UsageRead(UsageStatus.OK, detail, tuple(windows))
     if rejected:
-        return UsageRead(UsageStatus.OK, "This plan's limit was hit.")
+        return UsageRead(UsageStatus.OK, detail)
     return UsageRead(UsageStatus.OK, "This plan did not report a usage window.")
 
 
@@ -531,7 +532,16 @@ async def _get_json(
 
 
 class _AnthropicSdkRejected(Exception):
-    """The Agent SDK turn failed. Callers keep its text off the row."""
+    """The stored sign-in was refused. Callers keep its text off the row."""
+
+
+class _AnthropicSdkUnavailable(Exception):
+    """The Agent SDK turn failed for a reason other than the sign-in."""
+
+
+def _sdk_auth_failure(error: BaseException) -> bool:
+    """Whether the SDK named an authentication refusal."""
+    return getattr(error, "api_error_status", None) in (401, 403)
 
 
 def _anthropic_sdk_env(token: str, directory: str) -> dict[str, str]:
@@ -582,7 +592,7 @@ async def _sdk_query(
 async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
     """Rate-limit events from one Agent SDK turn for this stored sign-in."""
     events: list[Mapping[str, object]] = []
-    failed = False
+    refused = False
     with tempfile.TemporaryDirectory(prefix="ge-claude-usage-") as directory:
         try:
             async for message in _sdk_query(
@@ -591,11 +601,13 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
                 event = _rate_limit_event(message)
                 if event is not None:
                     events.append(event)
-                elif getattr(message, "is_error", False) is True:
-                    failed = True
-        except Exception:
-            raise _AnthropicSdkRejected from None
-    if failed and not events:
+                elif _sdk_auth_failure(message):
+                    refused = True
+        except Exception as exc:
+            if _sdk_auth_failure(exc):
+                raise _AnthropicSdkRejected from None
+            raise _AnthropicSdkUnavailable from None
+    if refused and not events:
         raise _AnthropicSdkRejected
     return events
 
@@ -611,6 +623,8 @@ async def _anthropic_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
             _anthropic_sdk_events(token), PROBE_TIMEOUT_SECONDS
         )
     except TimeoutError:
+        return _unavailable("The provider did not answer.")
+    except _AnthropicSdkUnavailable:
         return _unavailable("The provider did not answer.")
     except _AnthropicSdkRejected:
         return _unavailable("The provider rejected this credential.")

@@ -112,6 +112,28 @@ def test_a_plan_that_omits_the_fraction_says_so() -> None:
     assert read.detail == "This plan did not report a usage window."
 
 
+def test_a_hit_window_stays_beside_one_that_reported() -> None:
+    """A rejected bucket with no fraction does not hide the windows that did."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": None,
+                "status": "rejected",
+            },
+            {
+                "rate_limit_type": "seven_day",
+                "utilization": 0.35,
+                "resets_at": 1762966799,
+                "status": "allowed",
+            },
+        ]
+    )
+    assert read.windows[0].label == "week"
+    assert read.windows[0].remaining_percent == 65
+    assert read.detail == "This plan's limit was hit."
+
+
 def test_a_rejected_plan_without_a_fraction_says_the_limit_was_hit() -> None:
     read = parse_anthropic_rate_limits(
         [
@@ -334,12 +356,18 @@ async def test_a_line_break_in_the_anthropic_token_is_not_sent(
     assert read.windows[0].remaining_percent == 92
 
 
-async def test_an_sdk_failure_hides_the_token(
+class _AuthFailure(Exception):
+    """A stand-in for an Agent SDK authentication refusal."""
+
+    api_error_status = 401
+
+
+async def test_an_sdk_auth_failure_hides_the_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def boom(prompt: str, env: dict[str, str], cwd: str) -> object:
         del prompt, cwd
-        raise RuntimeError(env["CLAUDE_CODE_OAUTH_TOKEN"])
+        raise _AuthFailure(env["CLAUDE_CODE_OAUTH_TOKEN"])
         yield None
 
     monkeypatch.setattr("ge_core.credentials.usage._sdk_query", boom)
@@ -353,6 +381,26 @@ async def test_an_sdk_failure_hides_the_token(
     assert read.status is UsageStatus.UNAVAILABLE
     assert read.detail == "The provider rejected this credential."
     assert TOKEN not in read.detail
+
+
+async def test_an_sdk_outage_is_not_a_rejected_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def boom(prompt: str, env: dict[str, str], cwd: str) -> object:
+        del prompt, env, cwd
+        raise RuntimeError("connection reset")
+        yield None
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", boom)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider did not answer."
 
 
 async def test_a_blank_sign_in_is_not_sent(
