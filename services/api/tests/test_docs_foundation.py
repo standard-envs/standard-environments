@@ -86,6 +86,69 @@ def test_docs_migrations_round_trip_from_current_main(database_url: str) -> None
             engine.dispose()
 
 
+def test_snapshot_text_requires_json_arrays(database_url: str) -> None:
+    """Reject malformed and non-array snapshots without changing their text encoding."""
+    with temporary_migrated_database(database_url, purpose="docs-json-arrays") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        page = uuid4()
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.insert(User).values(user_id="docs-foundation", role=Role.ADMIN)
+                )
+                connection.execute(sa.insert(DocPage).values(id=page))
+                connection.execute(
+                    _revision(page, uuid4()).values(blocks='[ {"type": "paragraph"} ]')
+                )
+                connection.execute(
+                    sa.insert(DocProposal).values(
+                        kind="new_page",
+                        blocks='[ {"type": "paragraph"} ]',
+                        author_id="docs-foundation",
+                    )
+                )
+            for model, column in (
+                (DocRevision, "blocks"),
+                (DocRevision, "targets"),
+                (DocRevision, "source_refs"),
+                (DocProposal, "blocks"),
+            ):
+                for invalid, sqlstate in (
+                    ("[", "22P02"),
+                    ('{"type":"paragraph"}', "23514"),
+                    ("null", "23514"),
+                    ("1", "23514"),
+                ):
+                    statement = (
+                        _revision(page, uuid4()).values({column: invalid})
+                        if model is DocRevision
+                        else sa.insert(DocProposal).values(
+                            kind="new_page", blocks=invalid, author_id="docs-foundation"
+                        )
+                    )
+                    with (
+                        pytest.raises(sa.exc.DBAPIError) as error,
+                        engine.begin() as connection,
+                    ):
+                        connection.execute(statement)
+                    assert error.value.orig.sqlstate == sqlstate
+                    if sqlstate == "23514":
+                        assert error.value.orig.diag.constraint_name == (
+                            f"ck_{model.__tablename__}_{column}_array"
+                        )
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(sa.select(DocRevision.blocks))
+                    == '[ {"type": "paragraph"} ]'
+                )
+                assert (
+                    connection.scalar(sa.select(DocProposal.blocks))
+                    == '[ {"type": "paragraph"} ]'
+                )
+        finally:
+            engine.dispose()
+
+
 def test_doc_history_is_immutable_and_pointers_stay_on_their_page(
     database_url: str,
 ) -> None:
@@ -599,6 +662,7 @@ def test_doc_review_integrity(database_url: str, invalid: str) -> None:
 @pytest.mark.parametrize(
     "status,has_result,decision_note,constraint",
     [
+        ("archived", False, None, "ck_doc_proposals_status"),
         ("accepted", False, None, "ck_doc_proposals_accepted_result"),
         ("pending", True, None, "ck_doc_proposals_accepted_result"),
         ("rejected", True, "Out of scope", "ck_doc_proposals_accepted_result"),
