@@ -1207,6 +1207,19 @@ def test_a_legacy_grok_month_is_used_over_the_limit() -> None:
     assert read.windows[0].resets_at == datetime(2026, 12, 1, tzinfo=UTC)
 
 
+def test_a_later_allowed_window_clears_an_earlier_rejection() -> None:
+    """A window that resets during the turn is not still reported as hit."""
+    read = parse_anthropic_rate_limits(
+        [
+            {"rate_limit_type": "five_hour", "utilization": 1, "status": "rejected"},
+            {"rate_limit_type": "five_hour", "utilization": 0.1, "status": "allowed"},
+        ]
+    )
+    assert read.detail == ""
+    assert len(read.windows) == 1
+    assert read.windows[0].remaining_percent == 90
+
+
 def test_the_later_anthropic_window_replaces_the_earlier_one() -> None:
     """A later event for the same window is the one the chip shows."""
     read = parse_anthropic_rate_limits(

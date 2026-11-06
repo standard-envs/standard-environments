@@ -254,16 +254,15 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
     if not isinstance(events, list):
         return _unavailable("unexpected usage response")
     by_label: dict[str, UsageWindow] = {}
-    rejected = False
+    latest_status: dict[str, object] = {}
     for event in events:
         if not isinstance(event, Mapping):
             continue
-        if event.get("status") == "rejected":
-            rejected = True
         kind = event.get("rate_limit_type")
         label = _SDK_WINDOW_LABELS.get(kind) if isinstance(kind, str) else None
         if label is None:
             continue
+        latest_status[label] = event.get("status")
         percents = _percent(_fraction_percent(event.get("utilization")))
         if percents is None:
             continue
@@ -272,6 +271,7 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
             label, used, remaining, _reset_moment(event.get("resets_at"))
         )
     windows = list(by_label.values())
+    rejected = any(status == "rejected" for status in latest_status.values())
     detail = "This plan's limit was hit." if rejected else ""
     if windows:
         return UsageRead(UsageStatus.OK, detail, tuple(windows))
