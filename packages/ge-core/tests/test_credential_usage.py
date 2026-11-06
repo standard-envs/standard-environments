@@ -18,6 +18,7 @@ from ge_core.credentials.usage import (
     UsageBalance,
     UsageRead,
     UsageStatus,
+    _anthropic_sdk_env,
     _capped_body,
     _sdk_query,
     parse_anthropic_rate_limits,
@@ -837,6 +838,37 @@ async def test_a_declared_usage_length_past_the_cap_is_not_read() -> None:
     assert await _capped_body(_Response()) is None  # type: ignore[arg-type]
 
 
+async def test_a_compressed_usage_body_is_not_decoded() -> None:
+    """A gzip response is refused before HTTPX expands the chunk."""
+
+    class _Response:
+        """A compressed response the cap must not inflate."""
+
+        headers = {"content-encoding": "gzip", "content-length": "8"}
+
+        async def aiter_bytes(self) -> object:
+            """Decoded iteration would expand the gzip chunk first."""
+            raise AssertionError("compressed body was decoded")
+            yield b""
+
+        async def aiter_raw(self) -> object:
+            """The raw gzip bytes must not be inflated either."""
+            raise AssertionError("compressed body was read")
+            yield b""
+
+    assert await _capped_body(_Response()) is None  # type: ignore[arg-type]
+
+
+def test_the_agent_sdk_env_blanks_inherited_routing() -> None:
+    """Routing variables are blank so the parent process cannot replace the sign-in."""
+    env = _anthropic_sdk_env("stored-token", "/tmp/ge-claude-usage")
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "stored-token"
+    assert env["ANTHROPIC_BASE_URL"] == ""
+    assert env["CLAUDE_CODE_USE_BEDROCK"] == ""
+    assert env["CLAUDE_CODE_USE_VERTEX"] == ""
+    assert env["CLAUDE_CODE_USE_FOUNDRY"] == ""
+
+
 async def test_a_usage_stream_stops_at_the_byte_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -870,6 +902,31 @@ def test_a_deepseek_balance_too_large_to_print_is_unavailable() -> None:
     )
     assert read.status is UsageStatus.UNAVAILABLE
     assert read.balance is None
+
+
+def test_an_empty_grok_cent_is_zero_spent() -> None:
+    """A zero Cent arrives as an empty object and the cap is still left."""
+    read = parse_grok_billing(
+        {
+            "config": {
+                "creditUsagePercent": 0,
+                "onDemandCap": {"val": 20},
+                "onDemandUsed": {},
+            }
+        }
+    )
+    assert read.balance is not None
+    assert read.balance.amount == "20"
+    assert read.balance.label == "pay-as-you-go left"
+
+
+def test_a_grok_balance_without_a_usage_percent_still_shows() -> None:
+    """Prepaid money is shown when the plan omits its usage percent."""
+    read = parse_grok_billing({"config": {"prepaidBalance": {"val": "4.5"}}})
+    assert read.status is UsageStatus.OK
+    assert read.windows == ()
+    assert read.balance is not None
+    assert read.balance.amount == "4.5"
 
 
 def test_grok_pay_as_you_go_without_the_settings_flag_still_shows() -> None:

@@ -470,7 +470,9 @@ def _grok_label(period: object) -> str:
 
 
 def _amount_val(value: object) -> Decimal | None:
-    """A `{val: n}` amount, or None when it is missing or not a number."""
+    """A `{val: n}` amount. An empty Cent object is zero."""
+    if isinstance(value, Mapping) and "val" not in value:
+        return Decimal(0) if not value else None
     raw = value.get("val") if isinstance(value, Mapping) else value
     if isinstance(raw, bool) or raw is None:
         return None
@@ -509,13 +511,21 @@ def parse_grok_billing(body: object) -> UsageRead:
         return _unavailable("unexpected usage response")
     wrapped = body.get("config")
     config = wrapped if isinstance(wrapped, Mapping) else body
-    if "creditUsagePercent" not in config:
+    has_percent = "creditUsagePercent" in config
+    has_money = any(
+        key in config for key in ("onDemandCap", "onDemandUsed", "prepaidBalance")
+    )
+    if not has_percent and not has_money:
         return _unavailable("unexpected usage response")
     period = config.get("currentPeriod")
     end = period.get("end") if isinstance(period, Mapping) else None
     if not isinstance(end, str):
         end = config.get("billingPeriodEnd")
-    window = _window(_grok_label(period), config.get("creditUsagePercent"), end)
+    window = (
+        _window(_grok_label(period), config.get("creditUsagePercent"), end)
+        if has_percent
+        else None
+    )
     balance = _grok_balance(body, config)
     if window is None and balance is None:
         if config.get("creditUsagePercent") is None:
@@ -559,8 +569,19 @@ def _profile_scope_refused(raw: bytes) -> bool:
     return isinstance(scopes, list) and "user:profile" in scopes
 
 
+def _usage_stream(response: httpx.Response) -> object:
+    """Raw bytes. A loaded body is already decoded; a live gzip chunk is not."""
+    if hasattr(response, "_content"):
+        return response.aiter_bytes()
+    raw = getattr(response, "aiter_raw", None)
+    return response.aiter_bytes() if raw is None else raw()
+
+
 async def _capped_body(response: httpx.Response) -> bytes | None:
-    """The decoded body, or None once it passes the usage-document cap."""
+    """The body, or None when it is compressed or past the usage cap."""
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    if encoding and encoding != "identity":
+        return None
     declared = response.headers.get("content-length")
     if (
         declared is not None
@@ -570,7 +591,7 @@ async def _capped_body(response: httpx.Response) -> bytes | None:
         return None
     chunks: list[bytes] = []
     total = 0
-    async for chunk in response.aiter_bytes():
+    async for chunk in _usage_stream(response):
         total += len(chunk)
         if total > _MAX_USAGE_BODY_BYTES:
             return None
@@ -587,7 +608,10 @@ async def _get_json(
     """GET one allowance document, capped, and do not log its body."""
     try:
         async with http.stream(
-            "GET", url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS
+            "GET",
+            url,
+            headers={**headers, "Accept-Encoding": "identity"},
+            timeout=PROBE_TIMEOUT_SECONDS,
         ) as response:
             raw = await _capped_body(response)
             status = response.status_code
@@ -629,6 +653,10 @@ def _anthropic_sdk_env(token: str, directory: str) -> dict[str, str]:
         "CLAUDE_CODE_OAUTH_TOKEN": token,
         "ANTHROPIC_API_KEY": "",
         "ANTHROPIC_AUTH_TOKEN": "",
+        "ANTHROPIC_BASE_URL": "",
+        "CLAUDE_CODE_USE_BEDROCK": "",
+        "CLAUDE_CODE_USE_VERTEX": "",
+        "CLAUDE_CODE_USE_FOUNDRY": "",
         "CLAUDE_CONFIG_DIR": directory,
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
