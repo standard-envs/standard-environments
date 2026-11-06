@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-boundaries-cascade"
+  at: "2026-11-06T02:15:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged request contracts and reply serialization; ran 128 focused content/page/discussion tests, scoped Ruff/mypy and OpenAPI generation."
+  details: "Carried the editor-block boundary guards while preserving audience-correct reply anchors."
