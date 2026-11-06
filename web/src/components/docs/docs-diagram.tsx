@@ -35,7 +35,7 @@ function unsafeDiagramCss(value: string): boolean {
 export async function renderDocsDiagram(code: string, id: string) {
   if (!code.trim() || code.length > 20_000) throw new Error("Use a diagram between 1 and 20,000 characters.");
   if (/%%\s*\{|^\s*---/.test(code)) throw new Error("Remove diagram configuration directives; the app manages diagram settings.");
-  if (/\b(?:https?|ftp|file|data|javascript|vbscript):|@import|@font-face|(?:url|image-set)\s*\(|!\[|\bimg\s*:|^\s*click\b|^\s*(?:style|classDef|linkStyle)\b.*\\/im.test(code)) throw new Error("Use text and shapes in diagrams; remove embedded images, links, and external resources.");
+  if (/\b(?:https?|ftp):\/\/|\b(?:file|data):(?=\S)|\b(?:javascript|vbscript):\s*\S|@import|@font-face|!\[|\bimg\s*:|^\s*click\b|^\s*(?:style|classDef|linkStyle)\b.*(?:\\|\b(?:url|image-set)\s*\()/im.test(code)) throw new Error("Use text and shapes in diagrams; remove embedded images, links, and external resources.");
   const { mermaid, purify } = await diagramRuntime();
   const scratch = document.createElement("div");
   scratch.setAttribute("aria-hidden", "true");

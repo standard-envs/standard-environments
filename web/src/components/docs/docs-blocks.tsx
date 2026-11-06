@@ -108,8 +108,13 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
   }
   const alignment = block.props?.textAlignment;
   return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 `}>
-    <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
-    {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>}
+    {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
+      <summary className="cursor-pointer"><div data-doc-block-content={block.id}>{body}</div></summary>
+      <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>
+    </details> : <>
+      <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
+      {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>}
+    </>}
   </div>;
 }
 

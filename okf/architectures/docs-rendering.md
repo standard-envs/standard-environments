@@ -13,10 +13,12 @@ covers:
 
 # Documentation rendering
 
-The typed client validates page and hierarchy responses before use. The shared
+The typed client validates page and hierarchy responses before use and preserves
+cancellation while reading response bodies. The shared
 block renderer preserves block anchors, line breaks, table headers, widths and
 merged cells. Empty table cells default to empty content. Consecutive bullet and
-numbered items use accessible lists; read-only checklist controls expose their
+numbered items use accessible lists, toggleable headings provide disclosures,
+and read-only checklist controls expose their
 checked state. Invalid preview spans are limited before table layout, and invalid
 numbered-list starts continue the current sequence. An overlapping preview span
 does not release a longer occupied rowspan early. Links with backslashes or ASCII control characters
@@ -26,6 +28,8 @@ not fetched until opened.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. An attribute mixing local and external URLs is removed whole;
+remain supported. Plain diagram labels may contain words such as data or file;
+resource directives remain rejected before rendering. An attribute mixing local
+and external URLs is removed whole;
 local-only markers remain. A failed runtime load can be retried by a later diagram;
 invalid diagrams retain their source as a readable fallback.
