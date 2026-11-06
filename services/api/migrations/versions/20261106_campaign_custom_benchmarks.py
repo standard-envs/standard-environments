@@ -35,7 +35,7 @@ def upgrade() -> None:
         "campaigns",
         "(dataset_id IS NULL) <> (custom_benchmark_id IS NULL)",
     )
-    # NULLs never collide in a unique index, so the dataset index cannot hold these.
+    # NULLs never conflict in a unique index, so the dataset index cannot enforce these.
     op.create_index(
         "uq_campaigns_open_custom_setup",
         "campaigns",
@@ -46,7 +46,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Earlier code reads a dataset on every campaign, so custom ones go first."""
+    """Delete custom campaigns, which earlier code cannot read, then undo the rest."""
     op.execute("DELETE FROM campaigns WHERE custom_benchmark_id IS NOT NULL")
     op.drop_index("uq_campaigns_open_custom_setup", table_name="campaigns")
     op.drop_constraint(op.f("ck_campaigns_one_task_source"), "campaigns", type_="check")

@@ -99,7 +99,7 @@ export function CampaignStart({
           ? "No Community benchmark is open for you to run yet."
           : null;
 
-  /** Choose another benchmark, which starts its range and refusal over. */
+  /** Choose another benchmark and reset the range and any refusal. */
   function choose(next: string) {
     setBenchmarkId(next);
     setPicked(null);

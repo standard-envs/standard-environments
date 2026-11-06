@@ -218,12 +218,12 @@ two kinds:
 
 The `Community` group is the one public group no admin saves. When a campaign on a Library
 dataset completes under one digest, `publish_campaign_group` adds its (harness, version,
-provider, model) to that group (a campaign on a Community custom benchmark saves no group, since
-that board pools its run groups by membership snapshot), found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
+provider, model) to that group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
 already named community is adopted. A new one spans the dataset's current tasks and versions
 and starts from the setups that already have a complete round. `analyze_stats` imports
 `dataset_groups`, so the `campaign-reconcile` sweep marks the changed group's boards, inside a
-savepoint, after the publish returns its id.
+savepoint, after the publish returns its id. A campaign on a Community custom benchmark saves no
+group, since that board pools its run groups by membership snapshot.
 
 `_refresh_dataset_group` scores a group with `score_saved_group`, the same `group_page` a
 custom benchmark's group page uses, so a dataset group compares one row per model, provider

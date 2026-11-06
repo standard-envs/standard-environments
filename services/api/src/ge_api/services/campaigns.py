@@ -101,8 +101,8 @@ class CampaignDuplicate(Exception):
 
 @dataclass(frozen=True, slots=True)
 class CampaignSource:
-    """A campaign's benchmark: a dataset, whose members hold still, or a published
-    custom one, whose members it pins at start so an admin's edit never reaches it."""
+    """A campaign's benchmark: a dataset, whose members never change, or a published
+    custom one, whose members it copies at start so a later edit cannot change them."""
 
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
@@ -670,8 +670,8 @@ async def _reserve(
 
 
 async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Join:
-    """Pin the members as they stand now; the pin is the campaign's task total, which an
-    edit between the count and this statement may have moved."""
+    """Pin the members as they are now and make the pin's size the task total, since an
+    edit between the count and the pin may have changed it."""
     total = await _pin(session, join.campaign_id, benchmark_id)
     if total == 0:
         raise CampaignRefused("this benchmark has no tasks")
@@ -736,8 +736,8 @@ async def start_campaign(
         run=body.run,
     )
     try:
-        # The launch holds the benchmark FOR SHARE to commit, so an unpublish either
-        # waits and ends this campaign or lands first and refuses the launch.
+        # The launch locks the benchmark FOR SHARE until commit, so an unpublish either
+        # waits and then ends this campaign, or commits first and the launch is refused.
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
