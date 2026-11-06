@@ -20,6 +20,20 @@ from pydantic import (
 IMAGE_PATH = re.compile(r"^/api/ge/docs/images/([a-f0-9]{64})$")
 SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 RESERVED_SLUGS = frozenset({"new"})
+COLORS = frozenset(
+    {
+        "default",
+        "gray",
+        "brown",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "purple",
+        "pink",
+    }
+)
 View = Literal["published", "draft"]
 BLOCK_TYPES = {
     "paragraph",
@@ -60,7 +74,7 @@ def safe_link(value: str) -> bool:
     schemes."""
     return (
         bool(value)
-        and not any(ord(c) < 32 for c in value)
+        and not any(ord(c) < 32 or c == "\\" for c in value)
         and (
             value.startswith("/")
             and not value.startswith("//")
@@ -95,19 +109,7 @@ def inline_text(content: Any) -> str:
                 if (
                     key in {"textColor", "backgroundColor"}
                     and isinstance(value, str)
-                    and value
-                    in {
-                        "default",
-                        "gray",
-                        "brown",
-                        "red",
-                        "orange",
-                        "yellow",
-                        "green",
-                        "blue",
-                        "purple",
-                        "pink",
-                    }
+                    and value in COLORS
                 ):
                     continue
                 raise ValueError("unsupported text style")
@@ -191,19 +193,7 @@ def table_text(content: Any) -> str:
                 if (
                     key in {"textColor", "backgroundColor"}
                     and isinstance(value, str)
-                    and value
-                    in {
-                        "default",
-                        "gray",
-                        "brown",
-                        "red",
-                        "orange",
-                        "yellow",
-                        "green",
-                        "blue",
-                        "purple",
-                        "pink",
-                    }
+                    and value in COLORS
                 ):
                     continue
                 if (
@@ -272,19 +262,7 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if (
                     name in {"textColor", "backgroundColor"}
                     and isinstance(value, str)
-                    and value
-                    in {
-                        "default",
-                        "gray",
-                        "brown",
-                        "red",
-                        "orange",
-                        "yellow",
-                        "green",
-                        "blue",
-                        "purple",
-                        "pink",
-                    }
+                    and value in COLORS
                 ):
                     continue
                 if (
@@ -428,6 +406,23 @@ class DocsCommentIn(Input):
     body: str = Field(min_length=1, max_length=10_000)
     parent_id: UUID | None = None
 
+    @field_validator("body")
+    @classmethod
+    def nonblank_body(cls, value: str) -> str:
+        """Reject an empty discussion without changing the author's text."""
+        if not value.strip():
+            raise ValueError("comment body cannot be empty")
+        return value
+
+    @model_validator(mode="after")
+    def ordered_offsets(self) -> DocsCommentIn:
+        """Require both offsets and a nonempty forward selection."""
+        if (self.start is None) != (self.end is None) or (
+            self.start is not None and self.end is not None and self.end <= self.start
+        ):
+            raise ValueError("selection offsets must form an ordered range")
+        return self
+
 
 class DocsResolveIn(Input):
     """Explicitly set a root thread's resolution."""
@@ -485,6 +480,14 @@ class RejectIn(Input):
     """Require a concise explanation when rejecting an editorial proposal."""
 
     reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def nonblank_reason(cls, value: str) -> str:
+        """Require an explanation without changing the submitted text."""
+        if not value.strip():
+            raise ValueError("a rejection needs an explanation")
+        return value
 
 
 class AcceptIn(Input):
