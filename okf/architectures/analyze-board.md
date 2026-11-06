@@ -259,8 +259,9 @@ every covered task (`viewer_reads_dataset_page`, the rule a dataset model setup 
 dataset has no run rule because its pool is the same for everyone, and a custom group's page
 reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
 rule affects public and custom dataset groups on every lane, and it hides nothing, since the
-live read shows that reader what they may see. A definition mark, or a page of an older
-schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
+live read shows that reader what they may see. When a public group's saved task becomes
+private, the live read returns 404 while the old page awaits its rebuild. A definition
+mark, or a page of an older schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
 with reason `viewer`, `definition` or `schema`, on Standard's and model setups' reads too
 (`stored_leaderboard.answer_from_store`, the one path all three share). A data mark keeps
 the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets

@@ -5,3 +5,22 @@
   status: pass
   method: "Read the REST follower passage against useRestFollowsStoredRow and its replica tests; the rest of the note was not re-read."
   details: "A stale flag change refreshes an unsupported REST page even while updating remains set."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T13:12:50Z"
+  kind: reread
+  status: pass
+  method: "Read the stored dataset page privacy passage against dataset_group_page, stored_dataset_page, and the paused-projection API test; the rest of the note was not re-read."
+  details: "A saved task made private causes a live 404 before the old stored page rebuilds."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T13:12:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the impact graph for dependencies of analyze-board and zero-display-sync; neither dependent note was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T13:12:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the impact graph for dependencies of analyze-board and zero-display-sync; neither dependent note was read."
