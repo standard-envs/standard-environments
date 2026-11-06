@@ -397,9 +397,9 @@ authorization and durable evidence rules.
    event, preserving generation, credential, lifetime and usage fences.
 4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
    database every 2 s until endpoint use ends or its 900 s deadline expires.
-5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
-   every request and waits 5 s when it finds no work or a database error. Queue inserts
-   and the shared recovery pass must wake the consumer without a timer per request.
+5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
+   on startup and reconnect, then waits for committed queue changes or the earliest
+   retry or lease deadline. Database failures use bounded backoff.
 6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
    image and image-publication state remains pending; job status and cancellation reads
    are also repeated by other worker activities. Image-build cancellation now waits on

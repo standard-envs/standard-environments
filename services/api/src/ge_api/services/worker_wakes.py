@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 LIVE_CHANNEL = "ge_live_changes"
@@ -49,15 +50,31 @@ class WorkerWakes:
         for event in {event for events in self._waiters.values() for event in events}:
             event.set()
 
-    async def wait_until(
-        self, subjects: Iterable[str], ready: Callable[[], Awaitable[bool]]
-    ) -> None:
-        """Subscribe before reading, then re-read only after a notice or reconnect."""
+    @property
+    def available(self) -> bool:
+        """Report whether the shared listener can deliver committed changes."""
+        return self._available
+
+    @contextmanager
+    def subscription(self, subjects: Iterable[str]) -> Iterator[asyncio.Event]:
+        """Register before a durable snapshot and wake on changes or listener state."""
         event = asyncio.Event()
         keys = frozenset(subjects)
         for subject in keys:
             self._waiters[subject].add(event)
         try:
+            yield event
+        finally:
+            for subject in keys:
+                self._waiters[subject].discard(event)
+                if not self._waiters[subject]:
+                    del self._waiters[subject]
+
+    async def wait_until(
+        self, subjects: Iterable[str], ready: Callable[[], Awaitable[bool]]
+    ) -> None:
+        """Subscribe before reading, then re-read only after a notice or reconnect."""
+        with self.subscription(subjects) as event:
             while True:
                 event.clear()
                 self.require_available()
@@ -66,11 +83,6 @@ class WorkerWakes:
                 if not self._available:
                     raise WorkerWakesUnavailable("worker change listener disconnected")
                 await event.wait()
-        finally:
-            for subject in keys:
-                self._waiters[subject].discard(event)
-                if not self._waiters[subject]:
-                    del self._waiters[subject]
 
 
 worker_wakes = WorkerWakes()
