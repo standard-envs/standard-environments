@@ -39,11 +39,13 @@ class Passes:
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
+        self.arrived = asyncio.Event()
 
     @activity.defn(name="analyze_rebuild_pass")
     async def run(self, request: AnalyzeRebuildInput) -> bool:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls.append(request)
+        self.arrived.set()
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
         if self.failures:
@@ -80,9 +82,11 @@ async def _start(client: Client, owner: str, *, run_finished: bool = False):
 
 
 async def _passes_reach(passes: Passes, count: int) -> None:
-    """Wait for *count* passes; no time skips here, so the gap's timer never elapses."""
-    while len(passes.calls) < count:
-        await asyncio.sleep(0.01)
+    """Wait up to 10 s for *count* passes; no time skips here, so the gap never ends."""
+    async with asyncio.timeout(10):
+        while len(passes.calls) < count:
+            passes.arrived.clear()
+            await passes.arrived.wait()
 
 
 async def test_concurrent_starts_for_one_owner_share_one_run() -> None:
@@ -154,7 +158,7 @@ async def test_a_run_finishing_skips_the_gap() -> None:
         handle = await _start(client, owner)
         await _passes_reach(passes, 1)
         await _start(client, owner, run_finished=True)
-        await asyncio.wait_for(_passes_reach(passes, 2), timeout=10)
+        await _passes_reach(passes, 2)
         await handle.result()
     assert len(passes.calls) == 2
 
@@ -170,7 +174,7 @@ async def test_a_run_finishing_during_a_pass_runs_the_next_at_once() -> None:
         await _start(client, owner, run_finished=True)
         await handle.describe()
         passes.gate.set()
-        await asyncio.wait_for(_passes_reach(passes, 2), timeout=10)
+        await _passes_reach(passes, 2)
         await handle.result()
     assert len(passes.calls) == 2
 

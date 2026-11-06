@@ -757,6 +757,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     # loses the ask until the next event. Production logged none in
                     # the 30 days to 2026-11-01, and holding the row until Temporal
                     # answers needs a second commit.
+                    # Review (#1525, cap this fan-out) does not hold: this is the pass a
+                    # reader already started, one per owner at a time. Production holds
+                    # 14 saved groups, at most 6 on a benchmark (2026-11-06), and a cap
+                    # needs a measured reason.
                     if asked := {*owners, *watched}:
                         ended = not removes and await run_finished(session, jobs)
                         request_rebuilds(session, asked, run_finished=ended)
