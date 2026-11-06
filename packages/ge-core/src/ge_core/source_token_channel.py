@@ -72,10 +72,14 @@ class SourceTokenChannel:
         """Initialize the grant owner and its one-shot renewal-failure event."""
         self.host, self.mint, self.clock, self.sleep = host, mint, clock, sleep
         self.path: Path | None = None
-        self.failed = False
         self.failure = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._directory: tempfile.TemporaryDirectory[str] | None = None
+
+    @property
+    def failed(self) -> bool:
+        """Report whether renewal failure has been delivered to the phase."""
+        return self.failure.is_set()
 
     async def __aenter__(self) -> SourceTokenChannel:
         # The platform temp directory is outside every uploaded runner tree.
@@ -138,7 +142,6 @@ class SourceTokenChannel:
                 token = await self._refresh()
         except Exception:
             # Attempt retirement before waking the phase; unlink errors propagate.
-            self.failed = True
             assert self.path is not None
             try:
                 self.path.unlink(missing_ok=True)

@@ -2,6 +2,7 @@ import asyncio
 import json
 import stat
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -80,6 +81,51 @@ async def test_renewal_failure_retires_grant_and_records_phase_failure():
         assert path is not None and not path.exists()
         with pytest.raises(RuntimeError, match="unavailable or invalid"):
             read_source_token_channel(path, (HOST,), now=NOW)
+
+
+async def test_renewal_unlink_error_wakes_waiter_and_propagates(monkeypatch):
+    """An unlink failure still wakes the phase and reaches the caller unchanged."""
+    renew = asyncio.Event()
+    calls = 0
+    original_unlink = Path.unlink
+    unlink_error = OSError("synthetic unlink failure")
+    channel = None
+
+    async def mint():
+        """Fail only the explicitly released renewal."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return token()
+        raise RuntimeError("renewal failed")
+
+    async def sleep(_):
+        """Hold renewal until the token file exists."""
+        await renew.wait()
+
+    def fail_unlink(path, *args, **kwargs):
+        """Fail retirement while verifying notification has not happened yet."""
+        if channel is not None and path == channel.path:
+            assert not channel.failed
+            raise unlink_error
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    channel = SourceTokenChannel(HOST, mint, clock=lambda: NOW, sleep=sleep)
+    await channel.__aenter__()
+    try:
+        assert channel.path is not None and channel.path.exists()
+        renew.set()
+        await asyncio.wait_for(channel.failure.wait(), 1)
+        assert channel.failed and channel.path.exists()
+        with pytest.raises(OSError) as caught:
+            await channel.__aexit__(None, None, None)
+        assert caught.value is unlink_error
+    finally:
+        if channel._task is not None:
+            await asyncio.gather(channel._task, return_exceptions=True)
+        if channel._directory is not None:
+            channel._directory.cleanup()
 
 
 async def test_cancellation_during_refresh_cannot_recreate_channel():
