@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-bindings-focus"
+  at: "2026-11-06T16:05:18Z"
+  kind: reread
+  status: pass
+  method: "Read the current-scope inventory paragraph and compared its new binding-module description with scripts/polling_guard/bindings.py; did not reverify unrelated runtime owners or their source files."
+  details: "Record the AST-only binding helper and its staged scope."
