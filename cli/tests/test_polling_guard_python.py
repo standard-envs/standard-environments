@@ -129,6 +129,32 @@ def test_assignment_target_reads_do_not_rebind_timing_alias(target):
     assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
 
 
+def test_assignment_value_runs_before_timing_alias_is_rebound():
+    """A recurring right-hand side uses the alias before assignment."""
+    source = (
+        "from time import sleep as pause\nwhile True:\n"
+        " pause = (pause(1) or time.sleep)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("name", ["pause", "sleep"])
+def test_loop_target_shadows_timing_import_in_body(name):
+    """For targets replace timing aliases inside the repeated body."""
+    source = f"from time import sleep as {name}\nfor {name} in callbacks:\n {name}(1)\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("environment", ["os.environ", "env"])
+def test_environ_setdefault_detects_enabled_configuration(environment):
+    """Environment setdefault writes are configuration candidates."""
+    source = (
+        "from os import environ as env\n"
+        f'{environment}.setdefault("WATCHFILES_FORCE_POLLING", "true")\n'
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
 def test_nested_function_sees_later_enclosing_import():
     """A deferred closure resolves its enclosing import when called."""
     source = (

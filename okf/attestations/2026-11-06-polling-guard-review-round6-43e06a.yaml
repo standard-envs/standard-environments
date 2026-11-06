@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round6"
+  at: "2026-11-06T10:49:58Z"
+  kind: reread
+  status: pass
+  method: "Reviewed assignment and loop binding order, environment setdefault and deleted plugin readers against focused controls; helper recurrence requires manual review."

@@ -189,3 +189,19 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
         "cli/tests/test_plugin.py"
         in gate.touched_surfaces(["scripts/lanes/coverage_calls.py"])[0]
     )
+    subprocess.run(
+        ["git", "rm", "-q", "-f", "scripts/lanes/rss_budget.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+    gate._tracked_python_files.cache_clear()
+    gate._module_files.cache_clear()
+    gate._package_map.cache_clear()
+    gate._import_names.cache_clear()
+    gate._importers.cache_clear()
+    gate._pytest_plugin_importers.cache_clear()
+    gate._launcher_reads.cache_clear()
+    assert (
+        "cli/tests/test_runner.py"
+        in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
+    )

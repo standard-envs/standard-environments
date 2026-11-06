@@ -223,6 +223,7 @@ class PythonSites(ast.NodeVisitor):
         self.module_aliases: dict[str, str] = {}
         self.shadowed: set[str] = set()
         self.comprehension_targets: set[str] = set()
+        self.loop_targets: set[str] = set()
         self.owner_classes: list[bool] = []
         self.lexical_aliases: list[dict[str, str]] = []
         self.recursive_names: list[set[str]] = []
@@ -364,14 +365,38 @@ class PythonSites(ast.NodeVisitor):
         self.shadowed = old_shadowed
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
-        """Visit one-shot iterable and completion waits in their enclosing scope."""
+        """Visit one-shot iterable and completion waits in their enclosing scope.
+        Review recurrence through helper calls separately."""
         if isinstance(node, (ast.For, ast.AsyncFor)):
             self.visit(node.iter)
+        old_aliases, old_shadowed, old_targets = (
+            self.aliases,
+            self.shadowed,
+            self.loop_targets,
+        )
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            targets = {
+                value.id
+                for value in ast.walk(node.target)
+                if isinstance(value, ast.Name) and isinstance(value.ctx, ast.Store)
+            }
+            self.aliases = {
+                name: value
+                for name, value in self.aliases.items()
+                if name not in targets
+            }
+            self.shadowed = self.shadowed | targets
+            self.loop_targets = self.loop_targets | targets
         self.loops += 1
         self.visit(node.test if isinstance(node, ast.While) else node.target)
         for statement in node.body:
             self.visit(statement)
         self.loops -= 1
+        self.aliases, self.shadowed, self.loop_targets = (
+            old_aliases,
+            old_shadowed,
+            old_targets,
+        )
         for statement in node.orelse:
             self.visit(statement)
 
@@ -421,13 +446,17 @@ class PythonSites(ast.NodeVisitor):
         name = dotted(node.func)
         first, dot, rest = name.partition(".")
         name = self.aliases.get(first, first) + (dot + rest if dot else "")
-        if isinstance(node.func, ast.Name) and first in self.comprehension_targets:
+        if isinstance(node.func, ast.Name) and first in (
+            self.comprehension_targets | self.loop_targets
+        ):
             name = self.aliases.get(first, "")
         tail = name.rsplit(".", 1)[-1]
         if name in {"dict", "os.environ.update"}:
             for keyword in node.keywords:
                 if keyword.arg:
                     self.config(ast.Constant(keyword.arg), keyword.value)
+        if name == "os.environ.setdefault" and len(node.args) >= 2:
+            self.config(node.args[0], node.args[1])
         if self.loops and tail == "sleep":
             self.add("loop-sleep")
         elif self.loops and (
@@ -558,20 +587,23 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         """Inspect assignment targets without treating text literals as settings."""
+        self.visit(node.value)
         for target in node.targets:
             self.config(target, node.value)
+            self.visit(target)
             for name in ast.walk(target):
                 if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                     self.aliases.pop(name.id, None)
-        self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""
         if node.value is not None:
+            self.visit(node.value)
             self.config(node.target, node.value)
+            self.visit(node.target)
             if isinstance(node.target, ast.Name):
                 self.aliases.pop(node.target.id, None)
-        self.generic_visit(node)
+        self.visit(node.annotation)
 
     def visit_Dict(self, node: ast.Dict) -> None:
         """Inspect configuration dictionary keys and values."""

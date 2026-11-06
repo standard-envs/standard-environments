@@ -865,6 +865,23 @@ def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
     return {path: frozenset(found) for path, found in importers.items()}
 
 
+def _deleted_pytest_plugin_readers(path: str) -> list[str]:
+    """Retain explicit plugin readers when an indexed script is gone."""
+    tree = str(Path.cwd())
+    names = {Path(path).stem, *_dotted_names(path)}
+    readers: list[str] = []
+    for source in _import_names(tree):
+        if not names.intersection(_pytest_plugins(_read(tree, source))):
+            continue
+        if python_test_role(source) == "runnable":
+            readers.append(source)
+        elif "/tests/" in source:
+            readers.extend(helper_readers(source))
+        else:
+            readers.extend(import_readers(source))
+    return list(dict.fromkeys(readers))
+
+
 def _importers_of_deleted(tree: str, path: str) -> set[str]:
     """The files still importing a module *path* deleted, by the name it had."""
     gone = _dotted_names(path)
@@ -1157,6 +1174,10 @@ def _touched_surfaces(
                 readers += launchers_reading(path) + confirmed_readers(path)
                 if path in _pytest_plugin_importers(str(Path.cwd())):
                     readers += import_readers(path)
+                elif path.startswith("scripts/") and not _module_present(
+                    str(Path.cwd()), path
+                ):
+                    readers += _deleted_pytest_plugin_readers(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))
