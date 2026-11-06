@@ -218,6 +218,36 @@ def test_an_openrouter_effective_budget_is_what_is_left() -> None:
     assert hit.balance.amount == "0"
 
 
+def test_an_openrouter_effective_budget_beats_a_looser_key_cap() -> None:
+    """The budget that blocks first wins over a larger per-key remainder."""
+    left = parse_openrouter_key(
+        {
+            "data": {
+                "limit": 100,
+                "limit_remaining": 70,
+                "usage": 30,
+                "effective_budget": {"remaining_usd": 4},
+            }
+        }
+    )
+    assert left.balance is not None
+    assert left.balance.amount == "4"
+    assert left.balance.label == "budget left"
+    hit = parse_openrouter_key(
+        {
+            "data": {
+                "limit": 100,
+                "limit_remaining": 70,
+                "usage": 30,
+                "effective_budget": {"remaining_usd": 0},
+            }
+        }
+    )
+    assert hit.detail == "This budget was hit."
+    assert hit.balance is not None
+    assert hit.balance.amount == "0"
+
+
 def test_openrouter_limit_remaining_is_the_balance() -> None:
     """A key cap's remainder is the balance chip, and usage is spend."""
     read = parse_openrouter_key(
@@ -560,13 +590,58 @@ async def test_an_anthropic_turn_stops_after_a_few_events(
     assert pulled == _MAX_SDK_EVENTS
 
 
+async def test_an_early_sdk_stop_closes_the_inner_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stopping at the event cap closes the generator that owns the CLI."""
+    closed = False
+
+    class _Info:
+        """One small rate-limit payload."""
+
+        status = "allowed"
+        rate_limit_type = "five_hour"
+        utilization = 0.1
+        resets_at = None
+        overage_status = None
+        overage_resets_at = None
+        overage_disabled_reason = None
+
+    class _Message:
+        """A message whose only content is that payload."""
+
+        rate_limit_info = _Info()
+
+    class _Client:
+        """A client whose turn records that it was closed."""
+
+        def process_query(
+            self, *, prompt: str, options: object, transport: object = None
+        ) -> object:
+            """Yield forever until the caller closes the generator."""
+            del prompt, options, transport
+
+            async def gen() -> object:
+                """Stay open until aclose, which is the CLI's stop."""
+                nonlocal closed
+                try:
+                    while True:
+                        yield _Message()
+                finally:
+                    closed = True
+
+            return gen()
+
+    monkeypatch.setattr("claude_agent_sdk._internal.client.InternalClient", _Client)
+    events = await _anthropic_sdk_events("stored-token")
+    assert len(events) == _MAX_SDK_EVENTS
+    assert closed
+
+
 async def test_the_agent_sdk_turn_takes_no_tools_or_inherited_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The usage turn is one reply, with no tools and no other Claude login."""
-    import sys
-    import types
-
     captured: dict[str, object] = {}
 
     class _Options:
@@ -576,16 +651,24 @@ async def test_the_agent_sdk_turn_takes_no_tools_or_inherited_login(
             """Keep every option the call constructed."""
             captured.update(kwargs)
 
-    async def _query(*, prompt: str, options: object) -> object:
-        """Yield one message and record the prompt."""
-        del options
-        captured["prompt"] = prompt
-        yield object()
+    class _Client:
+        """A stand-in whose process_query is the generator the turn must close."""
 
-    sdk = types.ModuleType("claude_agent_sdk")
-    sdk.ClaudeAgentOptions = _Options  # type: ignore[attr-defined]
-    sdk.query = _query  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+        def process_query(
+            self, *, prompt: str, options: object, transport: object = None
+        ) -> object:
+            """Yield one message and record the prompt."""
+            del options, transport
+            captured["prompt"] = prompt
+
+            async def gen() -> object:
+                """One message, then the turn ends."""
+                yield object()
+
+            return gen()
+
+    monkeypatch.setattr("claude_agent_sdk.ClaudeAgentOptions", _Options)
+    monkeypatch.setattr("claude_agent_sdk._internal.client.InternalClient", _Client)
     messages = [
         message
         async for message in _sdk_query(

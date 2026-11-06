@@ -329,26 +329,25 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
 
 
 def parse_openrouter_key(body: object) -> UsageRead:
-    """The inference key's own spend, plus its cap when one is set."""
+    """The inference key's spend, and the budget that blocks a call first."""
     if not isinstance(body, Mapping) or not isinstance(body.get("data"), Mapping):
         return _unavailable("unexpected usage response")
     data = body["data"]
     spent = _money_balance(data.get("usage"), "USD", "spent")
-    remaining = None
-    detail = ""
-    if data.get("limit") is not None:
+    detail, remaining = "", None
+    if isinstance(data.get("effective_budget"), Mapping):
+        detail, remaining = _effective_budget(data["effective_budget"])
+        if not detail and remaining is None and data.get("limit") is None:
+            return _unavailable("unexpected usage response")
+    if remaining is None and not detail and data.get("limit") is not None:
         remaining = _money_balance(
             data.get("limit_remaining"), "USD", "limit remaining"
         )
         if remaining is None:
             return _unavailable("unexpected usage response")
-    elif isinstance(data.get("effective_budget"), Mapping):
-        detail, remaining = _effective_budget(data["effective_budget"])
-        if not detail and remaining is None:
-            return _unavailable("unexpected usage response")
-    elif spent is None:
-        return UsageRead(UsageStatus.OK, "No spending cap on this key.")
-    else:
+    elif remaining is None and not detail:
+        if spent is None:
+            return UsageRead(UsageStatus.OK, "No spending cap on this key.")
         detail = "No spending cap on this key."
     if spent is None and remaining is None and not detail:
         return _unavailable("unexpected usage response")
@@ -875,7 +874,8 @@ async def _sdk_query(
     prompt: str, env: Mapping[str, str], cwd: str
 ) -> AsyncGenerator[object, None]:
     """One Agent SDK turn. No tools, and no login except the given env."""
-    from claude_agent_sdk import ClaudeAgentOptions, query
+    from claude_agent_sdk import ClaudeAgentOptions
+    from claude_agent_sdk._internal.client import InternalClient
 
     options = ClaudeAgentOptions(
         tools=[],
@@ -886,8 +886,17 @@ async def _sdk_query(
         env=dict(env),
         system_prompt=prompt,
     )
-    async for message in query(prompt=prompt, options=options):
-        yield message
+    # query() does not close its inner generator (SDK 0.2.169). This one does,
+    # and that close is what stops the CLI when the turn ends early.
+    turn = cast(
+        AsyncGenerator[object, None],
+        InternalClient().process_query(prompt=prompt, options=options),
+    )
+    try:
+        async for message in turn:
+            yield message
+    finally:
+        await turn.aclose()
 
 
 async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
