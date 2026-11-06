@@ -195,8 +195,10 @@ revision. Admission validates the complete resulting snapshot and uploaded image
 A public proposal may reference only images already available from published pages;
 this rule applies to all principals and credential types. Private operator proposals may
 use private uploaded images. If the last source page is unpublished, readers lose image
-access even for an earlier public proposal. Published slug aliases remain reserved at
-submission time.
+access even for an earlier public proposal. Current private draft slugs and published
+slug aliases remain reserved at submission time. A block proposal's audience follows
+the page's current published pointer; an operator's suggestion on an unpublished page
+stays private even when its base was published previously.
 Under the docs write lock, each author may have at most 20 pending proposals and submit
 at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
 retain decisions and do not expire or delete history. Operators accept a pending suggestion
@@ -205,3 +207,10 @@ newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
+Proposal pages share the discussion collection's encoded-content budget and contiguous
+offset pagination. PostgreSQL sizes stored block JSON before the API loads and decodes
+the selected rows. In a local warm-fixture ASGI/PostgreSQL case with 100 historical
+rejected 240,000-byte suggestions, response bytes fell from 24,065,026 to 1,925,230 and
+traced peak from 72,676,573 to 6,107,203 bytes; warm medians fell from 28.79 to 6.75 ms.
+Content, ordering and full totals are preserved, and later items remain available through
+Load more. These synthetic local measurements are not production results.
