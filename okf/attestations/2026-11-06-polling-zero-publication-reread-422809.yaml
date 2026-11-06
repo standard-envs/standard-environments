@@ -1,0 +1,49 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:17Z"
+  kind: reread
+  status: pass
+  method: "Read the added Zero paragraph against the Node registry, suite lock, wrapper and focused selector and isolation controls; the rest of the note was not reread."
+  details: "Zero checks install the npm lockfile and run serial tests with an isolated local migrated database."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:18Z"
+  kind: reread
+  status: pass
+  method: "Read the docs migration boundary and notification passage against the changed live-events item and schema registry; the rest of the note was not reread."
+  details: "The docs revisions remain historical; the changed event item and new model describe a separate Zero publication marker."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:19Z"
+  kind: reread
+  status: pass
+  method: "Searched the note bodies for schema-head and Zero marker references and compared the registry and migration changes; did not reread the rest."
+  details: "The new model is a separate Zero table; named prior migration heads are historical."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:19Z"
+  kind: reread
+  status: pass
+  method: "Searched the note bodies for schema-head and Zero marker references and compared the registry and migration changes; did not reread the rest."
+  details: "The new model is a separate Zero table; named prior migration heads are historical."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:19Z"
+  kind: reread
+  status: pass
+  method: "Searched the note bodies for schema-head and Zero marker references and compared the registry and migration changes; did not reread the rest."
+  details: "The new model is a separate Zero table; named prior migration heads are historical."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:19Z"
+  kind: reread
+  status: pass
+  method: "Searched the note bodies for schema-head and Zero marker references and compared the registry and migration changes; did not reread the rest."
+  details: "The new model is a separate Zero table; named prior migration heads are historical."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T10:45:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked that the dependency points to live-events and the changed item names Zero publication; did not reread the rest for this dependency."
+  details: "Zero publication wake behavior does not change the docs event contract."
