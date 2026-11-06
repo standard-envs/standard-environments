@@ -689,6 +689,9 @@ async def unscored_families(
         .table_valued("org", "name")
         .render_derived()
     )
+    # Review (job-less stored outcome rows) does not hold as a gap: a trial outcome
+    # cascades from its trial, so only an imported trial with no `task_id` is found by
+    # the outcome branch alone, and a stored job row is found by the last branch.
     scored = sa.union(
         sa.select(Task.org, Task.name)
         .join(Trial, Trial.task_id == Task.task_id)
@@ -784,6 +787,8 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         run_finished,
     )
 
+    # Review (a second skip query after `project_pending`'s) does not hold: this is the
+    # entry the drain workflow and start-up pass use, and the repeat costs one query.
     queued = await skip_unscored(session, queued)
     failed = 0
     projected: set[UUID] = set()
