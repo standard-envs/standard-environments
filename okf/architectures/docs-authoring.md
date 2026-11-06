@@ -14,6 +14,9 @@ covers:
   - "web/src/components/docs/docs-feedback*"
   - "web/src/components/docs/docs-contributions.test.tsx"
   - "web/src/app/(app)/docs/**/edit/page.tsx"
+  - "services/api/src/ge_api/docs_seed.json"
+  - "services/api/src/ge_api/services/docs_seed.py"
+  - "services/api/tests/test_docs_seed.py"
 ---
 
 # Documentation authoring
@@ -36,3 +39,17 @@ keep their original revision and show earlier text when its anchor changes.
 Operators review contributions in a queue. Acceptance creates a private draft;
 publication remains a separate action. Decisions show the recorded operator ID,
 name and time when present; older decisions without those fields remain unknown.
+
+## Initial guides
+
+Seven checked-in guides distill the cited OKF notes and are maintained manually.
+An operator can import missing guides as private drafts; import never publishes or
+replaces an existing page. Historical published slugs retain their page identity
+and remain valid parent references. If all guides already exist, import opens a
+matching private editor by stable ID.
+Concurrent imports serialize before checking which guides exist. Campaign and human
+review context links target their corresponding guide headings. If the new-page form has
+entered fields, an operator confirms before importing; while a request is pending,
+leaving the form prevents its completion from redirecting back into the editor.
+Created and imported drafts retain the originating workspace and selected passage
+through the editor return link.

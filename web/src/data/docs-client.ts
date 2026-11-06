@@ -130,6 +130,11 @@ export async function uploadDocsImage(file: File): Promise<string> {
   return `${API_BASE_URL}/docs/images/${image.sha256}`;
 }
 
+/** Import missing guides and return stable IDs for already existing guides. */
+export async function seedDocsPages() {
+  return z.object({ created: z.array(docsPageSchema), skipped: z.number(), existing: z.array(z.string()) }).parse(await docsRequest("/seed", { method: "POST" }));
+}
+
 /** Search published guide metadata and excerpts. */
 export async function searchDocs(query: string, signal?: AbortSignal) {
   return z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(query)}&limit=100`, { signal }));

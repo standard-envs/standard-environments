@@ -10,7 +10,7 @@ import "@blocknote/ariakit/style.css";
 import "./docs-editor.css";
 
 import { ApiRequestError } from "@/data/client";
-import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
+import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
@@ -69,7 +69,7 @@ function useUnsavedDocs(dirty: boolean, onLeave?: () => void) {
   }, [dirty, onLeave]);
 }
 
-/** Create private pages before entering the visual document surface. */
+/** Create or import private pages before entering the visual document surface. */
 function NewPage({ returnTo }: { returnTo: string }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
@@ -77,11 +77,12 @@ function NewPage({ returnTo }: { returnTo: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(true);
-  const leave = useCallback(/** Stop a pending create from overriding navigation. */ () => { active.current = false; }, []);
+  const leave = useCallback(/** Keep pending requests from overriding an accepted navigation. */ () => { active.current = false; }, []);
   useUnsavedDocs(Boolean(title || slug), leave);
-  useEffect(/** Stop a pending create after unmount or browser history. */ () => {
-    active.current = true; window.addEventListener("popstate", leave);
-    return /** Stop tracking this form after leaving. */ () => { active.current = false; window.removeEventListener("popstate", leave); };
+  useEffect(/** Stop pending requests from navigating after unmount or browser history. */ () => {
+    active.current = true;
+    window.addEventListener("popstate", leave);
+    return /** Stop tracking this form after it unmounts. */ () => { active.current = false; window.removeEventListener("popstate", leave); };
   }, [leave]);
   /** Create a private draft and open its editor. */
   async function create() {
@@ -89,7 +90,19 @@ function NewPage({ returnTo }: { returnTo: string }) {
     try { const page = await createDocsPage({ title, slug }); if (active.current) router.replace(docsEditorHref(`/docs/${page.id}/edit`, returnTo)); }
     catch (error) { if (active.current) { setError(errorMessage(error)); setBusy(false); } }
   }
-  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href={returnTo} className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} disabled={busy} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} disabled={busy} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button></div>;
+  /** Open a newly imported or already existing guide by stable ID. */
+  async function seed() {
+    if ((title || slug) && !window.confirm("Importing will discard the entered title and URL slug. Continue?")) return;
+    setBusy(true); setError("");
+    try {
+      const result = await seedDocsPages();
+      if (!active.current) return;
+      const id = result.created[0]?.id ?? result.existing[0];
+      if (id) router.replace(docsEditorHref(`/docs/${id}/edit`, returnTo));
+      else { setError("No documentation drafts are available to open."); setBusy(false); }
+    } catch (error) { if (active.current) { setError(errorMessage(error)); setBusy(false); } }
+  }
+  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href={returnTo} className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} disabled={busy} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} disabled={busy} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={/** Import the initial guides as private drafts. */ () => void seed()}>Import initial guides as drafts</button></div>;
 }
 
 /** Fetch private documentation only after verifying operator capabilities. */

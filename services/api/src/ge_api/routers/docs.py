@@ -29,6 +29,7 @@ from ge_api.services import docs_comments as comments
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
 from ge_api.services import docs_proposals as proposals
+from ge_api.services import docs_seed
 from ge_api.services.docs_responses import (
     HistoryCollection,
     PageCollection,
@@ -563,3 +564,9 @@ async def get_image(
         readers,
         principal.user_id,
     )
+
+
+@router.post("/seed")
+async def seed_pages(principal: CurrentUser, session: DbSession) -> dict:
+    """Import checked-in guides as private drafts without replacing existing pages."""
+    return await docs_seed.import_guides(session, principal)

@@ -5,10 +5,10 @@ import type { DocsPage } from "@/data/docs-client";
 import { DocsEditorVisual } from "./docs-editor-visual";
 import { clearDocsRecovery, readDocsRecovery } from "./docs-editor-recovery";
 
-const api = vi.hoisted(/** Create the mocked documentation API methods. */ () => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), uploadDocsImage: vi.fn() }));
-const editor = vi.hoisted(/** Create the mocked BlockNote editor state. */ () => ({ document: [] as unknown[], replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: /** Return the selected block in the editor fixture. */ () => ({ block: { id: "intro" } }) }));
+const api = vi.hoisted(/** Create the fetch docs page test state. */ () => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn() }));
+const editor = vi.hoisted(/** Create the replace blocks test state. */ () => ({ document: [] as unknown[], replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: /** Return the selected block in the editor fixture. */ () => ({ block: { id: "intro" } }) }));
 const auth = vi.hoisted(/** Hold the current operator identity. */ () => ({ userId: "operator-a" }));
-const router = vi.hoisted(/** Capture editor navigation. */ () => ({ replace: vi.fn(), push: vi.fn() }));
+const router = vi.hoisted(/** Create the replace test state. */ () => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ () => api);
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ capabilities: { isAdmin: true }, identity: auth }) }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => router, useSearchParams: /** Read the current editor query. */ () => new URLSearchParams(window.location.search) }));
@@ -414,6 +414,18 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/docs");
   });
 
+  it("keeps the workspace when creating a new page", /** Carry the app destination into the new editor. */ async () => {
+    const target = "/settings?tab=profile&docs=guide&docsBlock=intro#security";
+    window.history.replaceState(null, "", `/docs/new/edit?${new URLSearchParams({ returnTo: target })}`);
+    api.createDocsPage.mockResolvedValue(page);
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    await waitFor(/** Wait for the created draft editor. */ () => expect(router.replace).toHaveBeenCalled());
+    expect(new URL(router.replace.mock.calls.at(-1)![0], window.location.origin).searchParams.get("returnTo")).toBe(target);
+  });
+
   it("opens a newly created page using its stable ID", /** Opens a newly created page using its stable ID. */ async () => {
     api.createDocsPage.mockResolvedValue(page);
     render(<DocsEditorVisual slug="new" />);
@@ -421,6 +433,126 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
     fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
     await waitFor(/** Wait for navigation to the draft editor. */ () => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
+  });
+
+  it("asks before importing over entered page details", /** Preserve form fields if the operator declines import. */ async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "my-guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(api.seedDocsPages).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Title")).toHaveValue("My guide");
+    expect(screen.getByLabelText("URL slug")).toHaveValue("my-guide");
+  });
+
+  it("does not redirect after the new-page form unmounts during an import", /** An abandoned import cannot override later navigation. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold import until after navigation. */ (done) => { resolve = done; }));
+    const mounted = render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    mounted.unmount();
+    await act(/** Complete the import after unmount. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect after the operator follows a link during an import", /** A pending import cannot override an accepted navigation. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold import while leaving the form. */ (done) => { resolve = done; }));
+    window.history.replaceState(null, "", "/docs/new/edit");
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    const link = screen.getByRole("link", { name: /Documentation/ });
+    link.addEventListener("click", /** Avoid jsdom's unimplemented document navigation. */ (event) => event.preventDefault(), { once: true });
+    fireEvent.click(link);
+    await act(/** Complete the import after the click. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("keeps an import active when opening a mail link", /** A mail link does not leave the current document. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold import while opening the link. */ (done) => { resolve = done; }));
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    const link = document.createElement("a");
+    link.href = "mailto:docs@example.org";
+    link.addEventListener("click", /** Avoid launching an external mail client in jsdom. */ (event) => event.preventDefault());
+    document.body.appendChild(link);
+    try {
+      fireEvent.click(link);
+      await act(/** Complete the still-active import. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+      expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`);
+    } finally { link.remove(); }
+  });
+
+  it("retains the navigation guard during a confirmed import", /** A cancelled leave keeps the pending form in control. */ async () => {
+    let resolve!: (value: unknown) => void;
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValueOnce(false);
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold the confirmed import. */ (done) => { resolve = done; }));
+    window.history.replaceState(null, "", "/docs/new/edit");
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    expect(screen.getByLabelText("Title")).toBeDisabled();
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    screen.getByRole("link", { name: /Documentation/ }).dispatchEvent(event);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(event.defaultPrevented).toBe(true);
+    await act(/** Complete the still-owned import. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+    expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`);
+  });
+
+  it("keeps entered fields when a confirmed import fails", /** A failed request restores the unfinished form. */ async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    api.seedDocsPages.mockRejectedValueOnce(new Error("Import failed"));
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "my-guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Import failed");
+    expect(screen.getByLabelText("Title")).toBeEnabled();
+    expect(screen.getByLabelText("Title")).toHaveValue("My guide");
+    expect(screen.getByLabelText("URL slug")).toHaveValue("my-guide");
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect after browser history changes during creation", /** Pending creation cannot override browser navigation. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.createDocsPage.mockReturnValue(new Promise(/** Hold creation while navigating. */ (done) => { resolve = done; }));
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await act(/** Complete the old creation after history changes. */ async () => resolve(page));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it.each(["created", "existing"])("keeps the workspace after an import opens a %s guide", /** Carry the workspace through both import handoffs. */ async (result) => {
+    const target = "/benchmarks?q=final-docs-walk&docs=guide&docsBlock=intro#results";
+    window.history.replaceState(null, "", `/docs/new/edit?${new URLSearchParams({ returnTo: target })}`);
+    api.seedDocsPages.mockResolvedValue(result === "created" ? { created: [page], skipped: 0, existing: [] } : { created: [], skipped: 7, existing: [page.id] });
+    render(<DocsEditorVisual slug="new" />);
+    expect(screen.getByRole("link", { name: /Documentation/ })).toHaveAttribute("href", target);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(/** Wait for the imported draft editor. */ () => expect(router.replace).toHaveBeenCalled());
+    expect(new URL(router.replace.mock.calls.at(-1)![0], window.location.origin).searchParams.get("returnTo")).toBe(target);
+  });
+
+  it("opens the first newly imported draft by stable ID", /** Opens the first newly imported draft by stable ID. */ async () => {
+    api.seedDocsPages.mockResolvedValue({ created: [page], skipped: 2, existing: ["other"] });
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(/** Wait for navigation to the draft editor. */ () => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
+  });
+
+  it("opens a matched existing guide when every import is skipped", /** Opens a matched existing guide when every import is skipped. */ async () => {
+    api.seedDocsPages.mockResolvedValue({ created: [], skipped: 7, existing: ["matched-guide"] });
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(/** Wait for navigation to the draft editor. */ () => expect(router.replace).toHaveBeenCalledWith("/docs/matched-guide/edit"));
+    expect(api.fetchDocsPages).not.toHaveBeenCalled();
   });
 
   it("saves changed BlockNote content from the editor change callback", /** Saves changed BlockNote content from the editor change callback. */ async () => {

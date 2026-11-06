@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import blocks from "@/components/docs/docs-editor-blocknote.fixture.json";
-import { createDocsPage, docsBlockSchema, fetchDocsHistory, fetchDocsPage, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, uploadDocsImage } from "./docs-client";
+import { createDocsPage, docsBlockSchema, fetchDocsHistory, fetchDocsPage, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage } from "./docs-client";
 
 describe("documentation API contract", /** Check serialized blocks and metadata envelopes. */ () => {
   it("preserves the actual BlockNote 0.56 editor output, including table geometry", /** Check the editor fixture round-trips through the schema. */ () => {
@@ -11,6 +11,11 @@ describe("documentation API contract", /** Check serialized blocks and metadata 
     const page = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: null, targets: [], updated_at: "2026-11-05T12:00:00Z" };
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ items: [page], total: 1, limit: 100, offset: 0 })));
     expect((await fetchDocsPages("draft")).items).toEqual([page]);
+  });
+
+  it("retains existing guide IDs returned by an all-skipped import", /** Keep the editor handoff for existing guides. */ async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ created: [], skipped: 7, existing: ["guide-id"] })));
+    expect(await seedDocsPages()).toEqual({ created: [], skipped: 7, existing: ["guide-id"] });
   });
 
   it("loads API-valid empty table cells and forwards the page request", /** Check an omitted cell body defaults to empty content. */ async () => {

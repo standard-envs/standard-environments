@@ -43524,6 +43524,30 @@
         ]
       }
     },
+    "/docs/seed": {
+      "post": {
+        "description": "Import checked-in guides as private drafts without replacing existing pages.",
+        "operationId": "seedPages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Seedpages",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Seed Pages",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
     "/drafts": {
       "get": {
         "description": "My Tasks' drafts strip: drafts are private authoring state, never\nTask rows, so the task listing cannot surface them \u2014 this can.",

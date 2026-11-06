@@ -1,0 +1,235 @@
+"""Private, idempotent import of checked-in documentation guides."""
+
+import json
+from pathlib import Path
+
+import pytest
+from test_docs_pages import ADMIN, READER, block, create, edit, publish
+
+
+@pytest.fixture(autouse=True)
+def authenticated_requests_only(api_app, monkeypatch):
+    """Exercise the real identity checks without the dev anonymous fallback."""
+    identity = api_app.state.services.identity
+    original = identity.authenticate
+
+    async def explicit(headers):
+        """Pass only requests that supply credentials to the dev provider."""
+        if not any(key.lower() in {"authorization", "x-dev-user"} for key in headers):
+            return None
+        return await original(headers)
+
+    monkeypatch.setattr(identity, "authenticate", explicit)
+
+
+async def test_import_is_idempotent_and_private(client, users):
+    """Reimport retains all seven draft identities and does not publish them."""
+    assert (await client.post("/docs/seed", headers=READER)).status_code == 403
+    first = await client.post("/docs/seed", headers=ADMIN)
+    assert first.status_code == 200, first.text
+    created = first.json()["created"]
+    assert len(created) == 7
+    edited = await edit(client, created[0], title="Private operator edit")
+    repeated = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated.json() == {
+        "created": [],
+        "skipped": 7,
+        "existing": [p["id"] for p in created],
+    }
+    current = await client.get(
+        f"/docs/pages/by-id/{created[0]['id']}?view=draft", headers=ADMIN
+    )
+    assert current.json()["revision_id"] == edited["revision_id"]
+    assert current.json()["title"] == "Private operator edit"
+    assert (await client.get("/docs/pages", headers=READER)).json()["total"] == 0
+
+
+async def test_import_context_targets_point_to_their_named_sections(client, users):
+    """Campaign and review help opens the corresponding imported guide headings."""
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    expected = {"campaigns": "Campaigns", "review": "Human review"}
+    found = {}
+    for page in result.json()["created"]:
+        blocks = {block["id"]: block for block in page["blocks"]}
+        for target in page["targets"]:
+            if target["key"] in expected:
+                heading = blocks[target["block_id"]]
+                assert heading["type"] == "heading"
+                found[target["key"]] = "".join(
+                    item["text"] for item in heading["content"]
+                )
+    assert found == expected
+
+
+async def test_concurrent_first_imports_create_each_guide_once(
+    isolated_engine, monkeypatch
+):
+    """Separate imports serialize their read-and-create work under the write lock."""
+    import asyncio
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.db.tables.docs import DocPage
+    from ge_api.services import docs_pages, docs_seed
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin():
+        session.add(User(user_id="seed-operator", role=Role.ADMIN))
+    principal = Principal(user_id="seed-operator", role=Role.ADMIN)
+
+    original = docs_pages.write_lock
+    first_locked, second_waiting, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    calls = 0
+    backends = set()
+
+    async def held_lock(session):
+        """Pause the first importer after it holds the real transaction lock."""
+        nonlocal calls
+        backends.add(await session.scalar(sa.text("select pg_backend_pid()")))
+        calls += 1
+        first = calls == 1
+        if not first:
+            second_waiting.set()
+        await original(session)
+        if first:
+            first_locked.set()
+            await release.wait()
+
+    monkeypatch.setattr(docs_pages, "write_lock", held_lock)
+
+    async def run_import():
+        """Run the real importer with a separate database session."""
+        async with factory() as session:
+            return await docs_seed.import_guides(session, principal)
+
+    first = asyncio.create_task(run_import())
+    second = None
+    try:
+        await asyncio.wait_for(first_locked.wait(), 5)
+        second = asyncio.create_task(run_import())
+        await asyncio.wait_for(second_waiting.wait(), 5)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(second), 0.1)
+        release.set()
+        created, skipped = await asyncio.gather(first, second)
+    finally:
+        release.set()
+        await asyncio.gather(
+            *(task for task in (first, second) if task is not None),
+            return_exceptions=True,
+        )
+    assert len(backends) == 2
+    assert len(created["created"]) == 7
+    assert skipped == {
+        "created": [],
+        "skipped": 7,
+        "existing": [page["id"] for page in created["created"]],
+    }
+    async with factory() as session:
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
+        )
+
+
+async def test_import_respects_historical_published_alias(client, users):
+    """A renamed published guide keeps its identity and operator-authored draft."""
+    original = (await client.post("/docs/seed", headers=ADMIN)).json()["created"][0]
+    await publish(client, original)
+    renamed = await edit(
+        client, original, slug="renamed-seed-guide", title="Operator title"
+    )
+    await publish(client, renamed)
+    repeated = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated.json()["created"] == []
+    assert repeated.json()["existing"][0] == original["id"]
+    current = await client.get(
+        f"/docs/pages/by-id/{original['id']}?view=draft", headers=ADMIN
+    )
+    assert current.json()["revision_id"] == renamed["revision_id"]
+    assert current.json()["title"] == "Operator title"
+
+
+async def test_import_resolves_renamed_parent_for_new_child(client, users, monkeypatch):
+    """A historical parent slug still resolves to its original stable identity."""
+    from ge_api.services import docs_seed
+
+    source = [{"slug": "seed-parent", "title": "Parent", "blocks": [block()]}]
+    seed_path = Path(docs_seed.__file__).parents[1] / "docs_seed.json"
+    original_read = Path.read_text
+
+    def seed_source(path, *args, **kwargs):
+        """Use the evolving test source only at the configured seed path."""
+        return (
+            json.dumps(source)
+            if path == seed_path
+            else original_read(path, *args, **kwargs)
+        )
+
+    monkeypatch.setattr(Path, "read_text", seed_source)
+    parent = (await client.post("/docs/seed", headers=ADMIN)).json()["created"][0]
+    await publish(client, parent)
+    await publish(client, await edit(client, parent, slug="renamed-parent"))
+    source.append(
+        {
+            "slug": "seed-child",
+            "title": "Child",
+            "parent_slug": "seed-parent",
+            "blocks": [block()],
+        }
+    )
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    assert result.json()["existing"] == [parent["id"]]
+    assert result.json()["created"][0]["parent_id"] == parent["id"]
+
+
+async def test_import_keeps_existing_context_bindings(client, users):
+    """Import missing guides without taking contextual keys from existing drafts."""
+    original = await create(
+        client, slug="custom", targets=[{"key": "settings", "block_id": "intro"}]
+    )
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    assert len(result.json()["created"]) == 7
+    credentials = next(
+        page for page in result.json()["created"] if page["slug"] == "credentials"
+    )
+    assert all(target["key"] != "settings" for target in credentials["targets"])
+    current = await client.get(
+        f"/docs/pages/by-id/{original['id']}?view=draft", headers=ADMIN
+    )
+    assert current.json()["targets"] == original["targets"]
+
+
+async def test_import_rejects_one_page_consuming_two_seed_slugs(client, users):
+    """Report ambiguous historical aliases without creating or changing guides."""
+    original = await create(client, slug="getting-started")
+    await publish(client, original)
+    renamed = await edit(client, original, slug="benchmarks")
+    await publish(client, renamed)
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 409, result.text
+    assert "multiple starter guide" in result.json()["detail"]
+    pages = await client.get("/docs/pages?view=draft", headers=ADMIN)
+    assert pages.json()["total"] == 1
+
+
+async def test_import_does_not_bind_registry_to_unrelated_guidance(client, users):
+    """Registry has no default binding until its own guidance is available."""
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    assert all(
+        target["key"] != "registry"
+        for page in result.json()["created"]
+        for target in page["targets"]
+    )
