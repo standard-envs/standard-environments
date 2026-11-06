@@ -96,8 +96,8 @@ an operator-level friend must not be able to spend them.
    Benchmarks is also the default after sign-in from the coming-soon page, which
    supplies no return path; explicit task and run links keep their destination.
    The API's `OptionalUser` reads remain, reachable only through that bridge.
-   **One exception (2026-11-06).** The public site's Benchmarks page shows one listed
-   benchmark to a signed-out visitor. It reads over a Zero socket with no credential,
+   **One exception (2026-11-06).** The public site's Benchmarks page shows the listed
+   benchmarks to a signed-out visitor. It reads over a Zero socket with no credential,
    the query server answers that socket from the public query set alone, and the API
    and the web bridge stay closed to any call without a session
    (`okf/architectures/zero-display-sync.md`, "Signed-out reads").

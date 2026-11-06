@@ -352,8 +352,7 @@ async def unpublish_benchmark(
 async def list_benchmark(
     benchmark_id: UUID, principal: Admin, session: DbSession
 ) -> CustomBenchmarkRead:
-    """Shows its leaderboard, tasks and graded runs to anyone, signed in or not; one
-    benchmark is listed at a time."""
+    """Shows its card, leaderboard, tasks and graded runs to any visitor."""
     change = set_listed(session, principal, benchmark_id, listed=True)
     return await _admin_change(session, principal, benchmark_id, change)
 

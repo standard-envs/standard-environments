@@ -16,9 +16,6 @@ class PublicBenchmark(Base):
     published to Zero, and deleting it takes the page's documents with it."""
 
     __tablename__ = "public_benchmarks"
-    __table_args__ = (
-        sa.Index("uq_public_benchmarks_one_listing", sa.text("(true)"), unique=True),
-    )
 
     listing_id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()

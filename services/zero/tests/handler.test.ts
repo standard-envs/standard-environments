@@ -389,6 +389,8 @@ function privateNames(): string[] {
     Object.keys(entries).filter(key => key !== '~').map(key => `${namespace}.${key}`));
 }
 
+const listing = '11111111-1111-4111-8111-111111111111';
+
 /** The answer Zero gets for a signed-out request. */
 async function publicAnswer(name: string, args?: unknown): Promise<{queries: {ast: QueryAST}[]; userID?: unknown}> {
   const body = ['transform', [{id: 'q1', name, args: args === undefined ? [] : [args]}]];
@@ -402,24 +404,32 @@ async function publicAst(name: string, args?: unknown): Promise<QueryAST> {
   return (await publicAnswer(name, args)).queries[0].ast;
 }
 
-test('a signed-out request reads the page query and no other part kind', async () => {
-  const ast = await publicAst('publicBenchmark.page');
+test('a signed-out request reads every listing\'s card and nothing else', async () => {
+  const ast = await publicAst('publicBenchmark.cards');
   assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'part', '=', 'card');
+});
+
+test('a signed-out request reads one listing\'s page and no runs', async () => {
+  const ast = await publicAst('publicBenchmark.page', {listing});
+  assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'listing_id', '=', listing);
   requireScalar(ast, 'part', 'NOT LIKE', 'runs:%');
 });
 
 test('a signed-out answer names no user, matching a connection that gave none', async () => {
-  assert.equal((await publicAnswer('publicBenchmark.page')).userID, null);
+  assert.equal((await publicAnswer('publicBenchmark.cards')).userID, null);
 });
 
-test('a signed-out request reads one chunk of runs', async () => {
-  const ast = await publicAst('publicBenchmark.runs', {chunk: 2});
+test('a signed-out request reads one chunk of one listing\'s runs', async () => {
+  const ast = await publicAst('publicBenchmark.runs', {listing, chunk: 2});
   assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'listing_id', '=', listing);
   requireScalar(ast, 'part', '=', 'runs:2');
 });
 
 test('every public query reads only the public table', async () => {
-  for (const [name, args] of [['publicBenchmark.page', undefined], ['publicBenchmark.runs', {chunk: 0}]] as const) {
+  for (const [name, args] of [['publicBenchmark.cards', undefined], ['publicBenchmark.page', {listing}], ['publicBenchmark.runs', {listing, chunk: 0}]] as const) {
     const text = JSON.stringify(await publicAst(name, args));
     assert.deepEqual([...text.matchAll(/"table":"([^"]+)"/g)].map(match => match[1]), ['public_benchmark_parts']);
   }
@@ -447,14 +457,21 @@ test('an empty transform stays connected, so revalidation does not drop a visito
 });
 
 test('a runs chunk outside the expected shape is refused', async () => {
-  for (const args of [{}, {chunk: -1}, {chunk: 1.5}, {chunk: '1'}, {chunk: 1, extra: true}, {chunk: 2 ** 60}]) {
+  for (const args of [{}, {chunk: 0}, {listing: 'x', chunk: 0}, {listing, chunk: -1}, {listing, chunk: 1.5}, {listing, chunk: '1'}, {listing, chunk: 1, extra: true}, {listing, chunk: 2 ** 60}]) {
     const response = await handleRequest(request('publicBenchmark.runs', args, SIGNED_OUT), 'http://authorize', noCall);
     assert.equal(response.status, 400, JSON.stringify(args));
   }
 });
 
-test('a page query carrying arguments is refused', async () => {
-  const response = await handleRequest(request('publicBenchmark.page', {part: 'runs:0'}, SIGNED_OUT), 'http://authorize', noCall);
+test('a page query outside the expected shape is refused', async () => {
+  for (const args of [{}, {part: 'runs:0'}, {listing: 'x'}, {listing, extra: true}]) {
+    const response = await handleRequest(request('publicBenchmark.page', args, SIGNED_OUT), 'http://authorize', noCall);
+    assert.equal(response.status, 400, JSON.stringify(args));
+  }
+});
+
+test('a cards query carrying arguments is refused', async () => {
+  const response = await handleRequest(request('publicBenchmark.cards', {listing}, SIGNED_OUT), 'http://authorize', noCall);
   assert.equal(response.status, 400);
 });
 

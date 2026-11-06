@@ -38402,7 +38402,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/list": {
       "post": {
-        "description": "Shows its leaderboard, tasks and graded runs to anyone, signed in or not; one\nbenchmark is listed at a time.",
+        "description": "Shows its card, leaderboard, tasks and graded runs to any visitor.",
         "operationId": "listBenchmark",
         "parameters": [
           {

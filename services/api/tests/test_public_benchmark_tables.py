@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.exc import IntegrityError
 
 from ge_api.db.tables import (
     AnalyzeModelStats,
@@ -91,13 +90,14 @@ async def test_deleting_a_listing_removes_its_parts(session, users) -> None:
     assert await _parts(session, listing_id) == []
 
 
-async def test_a_second_listing_is_refused(session, users) -> None:
-    """Only one benchmark is listed at a time until a picker exists."""
-    await _listing(session, users["contributor"])
-    savepoint = await session.begin_nested()
-    with pytest.raises(IntegrityError, match="uq_public_benchmarks_one_listing"):
-        await _listing(session, users["contributor"])
-    await savepoint.rollback()
+async def test_any_number_of_benchmarks_can_be_listed(session, users) -> None:
+    """Each listing keeps its own documents, so the list can hold any number."""
+    first = await _listing(session, users["contributor"])
+    second = await _listing(session, users["contributor"])
+    session.add_all([_part(first.listing_id), _part(second.listing_id)])
+    await session.flush()
+    assert await _parts(session, first.listing_id) == ["leaderboard"]
+    assert await _parts(session, second.listing_id) == ["leaderboard"]
 
 
 async def test_deleting_the_benchmark_removes_its_listing_and_parts(

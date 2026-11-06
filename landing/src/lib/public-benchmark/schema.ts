@@ -8,10 +8,13 @@ export const publicBenchmarkParts = table('publicBenchmarkParts').from('public_b
 export const publicSchema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [publicBenchmarkParts]});
 const zql = createBuilder(publicSchema);
 
-/** All a signed-out client can ask for: the page's documents, and one chunk's runs on demand. */
+/** All a signed-out client can ask for: every listing's card, one listing's documents, and one chunk's runs on demand. */
 export const publicQueries = defineQueries({
   publicBenchmark: {
-    page: defineQuery(() => zql.publicBenchmarkParts.where('part', 'NOT LIKE', 'runs:%')),
-    runs: defineQuery(({args}: {args: {chunk: number}}) => zql.publicBenchmarkParts.where('part', `runs:${args.chunk}`)),
+    cards: defineQuery(() => zql.publicBenchmarkParts.where('part', 'card')),
+    page: defineQuery(({args}: {args: {listing: string}}) =>
+      zql.publicBenchmarkParts.where('listingId', args.listing).where('part', 'NOT LIKE', 'runs:%')),
+    runs: defineQuery(({args}: {args: {listing: string; chunk: number}}) =>
+      zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `runs:${args.chunk}`)),
   },
 });

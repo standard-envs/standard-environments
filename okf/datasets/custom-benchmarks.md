@@ -344,16 +344,19 @@ landing site's benchmark number.
 ### The public site's listing
 
 An admin puts a published, live benchmark on the public site with `POST /custom-benchmarks/{id}/list` (the
-detail page's "List on public site") and takes it off with `POST .../unlist`. One benchmark is listed at a time:
-`set_listed` answers 409 for a second listing, naming the one listed, and for a benchmark that is not published,
-not live, or has no saved model setup. The route refuses a non-admin with 403, and `set_listed` itself answers a
+detail page's "List on public site") and takes it off with `POST .../unlist`. Any number can be listed. `set_listed`
+answers 409 for a benchmark that is not published, not live, or has no saved model setup. The route refuses a non-admin with 403, and `set_listed` itself answers a
 non-admin 404 as `set_published` does. Pressing List on the benchmark already listed changes nothing but asks for
 another refresh. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 
-`public_benchmarks` holds the listing and its saved setup. `public_benchmark_parts` holds the documents the page
-reads: `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member shifts
-no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
+`/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,
+and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the benchmark's results. The site is a static
+build, so one page serves both, and a listing's id in the query string is what names it.
+
+`public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
+read: `card`, `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
 

@@ -5,13 +5,19 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { startPublicBenchmark } from "../src/lib/public-benchmark/client.ts";
 import {
-  connectionKind, formatDuration, formatTimestamp, meanLabel, mountPage, nextSort, runChunks, usageCells,
+  connectionKind, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
 } from "../src/lib/public-benchmark/render.ts";
 
 /** The documents the real writer stored, fresh for each test. */
 const parts = () => JSON.parse(readFileSync(new URL("./fixtures/public-benchmark-parts.json", import.meta.url), "utf8"));
 /** The stored document named *name*. */
 const part = (stored, name) => stored.find(entry => entry.part === name);
+const LISTING = "11111111-1111-4111-8111-111111111111";
+/** A listing's stored card as Zero gives it, with any fields replaced. */
+const card = (listingId = LISTING, fields = {}) => {
+  const { content } = part(parts(), "card");
+  return { listingId, part: "card", content: { ...content, ...fields } };
+};
 /** The first chunk's stored runs. */
 const FIRST_RUNS = () => part(parts(), "runs:0").content.runs;
 
@@ -223,8 +229,58 @@ test("the page says when a refresh is due and when nothing is listed", () => {
   view.setParts(stored, true);
   assert.equal(root.querySelector('[role="status"]').textContent, "Updating");
   view.setParts([], true);
-  assert.equal(root.querySelector('[role="status"]').textContent, "No benchmark is listed right now.");
+  assert.equal(root.querySelector('[role="status"]').textContent, "This benchmark is not listed right now.");
   assert.equal(root.querySelector(".benchmarkResults").hidden, true);
+});
+
+/** The list of benchmarks in a fresh document. */
+function cardsPage() {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  return { root, view: mountCards(root) };
+}
+
+test("a card shows the name, owner and task count, and opens that benchmark's results", () => {
+  const { root, view } = cardsPage();
+  view.setCards([card(LISTING, { name: "RandomBench", owner: "David Bednarczyk", task_count: 275 })], true);
+  assert.equal(root.querySelector("h1").textContent, "Benchmarks");
+  assert.match(root.textContent, /Some examples from the lab/);
+  const [link] = root.querySelectorAll("a");
+  assert.equal(link.getAttribute("href"), `/benchmarks/?listing=${LISTING}`);
+  assert.equal(link.querySelector(".cardName").textContent, "RandomBench");
+  assert.equal(link.querySelector(".cardChip").textContent, "community");
+  assert.equal(link.querySelector(".cardOwner").textContent, "by David Bednarczyk");
+  assert.equal(link.querySelector(".cardCount").textContent, "275 tasks");
+});
+
+test("cards sort by name, count one task as one, and leave out an owner they do not have", () => {
+  const { root, view } = cardsPage();
+  view.setCards([card("b", { name: "Zeta" }), card("a", { name: "Alpha", owner: null, task_count: 1 })], true);
+  const links = [...root.querySelectorAll("a")];
+  assert.deepEqual(links.map(link => link.querySelector(".cardName").textContent), ["Alpha", "Zeta"]);
+  assert.equal(links[0].querySelector(".cardCount").textContent, "1 task");
+  assert.equal(links[0].querySelector(".cardOwner"), null);
+});
+
+test("the list says when it is connecting, when nothing is listed, and when it is unavailable", () => {
+  const { root, view } = cardsPage();
+  const status = () => root.querySelector('[role="status"]').textContent;
+  assert.match(status(), /Connecting to live results/);
+  view.setCards([], false);
+  assert.match(status(), /Connecting to live results/);
+  view.setCards([], true);
+  assert.equal(status(), "No benchmark is listed right now.");
+  view.setCards([card()], true);
+  assert.equal(root.querySelector('[role="status"]').hidden, true);
+  view.setConnection("unavailable");
+  assert.equal(status(), "Results are unavailable right now.");
+});
+
+test("a card's name holding markup renders as text", () => {
+  const { root, view } = cardsPage();
+  view.setCards([card(LISTING, { name: "<img src=x>", owner: "<b>x</b>" })], true);
+  assert.equal(root.querySelector("img"), null);
+  assert.equal(root.querySelector("b"), null);
 });
 
 test("a first attempt reads as connecting, and any other loss as unavailable", () => {
@@ -255,13 +311,12 @@ test("nothing on the page names a group or opens further", () => {
   assert.doesNotMatch(root.textContent, /model group/i);
   assert.equal(heads(root).includes("Group"), false);
   for (const banned of ["Details", "Queued", "Group"]) assert.equal(heads(root).includes(banned), false);
-  assert.equal(root.querySelectorAll("a").length, 0);
+  assert.deepEqual([...root.querySelectorAll("a")].map(link => link.getAttribute("href")), ["/benchmarks/"]);
   assert.equal(root.querySelectorAll("details").length, 0);
 });
 
-test("the socket carries no credentials, keeps nothing, and a drop never falls back to HTTP", t => {
-  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
-  const root = document.querySelector("main");
+/** A stand-in for the Zero client, with every client the page made. */
+function fakeZero() {
   const made = [];
   /** Stands in for the Zero client, holding its options and views. */
   class FakeZero {
@@ -276,8 +331,30 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
       return view;
     }
   }
+  return { FakeZero, made };
+}
+
+test("with no listing named the page opens the list, reading only the cards", () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  startPublicBenchmark(root, "https://zero.example", null, FakeZero);
+  const [zero] = made;
+  assert.equal(zero.views.length, 1);
+  zero.onState({ name: "connected" });
+  zero.views[0].fire([card()], "complete");
+  assert.equal(root.querySelector("a").getAttribute("href"), `/benchmarks/?listing=${LISTING}`);
+  assert.equal(root.querySelector("table"), null);
+  zero.onState({ name: "connecting" });
+  assert.equal(root.querySelector('[role="status"]').textContent, "Results are unavailable right now.");
+});
+
+test("the socket carries no credentials, keeps nothing, and a drop never falls back to HTTP", t => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
   const fetched = t.mock.method(globalThis, "fetch", async () => assert.fail("results never travel over fetch"));
-  startPublicBenchmark(root, "https://zero.example", FakeZero);
+  startPublicBenchmark(root, "https://zero.example", LISTING, FakeZero);
   const [zero] = made;
   /** Click the button with this label. */
   const press = label => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
@@ -285,6 +362,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.equal(zero.options.kvStore, "mem");
   assert.equal(zero.options.disconnectTimeoutMs, 10_000);
   const [documents] = zero.views;
+  assert.equal(documents.query.args.listing, LISTING);
   zero.onState({ name: "connected" });
   documents.fire(parts(), "complete");
   zero.onState({ name: "connecting", attempt: 1 });
@@ -294,7 +372,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.equal(root.querySelector('[role="status"]').hidden, true);
   press("Show all graded runs");
   const runs = zero.views[1];
-  assert.equal(runs.query.args.chunk, 0);
+  assert.deepEqual([runs.query.args.listing, runs.query.args.chunk], [LISTING, 0]);
   runs.fire([], "complete");
   assert.doesNotMatch(root.textContent, /Loading graded runs/);
   press("Hide all graded runs");

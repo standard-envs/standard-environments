@@ -41,6 +41,14 @@ class PublicLeaderboard(_Closed):
     orders: dict[str, list[int]]
 
 
+class PublicCard(_Closed):
+    """One benchmark in the public list."""
+
+    name: str
+    owner: str | None
+    task_count: int
+
+
 class PublicTask(_Closed):
     """One member of the task list as the page shows it."""
 

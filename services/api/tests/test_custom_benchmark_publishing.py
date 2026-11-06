@@ -730,19 +730,19 @@ async def test_a_benchmark_with_no_saved_setup_cannot_be_listed(
     assert "model group" in refused.json()["detail"]
 
 
-async def test_a_second_listing_is_refused_and_names_the_first(
+async def test_a_second_benchmark_lists_beside_the_first(
     client, session, users
 ) -> None:
-    """One benchmark is listed at a time, and the admin learns which."""
+    """Any number can be listed, and each gets its own card."""
     first = await _published_setup(session, client)
     benchmark = await session.get(CustomBenchmark, first)
     benchmark.name = "RandomBench"
     await session.flush()
     second = await _published_setup(session, client)
     await _list(client, first)
-    refused = await _list(client, second)
-    assert refused.status_code == 409, refused.text
-    assert "RandomBench" in refused.json()["detail"]
+    listed = await _list(client, second)
+    assert listed.status_code == 200, listed.text
+    assert (await _counts(session))[0] == 2
 
 
 async def test_unlisting_removes_the_listing_and_its_documents(

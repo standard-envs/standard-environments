@@ -1,8 +1,11 @@
-// The public Benchmarks page: what the stored documents hold and how the app shows each value.
+// The public Benchmarks pages, the list of cards and one benchmark's results: what the stored
+// documents hold and how the app shows each value.
 // Every value goes in as a text node, so a task name holding markup stays text.
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
+const CONNECTING = "Connecting to live results…";
+const UNAVAILABLE = "Results are unavailable right now.";
 /** The app shows pass rates this many columns at a time. */
 const PASS_RATE_COLUMNS = 10;
 /** The page sizes the app offers, and its default. */
@@ -33,7 +36,8 @@ export interface PublicRun {
   model: string; harness: string; reasoning: string; best_grade: number | null; pass_at_k: Record<string, number>;
   trials: number; tokens: string; cost: string;
 }
-export interface StoredPart { part: string; content: unknown; }
+export interface PublicCard { name: string; owner: string | null; task_count: number; }
+export interface StoredPart { listingId: string; part: string; content: unknown; }
 export type Connection = "connecting" | "live" | "unavailable";
 
 /** A duration as the app shows one: `850ms`, `1.2s`, `2:03` or `1:02:03`. */
@@ -85,6 +89,11 @@ export function usageCells(row: LeaderboardRow): { tokens: string; duration: str
     duration: over(seconds, seconds === null ? NOT_RECORDED : formatDuration(seconds * 1000)),
     cost: over(cost, cost === null ? NOT_RECORDED : `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}${row.cost_estimated ? " estimated" : ""}`),
   };
+}
+
+/** A benchmark's size in words. */
+function taskCount(count: number): string {
+  return `${count} ${count === 1 ? "task" : "tasks"}`;
 }
 
 /** A pass rate as a percentage, or a dash. */
@@ -163,6 +172,19 @@ function button(doc: Document, className: string, label: string, onClick: () => 
   return node;
 }
 
+/** The live status line, hidden until there is something to say. */
+function statusLine(doc: Document): HTMLParagraphElement {
+  const status = el(doc, "p", "benchmarkStatus");
+  status.setAttribute("role", "status");
+  return status;
+}
+
+/** Say *text* on a status line; nothing to report hides it. */
+function showStatus(status: HTMLElement, text: string): void {
+  status.textContent = text;
+  status.hidden = !text;
+}
+
 /** Replace *frame*'s contents, returning keyboard focus to the control with the same `data-focus`, or to the enabled one beside it. */
 function redraw(frame: HTMLElement, ...children: Node[]): void {
   const key = (frame.ownerDocument.activeElement as HTMLElement | null)?.dataset?.focus;
@@ -232,7 +254,49 @@ function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
     el(doc, "div", "taskTitle", task.title));
 }
 
-/** Build the page inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them. */
+/** One benchmark's card, a link to its results. */
+function benchmarkCard(doc: Document, row: StoredPart): HTMLAnchorElement {
+  const card = row.content as PublicCard;
+  const link = el(doc, "a", "benchmarkCard",
+    el(doc, "span", "cardTitle", el(doc, "span", "cardName", card.name), el(doc, "span", "cardChip", "community")),
+    ...(card.owner ? [el(doc, "span", "cardOwner", `by ${card.owner}`)] : []),
+    el(doc, "span", "cardCount", taskCount(card.task_count)));
+  link.href = `/benchmarks/?listing=${row.listingId}`;
+  return link;
+}
+
+/** Build the list of listed benchmarks inside *root*. */
+export function mountCards(root: HTMLElement) {
+  const doc = root.ownerDocument;
+  let cards: StoredPart[] | null = null;
+  let connection: Connection = "connecting";
+  const status = statusLine(doc);
+  const list = el(doc, "div", "benchmarkCards");
+  root.append(el(doc, "h1", "", "Benchmarks"), el(doc, "p", "benchmarkName", "Some examples from the lab"), status, list);
+
+  /** Draw the cards and say what state the list is in. */
+  function render(): void {
+    showStatus(status, connection === "unavailable" ? UNAVAILABLE : cards === null ? CONNECTING : cards.length ? "" : "No benchmark is listed right now.");
+    const shown = [...(cards ?? [])].sort((a, b) => (a.content as PublicCard).name.localeCompare((b.content as PublicCard).name));
+    list.replaceChildren(...shown.map(row => benchmarkCard(doc, row)));
+  }
+
+  render();
+  return {
+    /** Take the stored cards; `complete` says the server has answered in full. */
+    setCards(rows: StoredPart[], complete: boolean): void {
+      cards = rows.length > 0 || complete ? rows : cards;
+      render();
+    },
+    /** Take the socket's state. */
+    setConnection(kind: Connection): void {
+      connection = kind;
+      render();
+    },
+  };
+}
+
+/** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them. */
 export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
@@ -248,8 +312,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   const passStarts = new Map<number, number>();
 
   const name = el(doc, "p", "benchmarkName");
-  const status = el(doc, "p", "benchmarkStatus");
-  status.setAttribute("role", "status");
+  const status = statusLine(doc);
   const board = tableFrame(doc, "Leaderboard table");
   const taskList = tableFrame(doc, "Task table");
   const position = el(doc, "span", "");
@@ -268,22 +331,22 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   pager.setAttribute("aria-label", "Benchmark task pages");
   const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), board, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskList);
-  root.append(el(doc, "h1", "", "Benchmarks"), name, status, results);
+  const back = el(doc, "a", "benchmarkBack", "All benchmarks");
+  back.href = "/benchmarks/";
+  root.append(back, el(doc, "h1", "", "Benchmarks"), name, status, results);
 
   /** Say what state the results are in; a live page with nothing to report says nothing. */
   function renderStatus(): void {
-    const text = connection === "unavailable" ? "Results are unavailable right now."
-      : listed === false ? "No benchmark is listed right now."
-      : listed === null ? "Connecting to live results…"
-      : updating ? "Updating" : "";
-    status.textContent = text;
-    status.hidden = !text;
+    showStatus(status, connection === "unavailable" ? UNAVAILABLE
+      : listed === false ? "This benchmark is not listed right now."
+      : listed === null ? CONNECTING
+      : updating ? "Updating" : "");
     results.hidden = listed !== true;
   }
 
   /** Draw the leaderboard. */
   function renderBoard(): void {
-    name.textContent = leaderboard ? `${leaderboard.name} · ${leaderboard.task_count} ${leaderboard.task_count === 1 ? "task" : "tasks"}` : "";
+    name.textContent = leaderboard ? `${leaderboard.name} · ${taskCount(leaderboard.task_count)}` : "";
     redraw(board, ...(leaderboard ? [boardTable(doc, leaderboard, sort, column => { sort = nextSort(sort, column); renderBoard(); })] : []));
   }
 

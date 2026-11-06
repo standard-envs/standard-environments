@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     PublicBenchmarkPart,
     ScoreRefreshQueue,
     Trial,
+    User,
 )
 from ge_api.services import public_benchmarks
 from ge_api.services.benchmark_publishing import set_published
@@ -91,7 +92,13 @@ async def test_a_listing_stores_every_column_the_page_shows(session, users):
     listing, benchmark, tasks, _ = await _listed(session)
     assert await _refresh(session, listing) > 0
     parts = await _parts(session, listing)
-    assert set(parts) == {"leaderboard", "status", "tasks:0", "runs:0"}
+    assert set(parts) == {"card", "leaderboard", "status", "tasks:0", "runs:0"}
+    owner = await session.get(User, benchmark.owner_id)
+    assert parts["card"] == {
+        "name": benchmark.name,
+        "owner": owner.display_name,
+        "task_count": 2,
+    }
     board = parts["leaderboard"]
     assert (board["name"], board["task_count"]) == (benchmark.name, 2)
     row = board["rows"][0]
@@ -335,6 +342,7 @@ async def test_a_chunk_with_no_members_left_is_deleted(session, users, monkeypat
     )
     await _refresh(session, listing)
     assert set(await _parts(session, listing)) == {
+        "card",
         "leaderboard",
         "status",
         "tasks:0",

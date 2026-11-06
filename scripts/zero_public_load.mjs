@@ -1,6 +1,6 @@
 // Signed-out Zero checks: `load` opens many visitors and reports their timings, and `tables` proves a
 // signed-out socket reads no private row. Run `tables` again whenever the Zero pin moves.
-//   node --experimental-strip-types scripts/zero_public_load.mjs load --clients 50 --server URL --database URL
+//   node --experimental-strip-types scripts/zero_public_load.mjs load --listing ID --clients 50 --server URL --database URL
 //   node --experimental-strip-types scripts/zero_public_load.mjs tables --server URL
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -13,13 +13,13 @@ const { publicQueries, publicSchema } = await import(new URL("src/public-schema.
 const { schema } = await import(new URL("src/schema.ts", ZERO_DIR).href);
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { server: { type: "string" }, clients: { type: "string", default: "50" }, database: { type: "string" }, hold: { type: "string", default: "12" } },
+  options: { server: { type: "string" }, listing: { type: "string" }, clients: { type: "string", default: "50" }, database: { type: "string" }, hold: { type: "string", default: "12" } },
 });
 const [mode] = positionals;
 const { server } = values;
 const HOLD_MS = Number(values.hold) * 1000;
 const PUBLIC_TABLE = "publicBenchmarkParts";
-if (!server || !["load", "tables"].includes(mode)) throw new Error("usage: zero_public_load.mjs load|tables --server URL");
+if (!server || !["load", "tables"].includes(mode) || (mode === "load" && !values.listing)) throw new Error("usage: zero_public_load.mjs load --listing ID|tables --server URL");
 
 /** Resolve after *ms*. */
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -67,7 +67,7 @@ function visitor() {
     nextChange: () => new Promise(resolve => { entry.waitingFrom = entry.updating(); entry.onChange = resolve; }),
   };
   entry.firstRow = new Promise(resolve => {
-    zero.materialize(publicQueries.publicBenchmark.page()).addListener(rows => {
+    zero.materialize(publicQueries.publicBenchmark.page({ listing: values.listing })).addListener(rows => {
       entry.rows = rows;
       if (rows.length && !entry.firstRowMs) { entry.firstRowMs = performance.now() - started; resolve(); }
       if (entry.updating() !== entry.waitingFrom) entry.onChange?.(performance.now());

@@ -68,12 +68,6 @@ def upgrade() -> None:
             "benchmark_id", name=op.f("uq_public_benchmarks_benchmark_id")
         ),
     )
-    op.create_index(
-        "uq_public_benchmarks_one_listing",
-        "public_benchmarks",
-        [sa.text("(true)")],
-        unique=True,
-    )
     op.create_table(
         "public_benchmark_parts",
         sa.Column("listing_id", sa.Uuid(), nullable=False),
@@ -107,5 +101,4 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER public_benchmark_status ON analyze_model_stats")
     op.execute("DROP FUNCTION public_benchmark_status()")
     op.drop_table("public_benchmark_parts")
-    op.drop_index("uq_public_benchmarks_one_listing", table_name="public_benchmarks")
     op.drop_table("public_benchmarks")

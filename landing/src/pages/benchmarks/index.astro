@@ -1,6 +1,6 @@
 ---
 import { SITE_NAME, ZERO_ORIGIN } from "../../lib/brand";
-/** Public Benchmarks page: the listed benchmark's leaderboard, tasks and graded runs, live over Zero. */
+/** Public Benchmarks page: the listed benchmarks as cards, and with `?listing=<id>` one benchmark's leaderboard, tasks and graded runs, live over Zero. */
 import Header from "../../components/Header.astro";
 import Base from "../../layouts/Base.astro";
 import "../../styles/blog.css";
@@ -14,6 +14,6 @@ import "../../styles/benchmarks.css";
     import { startPublicBenchmark } from "../../lib/public-benchmark/client.ts";
 
     const root = document.querySelector<HTMLElement>("[data-public-benchmark]");
-    if (root) startPublicBenchmark(root, root.dataset.publicBenchmark!);
+    if (root) startPublicBenchmark(root, root.dataset.publicBenchmark!, new URLSearchParams(location.search).get("listing"));
   </script>
 </Base>

@@ -22,8 +22,10 @@ from ge_api.db.tables import (
     PublicBenchmark,
     PublicBenchmarkPart,
     TrialOutcome,
+    User,
 )
 from ge_api.public_benchmark_schemas import (
+    PublicCard,
     PublicLeaderboard,
     PublicLeaderboardRow,
     PublicRun,
@@ -73,6 +75,7 @@ STRANGER = Principal(user_id="public-benchmarks", role=Role.CONTRIBUTOR)
 CHUNK = 50
 #: Rows asked of each app read at a time; a chunk's runs take the reads they need.
 _READ_PAGE = 500
+CARD = "card"
 LEADERBOARD = "leaderboard"
 STATUS = "status"
 TASKS = "tasks"
@@ -507,6 +510,11 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             sources[part] = fingerprint
     benchmark = await session.get(CustomBenchmark, listing.benchmark_id)
     assert benchmark is not None
+    owner = await session.scalar(
+        sa.select(User.display_name).where(User.user_id == benchmark.owner_id)
+    )
+    card = PublicCard(name=benchmark.name, owner=owner, task_count=len(members))
+    documents.append(_Document(CARD, card.model_dump(mode="json")))
     page = (
         await session.execute(
             sa.select(AnalyzeModelStats.page, AnalyzeModelStats.page_orders).where(
@@ -523,7 +531,7 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         documents.append(_Document(LEADERBOARD, board.model_dump(mode="json")))
         sources[LEADERBOARD] = source
     await _store_status(session, listing)
-    named = {LEADERBOARD, STATUS} | {
+    named = {CARD, LEADERBOARD, STATUS} | {
         _part(kind, number) for kind in (TASKS, RUNS) for number in chunks
     }
     written = await _store(

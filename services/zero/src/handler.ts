@@ -24,7 +24,10 @@ const publicRequest = z.tuple([z.literal('transform'), z.array(z.object({
 // under it, and one visitor can open more sockets, so it would bound nothing. The control is a rate
 // limit at the edge (threat model, Public Benchmarks page), and no measured load asks for a cap.
 /** The argument each public query takes; a name not listed takes none. */
-const publicArgs: Record<string, z.ZodType> = {'publicBenchmark.runs': z.strictObject({chunk: z.int().min(0)})};
+const publicArgs: Record<string, z.ZodType> = {
+  'publicBenchmark.page': z.strictObject({listing: z.uuid()}),
+  'publicBenchmark.runs': z.strictObject({listing: z.uuid(), chunk: z.int().min(0)}),
+};
 const allowedPage = z.union([
   z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),
   z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid()}),
