@@ -89,9 +89,10 @@ most 1,000 characters. Backslashes and protocol-relative links are rejected. Com
 selections require a quote with paired, ordered offsets; page, block and inherited reply
 anchors remain valid.
 Selections name a nonempty block and quote; replies supply only their parent anchor.
-Offsets fit the database integer columns, and block proposals cannot set page positions.
-Image and divider blocks cannot hide inline text; table header counts fit the actual
-row and column grid, including merged cells and rowspans.
+Offsets fit the database integer columns; block proposals cannot set page positions, and
+new-page proposals cannot set a target block. Shared block properties are admitted only
+for types in the configured editor schema. Image and divider blocks cannot hide inline
+text; table header counts fit the grid and merged cells cannot overlap.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
