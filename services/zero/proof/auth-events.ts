@@ -18,6 +18,7 @@ import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/re
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
 import {assertWindow, decodeDownstream, windowCount} from './auth-events-checks.ts';
+import {cleanup} from './auth-events-cleanup.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
 const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [rows]});
@@ -119,6 +120,8 @@ async function main(): Promise<void> {
       response.writeHead(500).end('{}');
     }
   });
+  let proofFailed = false;
+  let proofError: unknown;
   try {
     const [{wal_level: walLevel}] = await sql`SHOW wal_level`;
     assert.equal(walLevel, 'logical');
@@ -394,15 +397,24 @@ async function main(): Promise<void> {
     }
     console.log(JSON.stringify({kind: eventDriven ? 'candidate-complete' : 'baseline-complete', node: process.version, zero: zeroPackage.version, database: databaseURL.pathname,
       clients: states, windows, calls}));
+  } catch (error) {
+    proofFailed = true;
+    proofError = error;
+    throw error;
   } finally {
-    for (const release of sendBarrierWaiters) release();
-    for (const socket of rawSockets) socket.close();
-    await Promise.all(clients.map(client => client.close()));
-    await stopChildren(children);
-    server.closeAllConnections();
-    await new Promise<void>(done => server.close(() => done()));
-    await sql.end({timeout: 5});
-    await cacheLog.close();
+    try {await cleanup([
+      ...Array.from(sendBarrierWaiters, release => () => release()),
+      ...rawSockets.map(socket => () => socket.close()),
+      ...clients.map(client => () => client.close()),
+      () => stopChildren(children),
+      () => server.closeAllConnections(),
+      () => new Promise<void>(done => server.close(() => done())),
+      () => sql.end({timeout: 5}),
+      () => cacheLog.close(),
+    ]);} catch (error) {
+      if (proofFailed) throw new AggregateError([proofError, error], 'Proof and cleanup failed');
+      throw error;
+    }
   }
 }
 

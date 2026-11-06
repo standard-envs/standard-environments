@@ -73,7 +73,8 @@ five-second maintenance schedule and requires successful authorization reads for
 both clients in each window. The second applies `proof/auth-events-patch.ts`
 to this worktree's installed package, verifies every source hash before writing,
 and runs the same windows plus revocation, outage, reconnect and expiry cases.
-It refuses other package versions, modified source and shared dependencies.
+It refuses roots outside `.worktrees`, other package versions, modified source and
+shared dependencies. Cleanup attempts each owned resource even if a close fails.
 `npm ci` restores the original package. The probe's schema has a separate
 TypeScript project because the application declares its production schema as
 Zero's default type: `node node_modules/typescript/bin/tsc -p proof/tsconfig.json`.
