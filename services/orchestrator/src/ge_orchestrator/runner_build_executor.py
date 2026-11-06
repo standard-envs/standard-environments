@@ -34,7 +34,7 @@ from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 from .runner_build_budget import claim_build_budget, complete_build_budget
 from .runner_build_events import build_events
-from .runner_build_identity import TERMINAL
+from .runner_build_identity import TERMINAL, build_tag
 from .runner_build_identity import matches as _matches
 from .runner_cloud_build import (
     BuildIntent,
@@ -520,7 +520,7 @@ async def remote_build(
             generation = await _call(
                 client.upload_source(source_name, archive), {"invocation": invocation}
             )
-            tag = f"ge-runner-{invocation}-{sequence}"
+            tag = build_tag(invocation, sequence)
             complete = {
                 **template,
                 "tags": [tag, "ge-config-" + digest[:32]],

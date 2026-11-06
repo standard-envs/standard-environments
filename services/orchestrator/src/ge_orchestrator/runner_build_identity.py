@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 TERMINAL = {"SUCCESS", "FAILURE", "INTERNAL_ERROR", "TIMEOUT", "CANCELLED", "EXPIRED"}
+_TAG_PREFIX = "ge-runner-"
+_TAG = re.compile(rf"{_TAG_PREFIX}([0-9a-f]{{32}})-([1-9][0-9]*)")
+
+
+def build_tag(invocation: str, sequence: int) -> str:
+    """Name one attempt of the durable runner publication invocation."""
+    return f"{_TAG_PREFIX}{invocation}-{sequence}"
+
+
+def parse_build_tag(tag: str) -> tuple[str, int] | None:
+    """Accept only canonical invocation tags before using their storage identity."""
+    match = _TAG.fullmatch(tag)
+    return (match[1], int(match[2])) if match else None
 
 
 def matches(build: dict[str, Any], expected: dict[str, Any]) -> bool:

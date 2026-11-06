@@ -35,8 +35,7 @@ service account and deployment. The current production hostname is
 `ge-runner-build-recovery` for lower-trust worker hints, with one seven-day
 subscription per topic per host. Controllers receive subscription-scoped
 consume/get grants; the existing worker can publish only to the recovery topic.
-If the default topic already exists, import it before applying the reviewed plan; read-only discovery on
-2026-11-05 found it absent. This change does not apply infrastructure.
+If the default topic already exists, import it before applying the reviewed plan.
 The event stack uses `infra/gcpbatch`'s `project_id`; configure the signer's
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__PROJECT` and the worker's recovery topic in
 that same project. The example names `poc.auto.tfvars`' project. Changing the
@@ -75,7 +74,6 @@ existing uncertainty wait and deadline lookup remain; it never authorizes a
 second create. Duplicate tracking retains at most 4,096 recent notice keys,
 including notices received before an owner registers. An evicted duplicate can
 wake another authoritative snapshot; it cannot create or identify a build.
-This source change has no live notification, IAM or deployment attestation.
 
 1. Apply the existing `infra/temporal/provision.sh` before granting controller
    impersonation. It creates the separate proxy user and installs the metadata

@@ -21,10 +21,10 @@ from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_build_events import RECONCILE_TYPE
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
+from .runner_build_identity import parse_build_tag
 from .runner_cloud_build import GoogleCloudBuild, controller_credentials
 
 logger = logging.getLogger(__name__)
-_TAG = re.compile(r"ge-runner-([0-9a-f]{32})-([1-9][0-9]*)")
 # Eviction can only repeat a provider snapshot; durable intents fence creates.
 MAX_SEEN_NOTICES = 4096
 RECOVERY_INTERVAL_SECONDS = 300
@@ -67,7 +67,7 @@ def build_notice(
             or not re.fullmatch(r"[A-Z_]{1,32}", status)
         ):
             return None
-        tags = [tag for tag in build.get("tags", []) if _TAG.fullmatch(tag)]
+        tags = [tag for tag in build.get("tags", []) if parse_build_tag(tag)]
         if len(tags) == 1:
             return {"tag": tags[0], "build_id": build_id, "status": status}
     except (ValueError, KeyError, TypeError):

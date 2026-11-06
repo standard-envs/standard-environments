@@ -18,6 +18,8 @@ from ge_core.config import RunnerCloudBuildSettings
 from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.credentials import worker_credentials
 
+from .runner_build_identity import parse_build_tag
+
 
 def controller_credentials(config: RunnerCloudBuildSettings | None) -> Any:
     """Refresh controller impersonation from host identity, or retain existing ADC."""
@@ -163,7 +165,10 @@ class GoogleCloudBuild:
 
     async def save_notice(self, notice: dict[str, str]) -> None:
         """Persist only provider identity and status before acknowledging a notice."""
-        _, _, invocation, sequence = notice["tag"].split("-", 3)
+        identity = parse_build_tag(notice["tag"])
+        if identity is None:
+            return
+        invocation, sequence = identity
         intent = await self.load_intent(f"runner-builds/{invocation}/intent.json")
         if intent is None:
             return
@@ -172,7 +177,7 @@ class GoogleCloudBuild:
             data.get("project") != self.config.project
             or data.get("location") != self.config.location
             or data.get("tag") != notice["tag"]
-            or data.get("sequence") != int(sequence)
+            or data.get("sequence") != sequence
             or data.get("phase") not in {"submitting", "accepted"}
             or data.get("build_id", notice["build_id"]) != notice["build_id"]
         ):

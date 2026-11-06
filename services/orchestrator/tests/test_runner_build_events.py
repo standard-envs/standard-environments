@@ -12,9 +12,33 @@ from google.cloud.pubsub_v1.subscriber.futures import StreamingPullFuture
 from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_events as module
+from ge_orchestrator import runner_build_identity
 from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 TAG = "ge-runner-" + "a" * 32 + "-1"
+
+
+@pytest.mark.parametrize("sequence", [1, 2, 17])
+def test_runner_attempt_tags_round_trip(sequence):
+    """Production tag construction and notice storage share the canonical identity."""
+    invocation = "a" * 32
+    tag = runner_build_identity.build_tag(invocation, sequence)
+    assert tag == f"ge-runner-{invocation}-{sequence}"
+    assert runner_build_identity.parse_build_tag(tag) == (invocation, sequence)
+
+
+@pytest.mark.parametrize("tag", [TAG + "/suffix", TAG + "-2", "foreign-" + TAG])
+async def test_noncanonical_storage_tag_cannot_read_an_intent(config, tag):
+    """A noncanonical identity is refused before even looking up durable ownership."""
+    client = GoogleCloudBuild.__new__(GoogleCloudBuild)
+    client.config = config
+    client.load_intent = AsyncMock(return_value=None)
+    client.bucket = MagicMock()
+    await client.save_notice(
+        {"tag": tag, "build_id": "provider-1", "status": "SUCCESS"}
+    )
+    client.load_intent.assert_not_awaited()
+    client.bucket.blob.assert_not_called()
 
 
 def streaming_future():
