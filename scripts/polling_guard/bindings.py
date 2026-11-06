@@ -324,6 +324,11 @@ class ScopeImports(ast.NodeVisitor):
                     name not in merged
                     or (is_timing_target(target) and not is_timing_target(old))
                     or (
+                        is_timing_target(target)
+                        and target.endswith(".sleep")
+                        and not (is_timing_target(old) and old.endswith(".sleep"))
+                    )
+                    or (
                         not is_timing_target(old)
                         and is_timing(target)
                         and not is_timing(old)
