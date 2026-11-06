@@ -1,0 +1,6 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/feat-polling-task-qa-commands"
+  at: "2026-11-06T08:27:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Run recording and Task QA backfill paragraphs against the heartbeat eligibility, provider close and pre-run recorder. Confirmed that a missing heartbeat leaves the attempt for provider evidence and may leave it open if that close is unavailable. Other note sections were not re-read; no billing allocation or live deployment is attested."

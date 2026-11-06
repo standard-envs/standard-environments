@@ -220,15 +220,8 @@ async def backfill_task_qa(
         )
         .where(
             TaskQaSession.generation > 0,
-            sa.or_(
-                TaskQaSession.execution_ended_at.is_not(None),
-                TaskQaSession.heartbeat_at.is_not(None),
-            ),
-            # A terminal timestamp alone does not prove this generation launched.
-            sa.or_(
-                TaskQaSession.execution.is_not(None),
-                TaskQaSession.heartbeat_at.is_not(None),
-            ),
+            # Execution names and pre-run records do not prove the container started.
+            TaskQaSession.heartbeat_at.is_not(None),
             # A live generation is closed by its own finish, never at a heartbeat.
             TaskQaSession.status.not_in(("starting", "running")),
             TaskQaSession.created_at >= since,

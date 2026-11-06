@@ -170,10 +170,10 @@ async def test_a_task_qa_session_closes_at_its_terminal_time_or_legacy_heartbeat
     assert (attempt.vcpus, attempt.memory_mib) == (Decimal(2), 8192)
 
 
-async def test_task_qa_terminal_execution_without_heartbeat_is_backfilled(
+async def test_task_qa_terminal_execution_without_heartbeat_is_not_invented(
     sessions,
 ) -> None:
-    """A launched sparse generation closes at its terminal timestamp."""
+    """An execution name without activity cannot prove billable runtime."""
     session_id = uuid4()
     ended = SEPT + timedelta(minutes=17)
     execution = (
@@ -197,20 +197,96 @@ async def test_task_qa_terminal_execution_without_heartbeat_is_backfilled(
 
     count = await backfill(sessions, now=NOW, shape=SHAPE)
 
-    assert count.task_qa == 1
-    async with sessions() as session:
-        attempt, close = (
-            await session.execute(
-                sa.select(ComputeUsageAttempt, ComputeUsageClose).join(
-                    ComputeUsageClose
-                )
+    assert count.task_qa == 0
+    assert await _counts(sessions) == (0, 0)
+
+
+@pytest.mark.parametrize("provider_started", [False, True])
+async def test_stop_before_heartbeat_leaves_provider_close_authoritative(
+    sessions, monkeypatch, provider_started
+) -> None:
+    """Stop cannot make a pre-run record outrank the provider's actual times."""
+    from ge_api.routers import task_qa_sessions
+    from ge_core.adapters.cloud_run_jobs import ExecutionState, _view
+    from ge_core.metering.payer import Payer
+    from ge_worker.metering import close_cloud_run, cloud_run_recorder
+
+    now, session_id = datetime.now(UTC), uuid4()
+    execution = (
+        "projects/review/locations/us-east1/jobs/ge-plugin-run/executions/current"
+    )
+    key = f"task_qa:{session_id}:3"
+    async with sessions() as session, session.begin():
+        session.add(
+            TaskQaSession(
+                session_id=session_id,
+                owner_id="dev-contributor",
+                plugin_version="1.0.0",
+                model="gpt-6-luna",
+                generation=3,
+                status="starting",
+                created_at=now - timedelta(seconds=30),
+                execution=execution,
+                heartbeat_at=None,
             )
-        ).one()
-    assert attempt.attempt_key == f"task_qa:{session_id}:3"
-    assert attempt.started_at == SEPT and attempt.source == UsageSource.BACKFILL
+        )
+    record = cloud_run_recorder(
+        sessions,
+        attempt_key=key,
+        user_id="dev-contributor",
+        feature="task_qa",
+        subject_kind="task_qa_session",
+        subject_id=str(session_id),
+        clock=lambda: now - timedelta(seconds=20),
+    )
+    await record(SHAPE)
+    pending = _view(execution, {})
+    assert pending.state == ExecutionState.RUNNING and pending.start_time is None
+    async with sessions() as session, session.begin():
+        row = await session.get_one(TaskQaSession, session_id)
+
+        async def lookup(*args, **kwargs):
+            """Supply the authorized row to the real Stop handler."""
+            return row
+
+        monkeypatch.setattr(task_qa_sessions, "session_for", lookup)
+        await task_qa_sessions.interrupt(session_id, None, session)
+    async with sessions() as session:
+        row = await session.get_one(TaskQaSession, session_id)
+        assert row.status == "idle" and row.execution_ended_at is not None
+        assert row.execution == execution and row.heartbeat_at is None
+    count = await backfill(sessions, now=datetime.now(UTC), shape=SHAPE)
+    assert count.task_qa == 0 and await _counts(sessions) == (1, 0)
+
+    start = now - timedelta(seconds=10) if provider_started else None
+    body = {
+        "completionTime": (now + timedelta(seconds=1)).isoformat(),
+        "cancelledCount": 1,
+    }
+    if start is not None:
+        body["startTime"] = start.isoformat()
+
+    class Jobs:
+        """Return a production-parsed terminal Cloud Run execution."""
+
+        async def get(self, name):
+            """Provide the provider's start and completion evidence."""
+            return _view(name, body)
+
+    await close_cloud_run(sessions, Jobs(), key, execution)
+    async with sessions() as session:
+        close = await session.scalar(sa.select(ComputeUsageClose))
+    assert close is not None and close.running_at == start
     assert close.execution_name == execution
-    assert close.running_at == SEPT and close.ended_at == ended
-    assert {"session_start", "session_terminal_close"} <= set(close.approximations)
+    if provider_started:
+        assert close.outcome == AttemptOutcome.CANCELLED
+    else:
+        assert (close.outcome, close.payer) == (
+            AttemptOutcome.NEVER_STARTED,
+            Payer.PLATFORM,
+        )
+    await backfill(sessions, now=datetime.now(UTC), shape=SHAPE)
+    assert await _counts(sessions) == (1, 1)
 
 
 async def test_a_rerun_writes_no_new_rows(sessions) -> None:
