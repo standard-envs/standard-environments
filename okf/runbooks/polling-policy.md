@@ -92,11 +92,16 @@ YAML stops the check.
 Literal workflow Python runs use the Python scanner, and shell commands are
 isolated from YAML metadata; workflow expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
+Literal Compose shell entrypoints supply their own script before command arguments.
+Shell setting candidates require an assignment or export position; JavaScript
+environment settings include literal logical assignments.
 
 Schedule and health-probe identities include their recorded cadence and probe,
 including Compose startup cadence. Literal fixed-date calendar deadlines are
 excluded; other calendar expressions are reviewed as schedules. Systemd timer
 drop-ins and Terraform JSON files require manual review.
+Terraform provisioner commands also require manual review; no tracked `.tf` file
+currently uses `local-exec` or `remote-exec`.
 Settings such as `pollInterval` and Zero authorization intervals use aggregate
 site and count identities: changing their value without changing that identity is
 not detected and requires manual review. A matching row does not authorize an

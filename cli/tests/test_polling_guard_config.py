@@ -851,3 +851,90 @@ def test_systemd_empty_assignment_resets_all_timer_types(reset):
     assert configuration_sites(path, source) == Counter(
         {Site(path, "OnCalendar[weekly]", "schedule"): 1}
     )
+
+
+@pytest.mark.parametrize(
+    "entry,command,expected",
+    [
+        ("[sh, -ec]", "['while :; do sleep 5; done']", 1),
+        ("[sh, -c, 'while :; do sleep 5; done']", None, 1),
+        ("[sh, -c, 'echo ready']", "['while :; do sleep 5; done']", 0),
+        ("[echo, -c]", "['while :; do sleep 5; done']", 0),
+    ],
+)
+def test_compose_entrypoint_shell_script(entry, command, expected):
+    """Scan the script selected by literal shell entrypoint arguments."""
+    source = f"services:\n  web:\n    entrypoint: {entry}\n"
+    if command is not None:
+        source += f"    command: {command}\n"
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == expected
+
+
+@pytest.mark.parametrize(
+    "path,source,expected",
+    [
+        ("mise.toml", '[tasks.note]\nrun = "echo WATCHFILES_FORCE_POLLING=true"', 0),
+        (
+            "mise.toml",
+            '[tasks.watch]\nrun = "env WATCHFILES_FORCE_POLLING=true watch"',
+            1,
+        ),
+        ("Dockerfile", "RUN echo WATCHFILES_FORCE_POLLING=true", 0),
+        ("Dockerfile", "RUN WATCHFILES_FORCE_POLLING=true watch", 1),
+        ("infra/example.sh", "echo WATCHFILES_FORCE_POLLING=true", 0),
+        ("infra/example.sh", "FOO='quoted' WATCHFILES_FORCE_POLLING=true watch", 1),
+        ("infra/example.sh", "export WATCHFILES_FORCE_POLLING=true", 1),
+        ("infra/example.yml", "run: echo WATCHFILES_FORCE_POLLING=true", 0),
+    ],
+)
+def test_shell_setting_requires_assignment_position(path, source, expected):
+    """Printed arguments do not set the environment; command prefixes do."""
+    assert sum(configuration_sites(path, source).values()) == expected
+
+
+def test_compose_scalar_healthcheck_identity():
+    """Record the scalar probe and its declared interval exactly."""
+    path = "infra/compose.yaml"
+    source = "services: {web: {healthcheck: {test: 'curl -f /ready', interval: 5s}}}"
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "healthcheck[5s;'curl -f /ready']", "healthcheck"): 1}
+    )
+
+
+def test_terraform_ignores_schedule_in_unrelated_heredoc():
+    """Heredoc payload text cannot add a scheduler resource attribute."""
+    path = "infra/example.tf"
+    source = (
+        'resource "google_cloud_scheduler_job" "poll" {\n'
+        '  description = <<EOT\nschedule = "* * * * *"\nEOT\n'
+        '  schedule = "0 * * * *"\n}\n'
+    )
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "google_cloud_scheduler_job.poll[0 * * * *]", "schedule"): 1}
+    )
+
+
+def test_systemd_timer_continuations_record_full_value():
+    """A continuation contributes to the logical calendar expression."""
+    path = "infra/check.timer"
+    source = "[Timer]\nOnCalendar=Mon..Fri *-*-* \\\n  12:00:00\n"
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "OnCalendar[Mon..Fri *-*-* 12:00:00]", "schedule"): 1}
+    )
+    assert configuration_sites(path, source) != configuration_sites(
+        path, source.replace("12:00:00", "12:05:00")
+    )
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["process.env.WATCHFILES_FORCE_POLLING", "process.env['WATCHFILES_FORCE_POLLING']"],
+)
+@pytest.mark.parametrize("operator", ["||=", "??="])
+def test_javascript_literal_logical_environment_assignment(target, operator):
+    """Conditional writes of an enabling literal can activate polling."""
+    path = "web/src/example.ts"
+    assert configuration_sites(path, f'{target} {operator} "true"') == Counter(
+        {Site(path, "WATCHFILES_FORCE_POLLING", "polling-config"): 1}
+    )
+    assert not configuration_sites(path, f'{target} {operator} "false"')

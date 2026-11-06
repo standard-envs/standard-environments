@@ -68,3 +68,10 @@
   status: pass
   method: "Read the merged runbook against published parent scope and the Config scanner, reconciled contract tests, and source-audited dispatcher, live-events and Zero ledger rows."
   details: "Integrate the published Shell parent with safe YAML composition and the Config scope and cadence fixes."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T17:43:54Z"
+  kind: reread
+  status: pass
+  method: "Read the configuration selection passage against config.py and its focused tests; searched tracked Terraform files for local-exec and remote-exec, and did not re-read the other language sections."
+  details: "Record literal Compose entrypoint precedence, shell setting positions, logical environment assignments, and the Terraform provisioner boundary."

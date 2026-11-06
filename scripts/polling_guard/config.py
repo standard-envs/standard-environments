@@ -85,7 +85,7 @@ def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | 
                 return None
             args.append(value)
     else:
-        return None
+        args = []
     entry = (
         [yaml_scalar(item) for item in entrypoint.value]
         if isinstance(entrypoint, yaml.SequenceNode)
@@ -94,9 +94,10 @@ def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | 
     if (
         len(entry) >= 2
         and entry[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
-        and entry[1] == "-c"
+        and entry[1] is not None
+        and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", entry[1])
     ):
-        return args[0] if args else None
+        return entry[2] if len(entry) >= 3 else args[0] if args else None
     if (
         len(args) >= 3
         and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
@@ -104,6 +105,25 @@ def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | 
     ):
         return args[2]
     return None
+
+
+def shell_settings(path: str, source: str) -> Counter[Site]:
+    """Count literal assignments at shell command and export positions."""
+    sites: Counter[Site] = Counter()
+    code = mask_shell(source)
+    literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
+    prefix = r"\s*(?:(?:export|env|do|then|else)\s+|[\w]+=[^\s]*\s+)*"
+    for name in CONFIG_NAMES:
+        for match in re.finditer(rf"\b{re.escape(name)}=(?!=)" + literal, source):
+            start = max(code.rfind(c, 0, match.start()) for c in "\n;&|(){}") + 1
+            value = next(group for group in match.groups() if group is not None)
+            if (
+                code[match.start() : match.start() + len(name)] == name
+                and re.fullmatch(prefix, code[start : match.start()])
+                and config_enabled(name, value)
+            ):
+                sites[Site(path, name, "polling-config")] += 1
+    return sites
 
 
 def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
@@ -144,8 +164,8 @@ def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
 
 def yaml_sites(path: str, source: str) -> Counter[Site]:
     """Scan safely composed YAML nodes and stop recursive aliases at their path."""
-    # Node composition replaced the earlier indentation-based YAML parser.
     # A cron trigger alone does not prove polling; inspect the job's reads.
+    # Both formats share inherited shell and alias traversal; extraction stays here.
     sites: Counter[Site] = Counter()
     compose = bool(re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path))
 
@@ -159,19 +179,7 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
                 return
         elif shell in {"", "sh", "bash"}:
             sites.update(shell_sites(path, value))
-            code = mask_shell(value)
-            for name in CONFIG_NAMES:
-                literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
-                for match in re.finditer(
-                    rf"\b{re.escape(name)}\s*=(?!=)\s*" + literal, value
-                ):
-                    setting = next(
-                        group for group in match.groups() if group is not None
-                    )
-                    if code[
-                        match.start() : match.start() + len(name)
-                    ] == name and config_enabled(name, setting):
-                        sites[Site(path, name, "polling-config")] += 1
+            sites.update(shell_settings(path, value))
 
     def walk(
         node: yaml.Node,
@@ -254,6 +262,7 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
             "OnActiveSec|OnBootSec|OnStartupSec|"
             "OnUnitActiveSec|OnUnitInactiveSec|OnCalendar"
         )
+        source = re.sub(r"[ \t]*\\\n[ \t]*", " ", source)
         for line in source.splitlines():
             if line.strip().startswith("["):
                 in_timer = line.strip() == "[Timer]"
@@ -279,6 +288,11 @@ def terraform_sites(path: str, source: str) -> Counter[Site]:
     """Count Cloud Scheduler resources by name and declared cadence."""
     sites: Counter[Site] = Counter()
     code = re.sub(r"#[^\n]*", lambda m: " " * len(m[0]), mask_javascript(source))
+    heredoc = r"<<-?([A-Za-z_][\w-]*)[^\n]*\n([\s\S]*?^\s*\1\s*$)"
+    for match in re.finditer(heredoc, source, re.M):
+        if code[match.start() : match.start() + 2] == "<<":
+            start, end = match.span(2)
+            code = code[:start] + re.sub(r"[^\n]", " ", code[start:end]) + code[end:]
     for resource in re.finditer(
         r'\bresource\s+"google_cloud_scheduler_job"\s+"([\w-]+)"\s*\{', source
     ):
@@ -362,9 +376,12 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     elif suffix == ".toml":
         for command in toml_commands(source):
             sites.update(shell_sites(path, command))
+            if command != source:
+                sites.update(shell_settings(path, command))
     elif suffix in {".yaml", ".yml"}:
         return yaml_sites(path, source)
     elif suffix == ".tf":
+        # No tracked .tf uses provisioner commands; decoded HCL remains manual review.
         sites.update(terraform_sites(path, source))
         sites.update(shell_sites(path, source))
     elif suffix == ".timer":
@@ -373,13 +390,18 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
         source = re.sub(r"\\\s*\n", " ", source)
     javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
     config_source = source
-    if suffix == ".toml":
-        commands = toml_commands(source)
-        if commands != [source]:
-            config_source += "\n" + "\n".join(commands)
     config = configuration_source(config_source, javascript=javascript, suffix=suffix)
     if Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
         config = mask_heredocs(config)
+        for line in config.splitlines():
+            instruction = re.match(
+                r"\s*(?:RUN|CMD|ENTRYPOINT)\s+(?!\[)(.*)", line, re.I
+            )
+            if instruction:
+                sites.update(shell_settings(path, instruction[1]))
+        config = re.sub(r"(?im)^\s*(?:RUN|CMD|ENTRYPOINT)\s+[^\n]*", "", config)
+    elif suffix == ".sh" or (not suffix and Path(path).name != "Makefile"):
+        return sites + shell_settings(path, config)
     code = mask_javascript(source) if javascript else config
     if suffix in {".yaml", ".yml", ".toml", ".tf"}:
         code = mask_configuration_strings(config)
@@ -439,6 +461,16 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
                 ].lstrip().startswith("ENV") and config_enabled(name, value):
                     sites[Site(path, name, "polling-config")] += 1
         if javascript:
+            for match in re.finditer(
+                rf"\bprocess\.env(?:\.{re.escape(name)}|\[['\"]{re.escape(name)}['\"]\])\s*(?:\|\||\?\?)=\s*"
+                + literal,
+                config,
+            ):
+                value = next(group for group in match.groups() if group is not None)
+                if code[
+                    match.start() : match.start() + len("process.env")
+                ] == "process.env" and config_enabled(name, value):
+                    sites[Site(path, name, "polling-config")] += 1
             for match in re.finditer(
                 rf"\bprocess\.env\[['\"]{re.escape(name)}['\"]\]\s*=(?!=)\s*" + literal,
                 config,
