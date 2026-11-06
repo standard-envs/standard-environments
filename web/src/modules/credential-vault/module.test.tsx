@@ -203,6 +203,85 @@ describe("what the vault shows", () => {
     interval.mockRestore();
   });
 
+  it("drops the previous allowance when the next check fails", async () => {
+    const user = userEvent.setup();
+    const checkUsage = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          credentialId: "cred",
+          status: "ok" as const,
+          detail: "",
+          windows: [
+            {
+              label: "5h",
+              usedPercent: 6,
+              remainingPercent: 94,
+              resetsAt: null,
+            },
+          ],
+          checkedAt: "2026-11-05T18:00:00.000Z",
+        },
+      ])
+      .mockRejectedValueOnce(new Error("The provider did not answer."));
+    renderVault(
+      [credential()],
+      { allowUsageCheck: true },
+      { "credentials.checkUsage": checkUsage },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Check usage" }));
+    expect(screen.getByText(/5h 94% left/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Check usage" }));
+
+    expect(screen.queryByText(/5h 94% left/)).not.toBeInTheDocument();
+    expect(screen.getByText("The provider did not answer.")).toBeInTheDocument();
+  });
+
+  it("drops allowance after the stored fingerprint changes", async () => {
+    const user = userEvent.setup();
+    const checkUsage = vi.fn(async () => [
+      {
+        credentialId: "cred",
+        status: "ok" as const,
+        detail: "",
+        windows: [
+          { label: "5h", usedPercent: 6, remainingPercent: 94, resetsAt: null },
+        ],
+        checkedAt: "2026-11-05T18:00:00.000Z",
+      },
+    ]);
+    const view = renderVault(
+      [credential()],
+      { allowUsageCheck: true },
+      { "credentials.checkUsage": checkUsage },
+    );
+    await user.click(screen.getByRole("button", { name: "Check usage" }));
+    expect(screen.getByText(/5h 94% left/)).toBeInTheDocument();
+
+    view.rerender(
+      <CredentialVault
+        instanceId="cv"
+        config={config({ allowUsageCheck: true })}
+        data={{
+          credentials: [credential({ fingerprint: "replaced" })],
+          credentialOptions: OPTIONS,
+        }}
+        actions={{
+          "credentials.add": vi.fn(async () => {}),
+          "credentials.revoke": vi.fn(async () => {}),
+          "credentials.setDefault": vi.fn(async () => {}),
+          "credentials.update": vi.fn(async () => {}),
+          "credentials.checkUsage": checkUsage,
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    expect(screen.queryByText(/5h 94% left/)).not.toBeInTheDocument();
+  });
+
   it("lets the owner explicitly make a runnable credential the path default", async () => {
     const user = userEvent.setup();
     const setDefault = vi.fn(async () => {});

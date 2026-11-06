@@ -80,9 +80,9 @@ export default function CredentialVault({
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
-  const [usageById, setUsageById] = useState<ReadonlyMap<string, CredentialUsage>>(
-    () => new Map(),
-  );
+  const [usageById, setUsageById] = useState<
+    ReadonlyMap<string, { usage: CredentialUsage; fingerprint: string }>
+  >(() => new Map());
   // Stored rows read their task marker here too: only `providers` narrows this list,
   // and no layout sets it (settings-credentials in layouts.ts), so no row loses it.
   const options = useMemo(
@@ -93,15 +93,36 @@ export default function CredentialVault({
   const live = data.credentials.filter((credential) => !credential.revokedAt);
   const revoked = data.credentials.filter((credential) => credential.revokedAt);
   const shown = showRevoked ? data.credentials : live;
-  const usageRows = [...usageById.values()];
+  const usageRows = [...usageById.values()]
+    .filter((row) =>
+      live.some(
+        (credential) =>
+          credential.id === row.usage.credentialId &&
+          credential.fingerprint === row.fingerprint,
+      ),
+    )
+    .map((row) => row.usage);
 
   async function checkUsage() {
+    const fingerprints = new Map(
+      live.map((credential) => [credential.id, credential.fingerprint]),
+    );
     setChecking(true);
     setUsageError(null);
+    setUsageById(new Map());
     try {
       const reported = await actions["credentials.checkUsage"]();
       if (!Array.isArray(reported)) return;
-      setUsageById(new Map(reported.map((row) => [row.credentialId, row])));
+      setUsageById(
+        new Map(
+          reported.flatMap((row) => {
+            const fingerprint = fingerprints.get(row.credentialId);
+            return fingerprint === undefined
+              ? []
+              : [[row.credentialId, { usage: row, fingerprint }] as const];
+          }),
+        ),
+      );
     } catch (error) {
       setUsageError(error instanceof Error ? error.message : "Usage check failed.");
     } finally {
@@ -192,7 +213,11 @@ export default function CredentialVault({
           }
           allowRevoke={config.allowRevoke}
           allowEdit={config.allowEdit}
-          usage={usageById.get(credential.id)}
+          usage={
+            usageById.get(credential.id)?.fingerprint === credential.fingerprint
+              ? usageById.get(credential.id)?.usage
+              : undefined
+          }
           checking={checking}
           onSetDefault={() =>
             void actions["credentials.setDefault"](credential.id)

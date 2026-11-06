@@ -363,9 +363,12 @@ def _codex_credits(value: object) -> UsageBalance | None:
     if value.get("unlimited") is True:
         return None
     amount = value.get("balance")
-    if isinstance(amount, bool) or not isinstance(amount, (int, float, Decimal)):
+    if isinstance(amount, bool) or not isinstance(amount, (int, float, Decimal, str)):
         return None
-    parsed = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+    try:
+        parsed = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+    except InvalidOperation:
+        return None
     if not parsed.is_finite() or parsed < 0:
         return None
     return UsageBalance(_money(parsed), "credits", "credits left")
@@ -389,11 +392,14 @@ def parse_codex_usage(body: object) -> UsageRead:
             if window is not None:
                 windows.append(window)
     balance = _codex_credits(body.get("credits"))
-    if not windows and balance is None:
+    spend = body.get("spend_control")
+    reached = isinstance(spend, Mapping) and spend.get("reached") is True
+    detail = "This workspace spend limit was hit." if reached else ""
+    if not windows and balance is None and not detail:
         if isinstance(rate, Mapping):
             return UsageRead(UsageStatus.OK, "This plan did not report a usage window.")
         return _unavailable("unexpected usage response")
-    return UsageRead(UsageStatus.OK, "", tuple(windows), balance)
+    return UsageRead(UsageStatus.OK, detail, tuple(windows), balance)
 
 
 def _named_codex_window(item: object) -> UsageWindow | None:
@@ -635,6 +641,7 @@ def _bearer(provider: CredentialProvider, path: str, parse: UsageParser) -> Usag
     """A bearer-key read on that provider's upstream base."""
 
     async def read(secret: str, http: httpx.AsyncClient) -> UsageRead:
+        """Read this provider's usage URL with the stored bearer."""
         return await _get_json(
             http,
             _upstream(provider, path),

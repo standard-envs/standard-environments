@@ -304,3 +304,22 @@ async def test_a_due_refresh_commits_before_the_provider_read(
 
     assert response.status_code == 200, response.text
     assert order == ["refresh", "commit", "read"]
+
+
+async def test_the_usage_window_refuses_the_next_check(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A principal's next check inside the window is a 429."""
+    from ge_api.routers import settings as settings_router
+
+    settings_router._USAGE_RECENT.clear()
+    monkeypatch.setattr(settings_router, "_USAGE_WINDOW_LIMIT", 1)
+    headers = as_user(users["contributor"])
+
+    first = await client.post("/settings/credentials/usage", headers=headers)
+    second = await client.post("/settings/credentials/usage", headers=headers)
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 429, second.text

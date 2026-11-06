@@ -30,6 +30,7 @@ DEEPSEEK_KEY = "sk-deepseek-example"
 
 
 def _client(handler) -> httpx.AsyncClient:
+    """An HTTP client whose transport is the test handler."""
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
@@ -98,6 +99,7 @@ def test_model_windows_and_overage_are_their_own_chips() -> None:
 
 
 def test_a_plan_that_omits_the_fraction_says_so() -> None:
+    """A missing utilization fraction is not zero and not a refusal."""
     read = parse_anthropic_rate_limits(
         [
             {
@@ -558,6 +560,33 @@ def test_codex_windows_are_percent_left_and_credits_stay() -> None:
     assert read.balance is not None
     assert read.balance.amount == "4.5"
     assert read.balance.label == "credits left"
+
+
+def test_a_codex_credit_balance_may_be_a_string() -> None:
+    """Codex encodes a credit balance as a string. It is still money left."""
+    read = parse_codex_usage(
+        {"credits": {"has_credits": True, "unlimited": False, "balance": "4.5"}}
+    )
+    assert read.balance is not None
+    assert read.balance.amount == "4.5"
+
+
+def test_a_reached_workspace_spend_limit_stays_beside_the_windows() -> None:
+    """A hit workspace cap is said, and the plan windows stay."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 11,
+                    "limit_window_seconds": 18000,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                }
+            },
+            "spend_control": {"reached": True},
+        }
+    )
+    assert read.detail == "This workspace spend limit was hit."
+    assert read.windows[0].remaining_percent == 89
 
 
 def test_a_codex_plan_with_no_window_says_so() -> None:
