@@ -173,8 +173,8 @@ The selector retains all shared contracts and Python static checks when it chang
 web checks run only for web inputs or Makefile changes. Makefile changes still
 retain every contract and both languages.
 
-Each gate invocation gives local and shared Make stages a fresh private completion
-path. `contracts-temp` writes it only after its pytest command succeeds. Later
+Each gate invocation that runs contracts gives local and shared Make stages a fresh
+private completion path. `contracts-temp` writes it only after its pytest command succeeds. Later
 Make stages that support the signal reuse that completion, and selected Python targets omit
 that same guard after directory expansion. The path is removed before behavioral
 execution; no later push or pushed SHA reuses it. Missing completion keeps the

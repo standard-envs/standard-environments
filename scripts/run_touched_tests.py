@@ -1410,15 +1410,17 @@ def execute_gate(
         )
         if {"lint", "lint-web"}.intersection(targets.split()) and not owns_link:
             link_zero_packages()
-        with tempfile.TemporaryDirectory(
-            prefix="ge-prepush-contracts-", dir=make_gate_temp_dir()
-        ) as scratch:
-            completion = Path(scratch) / "temp-guard-passed"
-            run(["make", *targets.split(), f"{TEMP_GUARD_DONE}={completion}"])
-            if any(target.startswith("contracts") for target in targets.split()):
+        if any(target.startswith("contracts") for target in targets.split()):
+            with tempfile.TemporaryDirectory(
+                prefix="ge-prepush-contracts-", dir=make_gate_temp_dir()
+            ) as scratch:
+                completion = Path(scratch) / "temp-guard-passed"
+                run(["make", *targets.split(), f"{TEMP_GUARD_DONE}={completion}"])
                 _run_shared_contracts(completion)
-            if completion.is_file():
-                completed_python.append(TEMP_GUARD)
+                if completion.is_file():
+                    completed_python.append(TEMP_GUARD)
+        else:
+            run(["make", *targets.split()])
     if unknown:
         print(f"pre-push: no test surface for {unknown!r}", flush=True)
     if roots or web:

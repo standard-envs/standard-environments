@@ -12,3 +12,17 @@
   status: pass
   method: "Read the changed static-selection and guard-completion paragraphs against production_gate, execute_gate, execute, _run_shared_contracts and the real contracts-temp recipe. Read the red/green reuse, failure, legacy and missing-guard outputs; unchanged recording, review and release sections were not re-verified."
   details: "Selector changes retain shared contracts and Python checks without forcing web checks; Makefile changes retain all languages. Reuse only successful temp-guard completion within one fresh gate stage, remove exactly that guard after directory expansion, and keep verification on missing proof or older Makefiles. No evidence survives to another push or SHA."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/prepush-verification-overhead"
+  at: "2026-11-06T02:34:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the changed contract-completion paragraphs against execute_gate and the unchanged web-link assertions; read both isolated failures before the correction and all 21 passing compatibility/reuse cases after it. Other note sections were not re-verified."
+  details: "Completion paths are created only when contracts run; pure static Make argv remains unchanged. Invocation-local successful guard reuse and selector language routing remain as documented."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/prepush-verification-overhead"
+  at: "2026-11-06T02:34:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the changed contract-completion paragraphs against execute_gate and the unchanged web-link assertions; read both isolated failures before the correction and all 21 passing compatibility/reuse cases after it. Other note sections were not re-verified."
+  details: "Completion paths are created only when contracts run; pure static Make argv remains unchanged. Invocation-local successful guard reuse and selector language routing remain as documented."
