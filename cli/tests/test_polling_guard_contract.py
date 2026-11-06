@@ -24,6 +24,17 @@ def test_new_and_increased_sites_fail_and_removal_retires_the_allowance() -> Non
     )
 
 
+def test_same_owner_wait_replacement_requires_code_review() -> None:
+    """The count contract cannot distinguish a same-kind wait replacement."""
+    path = "scripts/example.py"
+    before = policy.scan_source(path, "def work():\n while retry():\n  time.sleep(1)\n")
+    after = policy.scan_source(
+        path, "def work():\n while unchanged():\n  time.sleep(1)\n"
+    )
+    assert before == after
+    assert not policy.violations(after, dict(before))
+
+
 @pytest.mark.parametrize("category", ["retry", "blocking", "outstanding"])
 def test_purpose_categories_are_explicit_and_do_not_exempt_new_sites(
     tmp_path: Path, category: str

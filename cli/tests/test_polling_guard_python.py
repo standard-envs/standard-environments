@@ -136,6 +136,42 @@ def test_try_handler_can_keep_an_import_from_a_body_prefix():
     assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
 
 
+def test_try_handler_scans_imported_prefix_alias():
+    """An exception handler sees imports completed before the exception."""
+    source = (
+        "try:\n from time import sleep as pause\n operation()\n"
+        "except Exception:\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("keyword", ["with", "async with"])
+def test_context_manager_target_shadows_import(keyword):
+    """A context target is bound before its body runs."""
+    source = (
+        "from time import sleep as pause\nasync def poll():\n"
+        " from time import sleep as pause\n while True:\n"
+        f"  {keyword} callback() as pause:\n   pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize(
+    "binding",
+    ["import time\npause = time.sleep\n", "from asyncio import sleep\npause = sleep\n"],
+)
+def test_direct_assignment_preserves_timing_primitive(binding):
+    """A direct alias to a known timing primitive remains a candidate."""
+    source = binding + "def poll():\n while True:\n  pause(1)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_direct_assignment_of_non_timer_stays_non_timing():
+    """Ordinary callback aliases are not promoted to timer aliases."""
+    source = "pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
 @pytest.mark.parametrize("loop", ["for item in items:", "while ready():"])
 def test_break_can_skip_loop_else_rebinding(loop):
     """A break preserves the imported alias when else does not execute."""

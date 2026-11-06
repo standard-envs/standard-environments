@@ -19,6 +19,27 @@ def dotted(node: ast.AST) -> str:
     return ""
 
 
+def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Resolve direct assignments to recognized timing primitives."""
+    name = dotted(node)
+    first, dot, rest = name.partition(".")
+    target = aliases.get(first, first) + (dot + rest if dot else "")
+    return (
+        target
+        if target
+        in {
+            "time.sleep",
+            "asyncio.sleep",
+            "asyncio.wait",
+            "asyncio.wait_for",
+            "asyncio.timeout",
+            "asyncio.timeout_at",
+            "concurrent.futures.wait",
+        }
+        else None
+    )
+
+
 def function_bindings(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[set[str], set[str]]:
@@ -209,10 +230,13 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_Assign(self, value: ast.Assign) -> None:
         """Discard imports replaced by assignments."""
+        timing = timing_alias(value.value, self.aliases)
         for target in value.targets:
             for name in ast.walk(target):
                 if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                     self.aliases.pop(name.id, None)
+            if timing and isinstance(target, ast.Name):
+                self.aliases[target.id] = timing
 
     def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
         """Discard an import replaced by an annotated assignment."""
@@ -416,17 +440,46 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Try(self, node: ast.Try) -> None:
         """Scan try alternatives before the unconditional finally body."""
+        before = self.aliases.copy()
         merged = self.aliases.copy()
         ScopeImports(merged).visit_Try(node)
+        prefix = before.copy()
+        ScopeImports(prefix).branches(
+            node.body[:index] for index in range(len(node.body) + 1)
+        )
+        self.aliases = before.copy()
+        for statement in (*node.body, *node.orelse):
+            self.visit(statement)
         for handler in node.handlers:
+            self.aliases = prefix.copy()
             if handler.type is not None:
                 self.visit(handler.type)
-        self.alternatives(
-            [node.body + node.orelse, *(handler.body for handler in node.handlers)]
-        )
+            for statement in handler.body:
+                self.visit(statement)
+        self.aliases = merged.copy()
         for statement in node.finalbody:
             self.visit(statement)
         self.aliases = merged
+
+    def context_with(self, node: ast.With | ast.AsyncWith) -> None:
+        """Bind context targets before scanning the body."""
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self.visit(item.optional_vars)
+                targets = {
+                    part.id
+                    for part in ast.walk(item.optional_vars)
+                    if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
+                }
+                for target in targets:
+                    self.aliases.pop(target, None)
+                self.loop_targets = self.loop_targets | targets
+        for statement in node.body:
+            self.visit(statement)
+
+    visit_With = context_with
+    visit_AsyncWith = context_with
 
     def visit_MatchAs(self, node: ast.MatchAs) -> None:
         """Hide an alias captured by this pattern."""
@@ -810,6 +863,7 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         """Inspect assignment targets without treating text literals as settings."""
+        timing = timing_alias(node.value, self.aliases)
         self.visit(node.value)
         for target in node.targets:
             self.config(target, node.value)
@@ -817,6 +871,8 @@ class PythonSites(ast.NodeVisitor):
             for name in ast.walk(target):
                 if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                     self.aliases.pop(name.id, None)
+            if timing and isinstance(target, ast.Name):
+                self.aliases[target.id] = timing
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""

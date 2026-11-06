@@ -95,7 +95,7 @@ def read_policy(path: Path) -> dict[Site, int]:
 
 
 def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
-    """Report new, increased and removed sites against reviewed counts."""
+    """Compare owner counts; equal-count edits still need code review."""
 
     def printable(value: str) -> str:
         """Escape terminal controls in source-derived identity fields."""

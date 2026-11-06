@@ -19,6 +19,8 @@ reviewed rows in `scripts/polling_policy.json`. Run
 candidates, or omit `--inventory` to compare them with the ledger. The explicit
 language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
+Equal-count wait changes within an owner require implementation review; the
+counter does not distinguish individual occurrences.
 
 This is not an automatic pre-push guard and does not cover JavaScript, shell or
 deployment configuration. Python string literals are collected with their
@@ -34,4 +36,5 @@ excluded; callback timers inside loops and direct self-rescheduling remain
 candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
 not proof that an implementation avoids polling.
+Generator body aliases are resolved syntactically, not at later consumption.
 Armed signal timers with nonzero recurring intervals are also candidates.
