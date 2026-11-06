@@ -424,6 +424,15 @@ a committed marker before checking the request update's notice and claim. One
 ten-second test deadline stays below the retired
 30-second cadence without imposing a subsecond CLI completion requirement.
 
+The control worker also runs the run group summary consumer (`run_group_summaries`,
+`okf/architectures/run-submission.md`), started beside display preparation and CLI
+listing and watched by the same fail-fast `consumers` map. It subscribes to
+`queue:run-group-summaries` on the live channel, and at its first pass asks once for every
+group with no stored row or a row of an older shape. It drains at startup and on reconnect.
+An empty queue holds no session or timer; after a pass that did work it rests 5 seconds,
+and after a failed group it rests one to 30 seconds, doubling, with new asks waiting
+for either rest.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. New histories call `job_prepare_once` for one look at the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,

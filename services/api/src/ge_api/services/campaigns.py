@@ -46,7 +46,7 @@ from ge_api.schemas import (
 from ge_api.services.campaign_cells import open_cell, recount_campaigns
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.evaluation_config import judge_model_unnamed
+from ge_api.services.evaluation_config import campaign_judge_refusal
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -62,7 +62,6 @@ from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
-    is_self_hosted_judge_route,
     is_self_hosted_model,
 )
 from ge_core.ports.identity import Principal
@@ -72,6 +71,9 @@ Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 
 #: A campaign still taking tasks: pledges held while it fills, launches once it runs.
 LIVE_STATUSES = ("filling", "open")
+
+#: Setup fields each pledge picks; the stored value is only the join form's default.
+_PLEDGE_OWN = frozenset({"judge"})
 
 #: Every judge selector a launch can carry, read from the accepted selector shapes.
 _JUDGE_SELECTORS = frozenset(
@@ -233,8 +235,12 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
 
 
 def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
-    """The setup fields, of those `other` has, whose values are not the locked ones."""
-    return sorted(name for name in other if locked.get(name) != other[name])
+    """The locked fields in `other` whose values differ from `locked`."""
+    return sorted(
+        name
+        for name in other
+        if name not in _PLEDGE_OWN and locked.get(name) != other[name]
+    )
 
 
 async def _refuse_unsupported(
@@ -247,10 +253,8 @@ async def _refuse_unsupported(
         raise CampaignRefused("a task draft cannot join a campaign")
     if is_self_hosted_model(model) or is_self_hosted_alias(model):
         raise CampaignRefused("a campaign cannot run on a self-hosted model")
-    if is_self_hosted_judge_route(run.env.as_mapping().get("REWARDKIT_JUDGE", "")):
-        raise CampaignRefused("a campaign cannot use a self-hosted judge")
-    if judge_model_unnamed(run.env.as_mapping()):
-        raise CampaignRefused("a campaign needs a named judge model")
+    if judge_refused := campaign_judge_refusal(run.env.as_mapping()):
+        raise CampaignRefused(judge_refused)
     if run.credential_id is None:
         raise CampaignRefused("a campaign runs on your own API key or sign-in")
     # Review finding shown invalid: this reads ownership, not a credential's health. The
@@ -745,14 +749,16 @@ async def start_campaign(
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
+        now = datetime.now(UTC)
         await session.execute(
             sa.update(Campaign)
             .where(Campaign.campaign_id == campaign_id)
             .values(
-                status="filling",
+                status="open" if body.run_immediately else "filling",
+                fired_at=now if body.run_immediately else None,
                 setup=setup,
                 reasoning_effort=setup["reasoning_effort"],
-                updated_at=datetime.now(UTC),
+                updated_at=now,
             )
         )
         await recount_campaigns(session, {campaign_id})

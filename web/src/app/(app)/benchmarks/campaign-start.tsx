@@ -19,7 +19,7 @@ import {
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
+import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE, RUN_NOW_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { opensCampaign } from "@/lib/campaign-target";
 
@@ -88,6 +88,7 @@ export function CampaignStart({
   const source = section === "library" ? datasetSource(benchmarkId) : customBenchmarkSource(benchmarkId);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [stopped, setStopped] = useState<CampaignRangeError | null>(null);
+  const [runNow, setRunNow] = useState(false);
   // Review finding shown invalid: no dataset in production holds zero tasks (0 of 313 on
   // Oct 31), so this fallback never prices a task that does not exist.
   const range = picked ?? nextOpenRange(NOTHING_HELD, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
@@ -117,6 +118,7 @@ export function CampaignStart({
         toOrdinal: range.last - 1,
         idempotencyKey: key,
         run,
+        ...(runNow ? { runImmediately: true } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
       router.push(`/campaigns/${campaignId}`);
@@ -179,7 +181,13 @@ export function CampaignStart({
           </p>
         ) : null}
         {benchmark ? (
-          <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
+          <>
+            <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
+            <label className="mt-3 flex items-center gap-2 font-mono text-[11px] text-muted">
+              <input type="checkbox" checked={runNow} onChange={(event) => setRunNow(event.target.checked)} />
+              Run immediately
+            </label>
+          </>
         ) : null}
       </fieldset>
       {stopped ? (
@@ -201,8 +209,8 @@ export function CampaignStart({
             campaign={{
               setup: null,
               action: "Start campaign",
-              intent: `start:${sourceKey(source)}:${range.first}-${range.last}`,
-              notice: `${PLEDGE_NOTE} ${PUBLIC_NAME_NOTE}`,
+              intent: `start:${sourceKey(source)}:${range.first}-${range.last}:${runNow ? "now" : "fill"}`,
+              notice: `${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`,
               submit,
             }}
           />

@@ -69,6 +69,7 @@ from ge_api.schemas import (
     RunGroupProgressRead,
     RunGroupQuotaPacedRead,
     RunGroupRead,
+    RunGroupStockoutMarkRead,
     RunGroupStockoutRead,
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
@@ -1859,16 +1860,12 @@ async def fail_fast_queued_run_group_siblings(
     )
 
 
-async def list_run_groups(
-    session: AsyncSession,
+def group_list_filters(
     principal: Principal,
-    *,
     dataset_id: UUID | None,
-    custom_benchmark_id: UUID | None = None,
-    limit: int,
-    offset: int,
-) -> tuple[list[RunGroupRead], int]:
-    """List authorized groups and their total for a dataset or private benchmark."""
+    custom_benchmark_id: UUID | None,
+) -> list[sa.ColumnElement[bool]]:
+    """The groups of one source *principal* may list, the rule every group list uses."""
     filters = [
         RunGroup.dataset_id == dataset_id
         if dataset_id is not None
@@ -1883,19 +1880,7 @@ async def list_run_groups(
         filters.append(
             sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))
         )
-    total = await session.scalar(
-        sa.select(sa.func.count()).select_from(RunGroup).where(*filters)
-    )
-    groups = tuple(
-        await session.scalars(
-            sa.select(RunGroup)
-            .where(*filters)
-            .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-    )
-    return await _run_group_reads(session, groups), total or 0
+    return filters
 
 
 async def _run_group_reads(
@@ -2510,7 +2495,11 @@ async def _run_group_reads(
                 else []
             ),
             quota_paced=_quota_paced(group, quota_paced_by_group.get(group.group_id)),
-            stockout=stockout_by_group.get(group.group_id),
+            stockout=(
+                stockout_by_group.get(group.group_id)
+                if _has_open_work(by_group[group.group_id])
+                else None
+            ),
         )
         for group in groups
     ]
@@ -2678,6 +2667,32 @@ def _quota_console_url(project_id: str | None, metric: str) -> str | None:
     )
 
 
+def stockout_read(
+    machine_type: str,
+    region: str,
+    marks: Sequence[RunGroupStockoutMarkRead],
+    now: datetime,
+) -> RunGroupStockoutRead | None:
+    """The marks still alive at *now*, reported as observed: the calculator and a stored
+    row share this, so a stored read ages its marks out with no write and no timer."""
+    ttl = timedelta(seconds=STOCKOUT_TTL_SECONDS)
+    live = sorted(
+        (mark for mark in marks if mark.observed_at + ttl > now),
+        key=lambda mark: mark.zone,
+    )
+    if not live:
+        return None
+    seen = [mark.observed_at for mark in live]
+    return RunGroupStockoutRead(
+        machine_type=machine_type,
+        region=region,
+        zones=[mark.zone for mark in live],
+        last_seen_at=max(seen),
+        expires_in_seconds=(min(seen) + ttl - now).total_seconds(),
+        marks=live,
+    )
+
+
 async def _stockouts_by_group(
     session: AsyncSession, decided: dict[UUID, tuple[str, str | None]]
 ) -> dict[UUID, RunGroupStockoutRead]:
@@ -2690,25 +2705,26 @@ async def _stockouts_by_group(
         return {}
     # The marks age on the database clock, so their remaining life is measured on it.
     now = (await session.execute(sa.select(sa.func.now()))).scalar_one()
-    ttl = timedelta(seconds=STOCKOUT_TTL_SECONDS)
     out: dict[UUID, RunGroupStockoutRead] = {}
     for group_id, (region, machine_type) in decided.items():
         found = [
-            (zone, at)
+            RunGroupStockoutMarkRead(zone=zone, observed_at=at)
             for (zone, shape), at in marks.items()
             if shape == machine_type and zone.startswith(f"{region}-")
         ]
         if machine_type is not None and found:
-            out[group_id] = RunGroupStockoutRead(
-                machine_type=machine_type,
-                region=region,
-                zones=sorted(zone for zone, _ in found),
-                last_seen_at=max(at for _, at in found),
-                expires_in_seconds=(
-                    min(at for _, at in found) + ttl - now
-                ).total_seconds(),
-            )
+            read = stockout_read(machine_type, region, found, now)
+            if read is not None:
+                out[group_id] = read
     return out
+
+
+def _has_open_work(children: list[ChildStateProjection]) -> bool:
+    """Whether a child is queued or running; a finished group places nothing more."""
+    return any(
+        child.read.status in (RunStatus.PENDING, RunStatus.RUNNING)
+        for child in children
+    )
 
 
 def _quota_paced(

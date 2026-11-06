@@ -30,7 +30,6 @@ const LOCKED_FIELD: Readonly<Record<string, string>> = {
   reasoning_effort: "reasoning effort",
   options: "harness options",
   n_attempts: "attempts",
-  judge: "judge",
   lane: "lane",
 };
 

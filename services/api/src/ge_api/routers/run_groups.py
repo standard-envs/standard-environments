@@ -83,6 +83,12 @@ from ge_api.services.run_group_retries import (
     recover_run_group_results,
     retry_run_group_failures,
 )
+from ge_api.services.run_group_summaries import (
+    list_run_groups,
+    read_stored_run_group,
+    store_answer,
+    store_run_group,
+)
 from ge_api.services.run_groups import (
     PreparedRunGroup,
     RunGroupCohortIneligible,
@@ -93,7 +99,6 @@ from ge_api.services.run_groups import (
     comparison_group_count,
     finalize_run_group,
     launch_record,
-    list_run_groups,
     operator_cancel_run_group,
     pause_run_group,
     prepare_run_group,
@@ -577,7 +582,9 @@ async def submit_group(
         user_id=principal.user_id,
         estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
     )
-    return await read_run_group(session, group.group_id, principal)
+    read = await read_run_group(session, group.group_id, principal)
+    await store_run_group(session, group, read)
+    return read
 
 
 def _comparison_siblings(
@@ -882,12 +889,12 @@ async def submit_comparison(
     await record_origin(
         session, principal, comparison_id, created[0], body.origin, rerun_of
     )
-    return RunGroupComparisonRead(
-        comparison_id=comparison_id,
-        groups=await read_run_groups(
-            session, [group.group_id for group in created], principal
-        ),
+    reads = await read_run_groups(
+        session, [group.group_id for group in created], principal
     )
+    for group, read in zip(created, reads, strict=True):
+        await store_run_group(session, group, read)
+    return RunGroupComparisonRead(comparison_id=comparison_id, groups=reads)
 
 
 @router.get(
@@ -899,7 +906,7 @@ async def get_run_group(
     principal: CurrentUser, session: DbSession, group_id: UUID
 ) -> RunGroupRead:
     try:
-        return await read_run_group(session, group_id, principal)
+        return await read_stored_run_group(session, group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1177,7 +1184,9 @@ async def cancel_run_group_route(
     principal: CurrentUser, session: DbSession, group_id: UUID
 ) -> RunGroupRead:
     try:
-        return await cancel_run_group(session, group_id, principal)
+        return await store_answer(
+            session, await cancel_run_group(session, group_id, principal)
+        )
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1194,7 +1203,9 @@ async def pause_run_group_route(
 ) -> RunGroupRead:
     """Hold the group's queued trials and retries until it is resumed."""
     try:
-        return await pause_run_group(session, group_id, principal)
+        return await store_answer(
+            session, await pause_run_group(session, group_id, principal)
+        )
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1215,7 +1226,9 @@ async def resume_run_group_route(
 ) -> RunGroupRead:
     """Release the group's queued trials to admission."""
     try:
-        return await resume_run_group(session, group_id, principal)
+        return await store_answer(
+            session, await resume_run_group(session, group_id, principal)
+        )
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

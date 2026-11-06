@@ -886,7 +886,7 @@ export function useJudgeSetup(devUserId: string) {
   };
 }
 
-/** Picks the judge's credential, model and effort; a locked selection shows a campaign's judge. */
+/** Picks the judge's credential, model and effort. */
 export function JudgeControls({
   judgeCredentialId,
   onPickJudgeCredential,
@@ -905,7 +905,6 @@ export function JudgeControls({
   judgeCredentialsError = null,
   onRetryJudgeCredentials,
   disabled = false,
-  selectionLocked = false,
 }: {
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
@@ -924,8 +923,6 @@ export function JudgeControls({
   judgeCredentialsError?: Error | null;
   onRetryJudgeCredentials?: () => void;
   disabled?: boolean;
-  /** A join: the judge is the campaign's, and only its credential is the caller's. */
-  selectionLocked?: boolean;
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
@@ -950,7 +947,7 @@ export function JudgeControls({
         judge
         <select
           className="input"
-          disabled={selectionLocked || judgeCatalogLoading || Boolean(judgeCatalogError)}
+          disabled={judgeCatalogLoading || Boolean(judgeCatalogError)}
           value={judgeBackend}
           onChange={(event) => onPickJudgeBackend(event.target.value)}
         >
@@ -995,7 +992,6 @@ export function JudgeControls({
           judge model
           <select
             className="input"
-            disabled={selectionLocked}
             value={judgeModel}
             onChange={(event) => onPickJudgeModel(event.target.value)}
           >
@@ -1038,7 +1034,6 @@ export function JudgeControls({
           judge effort
           <select
             className="input"
-            disabled={selectionLocked}
             value={judgeEffort}
             onChange={(event) => onPickJudgeEffort(event.target.value)}
           >
