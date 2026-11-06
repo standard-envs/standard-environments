@@ -145,7 +145,8 @@ patched windows, with equal data. A normal comparison requires windows and
 successful baseline reads from each client. Same-transaction revoke/write, user disable,
 outage recovery, principal mismatch and cache restart catch-up passed. The expiry
 proof waits for an allowed control to receive a later write before checking the
-expired clients.
+expired clients. Valid fixture tokens with missing, unsafe or past server expiry
+metadata must receive the deadline guard's rejection and no row.
 
 Two independent raw sockets in one client group also passed: the selected
 background socket expired in its deadline's millisecond while its valid peer

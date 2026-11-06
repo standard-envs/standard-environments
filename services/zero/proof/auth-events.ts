@@ -25,7 +25,7 @@ const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: f
 const zql = createBuilder(schema);
 type ProofContext = {allowed?: string[]};
 const defineProofQuery = defineQueryWithType<typeof schema, ProofContext>();
-const queries = defineQueriesWithType<typeof schema>()({proof: {rows: defineProofQuery(z.object({}), ({ctx}) =>
+const queries = defineQueriesWithType<typeof schema>()({proof: {rows: defineProofQuery(z.object({}), /** Filter to the rows permitted by the validated context. */ ({ctx}) =>
   zql.rows.where('id', 'IN', ctx?.allowed ?? ['one']))}});
 type Call = {at: number; user: string; queries: number; status: number};
 type ClientState = {rows: {id: string; value: string}[]; connection: string; updates: {at: number; rows: unknown[]}[]};
@@ -85,6 +85,7 @@ async function main(): Promise<void> {
   const now = (): number => performance.now();
   const started = now();
   const tokens = new Map(['a', 'b'].map(user => [`fixed-${user}`, {user, expiresAt: Date.now() + 300_000}]));
+  const invalidExpiries = new Map<string, number | undefined>();
   const signals: Signals = new Set<() => void>();
   let unavailable = false;
   let wrongIdentity = false;
@@ -106,7 +107,8 @@ async function main(): Promise<void> {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString()) as ['transform', {id: string; name: string; args: [Record<string, never>]}[]];
-      const token = tokens.get((request.headers.authorization ?? '').replace('Bearer ', ''));
+      const bearer = (request.headers.authorization ?? '').replace('Bearer ', '');
+      const token = tokens.get(bearer);
       const user = token?.user;
       const [access] = user ? await sql`SELECT active, allowed FROM proof_access WHERE user_id = ${user}` : [];
       const status = unavailable ? 503 : access?.active && Date.now() < token!.expiresAt ? 200 : 401;
@@ -114,7 +116,8 @@ async function main(): Promise<void> {
       if (status !== 200) {response.writeHead(status).end('{}'); return;}
       const result = await handleQueryRequest({schema, userID: wrongIdentity ? 'wrong-verified-user' : user!, body, query: new URL(request.url!, 'http://localhost').searchParams,
         handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {allowed: access.allowed ? ['one'] : []}})});
-      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(eventDriven ? {...result, authorizationExpiresAt: token!.expiresAt} : result));
+      const authorizationExpiresAt = invalidExpiries.has(bearer) ? invalidExpiries.get(bearer) : token!.expiresAt;
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(eventDriven ? {...result, authorizationExpiresAt} : result));
     } catch (error) {
       console.error(error);
       response.writeHead(500).end('{}');
@@ -305,6 +308,18 @@ async function main(): Promise<void> {
           state.wireTexts.some(text => text.includes(JSON.stringify(value))) ||
           state.decoded.some(patches => patches.some(row => row.op === 'put' && row.value !== null &&
             typeof row.value === 'object' && 'value' in row.value && row.value.value === value));
+      }
+      for (const [label, invalid] of [['missing', undefined], ['unsafe', Number.MAX_SAFE_INTEGER + 1], ['past', Date.now() - 1000]] as const) {
+        const token = `invalid-expiry-${label}`;
+        invalidExpiries.set(token, invalid);
+        const before = calls.length;
+        const rejected = rawClient(token, Date.now() + 30_000, 'a', randomUUID());
+        await changed(signals, () => rejected.closed, `${label} expiry connection stayed open`);
+        assert.ok(calls.slice(before).some(call => call.user === 'a' && call.status === 200), `${label} did not reach server validation`);
+        assert.ok(rejected.messages.some(message => JSON.stringify(message.body).includes('A verified future authorization deadline is required.')),
+          `${label} expiry was not rejected by the deadline guard`);
+        assert.equal(received(rejected, 'raw-ready'), false, `${label} expiry received a row`);
+        console.log(JSON.stringify({kind: 'invalid-expiry-rejected', label, closed: rejected.closed}));
       }
       // Warm loopback setup must finish before this fixed token expires.
       // The barrier assertion rejects late setup rather than weakening expiry.

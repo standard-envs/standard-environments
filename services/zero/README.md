@@ -73,6 +73,8 @@ five-second maintenance schedule and requires successful authorization reads for
 both clients in each window. The second applies `proof/auth-events-patch.ts`
 to this worktree's installed package, verifies every source hash before writing,
 and runs the same windows plus revocation, outage, reconnect and expiry cases.
+It also checks that missing, unsafe or past server expiry metadata rejects a
+valid fixture token before any row is delivered.
 It refuses roots outside `.worktrees`, other package versions, modified source and
 shared dependencies. Cleanup attempts each owned resource even if a close fails.
 `npm ci` restores the original package. The probe's schema has a separate
