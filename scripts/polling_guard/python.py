@@ -26,7 +26,9 @@ def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
     target = aliases.get(first, first) + (dot + rest if dot else "")
     return (
         target
-        if target
+        if target.rsplit(".", 1)[-1]
+        in {"call_later", "call_at", "Timer", "TimerHandle"}
+        or target
         in {
             "time.sleep",
             "asyncio.sleep",
@@ -147,10 +149,26 @@ def directly_recursive(
             self.generic_visit(call)
 
         def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
-            """Skip independently invoked nested functions."""
+            """Visit definition-time expressions, but not the deferred body."""
+            for expression in (
+                *value.decorator_list,
+                *value.args.defaults,
+                *value.args.kw_defaults,
+                value.returns,
+            ):
+                if expression is not None:
+                    self.visit(expression)
 
         def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
-            """Skip independently invoked nested async functions."""
+            """Visit async definition-time expressions without its body."""
+            for expression in (
+                *value.decorator_list,
+                *value.args.defaults,
+                *value.args.kw_defaults,
+                value.returns,
+            ):
+                if expression is not None:
+                    self.visit(expression)
 
         def visit_ClassDef(self, value: ast.ClassDef) -> None:
             """Skip nested classes."""
@@ -241,7 +259,10 @@ class ScopeImports(ast.NodeVisitor):
     def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
         """Discard an import replaced by an annotated assignment."""
         if value.value is not None and isinstance(value.target, ast.Name):
+            timing = timing_alias(value.value, self.aliases)
             self.aliases.pop(value.target.id, None)
+            if timing:
+                self.aliases[value.target.id] = timing
 
     def visit_With(self, value: ast.With | ast.AsyncWith) -> None:
         """Context targets replace aliases before visiting the body."""
@@ -299,7 +320,7 @@ class ScopeImports(ast.NodeVisitor):
         """Retain either branch as a possible deferred binding."""
         self.branches([value.body, value.orelse])
 
-    def visit_Try(self, value: ast.Try) -> None:
+    def visit_Try(self, value: ast.Try | ast.TryStar) -> None:
         """Keep try and handler alternatives before the unconditional finally."""
         alternatives = [value.body + value.orelse]
         alternatives.extend(
@@ -310,6 +331,10 @@ class ScopeImports(ast.NodeVisitor):
         self.branches(alternatives)
         for statement in value.finalbody:
             self.visit(statement)
+
+    def visit_TryStar(self, value: ast.TryStar) -> None:
+        """Apply conservative exception branches to exception groups."""
+        self.visit_Try(value)
 
     def visit_For(self, value: ast.For | ast.AsyncFor) -> None:
         """Retain bindings from both an entered and a skipped loop."""
@@ -452,7 +477,7 @@ class PythonSites(ast.NodeVisitor):
         self.visit(node.test)
         self.alternatives([node.body, node.orelse])
 
-    def visit_Try(self, node: ast.Try) -> None:
+    def visit_Try(self, node: ast.Try | ast.TryStar) -> None:
         """Scan try alternatives before the unconditional finally body."""
         before = self.aliases.copy()
         merged = self.aliases.copy()
@@ -474,6 +499,10 @@ class PythonSites(ast.NodeVisitor):
         for statement in node.finalbody:
             self.visit(statement)
         self.aliases = merged
+
+    def visit_TryStar(self, node: ast.TryStar) -> None:
+        """Scan exception-group branches using the same prefix logic."""
+        self.visit_Try(node)
 
     def context_with(self, node: ast.With | ast.AsyncWith) -> None:
         """Bind context targets before scanning the body."""
@@ -766,6 +795,11 @@ class PythonSites(ast.NodeVisitor):
                     else 0,
                 )
             )
+            or (
+                name
+                in {"workflow.wait_condition", "temporalio.workflow.wait_condition"}
+                and timed_argument(node, None)
+            )
         ):
             self.add("loop-timeout")
         if name == "signal.setitimer":
@@ -891,11 +925,14 @@ class PythonSites(ast.NodeVisitor):
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""
         if node.value is not None:
+            timing = timing_alias(node.value, self.aliases)
             self.visit(node.value)
             self.config(node.target, node.value)
             self.visit(node.target)
             if isinstance(node.target, ast.Name):
                 self.aliases.pop(node.target.id, None)
+                if timing:
+                    self.aliases[node.target.id] = timing
         self.visit(node.annotation)
 
     def visit_Dict(self, node: ast.Dict) -> None:

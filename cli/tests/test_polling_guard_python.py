@@ -260,6 +260,62 @@ def test_annotated_reassignment_replaces_a_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+def test_annotated_assignment_preserves_timing_alias():
+    """A value-bearing annotation can bind a known timer."""
+    source = (
+        "import time\npause: object = time.sleep\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_exception_group_keeps_no_exception_alias():
+    """An except-star fallback does not erase the no-exception path."""
+    source = (
+        "from time import sleep as pause\ntry:\n operation()\n"
+        "except* Exception:\n pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_temporal_wait_condition_counts_only_timed_loop_waits():
+    """A Temporal deadline recurs; an indefinite condition wait does not."""
+    source = (
+        "from temporalio import workflow\nasync def poll():\n while True:\n"
+        "  await workflow.wait_condition(ready, timeout=5)\n"
+        "  await workflow.wait_condition(ready)\n"
+        "  await workflow.wait_condition(ready, timeout=None)\n"
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 1
+    assert next(iter(sites)).kind == "loop-timeout"
+
+
+def test_direct_scheduler_alias_counts_recurring_callback():
+    """An assigned scheduler retains its callback timer behavior."""
+    source = "schedule = loop.call_later\nwhile True:\n schedule(5, callback)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_direct_scheduler_alias_keeps_one_shot_callback_unclassified():
+    """Assigning a scheduler does not itself make a callback recurrent."""
+    source = "schedule = loop.call_later\nschedule(5, callback)\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_nested_definition_default_can_call_current_owner():
+    """A nested default executes on each recursive outer invocation."""
+    source = "def poll():\n time.sleep(1)\n def later(value=poll()):\n  pass\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_nested_deferred_body_does_not_make_outer_recursive():
+    """A nested function body is not executed by defining the function."""
+    source = "def poll():\n time.sleep(1)\n def later():\n  poll()\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
 @pytest.mark.parametrize("loop", ["for item in callbacks:", "while enabled:"])
 def test_zero_iteration_loop_preserves_possible_prior_alias(loop):
     """A loop body may not execute before a deferred lookup."""
