@@ -9,9 +9,11 @@ import contextlib
 import ctypes
 import json
 import os
+import selectors
 import signal
 import subprocess
 import sys
+import threading
 import time
 from asyncio.exceptions import TimeoutError as AsyncioTimeoutError  # noqa: UP041
 from collections.abc import Callable
@@ -498,7 +500,24 @@ def _write_status(path: Path, value: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
-async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int:
+def _startup_notice(descriptor: int, notice: bytes) -> bool:
+    """Send one startup byte and close the private pipe even if its reader died."""
+    try:
+        os.write(descriptor, notice)
+        return True
+    except BrokenPipeError:
+        return False
+    finally:
+        os.close(descriptor)
+
+
+async def _serve(
+    config_path: Path,
+    socket_path: Path,
+    status_path: Path,
+    startup_fd: int | None = None,
+) -> int:
+    """Serve initialized MCP sessions and publish their recoverable ownership."""
     sessions: list[ServerSession] = []
     helper: Helper | None = None
     server: asyncio.AbstractServer | None = None
@@ -546,6 +565,11 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
         os.chmod(socket_path, 0o600)
         status.update(ready=True, starting=False)
         publish()
+        if startup_fd is not None:
+            notified = _startup_notice(startup_fd, b"R")
+            startup_fd = None
+            if not notified:
+                raise RuntimeError("startup reader closed")
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, helper.stop_event.set)
         await helper.stop_event.wait()
@@ -568,48 +592,69 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
             socket_path.unlink()
         status.update(ready=False, starting=False, stopped=True)
         publish()
+        if startup_fd is not None:
+            _startup_notice(startup_fd, b"E")
 
 
 def _start(config_path: Path, socket_path: Path, status_path: Path) -> int:
+    """Wait for the child publication or its EOF under the startup deadline."""
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            str(Path(__file__).resolve()),
-            "serve",
-            str(config_path),
-            str(socket_path),
-            str(status_path),
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    read_fd, write_fd = os.pipe()
+    try:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "serve",
+                str(config_path),
+                str(socket_path),
+                str(status_path),
+                "--startup-fd",
+                str(write_fd),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            pass_fds=(write_fd,),
+        )
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        os.close(write_fd)
     deadline = time.monotonic() + float(config["timeout_sec"]) + 2
-    while time.monotonic() < deadline:
-        if status_path.exists():
-            status = json.loads(status_path.read_text(encoding="utf-8"))
-            if status.get("ready"):
-                print(json.dumps({"ok": True, "result": None}))
-                return 0
-            if status.get("starting"):
-                time.sleep(0.01)
-                continue
-            category = status.get("error")
-            if category not in SAFE_ERRORS:
-                category = "helper_lifecycle_failure"
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=2)
-            print(json.dumps({"ok": False, "error": category}))
-            return 1
-        if process.poll() is not None:
-            print(json.dumps({"ok": False, "error": "helper_lifecycle_failure"}))
-            return 1
-        time.sleep(0.01)
-    _signal_group(process.pid, signal.SIGTERM)
-    print(json.dumps({"ok": False, "error": "helper_lifecycle_failure"}))
-    return 1
+    try:
+        with os.fdopen(read_fd, "rb", buffering=0) as reader:
+            with selectors.DefaultSelector() as selector:
+                selector.register(reader, selectors.EVENT_READ)
+                ready = selector.select(max(0, deadline - time.monotonic()))
+            if not ready:
+                _signal_group(process.pid, signal.SIGTERM)
+                print(json.dumps({"ok": False, "error": "helper_lifecycle_failure"}))
+                return 1
+            notice = reader.read(1)
+        status = {}
+        if notice in (b"R", b"E"):
+            with contextlib.suppress(OSError, ValueError):
+                status = json.loads(status_path.read_text(encoding="utf-8"))
+        if notice == b"R" and isinstance(status, dict) and status.get("ready") is True:
+            print(json.dumps({"ok": True, "result": None}))
+            return 0
+        category = status.get("error") if isinstance(status, dict) else None
+        if notice != b"E" or category not in SAFE_ERRORS:
+            category = "helper_lifecycle_failure"
+        if notice != b"E":
+            _signal_group(process.pid, signal.SIGTERM)
+        waiter = threading.Thread(target=process.wait, daemon=True)
+        with contextlib.suppress(RuntimeError):
+            waiter.start()
+            waiter.join(2)
+        print(json.dumps({"ok": False, "error": category}))
+        return 1
+    except BaseException:
+        _signal_group(process.pid, signal.SIGTERM)
+        raise
 
 
 async def _socket_request(socket_path: Path, payload: str) -> dict[str, Any]:
@@ -778,6 +823,8 @@ def main() -> int:
         command.add_argument("config", type=Path)
         command.add_argument("socket", type=Path)
         command.add_argument("status", type=Path)
+        if operation == "serve":
+            command.add_argument("--startup-fd", type=int)
     request = subparsers.add_parser("request")
     request.add_argument("socket", type=Path)
     request.add_argument("payload_file", type=Path)
@@ -788,7 +835,9 @@ def main() -> int:
     stop.add_argument("status", type=Path)
     args = parser.parse_args()
     if args.operation == "serve":
-        return asyncio.run(_serve(args.config, args.socket, args.status))
+        return asyncio.run(
+            _serve(args.config, args.socket, args.status, args.startup_fd)
+        )
     if args.operation == "start":
         try:
             return _start(args.config, args.socket, args.status)

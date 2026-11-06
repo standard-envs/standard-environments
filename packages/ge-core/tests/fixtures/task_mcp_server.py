@@ -64,6 +64,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--protocol-version", default="2025-11-25")
     parser.add_argument("--order-file")
+    parser.add_argument("--initialize-gate")
     parser.add_argument("--call-file")
     parser.add_argument("--pid-file")
     parser.add_argument("--paginate", action="store_true")
@@ -96,6 +97,9 @@ def main() -> int:
 
     initialize = _receive()
     _record(args.order_file, str(initialize.get("method")))
+    if args.initialize_gate:
+        with open(args.initialize_gate, encoding="utf-8") as gate:
+            gate.read(1)
     if args.notify:
         _send({"jsonrpc": "2.0", "method": "notifications/message", "params": {}})
     if args.ping:

@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-mcp-startup-events"
+  at: "2026-11-06T13:18:46Z"
+  kind: reread
+  status: pass
+  method: "Read the MCP helper passage against standalone startup, ownership status and stop paths; other architecture claims were not reverified."
+  details: "Document pipe startup readiness and the remaining stop polling."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-mcp-startup-events"
+  at: "2026-11-06T13:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for mcp_stdio, task tools, EnterpriseOps, Archipelago, Atlas and startup pipe; no matches. The rest of this dependency was not read."
+  details: "The dependency contains no claim about helper startup."

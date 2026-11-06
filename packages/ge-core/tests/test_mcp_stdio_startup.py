@@ -1,0 +1,356 @@
+"""Exercise startup of the standalone task-tools helper."""
+
+import asyncio
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+SOURCE = Path(
+    os.environ.get(
+        "GE_MCP_TEST_SOURCE",
+        Path(__file__).parents[1] / "src/ge_core/benchmark_agents/mcp_stdio.py",
+    )
+)
+FIXTURE = Path(__file__).parent / "fixtures/task_mcp_server.py"
+
+
+@pytest.fixture
+def helper():
+    """Load the exact standalone helper without package dependencies."""
+    spec = importlib.util.spec_from_file_location("standalone_mcp_stdio", SOURCE)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_start_waits_for_ready_event_without_repeated_reads(
+    monkeypatch, helper, capsys
+):
+    """Gate real initialization and retain the status and tool session contract."""
+    directory = tempfile.TemporaryDirectory(
+        prefix="ge-mcp-", dir=Path.home() / ".cache"
+    )
+    root = Path(directory.name)
+    gate, config, socket, status = (
+        root / name for name in ("gate", "config", "socket", "status")
+    )
+    os.mkfifo(gate)
+    config.write_text(
+        json.dumps(
+            {
+                "timeout_sec": 4,
+                "servers": [
+                    {
+                        "name": "fixture",
+                        "command": sys.executable,
+                        "arguments": [str(FIXTURE), "--initialize-gate", str(gate)],
+                    }
+                ],
+            }
+        )
+    )
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+    real_sleep = time.sleep
+
+    def count_sleep(delay):
+        """Record parent startup sleeps without changing their behavior."""
+        calls.append(delay)
+        real_sleep(delay)
+
+    def open_gate():
+        """Hold initialization until the test explicitly permits it."""
+        with gate.open("w") as stream:
+            entered.set()
+            release.wait(4)
+            stream.write("x")
+
+    thread = threading.Thread(target=open_gate, daemon=True)
+    thread.start()
+    monkeypatch.setattr(helper.time, "sleep", count_sleep)
+    timer = threading.Timer(0.2, release.set)
+    timer.start()
+    try:
+        assert helper._start(config, socket, status) == 0
+        assert entered.is_set()
+        assert json.loads(capsys.readouterr().out) == {"ok": True, "result": None}
+        state = json.loads(status.read_text())
+        assert state["ready"] and not state["starting"]
+        assert (
+            len(state["children"]) == 1
+            and str(state["pid"]) in state["process_identities"]
+        )
+        listing = asyncio.run(
+            helper._socket_request(socket, json.dumps({"op": "list"}))
+        )
+        assert len(listing["result"]) == 2
+        result = asyncio.run(
+            helper._socket_request(
+                socket,
+                json.dumps(
+                    {
+                        "op": "call",
+                        "server": "fixture",
+                        "name": "increment",
+                        "arguments": {"amount": 2},
+                    }
+                ),
+            )
+        )
+        assert result["result"]["content"][0]["text"] == "2"
+        assert not calls
+    finally:
+        release.set()
+        timer.cancel()
+        thread.join(4)
+        if socket.exists():
+            asyncio.run(helper._socket_request(socket, json.dumps({"op": "close"})))
+        directory.cleanup()
+
+
+@pytest.mark.parametrize(
+    ("notice", "published", "expected", "terminated"),
+    [
+        (b"R", {"ready": True}, {"ok": True, "result": None}, False),
+        (b"E", {"error": "mcp_timeout"}, {"ok": False, "error": "mcp_timeout"}, False),
+        (
+            b"E",
+            {"error": "private provider error"},
+            {"ok": False, "error": "helper_lifecycle_failure"},
+            False,
+        ),
+        (
+            b"X",
+            {"ready": True},
+            {"ok": False, "error": "helper_lifecycle_failure"},
+            True,
+        ),
+        (b"", {}, {"ok": False, "error": "helper_lifecycle_failure"}, True),
+    ],
+)
+def test_start_consumes_bounded_notice(
+    tmp_path, monkeypatch, helper, capsys, notice, published, expected, terminated
+):
+    """Read a published state once and reject malformed or missing notices."""
+    config, status, socket = (
+        tmp_path / name for name in ("config", "status", "socket")
+    )
+    config.write_text(json.dumps({"timeout_sec": 1}))
+    signals = []
+
+    class Process:
+        """Stand in for the child after emitting an immediate startup outcome."""
+
+        pid = 12345
+
+        def wait(self):
+            """Record no output and return immediately."""
+            return 0
+
+    def spawn(arguments, **kwargs):
+        """Publish before the parent subscribes to exercise the pipe buffer."""
+        assert "--startup-fd" in arguments
+        descriptor = kwargs["pass_fds"][0]
+        status.write_text(json.dumps(published))
+        if notice:
+            os.write(descriptor, notice)
+        return Process()
+
+    monkeypatch.setattr(helper.subprocess, "Popen", spawn)
+    monkeypatch.setattr(
+        helper, "_signal_group", lambda pid, sig: signals.append((pid, sig))
+    )
+    result = helper._start(config, socket, status)
+    assert result == (0 if expected["ok"] else 1)
+    assert json.loads(capsys.readouterr().out) == expected
+    assert bool(signals) is terminated
+
+
+def test_start_timeout_signals_child_group(tmp_path, monkeypatch, helper, capsys):
+    """Keep the startup deadline and signal the owned group when it expires."""
+    config = tmp_path / "config"
+    config.write_text(json.dumps({"timeout_sec": 1}))
+    signals = []
+
+    class Process:
+        """Stand in for a child that never reports startup."""
+
+        pid = 12345
+
+    class Selector:
+        """Deliver the deadline without sleeping in the test."""
+
+        def __enter__(self):
+            """Return this selector."""
+            return self
+
+        def __exit__(self, *args):
+            """Close the fake selector."""
+            return None
+
+        def register(self, *args):
+            """Accept the startup pipe."""
+            return None
+
+        def select(self, timeout):
+            """Return the deadline expiration."""
+            assert 0 < timeout <= 3
+            return []
+
+    def spawn(arguments, **kwargs):
+        """Verify that startup uses a private inherited descriptor."""
+        assert "--startup-fd" in arguments and len(kwargs["pass_fds"]) == 1
+        return Process()
+
+    monkeypatch.setattr(helper.subprocess, "Popen", spawn)
+    monkeypatch.setattr(helper.selectors, "DefaultSelector", Selector)
+    monkeypatch.setattr(
+        helper, "_signal_group", lambda pid, sig: signals.append((pid, sig))
+    )
+    assert helper._start(config, tmp_path / "socket", tmp_path / "status") == 1
+    assert signals == [(12345, helper.signal.SIGTERM)]
+    assert json.loads(capsys.readouterr().out)["error"] == "helper_lifecycle_failure"
+
+
+def test_broken_startup_pipe_stops_real_helper_and_preserves_receipt():
+    """A vanished parent cannot leave a ready helper or its socket behind."""
+    with tempfile.TemporaryDirectory(
+        prefix="ge-mcp-", dir=Path.home() / ".cache"
+    ) as directory:
+        root = Path(directory)
+        config, socket, status = (
+            root / name for name in ("config", "socket", "status")
+        )
+        config.write_text(json.dumps({"timeout_sec": 1, "servers": []}))
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        try:
+            process = subprocess.run(
+                [
+                    sys.executable,
+                    str(SOURCE),
+                    "serve",
+                    str(config),
+                    str(socket),
+                    str(status),
+                    "--startup-fd",
+                    str(write_fd),
+                ],
+                pass_fds=(write_fd,),
+                capture_output=True,
+                timeout=5,
+            )
+        finally:
+            os.close(write_fd)
+        assert process.returncode == 1
+        state = json.loads(status.read_text())
+        assert state["stopped"] and not state["ready"] and not state["starting"]
+        assert state["error"] == "helper_lifecycle_failure"
+        assert str(state["pid"]) in state["process_identities"]
+        assert not socket.exists()
+
+
+def test_real_startup_failure_keeps_safe_category_and_recovery_status(helper, capsys):
+    """A rejected MCP protocol is reported after its child has been cleaned up."""
+    with tempfile.TemporaryDirectory(
+        prefix="ge-mcp-", dir=Path.home() / ".cache"
+    ) as directory:
+        root = Path(directory)
+        config, socket, status = (
+            root / name for name in ("config", "socket", "status")
+        )
+        config.write_text(
+            json.dumps(
+                {
+                    "timeout_sec": 2,
+                    "servers": [
+                        {
+                            "name": "fixture",
+                            "command": sys.executable,
+                            "arguments": [
+                                str(FIXTURE),
+                                "--protocol-version",
+                                "invalid",
+                            ],
+                        }
+                    ],
+                }
+            )
+        )
+        assert helper._start(config, socket, status) == 1
+        assert json.loads(capsys.readouterr().out) == {
+            "ok": False,
+            "error": "unsupported_protocol_version",
+        }
+        state = json.loads(status.read_text())
+        assert state["stopped"] and not state["ready"] and not state["starting"]
+        assert state["error"] == "unsupported_protocol_version"
+        assert str(state["pid"]) in state["process_identities"]
+        assert not socket.exists()
+
+
+def test_real_child_exit_before_notice_reports_failure(helper, capsys):
+    """An initial status write failure closes the inherited descriptor."""
+    with tempfile.TemporaryDirectory(
+        prefix="ge-mcp-", dir=Path.home() / ".cache"
+    ) as directory:
+        root = Path(directory)
+        config = root / "config"
+        config.write_text(json.dumps({"timeout_sec": 1, "servers": []}))
+        assert helper._start(config, root / "socket", root / "missing" / "status") == 1
+        assert (
+            json.loads(capsys.readouterr().out)["error"] == "helper_lifecycle_failure"
+        )
+
+
+def test_real_timeout_terminates_child_group(helper, monkeypatch, capsys):
+    """An unresponsive child is signaled when the real deadline expires."""
+    with tempfile.TemporaryDirectory(
+        prefix="ge-mcp-", dir=Path.home() / ".cache"
+    ) as directory:
+        root = Path(directory)
+        config = root / "config"
+        config.write_text(json.dumps({"timeout_sec": 0.01, "servers": []}))
+        original = subprocess.Popen
+        children = []
+
+        def spawn(arguments, **kwargs):
+            """Keep the private pipe open in an unresponsive owned process."""
+            assert "--startup-fd" in arguments
+            child = original(
+                [sys.executable, "-c", "import time; time.sleep(30)"], **kwargs
+            )
+            children.append(child)
+            return child
+
+        def reap():
+            """Notify the test after the owned child exits."""
+            children[0].wait()
+            stopped.set()
+
+        monkeypatch.setattr(helper.subprocess, "Popen", spawn)
+        try:
+            assert helper._start(config, root / "socket", root / "status") == 1
+            assert (
+                json.loads(capsys.readouterr().out)["error"]
+                == "helper_lifecycle_failure"
+            )
+            stopped = threading.Event()
+            thread = threading.Thread(target=reap, daemon=True)
+            thread.start()
+            assert stopped.wait(5)
+            assert children[0].returncode == -helper.signal.SIGTERM
+        finally:
+            if children and children[0].poll() is None:
+                children[0].kill()
+                children[0].wait()

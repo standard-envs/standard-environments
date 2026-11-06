@@ -551,10 +551,13 @@ authorization and durable evidence rules.
   GitHub events must replace it before automatic PR monitoring resumes.
 - `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` polls pending tmux
   actions every 100 ms even though the same file uses `tmux wait-for` completion tokens.
-  `packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py` checks response and
-  process files every 10 ms. This task-tools helper is also used by EnterpriseOps,
-  Archipelago and Atlas. The existing tmux signal is a candidate for action completion;
-  the MCP helper still needs a supported signal for its file boundary.
+  The existing tmux signal is a candidate for action completion.
+- The standalone `mcp_stdio.py` helper used by EnterpriseOps, Archipelago and Atlas
+  sends a one-byte startup outcome through an inherited POSIX pipe after publishing
+  status; the starter waits on the pipe or its deadline and reads the receipt once.
+  EOF reports startup failure, and a lost starter closes the helper's ready socket.
+  The private status file remains the ownership and cleanup receipt. The separate
+  stop-during-startup path still rereads that file every 10 ms and remains pending.
 
 ### Test polling families
 
