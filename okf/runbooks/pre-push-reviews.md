@@ -19,6 +19,7 @@ sources:
   - "cli/tests/test_bounded_suite.py"
   - "cli/tests/test_coverage_map.py"
   - "cli/tests/test_prepush_scope.py"
+  - "cli/tests/test_script_package_selector.py"
   - ".githooks/pre-push"
   - "scripts/suite_lock.py"
   - "cli/tests/test_prepush_queue.py"
@@ -121,7 +122,21 @@ Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
 Both names keep their normal readers, and every reader supporting rename admission
 is included in the selected execution. Python tooling includes named, child-Python
-and recorded/import readers; the CLI suite is its fallback when none are found. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
+and recorded/import readers; the CLI suite is its fallback when none are found.
+Nested script packages use their full import names rather than generic basenames;
+non-src `scripts` initializers keep the canonical package name.
+Literal child Python filenames select same-named scripts without resolving a dynamic
+working directory. Without a map, nested script imports also select their readers.
+Literal pytest plugin declarations and `-p` arguments select script and package
+module readers, including tests launching a declaring helper, even when the plugin
+was deleted; those readers also admit a source
+without a recorded map entry. A tracked root conftest or literal root pyproject
+pytest `addopts` selects every affected test root. Other pytest configuration
+sources, dynamic options and pytest entry-point aliases require manual review.
+A bare plugin declaration string may contain comma-separated names; literal
+list and tuple extensions are included, while sequence elements and `-p` arguments
+remain individual names. A runnable test declared as a plugin selects its literal
+consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
 and serial tests. The tests use a disposable migrated local `ge_test` database under
 the shared suite lock; the helper must come from the pushed checkout.
 An unknown renamed-away Python source can
