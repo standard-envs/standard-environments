@@ -12,6 +12,7 @@ import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -58,6 +59,7 @@ def config():
         source_bucket="runner-source",
         toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
         service_account="build@runner-project.iam.gserviceaccount.com",
+        events_subscription_prefix="runner-events",
     )
 
 
@@ -190,19 +192,217 @@ async def test_retry_after_listener_loss_adopts_one_paid_build_through_all_attem
     assert observed == ["1", "1", "1"] and len(service.builds) == 1
 
 
+async def test_cross_host_retry_keeps_the_original_build_topic(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A successor adopts the same build while its original topic remains isolated."""
+    from ge_orchestrator import runner_build_events
+
+    host = ["first-host"]
+    monkeypatch.setattr(runner_build_events.socket, "gethostname", lambda: host[0])
+    service = ManagedService()
+    get = service.get
+    service.get = AsyncMock(side_effect=ConnectionError("first host stopped"))
+    with pytest.raises(ConnectionError, match="first host stopped"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    original_topic = service.intent.data["notification_topic"]
+    assert original_topic.endswith("/runner-events-first-host")
+    host[0] = "second-host"
+    context[0].attempt = 2
+    service.status = "WORKING"
+    parked = asyncio.Event()
+    wait_until = module.build_events.wait_until
+
+    async def observe(tag, ready):
+        """Expose the new owner's first nonterminal provider snapshot."""
+
+        async def snapshot():
+            """Signal when the original build remains active."""
+            result = await ready()
+            if not result:
+                parked.set()
+            return result
+
+        await wait_until(tag, snapshot)
+
+    monkeypatch.setattr(module.build_events, "wait_until", observe)
+    service.get = get
+    task = asyncio.create_task(
+        module.remote_build(image_request, tmp_path, {}, no_command, client=service)
+    )
+    await asyncio.wait_for(parked.wait(), 1)
+    ((waiter,),) = module.build_events._waiters.values()
+    assert not waiter.is_set() and not task.done()
+    service.status = "SUCCESS"
+    module.build_events._deployment = "prod"
+    hint = SimpleNamespace(
+        attributes={
+            "type": "ge.runner-build.reconcile",
+            "project": "runner-project",
+            "deployment": "prod",
+        },
+        ack=lambda: None,
+    )
+    module.build_events.handle_recovery(hint, module.cloud_build_settings())
+    await asyncio.wait_for(task, 1)
+    assert len(service.builds) == 1
+    assert service.builds[0]["options"]["pubsubTopic"] == original_topic
+
+
+async def test_pre_id_notice_is_covered_by_the_first_snapshot(
+    context, config, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A notice before ID persistence is safe to ACK before the initial read."""
+    service = ManagedService()
+    create = service.create
+    acknowledged = []
+
+    async def early(configured):
+        """Deliver the valid provider hint before create returns its accepted ID."""
+        build = await create(configured)
+        tag = build["tags"][0]
+        assert tag in module.build_events._registered
+        build.update(
+            projectId=config.project,
+            name=f"projects/123/locations/{config.location}/builds/1",
+        )
+        message = SimpleNamespace(
+            data=json.dumps(build).encode(),
+            attributes={"buildId": "1", "status": "QUEUED"},
+            ack=lambda: acknowledged.append(True),
+        )
+        await module.build_events.handle(message, config)
+        return build
+
+    monkeypatch.setattr(service, "create", early)
+    result = await module.remote_build(
+        image_request, tmp_path, {}, no_command, client=service
+    )
+    assert acknowledged == [True] and len(service.builds) == 1
+    assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert not module.build_events._registered
+
+
+@pytest.mark.parametrize("routing", [None, "projects/foreign/topics/unowned"])
+async def test_retry_rejects_an_unowned_or_legacy_topic(
+    context, archive_stub, image_request, tmp_path, monkeypatch, routing
+):
+    """A durable intent cannot redirect or silently fall back to a shared topic."""
+    service = ManagedService()
+    service.get = AsyncMock(side_effect=ConnectionError("first host stopped"))
+    with pytest.raises(ConnectionError, match="first host stopped"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    saved = service.intent.data
+    saved["notification_topic"] = routing
+    if routing is None:
+        saved["config"]["options"].pop("pubsubTopic")
+    else:
+        saved["config"]["options"]["pubsubTopic"] = routing
+    context[0].attempt = 2
+    with pytest.raises(
+        RunnerPublicationConfigurationError, match="notification routing"
+    ):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert len(service.builds) == 1 and not service.cancelled
+
+
 async def test_deadline_snapshot_preserves_a_completed_build_with_a_lost_notice(
     context, archive_stub, image_request, tmp_path, monkeypatch
 ):
-    """A missed completion event cannot make the deadline cancel a successful build."""
-    service = ManagedService()
-    now = context[0].started_time.timestamp()
-    clock = iter([now, now + 1800])
-    monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: next(clock)))
+    """A build that completes after an idle snapshot is recovered at the deadline."""
+    _expire_after_first_snapshot(monkeypatch)
+    service = ManagedService(status="WORKING")
+    get = service.get
+    reads = []
+
+    async def finish_at_deadline(build_id):
+        """Return WORKING first and SUCCESS only on the deadline snapshot."""
+        if reads:
+            service.status = "SUCCESS"
+        result = await get(build_id)
+        reads.append(result["status"])
+        return result
+
+    service.get = finish_at_deadline
     result = await module.remote_build(
         image_request, tmp_path, {}, no_command, client=service
     )
     assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert reads == ["WORKING", "SUCCESS"]
     assert not service.cancelled and len(service.builds) == 1
+
+
+def _expire_after_first_snapshot(monkeypatch):
+    """Trigger the one-shot deadline only after a nonterminal snapshot completes."""
+    first_snapshot = asyncio.Event()
+    wait_until = module.build_events.wait_until
+
+    async def observe_wait(tag, ready):
+        """Expose the first unsuccessful authoritative snapshot."""
+
+        async def snapshot():
+            """Preserve the real read and signal only after it returns."""
+            result = await ready()
+            if not result:
+                first_snapshot.set()
+            return result
+
+        await wait_until(tag, snapshot)
+
+    async def deadline(operation, _checkpoint, _seconds):
+        """Expire after that snapshot without relying on wall-clock scheduling."""
+        task = asyncio.create_task(operation)
+        try:
+            await asyncio.wait_for(first_snapshot.wait(), 1)
+            raise TimeoutError
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    monkeypatch.setattr(module.build_events, "wait_until", observe_wait)
+    monkeypatch.setattr(module, "_wait_for_event", deadline)
+
+
+async def test_recovery_adopts_a_build_first_visible_at_the_deadline(
+    context, config, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A lost notice can still adopt the accepted build without another POST."""
+    from unittest.mock import AsyncMock
+
+    _expire_after_first_snapshot(monkeypatch)
+    expected = module.build_config(
+        image_request,
+        config,
+        HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
+        1200,
+        checkout=tmp_path,
+    )
+    tag = "ge-runner-" + "a" * 32 + "-1"
+    expected["tags"] = [tag, "ge-config-" + "b" * 32]
+    expected["source"] = {
+        "storageSource": {
+            "bucket": config.source_bucket,
+            "object": "runner-builds/source.tar.gz",
+            "generation": "1",
+        }
+    }
+    build = {**copy.deepcopy(expected), "id": "provider-1"}
+    client = SimpleNamespace(
+        find=AsyncMock(side_effect=[[], [build]]),
+        create=AsyncMock(),
+        cancel=AsyncMock(),
+    )
+    result = await module._recover(client, {"tag": tag, "config": expected})
+    assert result["id"] == "provider-1"
+    assert client.find.await_count == 2
+    client.create.assert_not_awaited()
+    client.cancel.assert_not_awaited()
 
 
 async def test_uncertain_submission_waits_until_its_deadline_without_repeat_lookups(
@@ -537,6 +737,27 @@ async def test_accepted_config_mismatch_is_checkpointed_and_cancelled(
         """Return an accepted service record with an unauthorized output destination."""
         build = await create(config)
         build["images"] = ["foreign.invalid/image:tag"]
+        return build
+
+    monkeypatch.setattr(service, "create", altered)
+    with pytest.raises(RuntimeError, match="differs from trusted"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["build_id"] == "1" and service.cancelled == ["1"]
+
+
+async def test_accepted_foreign_topic_is_checkpointed_and_cancelled(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """An accepted Build cannot redirect notifications to an unowned topic."""
+    service = ManagedService()
+    create = service.create
+
+    async def altered(config):
+        """Return the accepted build with a foreign notification destination."""
+        build = await create(config)
+        build["options"]["pubsubTopic"] = "projects/foreign/topics/unowned"
         return build
 
     monkeypatch.setattr(service, "create", altered)

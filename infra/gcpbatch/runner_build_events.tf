@@ -3,6 +3,7 @@
 variable "runner_build_event_instances" {
   type = map(object({
     controller_service_account = string
+    build_service_account      = string
     deployment                 = string
   }))
   default = {}
@@ -14,14 +15,14 @@ variable "runner_build_events_subscription_prefix" {
 }
 
 resource "google_pubsub_topic" "runner_build_events" {
-  count      = length(var.runner_build_event_instances) > 0 ? 1 : 0
-  name       = "cloud-builds"
+  for_each   = var.runner_build_event_instances
+  name       = "${var.runner_build_events_subscription_prefix}-${each.key}"
   labels     = local.labels
   depends_on = [google_project_service.apis]
 }
 
 resource "google_pubsub_topic" "runner_build_recovery" {
-  count      = length(google_pubsub_topic.runner_build_events)
+  count      = length(var.runner_build_event_instances) > 0 ? 1 : 0
   name       = "ge-runner-build-recovery"
   labels     = local.labels
   depends_on = [google_project_service.apis]
@@ -30,7 +31,7 @@ resource "google_pubsub_topic" "runner_build_recovery" {
 resource "google_pubsub_subscription" "runner_build_events" {
   for_each                   = var.runner_build_event_instances
   name                       = "${var.runner_build_events_subscription_prefix}-${each.key}"
-  topic                      = google_pubsub_topic.runner_build_events[0].id
+  topic                      = google_pubsub_topic.runner_build_events[each.key].id
   labels                     = merge(local.labels, { ge-deployment = each.value.deployment })
   ack_deadline_seconds       = 60
   message_retention_duration = "604800s"
@@ -48,10 +49,17 @@ resource "google_pubsub_subscription" "runner_build_recovery" {
 }
 
 resource "google_pubsub_topic_iam_member" "cloud_build_publishes_events" {
-  count  = length(google_pubsub_topic.runner_build_events)
-  topic  = google_pubsub_topic.runner_build_events[0].name
+  for_each = var.runner_build_event_instances
+  topic  = google_pubsub_topic.runner_build_events[each.key].name
   role   = "roles/pubsub.publisher"
   member = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+}
+
+resource "google_pubsub_topic_iam_member" "runner_build_publishes_events" {
+  for_each = var.runner_build_event_instances
+  topic    = google_pubsub_topic.runner_build_events[each.key].name
+  role     = "roles/pubsub.publisher"
+  member   = "serviceAccount:${each.value.build_service_account}"
 }
 
 resource "google_pubsub_topic_iam_member" "worker_reconciles_runner_builds" {
@@ -62,7 +70,7 @@ resource "google_pubsub_topic_iam_member" "worker_reconciles_runner_builds" {
 }
 
 resource "google_project_iam_custom_role" "runner_build_event_metadata" {
-  count       = length(google_pubsub_topic.runner_build_events)
+  count       = length(var.runner_build_event_instances) > 0 ? 1 : 0
   role_id     = "geRunnerBuildEventMetadata"
   title       = "Read own runner build subscription"
   permissions = ["pubsub.subscriptions.get"]

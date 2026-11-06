@@ -10,7 +10,7 @@ import os
 import re
 import socket
 import time
-from collections import OrderedDict, defaultdict
+from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import partial
@@ -21,13 +21,24 @@ from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_build_events import RECONCILE_TYPE
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
-from .runner_build_identity import parse_build_tag
-from .runner_cloud_build import GoogleCloudBuild, controller_credentials
+from .runner_build_identity import BuildNotice, parse_build_tag
+from .runner_cloud_build import controller_credentials
 
 logger = logging.getLogger(__name__)
-# Eviction can only repeat a provider snapshot; durable intents fence creates.
-MAX_SEEN_NOTICES = 4096
 RECOVERY_INTERVAL_SECONDS = 300
+PROVIDER_INTERVAL_SECONDS = 300
+BUILD_STATUSES = {
+    "STATUS_UNKNOWN",
+    "PENDING",
+    "QUEUED",
+    "WORKING",
+    "SUCCESS",
+    "FAILURE",
+    "INTERNAL_ERROR",
+    "TIMEOUT",
+    "CANCELLED",
+    "EXPIRED",
+}
 
 
 def subscription_path(config: RunnerCloudBuildSettings) -> str:
@@ -43,9 +54,12 @@ def subscription_path(config: RunnerCloudBuildSettings) -> str:
     )
 
 
-def build_notice(
-    message: Any, config: RunnerCloudBuildSettings
-) -> dict[str, str] | None:
+def provider_topic(config: RunnerCloudBuildSettings) -> str:
+    """Address the private provider topic paired with this host's subscription."""
+    return subscription_path(config).replace("/subscriptions/", "/topics/", 1)
+
+
+def build_notice(message: Any, config: RunnerCloudBuildSettings) -> BuildNotice | None:
     """Keep only the invocation tag, provider ID and status of this region's builds."""
     try:
         build = json.loads(message.data)
@@ -64,7 +78,7 @@ def build_notice(
             or message.attributes.get("buildId") != build_id
             or message.attributes.get("status") != status
             or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", build_id)
-            or not re.fullmatch(r"[A-Z_]{1,32}", status)
+            or status not in BUILD_STATUSES
         ):
             return None
         tags = [tag for tag in build.get("tags", []) if parse_build_tag(tag)]
@@ -76,16 +90,20 @@ def build_notice(
 
 
 class BuildEvents:
-    """Fan out this host's durable provider notices without rereading idle builds."""
+    """Wake registered owners without persisting untrusted provider hints."""
 
     def __init__(self) -> None:
         """Keep waiter ownership local; GCS intents survive process loss."""
         self.available = False
         self._waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
-        self._seen: OrderedDict[tuple[str, str, str], None] = OrderedDict()
+        self._registered: Counter[str] = Counter()
+        self._provider_pending: set[str] = set()
+        self._last_provider: float | None = None
+        self._provider_timer: asyncio.TimerHandle | None = None
         self._deployment = ""
         self._last_recovery: float | None = None
         self._recovery_timer: asyncio.TimerHandle | None = None
+        self._recovery_epoch = 0
 
     def connection_changed(self, available: bool) -> None:
         """Resnapshot active intents after a reconnect; retain them during an outage."""
@@ -98,35 +116,67 @@ class BuildEvents:
         """Register before the first snapshot and read again only after a notice."""
         event = asyncio.Event()
         self._waiters[tag].add(event)
+        observed_recovery = self._recovery_epoch
         try:
             while True:
                 event.clear()
-                if self.available and await ready():
-                    return
+                recovery = self._recovery_epoch
+                if self.available or recovery != observed_recovery:
+                    observed_recovery = recovery
+                    if await ready():
+                        return
                 await event.wait()
         finally:
             self._waiters[tag].discard(event)
             if not self._waiters[tag]:
                 del self._waiters[tag]
 
-    async def handle(self, message: Any, storage: GoogleCloudBuild) -> None:
-        """Persist a minimal notice before waking its owner and acknowledging it."""
-        notice = build_notice(message, storage.config)
-        if notice is None:
-            message.ack()
-            return
-        try:
-            await storage.save_notice(notice)
-        except BaseException:
-            message.nack()
-            raise
-        key = (notice["tag"], notice["build_id"], notice["status"])
-        if key not in self._seen:
-            self._seen[key] = None
-            if len(self._seen) > MAX_SEEN_NOTICES:
-                self._seen.popitem(last=False)
-            for event in tuple(self._waiters.get(notice["tag"], ())):
+    def register(self, tag: str) -> None:
+        """Track an intent before submitting so early hints have an owner."""
+        self._registered[tag] += 1
+
+    def unregister(self, tag: str) -> None:
+        """Drop an owner and discard any delayed hint after its last attempt."""
+        self._registered[tag] -= 1
+        if self._registered[tag] <= 0:
+            del self._registered[tag]
+            self._provider_pending.discard(tag)
+        if not self._provider_pending and self._provider_timer is not None:
+            self._provider_timer.cancel()
+            self._provider_timer = None
+
+    def _wake_provider(self) -> None:
+        """Deliver one received batch without scheduling further idle work."""
+        if self._provider_timer is not None:
+            self._provider_timer.cancel()
+        self._provider_timer = None
+        tags, self._provider_pending = self._provider_pending, set()
+        self._last_provider = time.monotonic()
+        for tag in tags:
+            for event in tuple(self._waiters.get(tag, ())):
                 event.set()
+
+    async def handle(self, message: Any, config: RunnerCloudBuildSettings) -> None:
+        """Coalesce valid hints for local owners and acknowledge without storage."""
+        notice = build_notice(message, config)
+        if notice is not None and notice["tag"] in self._registered:
+            tag = notice["tag"]
+            if self._waiters.get(tag):
+                self._provider_pending.add(tag)
+                remaining = (
+                    0
+                    if self._last_provider is None
+                    else (
+                        PROVIDER_INTERVAL_SECONDS
+                        - (time.monotonic() - self._last_provider)
+                    )
+                )
+                if remaining <= 0:
+                    self._wake_provider()
+                elif self._provider_timer is None:
+                    self._provider_timer = asyncio.get_running_loop().call_later(
+                        remaining, self._wake_provider
+                    )
         message.ack()
 
     def handle_recovery(self, message: Any, config: RunnerCloudBuildSettings) -> None:
@@ -157,6 +207,7 @@ class BuildEvents:
             self._recovery_timer.cancel()
             self._recovery_timer = None
         self._last_recovery = time.monotonic()
+        self._recovery_epoch += 1
         self.connection_changed(self.available)
 
     @asynccontextmanager
@@ -177,7 +228,6 @@ class BuildEvents:
             0o600,
         )
         client: Any = None
-        storage: GoogleCloudBuild | None = None
         streams: dict[bool, Any] = {}
         monitors: list[asyncio.Task[None]] = []
         pending: set[asyncio.Task[None]] = set()
@@ -185,10 +235,9 @@ class BuildEvents:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             credentials = await asyncio.to_thread(controller_credentials, config)
             client = SubscriberClient(credentials=credentials)
-            storage = await asyncio.to_thread(GoogleCloudBuild, config)
             for recovery, topic in (
-                (False, "cloud-builds"),
-                (True, "ge-runner-build-recovery"),
+                (False, provider_topic(config)),
+                (True, f"projects/{config.project}/topics/ge-runner-build-recovery"),
             ):
                 subscription = path + ("-recovery" if recovery else "")
                 resource = await asyncio.to_thread(
@@ -197,7 +246,7 @@ class BuildEvents:
                     timeout=20,
                     retry=None,
                 )
-                if resource.topic != f"projects/{config.project}/topics/{topic}":
+                if resource.topic != topic:
                     raise RunnerPublicationConfigurationError(
                         "runner publication configuration: "
                         f"subscription must read {topic}"
@@ -223,21 +272,20 @@ class BuildEvents:
 
                 def schedule() -> None:
                     """Retain tasks until their durable write and ACK finish."""
-                    assert storage is not None
                     if recovery:
                         self.handle_recovery(message, config)
                         return
-                    task = asyncio.create_task(self.handle(message, storage))
+                    task = asyncio.create_task(self.handle(message, config))
                     pending.add(task)
                     task.add_done_callback(delivered)
 
                 loop.call_soon_threadsafe(schedule)
 
             def delivered(task: asyncio.Task[None]) -> None:
-                """Report delivery failure after the message has been returned."""
+                """Report a callback failure after returning the message."""
                 pending.discard(task)
                 if not task.cancelled() and task.exception():
-                    logger.warning("Cloud Build notice persistence failed")
+                    logger.warning("Cloud Build notice handling failed")
 
             def subscribe(recovery: bool) -> Any:
                 """Keep lower-trust delivery memory separate from provider callbacks."""
@@ -294,10 +342,11 @@ class BuildEvents:
                 if self._recovery_timer is not None:
                     self._recovery_timer.cancel()
                     self._recovery_timer = None
+                if self._provider_timer is not None:
+                    self._provider_timer.cancel()
+                    self._provider_timer = None
                 if client:
                     client.close()
-                if storage:
-                    await storage.close()
             finally:
                 os.close(descriptor)
 

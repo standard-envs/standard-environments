@@ -33,7 +33,7 @@ from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 from .runner_build_budget import claim_build_budget, complete_build_budget
-from .runner_build_events import build_events
+from .runner_build_events import build_events, provider_topic
 from .runner_build_identity import TERMINAL, build_tag
 from .runner_build_identity import matches as _matches
 from .runner_cloud_build import (
@@ -299,7 +299,10 @@ def build_config(
         (
             "serviceAccount"
         ): f"projects/{config.project}/serviceAccounts/{config.service_account}",
-        "options": {"logging": "CLOUD_LOGGING_ONLY"},
+        "options": {
+            "logging": "CLOUD_LOGGING_ONLY",
+            "pubsubTopic": provider_topic(config),
+        },
         "timeout": f"{timeout}s",
         "queueTtl": f"{queue}s",
     }
@@ -438,6 +441,9 @@ def config_digest(
     full = 4 * (config.timeout_seconds + config.queue_seconds + 60)
     template = build_config(request, config, pin, full, checkout=checkout)
     identity = {k: v for k, v in template.items() if k not in {"timeout", "queueTtl"}}
+    identity["options"] = {
+        k: v for k, v in template["options"].items() if k != "pubsubTopic"
+    }
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -490,6 +496,7 @@ async def remote_build(
     previous_generation = 0
     owned_submission_generation: int | None = None
     submission_attempted = False
+    registered_tag: str | None = None
     try:
         intent = await _call(client.load_intent(name), {"invocation": invocation})
         if intent is not None and intent.data["config_digest"] != digest:
@@ -541,6 +548,7 @@ async def remote_build(
                 "config_digest": digest,
                 "tag": tag,
                 "config": complete,
+                "notification_topic": complete["options"]["pubsubTopic"],
                 "source_name": source_name,
                 "source_generation": generation,
             }
@@ -548,8 +556,26 @@ async def remote_build(
                 client.save_intent(name, data, intent.generation if intent else 0), data
             )
         data = intent.data
+        if "config" in data and (
+            data.get("notification_topic")
+            != data["config"].get("options", {}).get("pubsubTopic")
+            or not isinstance(data.get("notification_topic"), str)
+            or re.fullmatch(
+                re.escape(
+                    f"projects/{config.project}/topics/{config.events_subscription_prefix}-"
+                )
+                + r"[A-Za-z0-9._~%+-]+",
+                data["notification_topic"],
+            )
+            is None
+        ):
+            raise RunnerPublicationConfigurationError(
+                "runner build intent has invalid notification routing"
+            )
         if data["phase"] == "preparation-failed":
             raise RuntimeError("runner source preparation previously failed")
+        registered_tag = data["tag"]
+        build_events.register(registered_tag)
         permit = f"{invocation}/{data['sequence']}"
         preparation = {
             key: data[key]
@@ -694,5 +720,7 @@ async def remote_build(
             )
         raise
     finally:
+        if registered_tag is not None:
+            build_events.unregister(registered_tag)
         if own_client:
             await client.close()

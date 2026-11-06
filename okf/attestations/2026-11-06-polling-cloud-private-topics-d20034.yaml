@@ -1,0 +1,12 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T07:15:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and recovery paragraphs against runner_build_events, runner_build_executor, the Terraform host-topic plans and the signer activation guide. Checked pre-ID acknowledgement, cross-host recovery, coalescing, scoped publisher grants and default-off rollout. Other note sections were not re-read; no live deployment or provider activation is attested."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T07:15:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and recovery paragraphs against runner_build_events, runner_build_executor, the Terraform host-topic plans and the signer activation guide. Checked pre-ID acknowledgement, cross-host recovery, coalescing, scoped publisher grants and default-off rollout. Other note sections were not re-read; no live deployment or provider activation is attested."

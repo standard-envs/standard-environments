@@ -6,39 +6,24 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import NotFound
 from google.cloud.pubsub_v1.subscriber.futures import StreamingPullFuture
 
 from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_events as module
 from ge_orchestrator import runner_build_identity
-from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 TAG = "ge-runner-" + "a" * 32 + "-1"
 
 
 @pytest.mark.parametrize("sequence", [1, 2, 17])
 def test_runner_attempt_tags_round_trip(sequence):
-    """Production tag construction and notice storage share the canonical identity."""
+    """Provider hints and build submission share the canonical identity."""
     invocation = "a" * 32
     tag = runner_build_identity.build_tag(invocation, sequence)
     assert tag == f"ge-runner-{invocation}-{sequence}"
     assert runner_build_identity.parse_build_tag(tag) == (invocation, sequence)
-
-
-@pytest.mark.parametrize("tag", [TAG + "/suffix", TAG + "-2", "foreign-" + TAG])
-async def test_noncanonical_storage_tag_cannot_read_an_intent(config, tag):
-    """A noncanonical identity is refused before even looking up durable ownership."""
-    client = GoogleCloudBuild.__new__(GoogleCloudBuild)
-    client.config = config
-    client.load_intent = AsyncMock(return_value=None)
-    client.bucket = MagicMock()
-    await client.save_notice(
-        {"tag": tag, "build_id": "provider-1", "status": "SUCCESS"}
-    )
-    client.load_intent.assert_not_awaited()
-    client.bucket.blob.assert_not_called()
 
 
 def streaming_future():
@@ -95,7 +80,7 @@ def subscriber_client(config):
         topic = (
             "ge-runner-build-recovery"
             if request["subscription"].endswith("-recovery")
-            else "cloud-builds"
+            else f"{config.events_subscription_prefix}-{module.socket.gethostname()}"
         )
         return SimpleNamespace(topic=f"projects/{config.project}/topics/{topic}")
 
@@ -119,53 +104,69 @@ def test_canonical_numeric_project_name_is_a_valid_provider_notice(config):
     }
 
 
-async def test_notice_is_durable_before_ack_and_duplicate_wakes_once(config):
-    """A crash after persistence is recovered by the next owner's initial snapshot."""
+async def test_registered_provider_flood_has_one_bounded_batch(config, monkeypatch):
+    """Arbitrary IDs and statuses cannot cause unbounded writes or snapshots."""
     events = module.BuildEvents()
+    events.register(TAG)
     events.connection_changed(True)
-    message = notice(config)
-
-    async def persist(value):
-        """Assert the stored envelope contains neither steps nor selected source."""
-        message.ack.assert_not_called()
-        assert value == {"tag": TAG, "build_id": "provider-1", "status": "WORKING"}
-
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock(side_effect=persist))
-    await events.handle(message, storage)
-    message.ack.assert_called_once()
-    storage.save_notice.side_effect = None
-    reads, completed = 0, False
     observed = asyncio.Queue()
 
     async def snapshot():
-        """Read provider state only when the owner has a reason to look."""
-        nonlocal reads
-        reads += 1
-        observed.put_nowait(reads)
-        return completed
+        """Count real owner reads while leaving the build active."""
+        observed.put_nowait(True)
+        return False
 
     task = asyncio.create_task(events.wait_until(TAG, snapshot))
-    assert await asyncio.wait_for(observed.get(), 1) == 1
-    (waiter,) = events._waiters[TAG]
-    assert not waiter.is_set()
-    await events.handle(notice(config), storage)
-    assert not waiter.is_set()
-    assert reads == 1
-    for expected, status in enumerate(("SUCCESS", "QUEUED"), start=2):
-        await events.handle(notice(config, status=status), storage)
-        assert await asyncio.wait_for(observed.get(), 1) == expected
-        assert not task.done()
-    completed = True
-    await events.handle(notice(config, status="FAILURE"), storage)
-    await asyncio.wait_for(task, 1)
-    assert reads == 4
+    await asyncio.wait_for(observed.get(), 1)
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    schedule = MagicMock()
+
+    def controlled(delay, callback, *args, **kwargs):
+        """Capture only the provider batch timer, retaining real test timeouts."""
+        if callback == events._wake_provider:
+            return schedule(delay, callback)
+        return call_later(delay, callback, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "call_later", controlled)
+    to_thread = AsyncMock()
+    monkeypatch.setattr(module.asyncio, "to_thread", to_thread)
+    try:
+        for index in range(100):
+            message = notice(config, status="WORKING")
+            body = json.loads(message.data)
+            body["id"] = f"provider-{index}"
+            body["name"] = (
+                f"projects/453345977606/locations/{config.location}/builds/provider-{index}"
+            )
+            message.data = json.dumps(body).encode()
+            message.attributes["buildId"] = body["id"]
+            await events.handle(message, config)
+            message.ack.assert_called_once()
+            if index == 0:
+                await asyncio.wait_for(observed.get(), 1)
+            else:
+                (waiter,) = events._waiters[TAG]
+                assert not waiter.is_set()
+        assert observed.empty() and events._provider_pending == {TAG}
+        assert schedule.call_count == 1
+        assert 299 < schedule.call_args.args[0] <= 300
+        schedule.call_args.args[1]()
+        await asyncio.wait_for(observed.get(), 1)
+        assert observed.empty() and events._provider_timer is None
+        schedule.return_value.cancel.assert_called_once()
+        to_thread.assert_not_awaited()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        events.unregister(TAG)
 
 
 async def test_notice_during_snapshot_cannot_be_lost(config):
     """A notice arriving between registration and snapshot completion is reread."""
     events = module.BuildEvents()
+    events.register(TAG)
     events.connection_changed(True)
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
     reads = 0
 
     async def snapshot():
@@ -173,39 +174,31 @@ async def test_notice_during_snapshot_cannot_be_lost(config):
         nonlocal reads
         reads += 1
         if reads == 1:
-            await events.handle(notice(config), storage)
+            await events.handle(notice(config), config)
             return False
         return True
 
     await asyncio.wait_for(events.wait_until(TAG, snapshot), 1)
+    events.unregister(TAG)
     assert reads == 2 and not events._waiters
 
 
-async def test_unowned_notices_have_bounded_duplicate_retention(config, monkeypatch):
-    """A long-lived signer retains recent duplicate keys within a fixed memory bound."""
-    monkeypatch.setattr(module, "MAX_SEEN_NOTICES", 3, raising=False)
+async def test_expired_provider_timer_is_cancelled_before_immediate_wake(config):
+    """A hint at the deadline cannot leave a second scheduled batch behind."""
     events = module.BuildEvents()
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
-    for status in ("QUEUED", "WORKING", "SUCCESS", "FAILURE", "CANCELLED"):
-        await events.handle(notice(config, status=status), storage)
-    assert len(events._seen) <= 3
-    assert storage.save_notice.await_count == 5
-
-
-async def test_failed_notice_write_is_nacked_and_redelivered(config):
-    """A failed sidecar write leaves Pub/Sub responsible for redelivery."""
-    events = module.BuildEvents()
-    storage = SimpleNamespace(
-        config=config, save_notice=AsyncMock(side_effect=OSError())
-    )
-    message = notice(config)
-    with pytest.raises(OSError):
-        await events.handle(message, storage)
-    message.nack.assert_called_once()
-    message.ack.assert_not_called()
-    storage.save_notice.side_effect = None
-    await events.handle(message, storage)
-    message.ack.assert_called_once()
+    events.register(TAG)
+    waiter = asyncio.Event()
+    events._waiters[TAG].add(waiter)
+    await events.handle(notice(config), config)
+    waiter.clear()
+    await events.handle(notice(config), config)
+    timer = events._provider_timer
+    assert timer is not None and not timer.cancelled()
+    assert events._last_provider is not None
+    events._last_provider -= module.PROVIDER_INTERVAL_SECONDS + 1
+    await events.handle(notice(config), config)
+    assert waiter.is_set() and timer.cancelled() and events._provider_timer is None
+    events.unregister(TAG)
 
 
 @pytest.mark.parametrize(
@@ -218,17 +211,18 @@ async def test_failed_notice_write_is_nacked_and_redelivered(config):
         ("id", "../intent"),
     ],
 )
-async def test_foreign_or_malformed_notices_cannot_create_sidecars(
-    config, field, value
-):
-    """Only a matching regional invocation can produce a durable wake hint."""
+async def test_foreign_or_malformed_notices_cannot_wake_an_owner(config, field, value):
+    """Invalid payloads cannot wake a registered owner."""
     message = notice(config)
     data = json.loads(message.data)
     data[field] = value
     message.data = json.dumps(data).encode()
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
-    await module.BuildEvents().handle(message, storage)
-    storage.save_notice.assert_not_awaited()
+    events = module.BuildEvents()
+    events.register(TAG)
+    waiter = asyncio.Event()
+    events._waiters[TAG].add(waiter)
+    await events.handle(message, config)
+    assert not waiter.is_set() and events._provider_timer is None
     message.ack.assert_called_once()
 
 
@@ -242,12 +236,27 @@ async def test_provider_attributes_must_match_the_valid_body(config, field, miss
         del message.attributes[field]
     else:
         message.attributes[field] = "OTHER"
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
-    await module.BuildEvents().handle(message, storage)
+    events = module.BuildEvents()
+    events.register(TAG)
+    waiter = asyncio.Event()
+    events._waiters[TAG].add(waiter)
+    await events.handle(message, config)
     assert message.data == body
-    storage.save_notice.assert_not_awaited()
+    assert not waiter.is_set() and events._provider_timer is None
     message.ack.assert_called_once()
     message.nack.assert_not_called()
+
+
+async def test_unknown_provider_status_cannot_wake_an_owner(config):
+    """A matching envelope with a forged status is not a Cloud Build event."""
+    events = module.BuildEvents()
+    events.register(TAG)
+    waiter = asyncio.Event()
+    events._waiters[TAG].add(waiter)
+    message = notice(config, status="FORGED")
+    await events.handle(message, config)
+    assert not waiter.is_set() and events._provider_timer is None
+    message.ack.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -261,7 +270,6 @@ async def test_shared_repair_wakes_only_active_owners_of_its_deployment(
     events = module.BuildEvents()
     events._deployment = "prod"
     events.connection_changed(True)
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
     ready = False
     reads = 0
     observed = asyncio.Event()
@@ -286,51 +294,68 @@ async def test_shared_repair_wakes_only_active_owners_of_its_deployment(
         ack=MagicMock(),
     )
     hint.attributes[field] = value
-    events.handle_recovery(hint, storage.config)
+    events.handle_recovery(hint, config)
     assert not waiter.is_set()
     assert reads == 1
     ready = True
     hint.attributes.update(
         deployment="prod", project=config.project, type="ge.runner-build.reconcile"
     )
-    events.handle_recovery(hint, storage.config)
+    events.handle_recovery(hint, config)
     await asyncio.wait_for(task, 1)
     assert reads == 2 and not events._waiters
-    storage.save_notice.assert_not_awaited()
 
 
-@pytest.mark.parametrize("phase", ["submitting", "accepted"])
-async def test_status_sidecar_is_immutable_and_contains_only_identity(config, phase):
-    """A redelivery reuses the first generation without overwriting provider data."""
-    client = GoogleCloudBuild.__new__(GoogleCloudBuild)
-    client.config = config
-    client.load_intent = AsyncMock(
-        return_value=BuildIntent(
-            {
+async def test_recovery_rechecks_active_owner_while_provider_is_disconnected(config):
+    """A validated recovery wake can repair state while provider delivery is down."""
+    events = module.BuildEvents()
+    events._deployment = "prod"
+    events.connection_changed(True)
+    observed = asyncio.Queue()
+    ready = False
+
+    async def snapshot():
+        """Expose each authoritative read of the active intent."""
+        observed.put_nowait(True)
+        return ready
+
+    task = asyncio.create_task(events.wait_until(TAG, snapshot))
+    try:
+        await asyncio.wait_for(observed.get(), 1)
+        (waiter,) = events._waiters[TAG]
+        parked = asyncio.Event()
+        wait = waiter.wait
+
+        async def wait_disconnected():
+            """Expose the active owner's disconnected event wait."""
+            if not events.available:
+                parked.set()
+            return await wait()
+
+        waiter.wait = wait_disconnected
+        events.connection_changed(False)
+        await asyncio.wait_for(parked.wait(), 1)
+        assert not waiter.is_set() and observed.empty()
+        ready = True
+        hint = SimpleNamespace(
+            attributes={
+                "type": "ge.runner-build.reconcile",
                 "project": config.project,
-                "location": config.location,
-                "tag": TAG,
-                "sequence": 1,
-                "phase": phase,
-                **({"build_id": "provider-1"} if phase == "accepted" else {}),
+                "deployment": "prod",
             },
-            1,
+            ack=MagicMock(),
         )
-    )
-    client.bucket = MagicMock()
-    client.bucket.blob.return_value.upload_from_string.side_effect = PreconditionFailed(
-        "exists"
-    )
-    value = {"tag": TAG, "build_id": "provider-1", "status": "SUCCESS"}
-    await client.save_notice(value)
-    assert client.bucket.blob.call_args.args == (
-        f"runner-builds/{'a' * 32}/events/1/provider-1/SUCCESS.json",
-    )
-    args = client.bucket.blob.return_value.upload_from_string.call_args
-    assert json.loads(args.args[0]) == value and args.kwargs["if_generation_match"] == 0
+        events.handle_recovery(hint, config)
+        await asyncio.wait_for(task, 1)
+        await asyncio.wait_for(observed.get(), 1)
+        assert not events.available
+        hint.ack.assert_called_once()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
-@pytest.mark.parametrize("failure", ["missing", "wrong_topic", "consume"])
+@pytest.mark.parametrize("failure", ["missing", "wrong_topic", "other_host", "consume"])
 @pytest.mark.parametrize("recovery", [False, True])
 async def test_subscription_preflight_refuses_before_serving(
     config, tmp_path, monkeypatch, failure, recovery
@@ -347,6 +372,10 @@ async def test_subscription_preflight_refuses_before_serving(
                 raise NotFound("missing")
             if failure == "wrong_topic":
                 return SimpleNamespace(topic="projects/foreign/topics/other")
+            if failure == "other_host":
+                return SimpleNamespace(
+                    topic=f"projects/{config.project}/topics/runner-events-other-host"
+                )
         return get_subscription(request=request, **kwargs)
 
     def preflight_permissions(*, request, **_):
@@ -361,16 +390,13 @@ async def test_subscription_preflight_refuses_before_serving(
 
     client.get_subscription.side_effect = preflight_subscription
     client.test_iam_permissions.side_effect = preflight_permissions
-    storage = SimpleNamespace(close=AsyncMock())
     monkeypatch.setattr("google.cloud.pubsub_v1.SubscriberClient", lambda **_: client)
     monkeypatch.setattr(module, "controller_credentials", lambda _: None)
-    monkeypatch.setattr(module, "GoogleCloudBuild", lambda _: storage)
     with pytest.raises((NotFound, RunnerPublicationConfigurationError)):
         async with module.BuildEvents().consume(config, tmp_path, "prod"):
             pytest.fail("started with unusable provider events")
     client.subscribe.assert_not_called()
     client.close.assert_called_once()
-    storage.close.assert_awaited_once()
 
 
 async def test_per_host_subscription_and_single_process_lock(
@@ -382,10 +408,8 @@ async def test_per_host_subscription_and_single_process_lock(
     client = subscriber_client(config)
     stream, _finish = streaming_future()
     client.subscribe.return_value = stream
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock(), close=AsyncMock())
     monkeypatch.setattr("google.cloud.pubsub_v1.SubscriberClient", lambda **_: client)
     monkeypatch.setattr(module, "controller_credentials", lambda _: None)
-    monkeypatch.setattr(module, "GoogleCloudBuild", lambda _: storage)
     events = module.BuildEvents()
     async with events.consume(config, tmp_path, "prod"):
         assert events.available
@@ -409,7 +433,6 @@ async def test_per_host_subscription_and_single_process_lock(
         recovery.args[1](forged)
         await asyncio.wait_for(acknowledged.wait(), 1)
         forged.ack.assert_called_once()
-        storage.save_notice.assert_not_awaited()
         events._waiters[TAG].add(asyncio.Event())
         acknowledged.clear()
         recovery.args[1](forged)
@@ -443,10 +466,8 @@ async def test_real_stream_future_reconnects_and_resnapshots_active_owner(
         if recovery
         else [first, recovery_stream, second]
     )
-    storage = SimpleNamespace(close=AsyncMock())
     monkeypatch.setattr("google.cloud.pubsub_v1.SubscriberClient", lambda **_: client)
     monkeypatch.setattr(module, "controller_credentials", lambda _: None)
-    monkeypatch.setattr(module, "GoogleCloudBuild", lambda _: storage)
     disconnected, resume, observed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     sleep = asyncio.sleep
 
@@ -488,7 +509,6 @@ async def test_real_stream_future_reconnects_and_resnapshots_active_owner(
             await asyncio.gather(owner, return_exceptions=True)
     assert second.done() and second.cancelled()
     client.close.assert_called_once()
-    storage.close.assert_awaited_once()
 
 
 def test_missing_subscription_prefix_keeps_settings_compatible_and_refuses_startup(
@@ -504,15 +524,13 @@ async def test_recovery_ingress_cannot_persist_provider_shaped_payloads(config):
     """The lower-trust subscription cannot create signer-authority sidecars."""
     events = module.BuildEvents()
     events._deployment = "prod"
-    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
     forged = notice(config)
     forged.attributes.update(
         type="ge.runner-build.reconcile", deployment="prod", project=config.project
     )
     events.handle_recovery(forged, config)
     forged.ack.assert_called_once()
-    storage.save_notice.assert_not_awaited()
-    assert not events._seen and not events._waiters
+    assert not events._provider_pending and not events._waiters
     assert events._recovery_timer is None
 
 
@@ -536,7 +554,7 @@ async def test_recovery_unique_tuples_coalesce_without_retention(config, monkeyp
         assert waiter.is_set() is (index == 0)
         waiter.clear()
         hint.ack.assert_called_once()
-    assert not events._seen and list(events._waiters) == [TAG]
+    assert not events._provider_pending and list(events._waiters) == [TAG]
     schedule.assert_called_once_with(300, events._wake_recovery)
     clock[0] += 300
     schedule.call_args.args[1]()
@@ -545,46 +563,10 @@ async def test_recovery_unique_tuples_coalesce_without_retention(config, monkeyp
     assert schedule.call_count == 1
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("tag", "ge-runner-" + "b" * 32 + "-1"),
-        ("project", "foreign"),
-        ("location", "europe-west1"),
-        ("sequence", 2),
-        ("build_id", "other-build"),
-        ("phase", "ready"),
-    ],
-)
-async def test_provider_notice_requires_matching_durable_intent(config, field, value):
-    """Foreign or unsubmitted intents cannot produce signer-authority sidecars."""
-    client = GoogleCloudBuild.__new__(GoogleCloudBuild)
-    client.config = config
-    intent = {
-        "project": config.project,
-        "location": config.location,
-        "tag": TAG,
-        "sequence": 1,
-        "phase": "accepted",
-        "build_id": "provider-1",
-    }
-    intent[field] = value
-    client.load_intent = AsyncMock(return_value=BuildIntent(intent, 7))
-    client.bucket = MagicMock()
-    await client.save_notice(
-        {"tag": TAG, "build_id": "provider-1", "status": "SUCCESS"}
-    )
-    client.load_intent.assert_awaited_once_with(f"runner-builds/{'a' * 32}/intent.json")
-    client.bucket.blob.assert_not_called()
-
-
-async def test_provider_notice_without_durable_intent_is_ignored(config):
-    """An unrelated project's tagged build cannot allocate retained GCS objects."""
-    client = GoogleCloudBuild.__new__(GoogleCloudBuild)
-    client.config = config
-    client.load_intent = AsyncMock(return_value=None)
-    client.bucket = MagicMock()
-    await client.save_notice(
-        {"tag": TAG, "build_id": "provider-1", "status": "SUCCESS"}
-    )
-    client.bucket.blob.assert_not_called()
+async def test_unregistered_provider_notice_has_no_work(config):
+    """An unowned hint is acknowledged without storage, reads or timers."""
+    events = module.BuildEvents()
+    message = notice(config)
+    await events.handle(message, config)
+    message.ack.assert_called_once()
+    assert not events._provider_pending and events._provider_timer is None

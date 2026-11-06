@@ -599,13 +599,15 @@ configuration refusals before evaluation launch attempts. The repeatable
 step; subsequent contract changes still trigger automatic builds. An explicitly configured controller account must differ from the managed-build
 account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before taking work.
 The existing signer preflights its per-host provider and recovery subscriptions
-before starting the Temporal worker. Cloud Build alone publishes provider events;
-the worker publishes lower-trust hints on `ge-runner-build-recovery`. Recovery
+before starting the Temporal worker. Each submitted build routes provider events
+to its host's topic; the configured build identity can also publish there, so
+notices wake only registered owners, which read authoritative provider state.
+The worker publishes lower-trust hints on `ge-runner-build-recovery`. Recovery
 hints wake only active owners, never write sidecars and coalesce into one wake
 per 300 seconds per signer. Each ingress has its own flow control; recovery
 permits one outstanding message. An early hint waits on one one-shot deadline;
-idle recovery creates no timer or reads. Provider sidecars require a matching
-durable intent and accepted ID when known; submitting intents may lack that ID.
+idle recovery creates no timer or reads. Provider hints create no sidecars and
+coalesce into one active-owner wake per 300 seconds.
 Generation-fenced GCS intents survive subscriber loss and activity retries; registered owners snapshot after notifications,
 reconnect and the existing estate reconcile's shared recovery hint. This adds no
 signer database access. The [worker runbook](../runbooks/worker-loop.md) records

@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, TypedDict
 
 TERMINAL = {"SUCCESS", "FAILURE", "INTERNAL_ERROR", "TIMEOUT", "CANCELLED", "EXPIRED"}
 _TAG_PREFIX = "ge-runner-"
 _TAG = re.compile(rf"{_TAG_PREFIX}([0-9a-f]{{32}})-([1-9][0-9]*)")
+
+
+class BuildNotice(TypedDict):
+    """Provider identity retained for one runner build status hint."""
+
+    tag: str
+    build_id: str
+    status: str
 
 
 def build_tag(invocation: str, sequence: int) -> str:

@@ -18,8 +18,6 @@ from ge_core.config import RunnerCloudBuildSettings
 from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.credentials import worker_credentials
 
-from .runner_build_identity import parse_build_tag
-
 
 def controller_credentials(config: RunnerCloudBuildSettings | None) -> Any:
     """Refresh controller impersonation from host identity, or retain existing ADC."""
@@ -162,43 +160,6 @@ class GoogleCloudBuild:
             return str(blob.generation)
 
         return await asyncio.to_thread(execute)
-
-    async def save_notice(self, notice: dict[str, str]) -> None:
-        """Persist only provider identity and status before acknowledging a notice."""
-        identity = parse_build_tag(notice["tag"])
-        if identity is None:
-            return
-        invocation, sequence = identity
-        intent = await self.load_intent(f"runner-builds/{invocation}/intent.json")
-        if intent is None:
-            return
-        data = intent.data
-        if (
-            data.get("project") != self.config.project
-            or data.get("location") != self.config.location
-            or data.get("tag") != notice["tag"]
-            or data.get("sequence") != sequence
-            or data.get("phase") not in {"submitting", "accepted"}
-            or data.get("build_id", notice["build_id"]) != notice["build_id"]
-        ):
-            return
-        name = (
-            f"runner-builds/{invocation}/events/{sequence}/"
-            f"{notice['build_id']}/{notice['status']}.json"
-        )
-
-        def execute() -> None:
-            """A repeated delivery cannot overwrite the first durable hint."""
-            with suppress(PreconditionFailed):
-                self.bucket.blob(name).upload_from_string(
-                    json.dumps(notice, sort_keys=True),
-                    content_type="application/json",
-                    if_generation_match=0,
-                    timeout=20,
-                    retry=None,
-                )
-
-        await asyncio.to_thread(execute)
 
     async def delete_source(self, name: str, generation: str) -> None:
         """Cleanup cannot remove a replacement object or another attempt's source."""

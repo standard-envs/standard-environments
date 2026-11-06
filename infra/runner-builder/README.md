@@ -29,13 +29,15 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
 ## Install on the existing VM
 
 Before activating the event-driven signer, plan `infra/gcpbatch` with
-`runner_build_event_instances` naming each existing hostname, its controller
-service account and deployment. The current production hostname is
-`ge-dev-temporal`. This opt-in creates `cloud-builds` for provider events and
+`runner_build_event_instances` naming each existing hostname, its controller and
+build service accounts, and deployment. The build account must match the signer's
+Cloud Build settings. The current production hostname is
+`ge-dev-temporal`. This opt-in creates a provider topic per host and
 `ge-runner-build-recovery` for lower-trust worker hints, with one seven-day
 subscription per topic per host. Controllers receive subscription-scoped
-consume/get grants; the existing worker can publish only to the recovery topic.
-If the default topic already exists, import it before applying the reviewed plan.
+consume/get grants; each build account receives a host-topic publisher grant, while
+the existing worker can publish only to the recovery topic.
+Drain builds without host-specific topics before activating the updated signer.
 The event stack uses `infra/gcpbatch`'s `project_id`; configure the signer's
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__PROJECT` and the worker's recovery topic in
 that same project. The example names `poc.auto.tfvars`' project. Changing the
@@ -51,13 +53,16 @@ prefix and activate the signer. Its provider subscription suffix comes from the
 hostname; the recovery subscription appends `-recovery`. Its existing systemd
 `StateDirectory` holds the process lock. Startup verifies both subscription topics
 and consume permissions before taking Temporal work.
-Neither setting is enabled by a missing value. The default build configuration
-and trusted digest stay unchanged, so existing accepted intents remain adoptable.
+Neither setting is enabled by a missing value. Builds submitted before this
+upgrade lack host routing and must finish before activation. Cross-host retries
+with the same trusted build configuration retain the original host topic and rely
+on shared recovery or the final snapshot.
 
-Provider notices are wake hints. The signer checks their tag, project, region and
-sequence against the durable intent before storing minimal GCS sidecars and ACK.
-An accepted ID must match; a submitting intent may still lack its build ID. Reconnect and newly registered owners fetch an authoritative snapshot;
-ACK followed by a crash cannot lose the generation-fenced intent. Shared repair
+Provider notices are wake hints for locally registered owners. They cause no GCS
+sidecar writes and coalesce to at most one owner wake per 300 seconds. Reconnect
+and newly registered owners fetch an authoritative snapshot when provider
+delivery is available; recovery or the deadline also triggers a read. ACK
+followed by a crash cannot lose the generation-fenced intent. Shared repair
 wakes only active owners, with at most one recovery wake per signer every 300
 seconds regardless of publisher-provided identities. Recovery callbacks neither
 parse build status nor write GCS sidecars. Each stream has separate flow control;

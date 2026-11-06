@@ -24,10 +24,12 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
     runner_build_event_instances = {
       ge-dev-temporal = {
         controller_service_account = "controller@test.iam.gserviceaccount.com"
+        build_service_account      = "build@test.iam.gserviceaccount.com"
         deployment                 = "prod"
       }
       signer-staging = {
         controller_service_account = "staging@test.iam.gserviceaccount.com"
+        build_service_account      = "staging-build@test.iam.gserviceaccount.com"
         deployment                 = "staging"
       }
     }
@@ -38,6 +40,16 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
     values = {
       name = "projects/general-envs-poc-20260824/roles/geRunnerBuildEventMetadata"
     }
+  }
+  override_resource {
+    target          = google_pubsub_topic.runner_build_events["ge-dev-temporal"]
+    override_during = plan
+    values          = { id = "projects/general-envs-poc-20260824/topics/ge-runner-build-events-ge-dev-temporal" }
+  }
+  override_resource {
+    target          = google_pubsub_topic.runner_build_events["signer-staging"]
+    override_during = plan
+    values          = { id = "projects/general-envs-poc-20260824/topics/ge-runner-build-events-signer-staging" }
   }
   override_resource {
     target          = google_pubsub_topic.runner_build_recovery[0]
@@ -54,7 +66,10 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
   }
   assert {
     condition = (
-      google_pubsub_topic.runner_build_events[0].name == "cloud-builds"
+      alltrue([for host, topic in google_pubsub_topic.runner_build_events :
+        topic.name == "ge-runner-build-events-${host}"
+        && google_pubsub_subscription.runner_build_events[host].topic == topic.id
+      ])
       && toset([for sub in google_pubsub_subscription.runner_build_events : sub.name]) == toset(["ge-runner-build-events-ge-dev-temporal", "ge-runner-build-events-signer-staging"])
       && google_pubsub_topic.runner_build_recovery[0].name == "ge-runner-build-recovery"
       && toset([for sub in google_pubsub_subscription.runner_build_recovery : sub.name]) == toset(["ge-runner-build-events-ge-dev-temporal-recovery", "ge-runner-build-events-signer-staging-recovery"])
@@ -65,7 +80,7 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
         sub.message_retention_duration == "604800s" && sub.expiration_policy[0].ttl == "" && sub.ack_deadline_seconds == 60
       ])
     )
-    error_message = "Each host receives every build notice independently, with seven-day durable retention."
+    error_message = "Each host receives its own build notices, with seven-day durable retention."
   }
   assert {
     condition = (
@@ -93,10 +108,17 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
   }
   assert {
     condition = (
-      google_pubsub_topic_iam_member.cloud_build_publishes_events[0].member == "serviceAccount:service-123@gcp-sa-cloudbuild.iam.gserviceaccount.com"
-      && google_pubsub_topic_iam_member.cloud_build_publishes_events[0].role == "roles/pubsub.publisher"
+      alltrue([for host, grant in google_pubsub_topic_iam_member.cloud_build_publishes_events :
+        grant.member == "serviceAccount:service-123@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+        && grant.role == "roles/pubsub.publisher"
+        && grant.topic == google_pubsub_topic.runner_build_events[host].name
+      ])
+      && alltrue([for host, instance in var.runner_build_event_instances :
+        google_pubsub_topic_iam_member.runner_build_publishes_events[host].member == "serviceAccount:${instance.build_service_account}"
+        && google_pubsub_topic_iam_member.runner_build_publishes_events[host].role == "roles/pubsub.publisher"
+        && google_pubsub_topic_iam_member.runner_build_publishes_events[host].topic == google_pubsub_topic.runner_build_events[host].name
+      ])
       && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].role == "roles/pubsub.publisher"
-      && google_pubsub_topic_iam_member.cloud_build_publishes_events[0].topic == "cloud-builds"
       && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].topic == "ge-runner-build-recovery"
       && google_pubsub_topic_iam_member.worker_reconciles_runner_builds[0].member == "serviceAccount:worker@test.iam.gserviceaccount.com"
     )
