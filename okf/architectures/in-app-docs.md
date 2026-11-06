@@ -120,8 +120,12 @@ not production or operating-system cold-cache measurements.
 Signed-in viewers can comment on the current published revision, and operators can
 comment on the current draft. Block anchors tolerate whitespace-only changes; a selection
 anchor stays current only while its stored offsets still identify the quoted text. Changed
-anchors retain their original text. Each response flattens a revision once for its anchored
-comments and skips that work for page-level comments. A thread's audience is fixed at
-creation and replies inherit it; publishing a page does not expose a private thread. Only
+anchors retain their original text. An image anchor also compares the original and current
+image URLs, so replacing an image cannot leave the anchor current just because the caption
+is unchanged. Each response loads each needed revision once, flattens it once for anchored
+comments and skips that work for page-level comments. In a local ASGI/PostgreSQL case with
+100 comments on a 239,893-byte revision, six-read warm medians were 13.30 ms before and
+5.77 ms after batching revision reads; responses matched. This is not a production measure.
+A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
 audience.
