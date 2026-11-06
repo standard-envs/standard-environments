@@ -326,13 +326,15 @@ async def _summary(client, url, user=OWNER, **params):
 
 @contextmanager
 def _evidence_reads(session) -> Iterator[list[str]]:
-    """Collect each statement that reads the group evidence."""
+    """Collect each statement that reads the group evidence or loads run rows."""
     engine = session.bind.engine.sync_engine
     reads: list[str] = []
 
     def record(_connection, _cursor, statement, _parameters, _context, _many):
-        """Keep the statements naming the evidence CTE."""
-        if "group_evidence" in statement:
+        """Keep the statements naming the evidence CTE or selecting run history."""
+        if "group_evidence" in statement or statement.lstrip().startswith(
+            ("SELECT run_groups.", "SELECT run_group_tasks.")
+        ):
             reads.append(statement)
 
     sa.event.listen(engine, "before_cursor_execute", record)
@@ -363,6 +365,7 @@ async def test_summary_answers_the_panel_without_reading_the_evidence(
     assert reads == []
     with _evidence_reads(session) as reads:
         settings = await _settings(client, url)
+    assert [read for read in reads if "group_evidence" in read] == reads
     assert len(reads) == 1
     assert summary == {key: settings[key] for key in summary}
     assert summary["settings_id"] and summary["task_count"] == 2

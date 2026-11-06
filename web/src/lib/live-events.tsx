@@ -197,7 +197,7 @@ export class LiveEvents {
   private gate(hash: string, key: QueryKey): () => void {
     const held = this.gates.get(hash);
     if (held) return held;
-    const gate = oneAtATime(() => this.reread(key), () => {
+    const gate = oneAtATime((covered) => this.reread(key, covered), () => {
       if (this.gates.get(hash) === gate) this.gates.delete(hash);
     });
     this.gates.set(hash, gate);
@@ -206,9 +206,10 @@ export class LiveEvents {
 
   /** Read the key's queries after any read already running, which began before this change:
    *  restarting it abandons work the server keeps doing, and joining it would lose the change. */
-  private async reread(key: QueryKey): Promise<void> {
+  private async reread(key: QueryKey, covered: () => void): Promise<void> {
     const running = this.client.getQueryCache().findAll({ queryKey: key, fetchStatus: "fetching" });
     if (running.length > 0) await Promise.allSettled(running.map((query) => query.promise));
+    covered();
     await this.client.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
   }
 }
@@ -282,10 +283,9 @@ export function waitForQuery(client: QueryClient, key: QueryKey, options: WaitFo
   });
 }
 
-/** Run `read` on each call, one at a time: a call that lands mid-read runs it once more
- *  after, so an older reply can never land after a newer one. `read` handles its own errors;
- *  `idle` runs once no read is running or waiting. */
-export function oneAtATime(read: () => Promise<void>, idle?: () => void): () => void {
+/** Run `read` one call at a time; a call landing mid-read runs it once more after, so an older reply never lands last. `read`
+ *  handles its own errors and calls `covered` as its request starts, which answers every earlier call; `idle` runs when none waits. */
+export function oneAtATime(read: (covered: () => void) => Promise<void>, idle?: () => void): () => void {
   let reading = false;
   let again = false;
   const run = (): void => {
@@ -295,7 +295,7 @@ export function oneAtATime(read: () => Promise<void>, idle?: () => void): () => 
     }
     reading = true;
     again = false;
-    void read().finally(() => {
+    void read(() => { again = false; }).finally(() => {
       reading = false;
       if (again) run();
       else idle?.();

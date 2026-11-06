@@ -213,9 +213,9 @@ Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which
 on the second's five `LIVE_TABLES` columns: a settled group has no `run_group:` subscription, and
 a task deletion shrinks a group in a commit after its runs have gone. Run lists subscribe to it,
 and keep `job:` or `run_group:` subjects for rows still moving, so a list re-reads at most once
-per finished run plus once per move of a row it shows. A list filtered to an active status stays
-on `user`: a run starting adds a row there, which `user_runs` leaves out and no listed job can
-announce. `finished_at` is the last write of a run's
+per finished run plus once per move of a row it shows. A list filtered to an active status or
+sorted by status stays on `user`: a run starting adds a row to the first and reorders the second,
+which `user_runs` leaves out and a listed job cannot announce for a row off the page. `finished_at` is the last write of a run's
 end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
 only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
 it listens only while its gate is active.

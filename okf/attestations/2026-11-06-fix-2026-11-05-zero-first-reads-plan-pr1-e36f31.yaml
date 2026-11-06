@@ -152,3 +152,17 @@
   status: pass
   method: "Read the gate sentence in live-events.md against LiveEvents.gate and oneAtATime in live-events.tsx, and the settle paragraph in custom-benchmarks.md against useMembersRefreshOnSettle and the read of members, rounds and the leaderboard. Did not re-read the rest of either note."
   details: "A gate is held only while a re-read runs or waits, and a group settling between a page's first reads and its first group answer can leave run counts behind."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:42:38Z"
+  kind: reread
+  status: pass
+  method: "read against the code changed in review round 3"
+  details: "Read leaderboard-model-groups.tsx (noPage, settingsId, restQuery enabled), leaderboard_groups.py visible_benchmark_group_tasks and benchmark_evidence, leaderboard_model_groups.py model_group_context, runs-hooks.ts runListSubject and live-events.tsx gate, reread and oneAtATime against the edited paragraphs."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:42:38Z"
+  kind: reread
+  status: pass
+  method: "read against the code changed in review round 3"
+  details: "Read leaderboard-model-groups.tsx (noPage, settingsId, restQuery enabled), leaderboard_groups.py visible_benchmark_group_tasks and benchmark_evidence, leaderboard_model_groups.py model_group_context, runs-hooks.ts runListSubject and live-events.tsx gate, reread and oneAtATime against the edited paragraphs."

@@ -50,4 +50,12 @@ describe("run lists wait on runs appearing, finishing or going", () => {
     await act(async () => { emitChange([`user:${VIEWER}`]); await vi.advanceTimersByTimeAsync(1); });
     expect(read).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps a list sorted by status on `user:`, where a run starting on another page moves its rows", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort: "status" }), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(streamSubjects()).toEqual([`user:${VIEWER}`]);
+  });
 });

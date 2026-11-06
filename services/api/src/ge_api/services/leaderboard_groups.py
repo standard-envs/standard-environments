@@ -136,8 +136,14 @@ async def benchmark_group_evidence(
         )
         .where(*scope),
     )
-    rounds = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
-    return group_evidence(rounds), slots, runs
+    return benchmark_evidence(benchmark, principal), slots, runs
+
+
+def benchmark_evidence(benchmark: CustomBenchmark, principal: Principal) -> sa.CTE:
+    """The benchmark's eligible attempts as a CTE; building it reads nothing."""
+    return group_evidence(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    )
 
 
 def group_evidence(scope: RoundScope) -> sa.CTE:
@@ -180,11 +186,15 @@ async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
-    slots: list[Any],
 ) -> list[Task]:
     """Read current members' task families: a member, or another version of one that
     ran in an authorized slot; a removed member's family is no longer offered."""
     members = _member_families(benchmark).subquery()
+    ran = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(*visible_run_scope(benchmark, principal))
+    )
     tasks = await fetch_rows(
         session,
         sa.select(Task)
@@ -192,7 +202,7 @@ async def visible_benchmark_group_tasks(
         .where(
             visible_to(principal),
             sa.or_(
-                Task.task_id == sa.any_(uuid_array({r[1].task_id for r in slots})),
+                Task.task_id.in_(ran),
                 Task.task_id.in_(
                     sa.select(CustomBenchmarkTask.task_id).where(
                         CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
@@ -335,16 +345,14 @@ async def read_groups(
     legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
-    evidence, slots, runs = await benchmark_group_evidence(
+    evidence, _slots, runs = await benchmark_group_evidence(
         session, benchmark, principal
     )
     families: dict[tuple[str, str], dict[str, Any]] = {}
     stored = await benchmark_owner(benchmark).definitions(session)
     groups = saved_groups(stored)
     saved_ids = {tid for group in groups for tid in group.task_ids}
-    visible_tasks = await visible_benchmark_group_tasks(
-        session, benchmark, principal, slots
-    )
+    visible_tasks = await visible_benchmark_group_tasks(session, benchmark, principal)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
         await fetch_rows(
@@ -934,7 +942,7 @@ async def comparison_leaderboard(
             evidence=evidence,
             runs=runs,
             visible_tasks=await visible_benchmark_group_tasks(
-                session, benchmark, principal, slots
+                session, benchmark, principal
             ),
             stored=await benchmark_owner(benchmark).definitions(session),
             partitions=partitions,

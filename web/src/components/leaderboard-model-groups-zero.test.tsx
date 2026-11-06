@@ -84,6 +84,24 @@ it("makes neither a page read nor a subscription when no setup is saved, until a
   await waitFor(() => expect(replica.requests).toHaveLength(1));
 });
 
+it("reads no page when the saved setup holds no groups, past the fallback boundary too", async () => {
+  const { reads } = mount({ replica: pageReplica(() => undefined), saved: { ...summary, groups: [] } });
+  expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
+  expect(reads()).toHaveLength(0);
+});
+
+it("keeps the stored row of a setup holding no groups, so another editor's first group reaches the panel", async () => {
+  const replica = pageReplica(() => stored(SETUP));
+  const { reads, answers } = mount({ replica, saved: { ...summary, groups: [] } });
+  expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
+
+  answers.saved = summary;
+  await act(async () => { replica.publish(() => ({ ...stored(SETUP), computedAt: Date.now() + 60_000 })); });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(reads()).toHaveLength(0);
+});
+
 it("falls back to one REST read past the boundary, and a row arriving later reads nothing more", async () => {
   const replica = pageReplica(() => undefined);
   const { reads } = mount({ replica });

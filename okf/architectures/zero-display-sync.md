@@ -73,9 +73,12 @@ named revision's page is not re-read,
 since the row is the current revision's. Model groups opens with no settings read: `/default`
 names each audience's saved setup (`settings_ids`), so the page subscribes at once, and
 `/summary` carries the saved groups, the visible task count and `settings_id`, which names a first
-save `/default` predates. Analyze reads the same `/summary`. With no setup there is no page read
-and no subscription, and the REST page stays off until the setup is known, because a disabled
-Zero read reports `fallbackReady`. `/settings`, the only one of these that reads the evidence, runs
+save `/default` predates. Analyze reads the same `/summary`, which loads no run or slot rows:
+`visible_benchmark_group_tasks` names the tasks that ran with a subquery, on every path that calls
+it. With no setup there is no page read and no subscription, and the REST page stays off until
+the setup is known, because a disabled Zero read reports `fallbackReady`. A saved setup holding no
+groups reads no page either and keeps its subscription, so a row it still has announces another
+editor's first group. `/settings`, the only one of these that reads the evidence, runs
 once when the editor opens, and the editor mounts on an answer newer than the click. As Standard's
 editor does, an edit or a duplicate takes its group from that answer by `group_id`, because the answer
 carries the save token. A group the answer no longer holds is reported as removed and `/summary` is

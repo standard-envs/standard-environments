@@ -45,7 +45,7 @@ from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_leaderboard import community_scope, creator_scope
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
-    benchmark_group_evidence,
+    benchmark_evidence,
     benchmark_member_families,
     classify_executions,
     group_evidence,
@@ -139,11 +139,9 @@ async def model_group_context(
     """Load one authorized evidence source and the independent saved definitions."""
     if owner.benchmark is not None:
         assert owner.principal is not None
-        evidence, slots, _runs = await benchmark_group_evidence(
-            session, owner.benchmark, owner.principal
-        )
+        evidence = benchmark_evidence(owner.benchmark, owner.principal)
         tasks = await visible_benchmark_group_tasks(
-            session, owner.benchmark, owner.principal, slots
+            session, owner.benchmark, owner.principal
         )
         members: frozenset[tuple[str, str]] | None = await benchmark_member_families(
             session, owner.benchmark

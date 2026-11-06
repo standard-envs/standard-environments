@@ -100,11 +100,11 @@ function activeJobSubjects(page: RunPage | null | undefined): (string | null)[] 
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status)).map((run) => liveSubject.job(run.jobId));
 }
 
-/** The subject that says a list's rows changed: a list filtered to an active status gains
- *  a row when a run moves, which `user_runs:` leaves out and no listed job can announce. */
+/** The subject that says a list changed: a run moving adds a row to a list filtered to an active
+ *  status and reorders one sorted by status, which `user_runs:` leaves out. */
 function runListSubject(devUserId: string, query: RunQuery) {
-  const active = [query.status ?? []].flat().some(isActiveRunStatus);
-  return active ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+  const moves = query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
+  return moves ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
 }
 
 /** One page of the viewer's runs, re-read when their runs change or a listed active run

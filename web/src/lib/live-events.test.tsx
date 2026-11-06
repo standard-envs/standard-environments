@@ -409,6 +409,35 @@ describe("LiveEvents reads", () => {
     expect(reads).toHaveLength(3);
   });
 
+  it("folds every frame heard while waiting on a read it did not start into one read after it", async () => {
+    const reads = await listening();
+    void client.refetchQueries({ queryKey: ["runs"] });
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    reads[1].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+    reads[2].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+  });
+
+  it("still reads once more for a frame during the read that follows the wait", async () => {
+    const reads = await listening();
+    void client.refetchQueries({ queryKey: ["runs"] });
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    reads[1].finish();
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    reads[2].finish();
+    await settled();
+    expect(reads).toHaveLength(4);
+  });
+
   it("reads a key once when two subscribers hear one frame", async () => {
     const reads = heldQuery(["runs"]);
     reads[0].finish();
