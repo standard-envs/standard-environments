@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -67,6 +68,27 @@ class Input(BaseModel):
     """Reject unknown fields rather than silently dropping editorial intent."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def valid_database_text(cls, value: Any) -> Any:
+        """Reject invalid PostgreSQL text, including nested snapshot strings."""
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, str):
+                if "\x00" in item:
+                    raise ValueError("text contains invalid Unicode")
+                try:
+                    item.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("text contains invalid Unicode") from exc
+            elif isinstance(item, dict):
+                pending.extend(item.keys())
+                pending.extend(item.values())
+            elif isinstance(item, (list, tuple)):
+                pending.extend(item)
+        return value
 
 
 def safe_link(value: str) -> bool:
@@ -207,10 +229,17 @@ def table_text(content: Any) -> str:
     return "\n".join(text)
 
 
+def walk_blocks(blocks: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Visit each validated block and its descendants in document order."""
+    for block in blocks:
+        yield block
+        yield from walk_blocks(block.get("children", []))
+
+
 def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
     """Flatten validated blocks to stable identities and plain text."""
     result = {}
-    for block in blocks:
+    for block in walk_blocks(blocks):
         result[block["id"]] = (
             table_text(block.get("content"))
             if block["type"] == "table"
@@ -218,13 +247,12 @@ def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
             if block["type"] != "image"
             else block.get("props", {}).get("caption", "")
         )
-        result.update(block_map(block.get("children", [])))
     return result
 
 
 def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Admit a bounded BlockNote subset with unique IDs and private image references."""
-    if len(json.dumps(blocks).encode()) > 256_000:
+    if len(json.dumps(blocks, ensure_ascii=False).encode("utf-8")) > 256_000:
         raise ValueError("document exceeds 256 KB")
     seen: set[str] = set()
 
@@ -367,7 +395,7 @@ class PageIn(Input):
     @model_validator(mode="after")
     def valid_references(self) -> PageIn:
         """Reject dangling targets, duplicate keys, and excessive source references."""
-        ids = block_map(self.blocks)
+        ids = {block["id"] for block in walk_blocks(self.blocks)}
         if len({t.key for t in self.targets}) != len(self.targets) or any(
             t.block_id is not None and t.block_id not in ids for t in self.targets
         ):
@@ -417,8 +445,14 @@ class DocsCommentIn(Input):
     @model_validator(mode="after")
     def ordered_offsets(self) -> DocsCommentIn:
         """Require both offsets and a nonempty forward selection."""
-        if (self.start is None) != (self.end is None) or (
-            self.start is not None and self.end is not None and self.end <= self.start
+        if (
+            (self.quote is None) != (self.start is None)
+            or (self.start is None) != (self.end is None)
+            or (
+                self.start is not None
+                and self.end is not None
+                and self.end <= self.start
+            )
         ):
             raise ValueError("selection offsets must form an ordered range")
         return self

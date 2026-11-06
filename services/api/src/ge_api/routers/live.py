@@ -16,12 +16,15 @@ from ge_api.deps import CurrentUser, get_services
 from ge_api.services.live_changes import (
     BATCH_SECONDS,
     live_wakes,
+    privileged_subjects,
     readable_subjects,
     refresh_privileged_subjects,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import IdentityUnavailable, Principal
 
 router = APIRouter(prefix="/live", tags=["live"])
+_AUTH_RETRY_SECONDS = 30.0
+_AUTH_RETRY_MAX_SECONDS = 120.0
 
 
 @router.get("/stream")
@@ -42,44 +45,210 @@ async def stream_changes(
 
     async def current_principal(user_id: str) -> Principal | None:
         """Reauthenticate the presented credential for the original account."""
-        current = await get_services(request).identity.authenticate(headers)
+        identity = get_services(request).identity
+        authenticate = getattr(
+            identity, "authenticate_for_stream", identity.authenticate
+        )
+        current = await authenticate(headers)
         return current if current is not None and current.user_id == user_id else None
 
     async def frames() -> AsyncIterator[str]:
-        """Clear each wake before reading changes, so a notice mid-frame is kept;
-        after a frame, hold `BATCH_SECONDS`, so a burst costs one re-read a second."""
+        """Deliver public wakes and heartbeats during privileged verification."""
         with live_wakes.subscribe(subjects) as live:
-            async with factory() as db:
-                current = await refresh_privileged_subjects(
-                    db, principal, live.subjects, current_principal
-                )
-            revoked = current is None or (bool(subjects) and not current)
-            live_wakes.restrict(live, current or frozenset())
-            yield f"event: ready\ndata: {json.dumps(sorted(live.subjects))}\n\n"
-            while not await request.is_disconnected():
-                await live.wake.wait()
-                live.wake.clear()
-                changed, resync, heartbeat = live.take()
-                if changed or resync:
-                    if not revoked:
+
+            async def reauthenticate() -> frozenset[str] | None:
+                """Retry unavailable identity checks with bounded failure backoff."""
+                delay = _AUTH_RETRY_SECONDS
+                while True:
+                    try:
                         async with factory() as db:
-                            current = await refresh_privileged_subjects(
+                            return await refresh_privileged_subjects(
                                 db, principal, live.subjects, current_principal
                             )
-                        revoked = current is None or (bool(subjects) and not current)
+                    except IdentityUnavailable:
+                        await asyncio.sleep(delay)
+                        delay = min(delay * 2, _AUTH_RETRY_MAX_SECONDS)
+
+            async def current_account() -> Principal | None:
+                """Check the admitted account independently of credential discovery."""
+                current = await get_services(request).identity.principal_for(
+                    principal.user_id
+                )
+                return (
+                    current
+                    if current is not None and current.user_id == principal.user_id
+                    else None
+                )
+
+            auth: asyncio.Task[frozenset[str] | None] | None = asyncio.create_task(
+                reauthenticate()
+            )
+            account: asyncio.Task[Principal | None] | None = None
+            check_account = bool(privileged_subjects(subjects))
+            public_pending: set[str] = set()
+            public_active: set[str] = set()
+            public_pending_resync = public_active_resync = False
+            deferred_public_resync = False
+            wake: asyncio.Task[bool] | None = None
+            batch: asyncio.Task[None] | None = None
+            initial = True
+            ready = False
+            limited_ready = False
+            pending: set[str] = set()
+            active: set[str] = set()
+            pending_resync = active_resync = False
+            try:
+                while not await request.is_disconnected():
+                    wake = asyncio.create_task(live.wake.wait())
+                    waits: set[asyncio.Task] = {wake}
+                    if auth is not None:
+                        waits.add(auth)
+                    if account is not None:
+                        waits.add(account)
+                    if batch is not None:
+                        waits.add(batch)
+                    done, _ = await asyncio.wait(
+                        waits, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if batch is not None and batch in done:
+                        batch.result()
+                        batch = None
+                    if wake not in done:
+                        wake.cancel()
+                        await asyncio.gather(wake, return_exceptions=True)
+                    changed: list[str] = []
+                    resync = heartbeat = False
+                    if wake in done:
+                        live.wake.clear()
+                        changed, resync, heartbeat = live.take()
+                    wake = None
+                    private = privileged_subjects(live.subjects)
+                    public = set(changed) - private
+                    pending.update(set(changed) & private)
+                    if check_account or batch is not None:
+                        public_pending.update(public)
+                        public.clear()
+                    else:
+                        public.update(public_pending)
+                        public_pending.clear()
+                    public_resync = resync and bool(live.subjects - private)
+                    if check_account:
+                        public_pending_resync |= public_resync
+                        public_resync = False
+                    pending_resync |= resync and bool(private)
+                    messages: list[str] = []
+                    ready_before_auth = ready
+                    if auth is not None and auth in done:
+                        current = auth.result()
+                        auth = None
                         live_wakes.restrict(live, current or frozenset())
-                    changed = [
-                        subject for subject in changed if subject in live.subjects
-                    ]
-                if resync and not revoked:
-                    yield "event: resync\ndata: {}\n\n"
-                elif changed:
-                    yield f"data: {json.dumps(changed)}\n\n"
-                    await asyncio.sleep(BATCH_SECONDS)
-                elif heartbeat:
-                    # A stale private wake is not a heartbeat; only the shared timer
-                    # requests one, even when it arrived during an account lookup.
-                    yield "event: heartbeat\ndata: {}\n\n"
+                        pending.intersection_update(live.subjects)
+                        if initial:
+                            initial = False
+                            if not ready or limited_ready:
+                                admitted = json.dumps(sorted(live.subjects))
+                                messages.append(f"event: ready\ndata: {admitted}\n\n")
+                                ready = True
+                                limited_ready = False
+                        else:
+                            active.intersection_update(live.subjects)
+                            if active_resync and live.subjects:
+                                messages.append("event: resync\ndata: {}\n\n")
+                                deferred_public_resync = False
+                            elif active:
+                                if batch is not None:
+                                    pending.update(active)
+                                else:
+                                    public.update(active)
+                            active.clear()
+                            active_resync = False
+                        public.intersection_update(live.subjects)
+                        public_resync &= bool(live.subjects)
+                        public_pending.intersection_update(live.subjects)
+                        public_active.intersection_update(live.subjects)
+                    if account is not None and account in done:
+                        current_account_principal = account.result()
+                        account = None
+                        if current_account_principal is None:
+                            messages.clear()
+                            public.clear()
+                            public_resync = False
+                            ready = ready_before_auth
+                            live_wakes.restrict(live, frozenset())
+                            pending.clear()
+                            active.clear()
+                            public_pending.clear()
+                            public_active.clear()
+                            public_pending_resync = public_active_resync = False
+                            deferred_public_resync = False
+                            if auth is not None:
+                                auth.cancel()
+                                await asyncio.gather(auth, return_exceptions=True)
+                                auth = None
+                            if not ready or limited_ready:
+                                messages.append("event: ready\ndata: []\n\n")
+                                ready = True
+                                limited_ready = False
+                        else:
+                            if batch is not None:
+                                public_pending.update(public_active & live.subjects)
+                            else:
+                                public.update(public_active & live.subjects)
+                            if public_active_resync and live.subjects:
+                                deferred_public_resync = True
+                            public_active.clear()
+                            public_active_resync = False
+                    if (
+                        check_account
+                        and account is None
+                        and batch is None
+                        and (public_pending or public_pending_resync)
+                    ):
+                        public_active, public_pending = public_pending, set()
+                        public_active_resync, public_pending_resync = (
+                            public_pending_resync,
+                            False,
+                        )
+                        account = asyncio.create_task(current_account())
+                    if not ready and (
+                        heartbeat
+                        or public
+                        or public_active
+                        or public_resync
+                        or public_active_resync
+                    ):
+                        safe = live.subjects - privileged_subjects(live.subjects)
+                        messages.append(
+                            f"event: ready\ndata: {json.dumps(sorted(safe))}\n\n"
+                        )
+                        ready = limited_ready = True
+                    if auth is None and batch is None and (pending or pending_resync):
+                        active, pending = pending, set()
+                        active_resync, pending_resync = pending_resync, False
+                        auth = asyncio.create_task(reauthenticate())
+                    if heartbeat:
+                        messages.append("event: heartbeat\ndata: {}\n\n")
+                    if deferred_public_resync and (
+                        heartbeat or (auth is None and not pending_resync)
+                    ):
+                        public_resync = True
+                        deferred_public_resync = False
+                    if public_resync:
+                        messages.append("event: resync\ndata: {}\n\n")
+                    elif public:
+                        messages.append(f"data: {json.dumps(sorted(public))}\n\n")
+                    for message in messages:
+                        yield message
+                        if message.startswith("data:") and BATCH_SECONDS > 0:
+                            batch = asyncio.create_task(asyncio.sleep(BATCH_SECONDS))
+            finally:
+                tasks = [
+                    task for task in (wake, auth, account, batch) if task is not None
+                ]
+                for task in tasks:
+                    task.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
     return StreamingResponse(
         frames(),
