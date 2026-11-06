@@ -261,20 +261,6 @@ def walk_blocks(blocks: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         yield from walk_blocks(block.get("children", []))
 
 
-def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
-    """Flatten validated blocks to stable identities and plain text."""
-    result = {}
-    for block in walk_blocks(blocks):
-        result[block["id"]] = (
-            table_text(block.get("content"))
-            if block["type"] == "table"
-            else inline_text(block.get("content", []))
-            if block["type"] != "image"
-            else block.get("props", {}).get("caption", "")
-        )
-    return result
-
-
 def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Admit a bounded BlockNote subset with unique IDs and private image references."""
     if len(json.dumps(blocks, ensure_ascii=False).encode("utf-8")) > 256_000:

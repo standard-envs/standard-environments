@@ -259,6 +259,22 @@ def test_unicode_document_limit_counts_utf8_bytes():
     assert document.blocks[0]["content"][0]["text"] == "é" * 50_000
 
 
+@pytest.mark.parametrize("title", [" ", "\t\n"])
+def test_page_title_requires_non_whitespace_text(title):
+    """Page snapshots reject titles with no visible text."""
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title=title)
+    assert PageIn(slug="guide", title=" A ").title == " A "
+
+
+def test_page_source_reference_length_boundary():
+    """A reference can contain 1000 characters but no more."""
+    ref = "x" * 1000
+    assert PageIn(slug="guide", title="Guide", source_refs=[ref]).source_refs == [ref]
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", source_refs=[ref + "x"])
+
+
 @pytest.mark.parametrize("field", ["title", "blocks", "source_refs"])
 def test_snapshot_rejects_nested_postgres_invalid_text(field):
     """Text and JSON array fields reject NUL before reaching PostgreSQL."""
