@@ -1296,6 +1296,12 @@ def test_catalog_runtime_file_reaches_final_gate_routing():
             1,
         ),
         (
+            "infra/check.sh",
+            "while true; do delay=$(( $(sleep 1) + 1 )); done\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
             "infra/compose.yaml",
             "command: [sh, -c, 'while true; do sleep 5; done']\n",
             "shell-loop-sleep",
@@ -1326,6 +1332,13 @@ def test_catalog_runtime_file_reaches_final_gate_routing():
             "      test: [CMD, curl, /ready]\n      interval: 30s\n",
             "healthcheck",
             1,
+        ),
+        (
+            "infra/compose.yaml",
+            "services:\n  web:\n    healthcheck:\n"
+            "      test: [CMD, curl, /ready]\n      disable: true\n",
+            "healthcheck",
+            0,
         ),
     ],
 )
