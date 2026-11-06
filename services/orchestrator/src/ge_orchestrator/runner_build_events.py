@@ -73,7 +73,7 @@ def build_notice(message: Any, config: RunnerCloudBuildSettings) -> BuildNotice 
         tags = [tag for tag in build.get("tags", []) if parse_build_tag(tag)]
         if len(tags) == 1:
             return {"tag": tags[0], "build_id": build_id, "status": status}
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
     return None
 
@@ -150,6 +150,9 @@ class BuildEvents:
 
     async def handle(self, message: Any, config: RunnerCloudBuildSettings) -> None:
         """Coalesce valid hints for local owners and acknowledge without storage."""
+        if not self._registered:
+            message.ack()
+            return
         notice = build_notice(message, config)
         if notice is not None and notice["tag"] in self._registered:
             tag = notice["tag"]
@@ -283,11 +286,12 @@ class BuildEvents:
 
             def subscribe(recovery: bool) -> Any:
                 """Keep lower-trust delivery memory separate from provider callbacks."""
+                # The required build-account publisher is untrusted; bound each stream.
                 return client.subscribe(
                     path + ("-recovery" if recovery else ""),
                     partial(receive, recovery=recovery),
                     flow_control=FlowControl(
-                        max_messages=1 if recovery else 100,
+                        max_messages=1,
                         max_bytes=1024 * 1024,
                     ),
                     await_callbacks_on_shutdown=True,

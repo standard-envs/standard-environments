@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T09:38:42Z"
+  kind: reread
+  status: pass
+  method: "Read the runner build notification passage against BuildEvents.handle, consume and recovery wake handling; the rest of this runbook was not re-read."
+  details: "Provider and recovery use separate one-message flow control; idle provider messages are acknowledged without parsing. The build identity can flood its topic and delay provider notices; no deployment or IAM activation is claimed."

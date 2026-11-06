@@ -259,6 +259,32 @@ async def test_unknown_provider_status_cannot_wake_an_owner(config):
     message.ack.assert_called_once()
 
 
+async def test_deeply_nested_provider_payload_is_acknowledged(config):
+    """A deeply nested message is dropped without blocking subscriber capacity."""
+    events = module.BuildEvents()
+    events.register(TAG)
+    message = notice(config)
+    message.data = b'{"nested":' + b"[" * 20000 + b"0" + b"]" * 20000 + b"}"
+    await events.handle(message, config)
+    message.ack.assert_called_once()
+    message.nack.assert_not_called()
+    assert not events._waiters and events._provider_timer is None
+
+
+async def test_idle_provider_message_is_acknowledged_without_decoding(
+    config, monkeypatch
+):
+    """An idle signer does not parse publisher-controlled messages."""
+    events = module.BuildEvents()
+    decode = MagicMock(side_effect=AssertionError("decoded while idle"))
+    monkeypatch.setattr(module, "build_notice", decode)
+    message = notice(config)
+    await events.handle(message, config)
+    message.ack.assert_called_once()
+    message.nack.assert_not_called()
+    decode.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "field,value",
     [("deployment", "staging"), ("project", "foreign-project"), ("type", "unknown")],
@@ -519,10 +545,9 @@ async def test_per_host_subscription_and_single_process_lock(
         recovery = client.subscribe.call_args_list[1]
         assert recovery.args[0].endswith("runner-events-existing-host-recovery")
         assert recovery.kwargs["flow_control"].max_messages == 1
-        assert (
-            client.subscribe.call_args_list[0].kwargs["flow_control"].max_messages
-            == 100
-        )
+        provider_flow = client.subscribe.call_args_list[0].kwargs["flow_control"]
+        assert provider_flow.max_messages == 1
+        assert provider_flow.max_bytes == recovery.kwargs["flow_control"].max_bytes
         forged = notice(config)
         forged.attributes.update(
             type="ge.runner-build.reconcile", deployment="prod", project=config.project

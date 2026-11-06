@@ -66,7 +66,9 @@ followed by a crash cannot lose the generation-fenced intent. Shared repair
 wakes only active owners, with at most one recovery wake per signer every 300
 seconds regardless of publisher-provided identities. Recovery callbacks neither
 parse build status nor write GCS sidecars. Each stream has separate flow control;
-recovery permits one outstanding message. An early hint remains pending until
+each permits one outstanding message. The build account can flood its host topic,
+delaying notices and incurring Pub/Sub costs; separate recovery still serves active
+owners. An early hint remains pending until
 the next admission deadline; its one-shot timer ends after that received batch.
 Idle recovery creates no timer or reads. With the default worker schedule,
 a missed notice is repaired within 300 seconds plus delivery/provider latency

@@ -925,8 +925,10 @@ every 300 seconds by default on the separate `ge-runner-build-recovery` topic.
 The worker can publish only to recovery. Cloud Build and the configured build
 service account can publish to that host's topic. Provider hints coalesce into
 at most one active-owner wake per 300 seconds, with no idle reads or sidecars.
-The same signer preflights both subscriptions and consumes recovery with one
-outstanding message. Recovery never parses build status or writes sidecars;
+The same signer preflights both subscriptions and permits one outstanding message
+per stream. The build account can flood its host topic and delay provider notices;
+the separate recovery stream still serves active owners. Recovery never parses
+build status or writes sidecars;
 one fixed window coalesces all publisher tuples into at most one active-owner
 wake every 300 seconds. An early hint stays pending on one one-shot deadline;
 that callback never reschedules itself. Idle recovery creates no timer or reads.
