@@ -8,6 +8,11 @@ import { BenchmarkCache, setBenchmarkCache } from "./client";
 import { cacheableKey, FRESH_MS } from "./protocol";
 
 const CacheContext = createContext<BenchmarkCache | null>(null);
+type CacheStatus = "loading" | "ready" | "identity-changed";
+const CacheStatusContext = createContext<CacheStatus>("ready");
+
+/** Read the cache gate state without exposing stale identity-scoped data. */
+export function useBenchmarkCacheStatus(): CacheStatus { return useContext(CacheStatusContext); }
 
 /** Observe invalidation requests that may target snapshots absent from the in-memory query cache. */
 function observeInvalidation(client: QueryClient, invalidate: () => Promise<void>): () => void {
@@ -40,7 +45,7 @@ export function accessFailure(error: unknown): boolean {
 }
 
 /** Persist approved read models and broadcast invalidation after the verified identity is available. */
-export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
+export function BenchmarkCacheProvider({ children, shell = false }: { children: ReactNode; shell?: boolean }) {
   const { identity, isDevelopment } = useIdentity();
   const client = useQueryClient();
   const scope = JSON.stringify([identity.userId, identity.role, identity.canReview]);
@@ -63,10 +68,24 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
       cache?.close(); cache = null; setBenchmarkCache(null);
       if (alive && !identityBlocked) setReady({ scope, cache: null });
     };
+    /** Fail closed as soon as another tab reports a different account. */
+    const blockIdentity = () => {
+      if (!alive || identityBlocked) return;
+      identityBlocked = true;
+      setBenchmarkCache(null);
+      void client.cancelQueries({ predicate: /** Stop private benchmark reads. */ (query) => benchmarkKey(query.queryKey) });
+      client.removeQueries({ predicate: /** Remove private benchmark results. */ (query) => benchmarkKey(query.queryKey) });
+      cache?.close(); cache = null;
+      setIdentityChanged(true);
+    };
     /** Open verified identity storage and connect query and cross-tab events. */
     const setup = async () => {
       const local = getSnapshot();
       if (isDevelopment && (local.userId !== identity.userId || local.role !== identity.role || local.canReview !== identity.canReview)) return;
+      channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
+      if (channel) channel.onmessage = /** Block old-account content even while cache opening is pending. */ (event) => {
+        if (event.data.identity && event.data.scope !== scope) blockIdentity();
+      };
       let changed = false;
       if (typeof Worker !== "undefined" && navigator.locks) {
         try {
@@ -74,10 +93,9 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
           changed = await cache.open();
         } catch { disableCache(); }
       }
-      if (!alive) { cache?.close(); return; }
+      if (!alive || identityBlocked) { cache?.close(); return; }
       setIdentityChanged(false);
       setBenchmarkCache(cache);
-      channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
       const originalInvalidate = client.invalidateQueries;
       /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
       const invalidate = async (remote: boolean) => {
@@ -116,12 +134,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
       if (channel) channel.onmessage = (event) => {
         if (event.data.identity) {
           if (event.data.scope !== scope) {
-            identityBlocked = true;
-            setBenchmarkCache(null);
-            void client.cancelQueries({ predicate: (query) => benchmarkKey(query.queryKey) });
-            client.removeQueries({ predicate: (query) => benchmarkKey(query.queryKey) });
-            cache?.close(); cache = null;
-            setIdentityChanged(true);
+            blockIdentity();
           }
           return;
         }
@@ -153,9 +166,10 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
       client.removeQueries({ predicate: (query) => benchmarkKey(query.queryKey) });
     };
   }, [scope, client, isDevelopment, identity.userId, identity.role, identity.canReview]);
-  if (identityChanged) return <div className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={() => window.location.reload()}>Reload</button></div>;
-  if (ready?.scope !== scope) return <p className="p-4 text-muted">Loading benchmarks…</p>;
-  return <CacheContext.Provider value={ready?.scope === scope ? ready.cache : null}>{children}</CacheContext.Provider>;
+  if (!shell && identityChanged) return <div className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={() => window.location.reload()}>Reload</button></div>;
+  if (!shell && ready?.scope !== scope) return <p className="p-4 text-muted">Loading benchmarks…</p>;
+  const status: CacheStatus = identityChanged ? "identity-changed" : ready?.scope === scope ? "ready" : "loading";
+  return <CacheStatusContext.Provider value={status}><CacheContext.Provider value={status === "ready" ? ready!.cache : null}>{children}</CacheContext.Provider></CacheStatusContext.Provider>;
 }
 
 /** Restore only the requested result, keeping the persistent cache out of main-thread memory. */

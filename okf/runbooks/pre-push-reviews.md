@@ -12,8 +12,14 @@ sources:
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
   - "scripts/import_cache.py"
+  - "scripts/coverage_map.py"
+  - "scripts/lanes/bounded_suite.py"
+  - "cli/tests/test_bounded_suite.py"
+  - "cli/tests/test_coverage_map.py"
   - "cli/tests/test_prepush_scope.py"
   - ".githooks/pre-push"
+  - "scripts/suite_lock.py"
+  - "cli/tests/test_prepush_queue.py"
   - "CLAUDE.md"
   - "AGENTS.md"
   - "scripts/watch_pr.py"
@@ -134,7 +140,15 @@ Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection through its
 own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
 of plain pytest processes on four lanes within 4 GB and four cores, each lane under
-an xdist worker identity and so on its own fresh worker database. A chunk never
+an xdist worker identity and so on its own fresh worker database.
+
+Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Host suite serialization and lane budgets are unchanged.
+
+An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrency;
+`GE_TEST_MAX_LANES=1 git push` runs the selected gate serially, retaining each lane's
+1 GB memory and one-core allowance.
+Invalid caps fail before execution, and a cap above the budget cannot add lanes.
+The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its

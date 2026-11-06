@@ -1,0 +1,116 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:21:57Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA command/transcript stream, runtime lifecycle and compute metering sections plus main-vm Task QA callback section against broker routes, timerless command registry, PostgreSQL migration, client deadlines and usage backfill. Other sections were not re-read."
+  details: "Capability GET events commands, commit-time command/auth hints, idle keepalives without DB reads, listener availability, terminal timing and producer-first runtime rollout."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:21:57Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA command/transcript stream, runtime lifecycle and compute metering sections plus main-vm Task QA callback section against broker routes, timerless command registry, PostgreSQL migration, client deadlines and usage backfill. Other sections were not re-read."
+  details: "Capability GET events commands, commit-time command/auth hints, idle keepalives without DB reads, listener availability, terminal timing and producer-first runtime rollout."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named notes for Task QA runtime command paths, runtime_commands, command_revision and /events. These notes were named through Task QA documentation or shared generated OpenAPI; their other sections were not re-read. Actual runtime and deployment callback changes are documented and directly attested in Task QA and main-vm."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA runtime command, authorization, lifecycle and metering paragraphs plus main-vm callback section against scoped PostgreSQL producers, existing-read context reference collection, listener disconnect availability, broker deadlines and backfill. Other sections were not re-read."
+  details: "Command hints remain durable; every authorization hint targets current or historical source IDs. Existing streams reauthorize once on LISTEN loss; new connections return 503 before DB access. Producer-first deployment and legacy runtime drain remain required."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T17:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA runtime command, authorization, lifecycle and metering paragraphs plus main-vm callback section against scoped PostgreSQL producers, existing-read context reference collection, listener disconnect availability, broker deadlines and backfill. Other sections were not re-read."
+  details: "Command hints remain durable; every authorization hint targets current or historical source IDs. Existing streams reauthorize once on LISTEN loss; new connections return 503 before DB access. Producer-first deployment and legacy runtime drain remain required."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T18:21:08Z"
+  kind: reread
+  status: pass
+  method: "Read updated Codex Stop and runtime rollout paragraphs against conversation.py turn/start/interrupt lifecycle and deploy.yml main-VM report before plugin-run image activation. Re-read only those changed sections; other sections were not re-read."
+  details: "Codex retains Stop through native start acknowledgement, completion already observed wins, and terminal/failed/cancelled starts clear pending intent. Real JSON-RPC barrier regression fails before and passes after. Deployment wording describes activation order rather than image-build order."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T18:21:08Z"
+  kind: reread
+  status: pass
+  method: "Read updated Codex Stop and runtime rollout paragraphs against conversation.py turn/start/interrupt lifecycle and deploy.yml main-VM report before plugin-run image activation. Re-read only those changed sections; other sections were not re-read."
+  details: "Codex retains Stop through native start acknowledgement, completion already observed wins, and terminal/failed/cancelled starts clear pending intent. Real JSON-RPC barrier regression fails before and passes after. Deployment wording describes activation order rather than image-build order."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T20:50:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA runtime commands, authorization, native Stop readiness, claim lifetime and terminal usage paragraphs, plus the Task QA backfill paragraph in compute-usage-metering, against the changed client, adapters, migration, command registry and backfill code. Other note sections and provider/live behavior were not re-verified."
+  details: "Targeted identity mapping and deletion hints, overlapping stream subject union, native start barriers, healthy-frame error reset, claim ownership across idle and lifetime expiry, and current-generation launch evidence/start preservation. Focused old-source failures and candidate regressions are recorded in .notes/qa-review."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T20:50:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA runtime commands, authorization, native Stop readiness, claim lifetime and terminal usage paragraphs, plus the Task QA backfill paragraph in compute-usage-metering, against the changed client, adapters, migration, command registry and backfill code. Other note sections and provider/live behavior were not re-verified."
+  details: "Targeted identity mapping and deletion hints, overlapping stream subject union, native start barriers, healthy-frame error reset, claim ownership across idle and lifetime expiry, and current-generation launch evidence/start preservation. Focused old-source failures and candidate regressions are recorded in .notes/qa-review."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T20:50:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these two dependency notes for command, SSE, /next, interrupt, usage, heartbeat and deadline; no matches. Their remaining sections were not re-read. The changed runtime and metering passages are documented and directly attested in task-qa and compute-usage-metering."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/polling-task-qa-commands"
+  at: "2026-11-05T20:50:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these two dependency notes for command, SSE, /next, interrupt, usage, heartbeat and deadline; no matches. Their remaining sections were not re-read. The changed runtime and metering passages are documented and directly attested in task-qa and compute-usage-metering."

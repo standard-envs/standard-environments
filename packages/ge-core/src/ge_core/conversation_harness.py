@@ -1,5 +1,6 @@
 """The native conversation contract shared by plugin adapters."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any, Protocol
 
@@ -11,6 +12,8 @@ class ConversationHarness(Protocol):
 
     usage: dict[str, Any]
     thread_id: str | None
+    #: Set after native start acceptance; clear before another turn can begin.
+    turn_ready: asyncio.Event
 
     async def open(
         self,

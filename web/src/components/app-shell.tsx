@@ -14,6 +14,7 @@ import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
+import { useBenchmarkCacheStatus } from "@/lib/benchmark-cache/provider";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock, isDocsEditorRoute, useDocsNarrow } from "@/components/docs/docs-dock";
@@ -23,7 +24,14 @@ import { SITE_NAME } from "@/lib/site";
 
 /** Share documentation state across the header, reader and app routes. */
 export function AppShell({ children }: { children: ReactNode }) {
-  return <DocsProvider><ShellContent>{children}</ShellContent></DocsProvider>;
+  const cacheStatus = useBenchmarkCacheStatus();
+  if (cacheStatus === "identity-changed") return <AccountChangedShell />;
+  return <DocsProvider><ShellContent>{cacheStatus === "loading" ? <p className="p-4 text-muted">Loading benchmarks…</p> : children}</ShellContent></DocsProvider>;
+}
+
+/** Keep role-neutral navigation available until the account is reverified. */
+function AccountChangedShell() {
+  return <div className="app-atmosphere grid h-screen grid-rows-[auto_1fr]"><header className="flex h-[62px] items-center gap-4 border-b border-border px-4"><Link href={DEFAULT_APP_PATH}>{SITE_NAME.toLowerCase()}</Link><nav className="flex gap-4"><Link href="/tasks">Tasks</Link><Link href="/benchmarks">Benchmarks</Link></nav></header><main className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={/** Reverify the account through the normal page load. */ () => window.location.reload()}>Reload</button></main></div>;
 }
 
 /** Render the persistent app navigation and its documentation dock. */

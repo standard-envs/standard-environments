@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-polling-task-qa-commands"
+  at: "2026-11-05T23:10:35Z"
+  kind: reread
+  status: pass
+  method: "Read only original conversion group 3 against Broker.wait_command, the runtime command SSE handler and short next claim. Group 12 transcript-settlement polling and browser stream polling remain separate. Other note sections were not re-verified."
+  details: "New runtimes receive idle work and Stop over the command stream while preserving the short idempotent claim; wire keepalives read no database. Older running runtimes drain under their existing protocol."

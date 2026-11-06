@@ -43,6 +43,18 @@ beforeEach(/** Reset editor fixtures before each test. */ () => {
 afterEach(/** Release editor fixtures after each test. */ () => vi.useRealTimers());
 
 describe("documentation editor", /** Group documentation editor checks. */ () => {
+  it("retries the complete draft hierarchy after a list request fails", /** Keep editing gated until the full hierarchy succeeds. */ async () => {
+    api.fetchDocsPages.mockRejectedValueOnce(new Error("Hierarchy unavailable"));
+    render(<DocsEditorVisual slug="guide" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Hierarchy unavailable");
+    const priorSignal = api.fetchDocsPages.mock.calls[0]![1] as AbortSignal;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(priorSignal.aborted).toBe(true);
+    expect(await screen.findByDisplayValue("Guide")).toBeVisible();
+    expect(api.fetchDocsPage).toHaveBeenCalledTimes(2);
+    expect(api.fetchDocsPages).toHaveBeenCalledTimes(2);
+  });
+
   it("returns to the original workspace after canonicalizing the editor URL", /** Retain the app query, fragment and selected passage. */ async () => {
     const target = "/benchmarks?q=final-docs-walk&docs=guide&docsBlock=intro#results";
     window.history.replaceState(null, "", `/docs/guide/edit?${new URLSearchParams({ returnTo: target })}`);

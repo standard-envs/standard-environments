@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-06T03:37:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the proof-patcher installation paragraph against applyAuthEventsProofPatch and its strict source, marker and prior-patch checks; other note sections were not reread. Reconstructed all six pristine sources from the prior patch and verified their pinned SHA-256 hashes. The documented generated JavaScript parses and its comment-stripped emitted code matches the prior patch; this does not attest hosted behavior."
+  details: "Document generated proof callbacks and the reinstall boundary between patch revisions."

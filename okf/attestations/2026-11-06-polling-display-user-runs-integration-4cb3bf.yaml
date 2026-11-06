@@ -1,0 +1,7 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/polling-display-user-runs-integration"
+  at: "2026-11-06T07:06:33Z"
+  kind: reread
+  status: pass
+  method: "Read the display queue and listener passages against its migration and Worker/main migration chain, and checked the affected queue and upgrade paths. Other sections and deployment were not reverified."
+  details: "Display revision 5dc8b3a74e90 follows Worker 6b after user-runs 8494."

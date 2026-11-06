@@ -57,6 +57,7 @@ class AgyConversation:
         self.usage: dict[str, Any] = {}
         self.native_usage: dict[str, int] = {}
         self.active = False
+        self.turn_ready = asyncio.Event()
         self.interrupted = False
         self.effort: str | None = None
         self.epoch: str | None = None
@@ -172,6 +173,13 @@ class AgyConversation:
         try:
             while line := await self.process.stdout.readline():
                 event = json.loads(line)
+                if (
+                    isinstance(event, dict)
+                    and event.get("event") == "result"
+                    and isinstance(event.get("result"), dict)
+                    and event.get("conversation_id") in (None, self.thread_id)
+                ):
+                    self.active = False
                 await shielded_thread(_append_trace, stream, line)
                 if isinstance(event, dict):
                     await self.events.put(event)
@@ -347,6 +355,7 @@ class AgyConversation:
             ).encode()
         )
         await self.process.stdin.drain()
+        self.turn_ready.set()
         text_step: int | None = None
         has_text = False
         try:
@@ -410,6 +419,7 @@ class AgyConversation:
                     }
                     return
         finally:
+            self.turn_ready.clear()
             self.active = False
             self.epoch = None
             await self._cancel_tools()

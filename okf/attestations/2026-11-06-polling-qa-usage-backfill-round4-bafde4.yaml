@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/feat-polling-task-qa-commands"
+  at: "2026-11-06T00:44:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA backfill section against backfill_task_qa, the attempt key and record launch and close paths; other sections were not re-verified."
+  details: "The eligible-session query joins the recorded start for the same generation attempt key; launch and close fallback and eligibility are unchanged."

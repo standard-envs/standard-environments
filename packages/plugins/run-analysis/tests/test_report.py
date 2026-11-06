@@ -265,6 +265,19 @@ def test_new_execution_makes_the_task_its_group_and_the_master_out_of_date(analy
     assert [p for p in printed["problems"] if p.startswith("SUMMARY.md")]
 
 
+def test_a_task_analysis_edited_after_its_group_brief_is_repaired_by_the_groups_and_master_steps(analyzed, out, capsys):
+    """One helper's late edit stales the group's marker; the steps' repair path clears the check."""
+    write_all_reports(out, capsys)
+    assert report("finish", out, capsys)[0] == 0
+    attempt = next((out / "sections").rglob("attempt-1.md"))
+    attempt.write_text(attempt.read_text() + "\nCorrected after the group report was written.\n")
+    code, printed = report("finish", out, capsys)
+    stale = [p for p in printed["problems"] if p.startswith("sections/")]
+    assert code == 1 and stale and all(p.endswith("built from older task analyses") for p in stale)
+    briefs, master = write_all_reports(out, capsys)
+    assert briefs and master and report("finish", out, capsys)[0] == 0
+
+
 def test_final_check_fails_when_a_group_has_an_analysis_but_no_summary(analyzed, out, capsys):
     """Final check fails when a group has an analysis but no summary."""
     write_all_reports(out, capsys)

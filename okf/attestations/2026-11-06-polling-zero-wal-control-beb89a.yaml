@@ -1,0 +1,6 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/feat-polling-zero-events"
+  at: "2026-11-06T01:09:08Z"
+  kind: reread
+  status: pass
+  method: "Read the same-group revocation paragraph against rawClient, assertWithheldAfter, received and their blocked-control regression. Later denied and disabled writes now reach a separate allowed user before checking revoked raw wire buffers and decoded patches. The ordering mutation failed the intended check, ten focused Node tests and project/proof TypeScript checks passed, and the isolated group proof passed with two busy-send barrier entrants; private PostgreSQL was stopped afterward. Callback declarations have JSDoc. Earlier TypeScript CLI/config invocation errors are setup failures, not behavioral red evidence. No full cache, production timer removal, deployment or live application acceptance is attested."

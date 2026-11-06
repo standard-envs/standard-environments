@@ -209,7 +209,9 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
   plugin's own check (`check.json`). A separate grader environment, built from the last step's
   `tests/` alone so the hidden criteria never reach the analyst, then runs `rubric/finish.py`:
   - no `check.json`: no reward, and Harbor counts an error;
-  - a failed check: 0.0 on every dimension, with no judge called;
+  - no `SUMMARY.md`: 0.0 on every dimension, with no judge called. Any report that exists goes to
+    the judges and earns at least half the reward from hazards alone, however little it holds, so
+    read `check` beside the reward;
   - otherwise Reward Kit grades one workspace (the report, its run files and, for a keyed case,
     the hidden criteria) with one judge, the claude-code, codex, agy or fx agent the run picks, in seven
     sessions: analysis, evidence, recommendations and synthesis once each, and hazards three times
@@ -261,10 +263,17 @@ grader timeouts and sizes, at most 3 suggestions per page, `ra_plan`'s byte and 
 ### Known gaps (2026-11-05)
 
 - **Single verdicts that zero a dimension.** A flagged `guard` criterion zeroes its whole quality
-  dimension (Reward Kit's `guard = "penalize"`, as in the benchmark-builder evals), and a failed
-  plugin check scores 0.0 with no judge, as the code-review evals do for a missing findings file.
+  dimension (Reward Kit's `guard = "penalize"`, as in the benchmark-builder evals), and a trial
+  with no report scores 0.0 with no judge, as the code-review evals do for a missing findings
+  file. A failed plugin check is recorded as `check` beside the reward and no longer replaces it.
   The earlier steps' checks are 1.0 or 0.0 but never count. Until dataset 0.12.0 any one -1.0
   hazard also floored the trial to 0.0: 31 of the 54 baseline trials of group `d37c6bc7`.
+- **The app still refuses a report that fails its check.** `plugin.toml`'s `check`
+  (`ra_report.py finish --partial`) can fail on a group file older than its task analyses, a
+  missing group file or an input integrity mismatch, and `plugin_exec.final_check` then stores no
+  report. Skill steps 4 and 8 now rebuild a stale or missing group file before that check, but the
+  eval judges any report the app would refuse: read `check` beside the reward. Publishing past a
+  stale marker would also let a group report from an earlier analysis through.
 - **Regrades write 0.0 for the earlier steps' checks**, as above, and still need the agent's
   4-CPU container to replay them.
 - **The grader's Reward Kit wheel is stale.** `evals/generator/rubric/vendor/` still holds the

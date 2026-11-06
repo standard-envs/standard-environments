@@ -79,7 +79,7 @@ it("follows a manually selected credentials guide to Settings when Scroll to sel
   await screen.findByRole("heading", { name: "Custom guide" });
   fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
   fireEvent.click(screen.getByRole("link", { name: "Credentials/account setup" }));
-  await waitFor(/** Wait for navigation to the accepted draft. */ () => expect(requests.push).toHaveBeenCalledWith("/settings?docs=credentials"));
+  await waitFor(/** Wait for navigation to the accepted draft. */ () => expect(requests.push).toHaveBeenCalledWith("/settings?docs=credentials&docsBlock="));
 });
 
 it("restores a contextual guide after Back without adding another history entry", /** Restores a contextual guide after Back without adding another history entry. */ async () => {
@@ -331,4 +331,25 @@ it("selects a fragment-only article link while preserving the workspace fragment
   expect(url.hash).toBe("#workspace-panel");
   fireEvent.popState(window);
   await waitFor(/** Restore the same passage from its URL. */ () => expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:details"));
+});
+
+it("opens the guide bound to a newly focused control when Follow is enabled", /** Follow the captured context through the real reader after reopening. */ async () => {
+  const agent: DocsPageSummary = { ...metadata, id: "agent-guide", slug: "agent-guide", title: "Agent guide", targets: [{ key: "run-agent", block_id: "agent" }] };
+  const grading: DocsPageSummary = { ...metadata, id: "grading-guide", slug: "grading-guide", title: "Grading guide", targets: [{ key: "run-grading", block_id: "grading" }] };
+  requests.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example?docs=agent-guide&docsBlock=agent");
+  localStorage.setItem("ge.docs.follow", "true");
+  requests.pages.mockResolvedValue({ items: [agent, grading], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(/** Return the requested bound guide. */ async (slug: string) => ({ ...(slug === "grading-guide" ? grading : agent), blocks: [] }));
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  const control = document.createElement("button"); control.dataset.docsTarget = "run-grading"; document.body.append(control);
+  try {
+    openWorkspace();
+    await screen.findByRole("heading", { name: "Agent guide" });
+    fireEvent.click(screen.getByRole("button", { name: "Close documentation" }));
+    fireEvent.focusIn(control);
+    fireEvent.click(screen.getByRole("button", { name: "Open Docs" }));
+    expect(await screen.findByRole("heading", { name: "Grading guide" })).toBeVisible();
+    expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("grading");
+  } finally { control.remove(); rects.mockRestore(); }
 });

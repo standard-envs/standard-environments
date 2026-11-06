@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-06T07:16:05Z"
+  kind: reread
+  status: pass
+  method: "Read only the same-group expiry timing paragraph against the raw socket close listener, close timing assertion, earlier groups.log and the round9 real proof output. Earlier 0 ms and 103 ms values timestamped error frames, not socket closes; this corrects the preceding timing attestation. Round9 recorded the actual close event 101 ms after expiry; the test rejects closes before expiry or at least 1000 ms late. The delayed-close counterfactual failed as intended, 14 focused Node tests and both TypeScript projects passed, and the private database stopped. Other note sections and hosted behavior were not reread or attested."
+  details: "Measure expiry latency from the socket close event and correct earlier error-frame attribution."

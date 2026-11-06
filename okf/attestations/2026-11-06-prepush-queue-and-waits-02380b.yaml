@@ -1,0 +1,28 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/prepush-queue-and-waits"
+  at: "2026-11-06T07:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed clone-admission paragraphs and source entries against the real hook, clone_gate, unchanged host SuiteLock, outbound-SHA classifier and graph-helper EOF wait. Read repeated eight-case Mac/Linux baseline and candidate outputs, queue refusal red outputs, cancellation red output, final Linux 22-case pass and earlier Mac 18-case pass. Final Mac cancellation/cooperative checks are queued; no pending run is claimed passed. Other note sections were not re-verified."
+  details: "Clone admission waits without polling on Mac/Linux, keeps the kernel lock in a running gate child, preserves the outbound SHA, cancels orphaned waiters before execution and refuses a live legacy shlock owner. Host serialization and caps are unchanged; graph-hook test waits use descriptor EOF."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/prepush-queue-and-waits"
+  at: "2026-11-06T07:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed clone-admission paragraphs and source entries against the real hook, clone_gate, unchanged host SuiteLock, outbound-SHA classifier and graph-helper EOF wait. Read repeated eight-case Mac/Linux baseline and candidate outputs, queue refusal red outputs, cancellation red output, final Linux 22-case pass and earlier Mac 18-case pass. Final Mac cancellation/cooperative checks are queued; no pending run is claimed passed. Other note sections were not re-verified."
+  details: "Clone admission waits without polling on Mac/Linux, keeps the kernel lock in a running gate child, preserves the outbound SHA, cancels orphaned waiters before execution and refuses a live legacy shlock owner. Host serialization and caps are unchanged; graph-hook test waits use descriptor EOF."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/prepush-queue-and-waits"
+  at: "2026-11-06T07:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read the updated queue/compatibility paragraphs against fixed-order stable queue and legacy lock acquisition, inherited descriptors and one-shot cancellation. Read the independent review finding, real late-legacy-cleanup failures on both hosts, and final 23-case passes on native Mac and Linux, including restored inherited-Git-variable assertions. Other note sections were not re-verified."
+  details: "The stable ge-prepush.lock.queue inode serializes updated hooks even when delayed legacy cleanup removes ge-prepush.lock; the compatibility descriptor still waits for an old kernel owner or refuses a live shlock PID. Host budgets and selection are unchanged."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/prepush-queue-and-waits"
+  at: "2026-11-06T07:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read the updated queue/compatibility paragraphs against fixed-order stable queue and legacy lock acquisition, inherited descriptors and one-shot cancellation. Read the independent review finding, real late-legacy-cleanup failures on both hosts, and final 23-case passes on native Mac and Linux, including restored inherited-Git-variable assertions. Other note sections were not re-verified."
+  details: "The stable ge-prepush.lock.queue inode serializes updated hooks even when delayed legacy cleanup removes ge-prepush.lock; the compatibility descriptor still waits for an old kernel owner or refuses a live shlock PID. Host budgets and selection are unchanged."
