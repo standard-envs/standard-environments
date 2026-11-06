@@ -138,3 +138,10 @@ it("rejects escaped CSS resources in inline style directives", /** Block obfusca
   await expect(renderDocsDiagram("flowchart LR\nA-->B;click A call evil()", "diagram-inline-click")).rejects.toThrow("text and shapes");
   expect(mermaid.render.mock.calls).toHaveLength(calls);
 });
+
+it("allows web addresses in plain diamond and round labels", /** Support common node shapes without treating their text as a resource. */ async () => {
+  const source = 'flowchart LR\nA{"Visit https://example.test"} --> B("Read https://example.test")';
+  const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
+  await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "flowchart-v2" });
+  await expect(renderDocsDiagram(source, "diagram-address-shapes")).resolves.toHaveProperty("svg");
+});

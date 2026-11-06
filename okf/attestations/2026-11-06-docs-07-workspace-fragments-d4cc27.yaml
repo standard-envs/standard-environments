@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T03:39:47Z"
+  kind: reread
+  status: pass
+  method: "Read workspace and documentation fragment handling against the reader and provider. Fragment-preservation and live-link regressions failed before fixes; 27 focused tests pass. Browser acceptance remains outstanding."

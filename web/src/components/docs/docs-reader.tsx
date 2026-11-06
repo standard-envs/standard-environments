@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
@@ -15,6 +15,16 @@ import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks, docsInlineText } from "./docs-blocks";
 import styles from "./docs-reader.module.css";
+
+/** Observe app fragment changes so shared section links stay current. */
+function subscribeHash(changed: () => void) {
+  window.addEventListener("hashchange", changed);
+  return /** Remove the fragment listener. */ () => window.removeEventListener("hashchange", changed);
+}
+/** Read the current app fragment. */
+function currentHash() { return window.location.hash; }
+/** Supply a deterministic server fragment. */
+function serverHash() { return ""; }
 
 /** Fetch the complete hierarchy through bounded pages rather than truncating the tree. */
 export async function fetchDocsTree(view: DocsView, signal?: AbortSignal): Promise<DocsPageSummary[]> {
@@ -61,6 +71,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const docs = useDocs();
   const pathname = usePathname();
   const appSearch = useSearchParams();
+  const appHash = useSyncExternalStore(subscribeHash, currentHash, serverHash);
   const { identity, capabilities } = useIdentity();
   const isAdmin = capabilities?.isAdmin === true;
   const [query, setQuery] = useState("");
@@ -160,7 +171,8 @@ export function DocsReader({ slug }: { slug?: string }) {
   function sectionHref(pageSlug: string, blockId: string) {
     const params = new URLSearchParams(appSearch.toString());
     params.set("docs", pageSlug); params.set("docsBlock", blockId);
-    return `?${params}`;
+    const hash = !appSearch.has("docs") || appSearch.has("docsBlock") ? appHash : "";
+    return `?${params}${hash}`;
   }
   const headings = docsOutline(pageData?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
   return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>

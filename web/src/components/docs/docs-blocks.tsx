@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -43,6 +43,63 @@ export function docsImageUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const match = /^(?:\/api\/ge)?\/docs\/images\/([a-f0-9]{64})$/.exec(value);
   return match ? `${API_BASE_URL}/docs/images/${match[1]}` : undefined;
+}
+
+type ImageWaiter = { start: () => void; active: boolean; released: boolean };
+const IMAGE_LOAD_LIMIT = 2;
+const imageWaiters: ImageWaiter[] = [];
+let activeImageLoads = 0;
+
+/** Start queued image loads while admission capacity is available. */
+function startWaitingImages() {
+  while (activeImageLoads < IMAGE_LOAD_LIMIT && imageWaiters.length) {
+    const waiter = imageWaiters.shift()!;
+    if (waiter.released) continue;
+    waiter.active = true; activeImageLoads += 1; waiter.start();
+  }
+}
+
+/** Reserve a load slot until it completes or its block unmounts. */
+function reserveImageLoad(start: () => void): () => void {
+  const waiter: ImageWaiter = { start, active: false, released: false };
+  imageWaiters.push(waiter); startWaitingImages();
+  return /** Release this reservation once. */ () => {
+    if (waiter.released) return;
+    waiter.released = true;
+    if (waiter.active) activeImageLoads -= 1;
+    else { const index = imageWaiters.indexOf(waiter); if (index >= 0) imageWaiters.splice(index, 1); }
+    startWaitingImages();
+  };
+}
+
+/** Load one authenticated image with bounded admission and failure-only retries. */
+function DocsImage({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [round, setRound] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const release = useRef<(() => void) | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(/** Reserve a slot for this attempt and release it on cleanup. */ () => {
+    let alive = true;
+    const cancel = reserveImageLoad(/** Begin loading when a slot is granted. */ () => { if (alive) setReady(true); });
+    release.current = cancel;
+    return /** Cancel this attempt if the block unmounts or changes. */ () => { alive = false; cancel(); if (release.current === cancel) release.current = undefined; };
+  }, [attempt, round, src]);
+  useEffect(/** Cancel failure-only backoff when the image unmounts. */ () => /** Clear any pending retry. */ () => { if (timer.current) clearTimeout(timer.current); }, []);
+  /** Release the slot after the browser receives the image. */
+  function loaded() { release.current?.(); release.current = undefined; }
+  /** Retry transient failures finitely, then offer a manual retry. */
+  function failedLoad() {
+    if (!release.current) return;
+    loaded(); setReady(false);
+    if (attempt >= 3) { setFailed(true); return; }
+    const delay = 1000 * 2 ** attempt + Math.floor(Math.random() * 250);
+    timer.current = setTimeout(/** Start the next attempt after a failure. */ () => { timer.current = undefined; setAttempt(/** Advance the retry count. */ (previous) => previous + 1); }, delay);
+  }
+  if (failed) return <p role="alert">Image unavailable. <button type="button" className="text-accent underline" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</button></p>;
+  if (!ready) return <p className="text-sm text-muted">Loading image…</p>;
+  return <Image key={`${round}-${attempt}`} unoptimized loading="eager" src={attempt || round ? `${src}?docsRetry=${round}-${attempt}` : src} width={width} height={800} alt={name} onLoad={loaded} onError={failedLoad} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${alignment}`} />;
 }
 
 /** Bound unvalidated local preview spans before allocating table geometry. */
@@ -90,7 +147,7 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
     const width = Number(block.props?.previewWidth);
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation image";
-    body = <figure>{src ? block.props?.showPreview === false ? <a href={src} className="text-accent underline">{name}</a> : <Image unoptimized src={src} width={width > 0 && width <= 4096 ? width : 1200} height={800} alt={name} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${imageAlignment}`} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? block.props?.showPreview === false ? <a href={src} className="text-accent underline">{name}</a> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? docsInlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
   } else if (block.type === "quote") {
