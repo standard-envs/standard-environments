@@ -902,8 +902,8 @@ async def test_a_one_page_authorize_stays_within_ten_statements(
     users,
     sync_enabled,  # noqa: F811
 ):
-    """The median `/sync/authorize` call names one stored page: the viewer's identity,
-    the page's grant and its board's mark read stay within ten statements."""
+    """A `/sync/authorize` call naming one stored page reads the viewer, the page's
+    grant and its board's mark in at most ten statements."""
     benchmark, group_id, _runs = await _saved(client, session)
     body = SyncAuthorizationRequest.model_validate(
         {"pages": [{"benchmarkId": str(benchmark.benchmark_id), "groupId": group_id}]}

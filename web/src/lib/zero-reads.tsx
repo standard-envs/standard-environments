@@ -10,7 +10,8 @@ import type { CampaignTask } from "@/data/campaigns-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
-/** How long a hidden tab keeps its replica connected; the plan's R10 measure for idle tabs. */
+/** How long a hidden tab keeps its replica (Zero's default is 5 min): after it the tab stops paying the
+ *  permission re-check, and showing it again costs one handshake. */
 export const HIDDEN_TAB_DISCONNECT_MS = 30_000;
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
@@ -64,8 +65,6 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         else {
           const { Zero } = await import("@rocicorp/zero");
           if (!current()) return;
-          // A hidden tab drops off after 30 s rather than Zero's 5 min, so it stops paying the
-          // permission re-check; focusing it again costs one handshake.
           const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
           zero = created;

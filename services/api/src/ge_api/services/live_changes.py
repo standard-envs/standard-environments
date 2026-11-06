@@ -73,7 +73,7 @@ REST_READS: dict[
 ] = {"analysis": _rest_readable_analyses}
 
 
-#: Subject kinds decided by another kind's read rule: a stage move is the job's own.
+#: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is.
 SAME_RULE: dict[str, str] = {"job_stage": "job"}
 
 
@@ -89,7 +89,7 @@ async def readable_subjects(
     allowed: set[str] = set()
     asked: list[SyncResource] = []
     rest: dict[str, set[UUID]] = defaultdict(set)
-    # The subjects each asked resource decides, as a stage subject rides its job's rule.
+    # The subjects each asked resource grants; `job_stage:` is granted with its job.
     named: dict[str, set[str]] = defaultdict(set)
     for subject in subjects:
         kind, _, key = subject.partition(":")
