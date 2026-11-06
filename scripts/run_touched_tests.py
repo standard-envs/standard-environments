@@ -875,30 +875,37 @@ def _pytest_plugins(text: str) -> set[str]:
 
 @functools.cache
 def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
-    """Link explicit pytest plugin names to candidate script modules."""
-    plugins: dict[str, list[str]] = {}
+    """Link explicit pytest plugin names to importable first-party modules."""
+    plugins = {name: list(paths) for name, paths in _module_files(tree).items()}
     for candidate in _tracked_python_files(tree):
         if candidate.startswith("scripts/"):
             plugins.setdefault(Path(candidate).stem, []).append(candidate)
-            for name in _dotted_names(candidate):
-                if "." in name:
-                    plugins.setdefault(name, []).append(candidate)
     importers: dict[str, set[str]] = {}
     for path in _import_names(tree):
         for plugin in _pytest_plugins(_read(tree, path)):
-            for target in plugins.get(plugin, ()):
-                if target != path:
-                    importers.setdefault(target, set()).add(path)
+            parts = plugin.split(".")
+            for end in range(1, len(parts) + 1):
+                for target in plugins.get(".".join(parts[:end]), ()):
+                    if target != path:
+                        importers.setdefault(target, set()).add(path)
     return {path: frozenset(found) for path, found in importers.items()}
 
 
-def _deleted_pytest_plugin_readers(path: str) -> list[str]:
-    """Retain explicit plugin readers when an indexed script is gone."""
+def _pytest_plugin_readers(path: str) -> list[str]:
+    """Find explicit plugin readers even when the source file is gone."""
     tree = str(Path.cwd())
-    names = {Path(path).stem, *_dotted_names(path)}
+    names = set(_dotted_names(path))
+    if path.startswith("scripts/"):
+        names.add(Path(path).stem)
     readers: list[str] = []
     for source in _import_names(tree):
-        if not names.intersection(_pytest_plugins(_read(tree, source))):
+        declared = _pytest_plugins(_read(tree, source))
+        if not names.intersection(declared) and not (
+            Path(path).name == "__init__.py"
+            and any(
+                plugin.startswith(f"{name}.") for plugin in declared for name in names
+            )
+        ):
             continue
         if python_test_role(source) == "runnable":
             readers.append(source)
@@ -1218,7 +1225,7 @@ def _touched_surfaces(
                 elif path.startswith("scripts/") and not _module_present(
                     str(Path.cwd()), path
                 ):
-                    readers += _deleted_pytest_plugin_readers(path)
+                    readers += _pytest_plugin_readers(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))
@@ -1241,6 +1248,11 @@ def _touched_surfaces(
             launchers = launchers_reading(path)
             python_roots.extend(named)
             python_roots.extend(launchers)
+            if path.endswith(".py") and (
+                path in _pytest_plugin_importers(str(Path.cwd()))
+                or not _module_present(str(Path.cwd()), path)
+            ):
+                python_roots.extend(_pytest_plugin_readers(path))
             mapped = mapped_readers(path, reader_lookup=confirmed_readers)
             if mapped is None:
                 # With no map, the owning suite and every test whose imports reach the

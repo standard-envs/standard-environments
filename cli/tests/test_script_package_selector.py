@@ -205,3 +205,74 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
         "cli/tests/test_runner.py"
         in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
     )
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+@pytest.mark.parametrize("initializer", [False, True])
+def test_package_pytest_plugin_selects_cross_suite_readers_when_deleted(
+    tmp_path, monkeypatch, mapped, initializer
+):
+    """Package plugins reach declaring suites with or without a coverage map."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    plugin = "packages/example/src/example/pytest_plugin.py"
+    target = "packages/example/src/example/__init__.py" if initializer else plugin
+    files = {
+        plugin: "VALUE = 1\n",
+        "packages/example/src/example/__init__.py": "",
+        "packages/example/tests/test_owner.py": "def test_owner(): pass\n",
+        "services/api/tests/flows/conftest.py": (
+            'pytest_plugins = ["example.pytest_plugin"]\n'
+        ),
+        "services/api/tests/flows/test_flow.py": "def test_flow(): pass\n",
+        "services/worker/tests/test_plugin.py": (
+            'arguments = ["-p", "example.pytest_plugin"]\n'
+        ),
+    }
+    for name, content in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    monkeypatch.chdir(tmp_path)
+    recorded = coverage_map.CoverageMap(
+        commit,
+        "2026-11-06T00:00:00+00:00",
+        {target: ("packages/example/tests/test_owner.py",)},
+    )
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded if mapped else None)
+    for deleted in (False, True):
+        if deleted:
+            subprocess.run(["git", "rm", "-q", target], check=True)
+            gate._tracked_python_files.cache_clear()
+            gate._module_files.cache_clear()
+            gate._package_map.cache_clear()
+            gate._import_names.cache_clear()
+            gate._importers.cache_clear()
+            gate._pytest_plugin_importers.cache_clear()
+            gate._launcher_reads.cache_clear()
+        roots, _, _ = gate.touched_surfaces([target])
+        assert "services/api/tests/flows" in roots
+        assert "services/worker/tests/test_plugin.py" in roots
