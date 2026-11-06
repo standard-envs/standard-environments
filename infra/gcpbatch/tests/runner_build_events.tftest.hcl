@@ -169,9 +169,13 @@ run "custom_prefix_routes_each_host_and_recovery_subscription" {
         && google_pubsub_subscription.runner_build_events[host].topic == topic.id
         && google_pubsub_subscription.runner_build_recovery[host].name == "custom-runner-events-${host}-recovery"
         && google_pubsub_subscription.runner_build_recovery[host].topic == google_pubsub_topic.runner_build_recovery[0].id
+        && google_pubsub_subscription_iam_member.runner_build_consumer[host].subscription == "custom-runner-events-${host}"
+        && google_pubsub_subscription_iam_member.runner_build_metadata[host].subscription == "custom-runner-events-${host}"
+        && google_pubsub_subscription_iam_member.runner_recovery_consumer[host].subscription == "custom-runner-events-${host}-recovery"
+        && google_pubsub_subscription_iam_member.runner_recovery_metadata[host].subscription == "custom-runner-events-${host}-recovery"
       ])
       && google_pubsub_topic.runner_build_recovery[0].name == "ge-runner-build-recovery"
     )
-    error_message = "The configured prefix names each isolated host topic and both subscriptions."
+    error_message = "The configured prefix names each host topic, both subscriptions and their controller grants."
   }
 }
