@@ -88,9 +88,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
     setOpen(true);
     const url = new URL(window.location.href);
-    url.hash = "";
+    if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", pageSlug);
     if (blockId) url.searchParams.set("docsBlock", blockId);
+    else if (url.hash) url.searchParams.set("docsBlock", "");
     else url.searchParams.delete("docsBlock");
     if (historyMode === "replace") window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
@@ -109,7 +110,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       const selected = url.searchParams.get("docs") ?? "";
       let hash = "";
       try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
-      const blockId = selected ? url.searchParams.get("docsBlock") || hash || undefined : undefined;
+      const blockId = selected ? (url.searchParams.has("docsBlock") ? url.searchParams.get("docsBlock") || undefined : hash || undefined) : undefined;
       if (event?.type === "popstate" && (selection.slug !== selected || selection.blockId !== blockId)) {
         setPendingTarget(undefined); setAppNotice(undefined); setFollowedTarget(undefined);
       }
@@ -127,6 +128,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       } else if (open && selection.slug && (!follow || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
         url.searchParams.set("docs", selection.slug);
         if (selection.blockId) url.searchParams.set("docsBlock", selection.blockId);
+        else if (url.hash) url.searchParams.set("docsBlock", "");
         window.history.replaceState(null, "", url);
       }
       if (!initialized.current) updateFollow(preference("ge.docs.follow"));
@@ -192,9 +194,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
     if (!target) return;
     const narrow = window.matchMedia?.(DOCS_MODAL_QUERY).matches ?? false;
-    const mounted = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${key}"]`)).find(/** Find a target under the temporarily inert workspace. */ (node) => isVisible(node, narrow));
-    // A narrow reveal dismisses the modal; keep its choice without a query that reopens it.
-    if (narrow) {
+    const closeForReveal = narrow && origin === "manual";
+    const mounted = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${key}"]`)).find(/** Find a target under a workspace about to leave inert mode. */ (node) => isVisible(node, closeForReveal));
+    // An explicit narrow reveal dismisses the modal without a query that reopens it.
+    if (closeForReveal) {
       setOpen(false);
       setSelection(/** Preserve the selected documentation passage. */ (previous) => ({ ...previous, pathname: mounted ? window.location.pathname : target.href }));
     }

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T03:42:23Z"
+  kind: reread
+  status: pass
+  method: "Read the combined reader, image admission and fragment contracts against merged source. Fifty-one focused renderer/reader tests pass; no browser acceptance is attested."
