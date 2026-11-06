@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Collection, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -39,6 +39,8 @@ BUDGETS = {
     "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
     "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
 }
+
+
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
 #: Thread pools that size themselves by core count, held to a lane's cores where
@@ -76,6 +78,26 @@ CONTINUE = frozenset({0, 1, 5})
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 #: Those defaults: Python's own for SIGINT, the system's for the rest.
 DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
+
+
+def limited_budget(budget: Budget) -> Budget:
+    """Cap concurrent lanes while retaining each lane's memory and CPU allowance."""
+    value = os.environ.get("GE_TEST_MAX_LANES")
+    if value is None:
+        return budget
+    try:
+        limit = int(value)
+    except ValueError:
+        raise ValueError("GE_TEST_MAX_LANES must be a positive integer") from None
+    if limit < 1:
+        raise ValueError("GE_TEST_MAX_LANES must be a positive integer")
+    lanes = min(limit, budget.lanes)
+    return replace(
+        budget,
+        lanes=lanes,
+        memory_mb=(budget.memory_mb // budget.lanes) * lanes,
+        cpus=(budget.cpus // budget.lanes) * lanes,
+    )
 
 
 class Lock(Protocol):
@@ -472,7 +494,12 @@ def main() -> int:
     if not argv or argv[0] not in BUDGETS:
         print(f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} TARGET... [-- ARGS]")
         return 2
-    budget, rest = BUDGETS[argv[0]], argv[1:]
+    try:
+        budget = limited_budget(BUDGETS[argv[0]])
+    except ValueError as exc:
+        print(f"bounded-suite: {exc}", file=sys.stderr)
+        return 2
+    rest = argv[1:]
     split = rest.index("--") if "--" in rest else len(rest)
     targets, pytest_args = rest[:split], rest[split + 1 :]
     enter(budget)

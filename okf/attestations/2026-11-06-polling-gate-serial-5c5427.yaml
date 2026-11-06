@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-gate-serial"
+  at: "2026-11-06T03:17:16Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook, bounded runner and focused CLI dispatch tests; checked lane selection and unchanged per-lane resources. No live coverage recording or automatic monitoring was run."
+  details: "Document the optional shared lane cap, serial push command and fail-closed invalid values."
