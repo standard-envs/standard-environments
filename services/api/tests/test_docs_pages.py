@@ -139,6 +139,36 @@ async def test_auth_and_draft_sources_are_never_public(client, users):
     ][0]["revision_id"] == changed["revision_id"]
 
 
+async def test_search_indexes_nested_table_and_image_caption(client, users):
+    """The page projection indexes validated text from real editor block shapes."""
+    import json
+    from pathlib import Path
+
+    blocks = json.loads(
+        (Path(__file__).parent / "fixtures/docs-editor-blocknote.json").read_text()
+    )
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    upload = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert upload.status_code == 200
+    paragraph = next(item for item in blocks if item["type"] == "paragraph")
+    paragraph["children"] = [block("Nestedneedle", "nested-search")]
+    table = next(item for item in blocks if item["type"] == "table")
+    table["content"]["rows"][0]["cells"][0]["content"][0]["text"] = "Tableneedle"
+    picture = next(item for item in blocks if item["type"] == "image")
+    picture["props"].update(url=upload.json()["url"], caption="Captionneedle")
+    page = await create(client, "projection", blocks=blocks, targets=[])
+    await publish(client, page)
+    for term in ("Nestedneedle", "Tableneedle", "Captionneedle"):
+        response = await client.get("/docs/search", headers=READER, params={"q": term})
+        assert response.status_code == 200
+        assert [item["id"] for item in response.json()["items"]] == [page["id"]]
+
+
 async def test_reader_cannot_edit_publish_or_restore_a_draft(client, users):
     """Denied mutations preserve draft history and the published revision."""
     first = await create(client)

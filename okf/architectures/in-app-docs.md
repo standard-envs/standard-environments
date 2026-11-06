@@ -94,8 +94,10 @@ Document and proposal inputs share a bounded BlockNote subset. Blocks have uniqu
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
 the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
-envelope. Backslashes and protocol-relative links are rejected. Comment selections require
-a quote with paired, ordered offsets; page, block and inherited reply anchors remain valid.
+envelope. Page titles must contain non-whitespace text and each source reference is at
+most 1,000 characters. Backslashes and protocol-relative links are rejected. Comment
+selections require a quote with paired, ordered offsets; page, block and inherited reply
+anchors remain valid.
 Selections name a nonempty block and quote; replies supply only their parent anchor.
 Offsets fit the database integer columns, and block proposals cannot set page positions.
 Image and divider blocks cannot hide inline text; table header counts fit the actual
@@ -109,7 +111,8 @@ type errors. The page API uses these contracts for complete revisions.
 
 Signed-in readers can list, search and read published snapshots. Admin and Dev operators
 can create private drafts, edit against an expected revision, publish, restore and read
-history. Page and image lists have bounded inputs; hierarchy, slug ownership, target keys
+history. Search text includes nested blocks, table cells and image captions. Page and
+image lists have bounded inputs; hierarchy, slug ownership, target keys
 and image references are validated before writes. Image uploads use the shared CAS, with
 byte, frame and decoded-pixel limits. The image upload route bounds the request body to
 8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
