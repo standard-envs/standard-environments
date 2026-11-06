@@ -33,9 +33,8 @@ class AnalyzeRebuildInput:
 
 @workflow.defn(name="AnalyzeBoardRebuildWorkflow")
 class AnalyzeBoardRebuildWorkflow:
-    """Keyed by owner, so every ask while one runs joins it; a mark or an ask during a
-    pass runs one more after the gap, and a board that fails keeps its mark for the next
-    ask. The first ask runs at once, and a run's last job skips what gap is left."""
+    """Keyed by owner, so an ask while one runs joins it for one pass more after the
+    gap; a failed board keeps its mark, and a run's last job skips what gap is left."""
 
     def __init__(self) -> None:
         """No ask has arrived yet."""

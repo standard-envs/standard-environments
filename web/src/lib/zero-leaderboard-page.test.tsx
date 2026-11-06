@@ -88,6 +88,24 @@ it.each([
   expect(invalidate.mock.calls).toEqual(reads ? [[{ queryKey: ["rest", "page"], exact: true }]] : []);
 });
 
+it("re-reads a page Zero cannot cut once when a pass that changed no number clears its flag", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  expect(invalidate).not.toHaveBeenCalled();
+  act(() => replica.publish((args) => pageRow(args)));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 it("re-reads REST once when the first stored row arrives after REST answered a page Zero cannot cut", () => {
   const replica = pageReplica(() => undefined);
   synced.zero = replica;

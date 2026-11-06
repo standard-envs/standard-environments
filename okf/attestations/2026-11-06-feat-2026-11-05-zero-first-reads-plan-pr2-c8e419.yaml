@@ -56,3 +56,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because test_migrations.py changed. Searched the note for analyze_dataset_stats and stored page columns and found none; the change adds two rows to the JSONB allow list. The note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T08:54:45Z"
+  kind: reread
+  status: pass
+  method: "Read the REST-followed page paragraph and the rebuild paragraph against useRestFollowsStoredRow and the drain's run_finished ask."
+  details: "A REST-followed page also re-reads once when a pass that changed no number clears a flag, and a run's last job ends the 30 s wait."

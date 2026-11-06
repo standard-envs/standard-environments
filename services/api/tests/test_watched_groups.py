@@ -182,6 +182,15 @@ async def _asked(session, job) -> set:  # noqa: ANN001
     return set(info.pop(RUN_FINISHED_KEY, set()))
 
 
+async def test_a_watched_owners_job_in_no_run_asks_within_the_gap(
+    client, session, users
+):
+    """A job in no run ends nothing, so a burst on a watched owner shares passes too."""
+    _, tasks, launch, _ = await _watched_run(client, session)
+    job, _ = await _trial(session, launch, tasks[0], model="model-c")
+    assert await _asked(session, job) == set()
+
+
 async def _watched_run(client, session):  # noqa: ANN001, ANN202
     """A watched group over a benchmark with a finished run, its trials read by nobody:
     the benchmark, its tasks, the run group and the group's id."""

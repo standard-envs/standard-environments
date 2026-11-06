@@ -689,10 +689,8 @@ async def _store_board(
     document: dict[str, Any],
     inputs: BoardInputs | None = None,
 ) -> None:
-    """Store one board row's covered ids and its document as parts; a row kept from the
-    last refresh keeps its `board_id`, so only its changed parts are rewritten, and
-    `computed_at` moves only when something did. A follow stores nothing here: it hands
-    a built board's inputs to the run that stores them."""
+    """Store a board row's ids and document as parts, moving `computed_at` only when
+    something did; a follow stores nothing, and hands its run the board's inputs."""
     if (follow := FOLLOW.get()) is not None:
         if inputs is not None and row.board_id is not None:
             follow.found.append((type(row), row.board_id, row.computed_at, inputs))

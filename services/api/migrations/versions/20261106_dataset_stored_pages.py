@@ -1,9 +1,5 @@
-"""Store a public dataset group's Standard page on its board row, as a benchmark's is.
-
-`analyze_dataset_stats` gains the stored page columns, and the flag triggers keep its
-`scores_updating` and `scores_stale` current too. No row holds a page yet: the worker's
-start-up pass marks each built board, and that board's rebuild fills its row.
-"""
+"""Store a public dataset group's Standard page on its board row, as a benchmark's is;
+the flag triggers follow it, and the worker's start-up pass fills each built board."""
 
 from pathlib import Path
 from runpy import run_path

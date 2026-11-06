@@ -758,9 +758,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     # the 30 days to 2026-11-01, and holding the row until Temporal
                     # answers needs a second commit.
                     if asked := {*owners, *watched}:
-                        ended = bool(watched) or (
-                            not removes and await run_finished(session, jobs)
-                        )
+                        ended = not removes and await run_finished(session, jobs)
                         request_rebuilds(session, asked, run_finished=ended)
                     # A scored trial only signals: the stored cells follow after the
                     # commit, off the scoring transaction, and may lag it.

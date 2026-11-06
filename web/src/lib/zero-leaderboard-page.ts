@@ -7,14 +7,15 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { modelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
-/** How long a row that left stays shown: one 5 s allow-list re-check and its answer. A rebuild that adds a
- *  trial moves the row's `page_id`, so it leaves until that re-check names the new id. */
-export const ROW_HOLD_MS = 6000;
+/** How long a row that left stays shown: one allow-list re-check and a second for its answer. A rebuild that
+ *  adds a trial moves the row's `page_id`, so it leaves until that re-check names the new id. */
+export const ROW_HOLD_MS = (AUTH_RECHECK_SECONDS + 1) * 1000;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
 const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
@@ -188,14 +189,22 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
  *  (two sort keys, an unstored column) follows later scores as a cut page does. */
-export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number }, revision: string | null = null): void {
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
   const client = useQueryClient();
   const key = hashKey(queryKey);
   // A named revision's REST page is not the stored row, which is the current revision's.
-  const at = revision === null && live.page === undefined ? live.updatedAt : undefined;
-  const [seen, setSeen] = useState({ key, at, changedAt: 0, first: false });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined });
+  const following = revision === null && live.page === undefined;
+  const at = following ? live.updatedAt : undefined;
+  const flagged = following && !!live.row && (live.row.scoresUpdating || live.row.scoresStale);
+  const [seen, setSeen] = useState({ key, at, flagged, changedAt: 0, first: false, cleared: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, cleared: seen.key === key ? seen.cleared : 0 });
+  // A pass that changed no number keeps the stamp, so its cleared flag is what retires a page's "updating" line.
+  else if (seen.flagged !== flagged) setSeen({ ...seen, flagged, cleared: seen.cleared + (seen.flagged ? 1 : 0) });
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
+  const cleared = seen.key === key ? seen.cleared : 0;
+  useEffect(/** Re-read the REST page once per cleared flag. */ () => {
+    if (cleared) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [cleared, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
     if (!changedAt) return undefined;
     const queryKey = JSON.parse(key) as QueryKey;

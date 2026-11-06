@@ -466,7 +466,6 @@ async def _score(
     limit: int,
     offset: int,
     sort: Sequence[SortKey],
-    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """Score *group* over *scope*'s single pool, as a custom group's page is scored."""
 
@@ -490,7 +489,6 @@ async def _score(
         partition_id,
         limit,
         offset,
-        include_usage=include_usage,
         sort=sort,
     )
 
@@ -536,7 +534,6 @@ async def score_saved_group(
     limit: int,
     offset: int,
     sort: Sequence[SortKey] = (),
-    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """A saved group's page over its kind's pool as *viewer* sees the members; a board
     scores a public group as no one (public tasks only), a custom one as its creator."""
@@ -551,7 +548,6 @@ async def score_saved_group(
         limit,
         offset,
         sort,
-        include_usage,
     )
 
 

@@ -309,9 +309,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
     async def start_analyze_rebuild(
         self, kind: str, owner_id: UUID, run_finished: bool = False
     ) -> None:
-        """Start an owner's Analyze board rebuild on the control queue; asking while one
-        runs joins it and signals one more pass, so no ask is lost as it closes. A run's
-        last job says so, which skips what is left of the gap between passes."""
+        """Start an owner's Analyze board rebuild, or signal the running one for one
+        more pass; a run's last job says so, which skips what is left of the gap."""
         client = await self._client()
         await client.start_workflow(
             "AnalyzeBoardRebuildWorkflow",

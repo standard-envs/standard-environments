@@ -79,9 +79,8 @@ def request_rebuilds(
 def start_rebuilds(
     owners: Iterable[Owner], run_finished: Collection[Owner] = ()
 ) -> None:
-    """Start each owner's rebuild in the background, those in *run_finished* past the
-    gap; a failed start is logged, never raised, and the owner's marks stay for the next
-    read or permission pass."""
+    """Start each owner's rebuild, those in *run_finished* past the gap; a failed start
+    is logged, never raised, and its marks stay for the next read or permission pass."""
     if _starter is None:
         return
     for kind, owner_id in sorted(set(owners)):

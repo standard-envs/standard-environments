@@ -251,9 +251,8 @@ def _selected(
 async def _flagged_row(
     session: AsyncSession, table: Any, where: Sequence[sa.ColumnElement[bool]]
 ) -> tuple[Any, tuple[bool, bool]] | None:
-    """The stored row *where* names with its tasks' score flags; None for no such row.
-    The flags come first, so a refresh that commits between the two reads shows as
-    updating beside a newer page, never as current beside an older one."""
+    """The stored row *where* names and its tasks' score flags, None for no such row;
+    flags come first, so a commit between the reads shows as updating, not current."""
     flagged = await session.scalar(sa.select(table.task_ids).where(*where))
     if flagged is None:
         return None
@@ -281,9 +280,8 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     offset: int,
     limit: int,
 ) -> PageT | None:
-    """A stored row's page sorted and cut for this read; None, logged, when the live
-    computation must answer (a viewer who cannot see it all, a changed definition, or
-    a page stored before a schema change). Any mark asks for the rebuild."""
+    """A stored row's page sorted and cut for this read, asking for any marked rebuild;
+    None, logged, when a viewer, a changed definition or an old schema reads live."""
     if not readable:
         _reads_live(owner, "viewer")
         return None
