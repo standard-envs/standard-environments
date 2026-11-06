@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard-shell"
+  at: "2026-11-06T11:27:48Z"
+  kind: reread
+  status: pass
+  method: "Reread the polling policy runbook against the integrated Python, JavaScript and Shell scanners, language routing, ledger and current tests. Checked multiline quoted heredoc markers, bare Docker RUN heredocs, heredoc data, JavaScript string boundaries, next-line loop conditions, Astro HTML exclusion and Python source encodings; configuration decoding remains outside this stage."

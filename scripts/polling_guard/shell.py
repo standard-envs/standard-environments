@@ -8,6 +8,7 @@ from pathlib import Path
 
 from scripts.polling_guard.common import Site, closing
 from scripts.polling_guard.javascript import (
+    JAVASCRIPT_MASK_PATTERN,
     JAVASCRIPT_SUFFIXES,
     astro_code,
     mask_javascript,
@@ -116,7 +117,10 @@ def mask_heredocs(source: str) -> str:
             result.append("\n")
             continue
         result.append(line)
-        visible = mask_shell(line)
+        if "<<" not in line:
+            index += 1
+            continue
+        visible = mask_shell("".join(result))[-len(line) :]
         for match in re.finditer(r"(?<!<)<<-?(?!<)", visible):
             word = re.match(
                 r"[ \t]*(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\1(?=[ \t\r\n;&|<>()]|$)",
@@ -135,6 +139,8 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     owner = symbol
     source = mask_heredocs(source)
     chunks = [[source]]
+    # Config PR 1532 calls this shared scanner on YAML command blocks;
+    # block boundaries keep YAML text from changing command quote scope.
     if Path(path).suffix in {".yaml", ".yml"}:
         chunks = []
         block_indent: int | None = None
@@ -164,6 +170,11 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
             + re.sub(r"[^\n]", " ", shell[function.start() : end + 1])
             + shell[end + 1 :]
         )
+    shell = re.sub(
+        r"\b((?:while|until)\s+(?:/[^\s;]*/)?sleep[^\n;]*)\n(\s*do\b)",
+        r"\1; \2",
+        shell,
+    )
     for line in shell.splitlines():
         command = True
         command_options = False
@@ -208,7 +219,25 @@ def docker_shell_sites(path: str, source: str) -> Counter[Site]:
     """Scan shell-form Docker commands without reading exec-form arguments."""
     sites: Counter[Site] = Counter()
     source = re.sub(r"\\\s*\n", " ", source)
-    for line in source.splitlines():
+    lines = iter(source.splitlines())
+    for line in lines:
+        heredoc = re.match(
+            r"\s*RUN\s+(.*?)<<(-?)(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\3\s*$",
+            line,
+            re.I,
+        )
+        if heredoc and "<<" in mask_shell(line):
+            body = []
+            for item in lines:
+                if (item.lstrip("\t") if heredoc[2] else item) == heredoc[4]:
+                    break
+                body.append(item)
+            if heredoc[1].strip():
+                command = "\n".join([line, *body, heredoc[4]])
+            else:
+                command = "\n".join(body)
+            sites.update(shell_sites(path, command))
+            continue
         instruction = re.match(r"\s*(?:RUN|CMD|ENTRYPOINT)\s+(?!\[)(.*)", line, re.I)
         if instruction:
             sites.update(shell_sites(path, instruction[1]))
@@ -218,8 +247,10 @@ def docker_shell_sites(path: str, source: str) -> Counter[Site]:
 def javascript_template_shell_sites(path: str, masked_source: str) -> Counter[Site]:
     """Scan template contents from JavaScript masked with strings retained."""
     sites: Counter[Site] = Counter()
-    for match in re.finditer(r"`((?:\\.|[^`\\])*)`", masked_source):
-        sites.update(shell_sites(path, match[1], "<embedded-shell>"))
+    pattern = JAVASCRIPT_MASK_PATTERN + r"|`(?:\\.|[^`\\])*`"
+    for match in re.finditer(pattern, masked_source):
+        if match[0].startswith("`"):
+            sites.update(shell_sites(path, match[0][1:-1], "<embedded-shell>"))
     return sites
 
 
