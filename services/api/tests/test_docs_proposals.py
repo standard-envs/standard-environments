@@ -2,6 +2,8 @@
 
 import asyncio
 import io
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -12,7 +14,7 @@ from test_docs_pages import ADMIN, READER, block, create, edit, image_block, pub
 from test_docs_pages import authenticated_requests_only as authenticated_requests_only
 
 from ge_api.db.tables import User
-from ge_api.db.tables.docs import DocRevision
+from ge_api.db.tables.docs import DocPage, DocProposal, DocRevision
 from ge_api.services import docs_pages as pages
 from ge_api.services import docs_proposals as docs
 from ge_api.services.docs_content import (
@@ -394,6 +396,10 @@ async def test_proposal_images_require_existing_metadata(client, users, kind, up
         )
         assert image.status_code == 200, image.text
         sha = image.json()["sha256"]
+        source = await create(
+            client, slug="published-image-source", blocks=[block(), image_block(sha)]
+        )
+        await publish(client, source)
     body = {"kind": kind, "blocks": [image_block(sha)]}
     if kind == "insert":
         page = await create(client)
@@ -570,3 +576,279 @@ async def test_decision_permissions_and_reason_on_http_api(client, users):
         visible["decided_by"] == "dev-admin"
         and visible["decided_at"] == decided.json()["decided_at"]
     )
+
+
+async def test_private_draft_proposals_are_visible_only_to_operators(client, users):
+    """A proposal based on an unpublished draft never enters a reader's queue."""
+    page = await create(client)
+    await publish(client, page)
+    draft = await edit(client, page, title="Unpublished")
+    response = await client.post(
+        "/docs/proposals",
+        headers=ADMIN,
+        json={
+            "page_id": page["id"],
+            "base_revision_id": draft["revision_id"],
+            "kind": "replace",
+            "target_block_id": "intro",
+            "blocks": [block("Private suggestion", "other")],
+        },
+    )
+    assert response.status_code == 200, response.text
+    reader = await client.get("/docs/proposals", headers=READER)
+    operator = await client.get("/docs/proposals", headers=ADMIN)
+    assert reader.json()["total"] == 0 and reader.json()["items"] == []
+    assert operator.json()["total"] == 1
+    assert operator.json()["items"][0]["id"] == response.json()["id"]
+
+
+async def test_insertion_acceptance_preserves_nested_target_order(client, users):
+    """Accepted inserted blocks follow their target inside the same parent."""
+    parent = block("Parent", "parent")
+    parent["children"] = [
+        block("Before", "before"),
+        block("Target", "target"),
+        block("After", "after"),
+    ]
+    page = await create(client, blocks=[block(), parent])
+    await publish(client, page)
+    submitted = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "page_id": page["id"],
+            "base_revision_id": page["revision_id"],
+            "kind": "insert",
+            "target_block_id": "target",
+            "blocks": [block("Inserted", "inserted")],
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    accepted = await client.post(
+        f"/docs/proposals/{submitted.json()['id']}/accept",
+        headers=ADMIN,
+        json={"expected_revision_id": page["revision_id"]},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert [child["id"] for child in accepted.json()["blocks"][1]["children"]] == [
+        "before",
+        "target",
+        "inserted",
+        "after",
+    ]
+    assert accepted.json()["published_revision_id"] == page["revision_id"]
+
+
+async def test_contributor_cannot_accept_proposal(client, users):
+    """A rejected contributor decision leaves the proposal and draft unchanged."""
+    page = await create(client)
+    await publish(client, page)
+    submitted = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "page_id": page["id"],
+            "base_revision_id": page["revision_id"],
+            "kind": "insert",
+            "target_block_id": "intro",
+            "blocks": [block("Inserted", "inserted")],
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    denied = await client.post(
+        f"/docs/proposals/{submitted.json()['id']}/accept",
+        headers=READER,
+        json={"expected_revision_id": page["revision_id"]},
+    )
+    assert denied.status_code == 403
+    result = await client.get("/docs/proposals", headers=ADMIN)
+    assert result.json()["items"][0]["status"] == "pending"
+    draft = await client.get("/docs/pages/guide?view=draft", headers=ADMIN)
+    assert draft.json()["revision_id"] == page["revision_id"]
+
+
+async def test_proposal_pending_limit_recovers_after_decision(client, users, session):
+    """A contributor can submit again once an operator resolves a pending suggestion."""
+    session.add_all(
+        [
+            DocProposal(
+                kind="new_page",
+                title=f"Idea {i}",
+                slug=f"idea-{i}",
+                blocks="[]",
+                author_id="dev-contributor",
+                status="pending",
+                public=True,
+                position=0,
+                created_at=datetime.now(UTC) - timedelta(days=2),
+            )
+            for i in range(20)
+        ]
+    )
+    await session.flush()
+    body = {"kind": "new_page", "title": "Next", "slug": "next", "blocks": [block()]}
+    blocked = await client.post("/docs/proposals", headers=READER, json=body)
+    assert blocked.status_code == 429, blocked.text
+    queue = await client.get("/docs/proposals?status=pending", headers=ADMIN)
+    assert queue.json()["total"] == 20
+    decision = await client.post(
+        f"/docs/proposals/{queue.json()['items'][0]['id']}/reject",
+        headers=ADMIN,
+        json={"reason": "Reviewed"},
+    )
+    assert decision.status_code == 200, decision.text
+    accepted = await client.post("/docs/proposals", headers=READER, json=body)
+    assert accepted.status_code == 200, accepted.text
+    assert (await client.get("/docs/proposals?status=rejected", headers=ADMIN)).json()[
+        "total"
+    ] == 1
+
+
+async def test_proposal_daily_rate_limit_recovers_with_time(client, users, session):
+    """The recent-write limit counts decisions and frees a slot after its window."""
+    body = {"kind": "new_page", "title": "Idea", "slug": "idea", "blocks": [block()]}
+    ids = []
+    for _ in range(10):
+        response = await client.post("/docs/proposals", headers=READER, json=body)
+        assert response.status_code == 200, response.text
+        ids.append(response.json()["id"])
+    blocked = await client.post("/docs/proposals", headers=READER, json=body)
+    assert blocked.status_code == 429, blocked.text
+    other = await client.post("/docs/proposals", headers=as_user("dev-lab"), json=body)
+    assert other.status_code == 200, other.text
+    await session.execute(
+        sa.update(DocProposal)
+        .where(DocProposal.id == UUID(ids[0]))
+        .values(created_at=datetime.now(UTC) - timedelta(days=2))
+    )
+    await session.flush()
+    allowed = await client.post("/docs/proposals", headers=READER, json=body)
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_concurrent_proposals_cannot_exceed_daily_limit(isolated_engine):
+    """Independent transactions cannot both take the last daily submission slot."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    principal = Principal(user_id="proposal-rate-race", role=Role.CONTRIBUTOR)
+    async with factory() as seed:
+        seed.add(User(user_id=principal.user_id, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        seed.add_all(
+            [
+                DocProposal(
+                    kind="new_page",
+                    title=f"Idea {i}",
+                    slug=f"idea-{i}",
+                    blocks="[]",
+                    author_id=principal.user_id,
+                    status="rejected",
+                    decision_note="Reviewed",
+                    public=True,
+                    position=0,
+                )
+                for i in range(9)
+            ]
+        )
+        await seed.commit()
+
+    async def submit():
+        """Attempt one submission using an independent database transaction."""
+        async with factory() as writer:
+            try:
+                return await docs.add_proposal(
+                    writer,
+                    principal,
+                    ProposalIn(
+                        kind="new_page", title="Race", slug="race", blocks=[block()]
+                    ),
+                )
+            except HTTPException as exc:
+                return exc.status_code
+
+    results = await asyncio.gather(submit(), submit())
+    assert sum(isinstance(result, dict) for result in results) == 1
+    assert 429 in results
+
+
+async def test_new_page_suggestions_reject_published_slug_aliases(client, users):
+    """A published slug stays reserved after a page is renamed."""
+    page = await create(client, slug="old-guide")
+    await publish(client, page)
+    renamed = await edit(client, page, slug="new-guide")
+    await publish(client, renamed)
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "title": "Other",
+            "slug": "old-guide",
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "title": "Other",
+            "slug": "available",
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_public_proposal_images_require_published_reference(
+    client, users, session
+):
+    """Keep unpublished uploads private when a public proposal guesses their hash."""
+    content = io.BytesIO()
+    Image.new("RGB", (2, 2), "purple").save(content, "PNG")
+    upload = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("private.png", content.getvalue(), "image/png")},
+    )
+    assert upload.status_code == 200, upload.text
+    sha = upload.json()["sha256"]
+    idea = {
+        "kind": "new_page",
+        "title": "Idea",
+        "slug": "image-idea",
+        "blocks": [image_block(sha)],
+    }
+    for headers in (READER, ADMIN):
+        denied = await client.post("/docs/proposals", headers=headers, json=idea)
+        assert denied.status_code == 422, denied.text
+    assert (await client.get(f"/docs/images/{sha}", headers=READER)).status_code == 404
+    draft = await create(client, slug="image-source")
+    private = await client.post(
+        "/docs/proposals",
+        headers=ADMIN,
+        json={
+            "kind": "insert",
+            "page_id": draft["id"],
+            "base_revision_id": draft["revision_id"],
+            "target_block_id": "intro",
+            "blocks": [image_block(sha)],
+        },
+    )
+    assert private.status_code == 200, private.text
+    assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0
+    with_image = await edit(client, draft, blocks=[block(), image_block(sha)])
+    await publish(client, with_image)
+    public = await client.post("/docs/proposals", headers=READER, json=idea)
+    assert public.status_code == 200, public.text
+    assert (await client.get(f"/docs/images/{sha}", headers=READER)).status_code == 200
+    await session.execute(
+        sa.update(DocPage)
+        .where(DocPage.id == UUID(draft["id"]))
+        .values(published_revision_id=None)
+    )
+    await session.flush()
+    assert (await client.get(f"/docs/images/{sha}", headers=READER)).status_code == 404

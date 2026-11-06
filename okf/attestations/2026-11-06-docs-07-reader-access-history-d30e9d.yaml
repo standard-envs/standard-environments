@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T03:13:04Z"
+  kind: reread
+  status: pass
+  method: "Read cached-page access failures, modal focus and retained URLs against source. Four focused regressions failed before fixes; reader, integration and focus tests pass. Browser acceptance remains outstanding."

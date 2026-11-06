@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -20,6 +21,7 @@ from pydantic import (
 IMAGE_PATH = re.compile(r"^/api/ge/docs/images/([a-f0-9]{64})$")
 SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 RESERVED_SLUGS = frozenset({"new"})
+MAX_COMMENT_OFFSET = 2_147_483_647
 COLORS = frozenset(
     {
         "default",
@@ -47,6 +49,14 @@ BLOCK_TYPES = {
     "table",
     "divider",
 }
+_TEXT_LAYOUT_TYPES = frozenset(
+    {"paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem"}
+)
+_SHARED_PROPERTY_TYPES = {
+    "textColor": _TEXT_LAYOUT_TYPES | {"quote", "table"},
+    "backgroundColor": _TEXT_LAYOUT_TYPES | {"quote", "image"},
+    "textAlignment": _TEXT_LAYOUT_TYPES | {"image"},
+}
 
 
 def validate_slug(value: str) -> str:
@@ -67,6 +77,27 @@ class Input(BaseModel):
     """Reject unknown fields rather than silently dropping editorial intent."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def valid_database_text(cls, value: Any) -> Any:
+        """Reject invalid PostgreSQL text, including nested snapshot strings."""
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, str):
+                if "\x00" in item:
+                    raise ValueError("text contains invalid Unicode")
+                try:
+                    item.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("text contains invalid Unicode") from exc
+            elif isinstance(item, dict):
+                pending.extend(item.keys())
+                pending.extend(item.values())
+            elif isinstance(item, (list, tuple)):
+                pending.extend(item)
+        return value
 
 
 def safe_link(value: str) -> bool:
@@ -133,6 +164,30 @@ def inline_text(content: Any) -> str:
         else:
             raise ValueError("unsupported inline content")
     return "".join(text)
+
+
+def _table_columns(rows: list[dict[str, Any]]) -> int:
+    """Count grid columns, including merged cells and earlier rowspans."""
+    occupied: list[int] = []
+    columns = 0
+    for row in rows:
+        column = 0
+        for cell in row["cells"]:
+            while column < len(occupied) and occupied[column] > 0:
+                column += 1
+            props = {} if isinstance(cell, list) else cell.get("props", {})
+            end = column + props.get("colspan", 1)
+            occupied.extend([0] * max(0, end - len(occupied)))
+            if any(occupied[slot] for slot in range(column, end)):
+                raise ValueError("table cells cannot overlap")
+            for slot in range(column, end):
+                occupied[slot] = max(occupied[slot], props.get("rowspan", 1))
+            columns = max(columns, end)
+            column = end
+        occupied = [max(0, remaining - 1) for remaining in occupied]
+    if any(occupied):
+        raise ValueError("table rowspans cannot extend beyond the final row")
+    return columns
 
 
 def table_text(content: Any) -> str:
@@ -204,13 +259,24 @@ def table_text(content: Any) -> str:
                     continue
                 raise ValueError("unsupported cell property")
             text.append(inline_text(cell.get("content", [])))
+    if content.get("headerRows", 0) > len(rows) or content.get(
+        "headerCols", 0
+    ) > _table_columns(rows):
+        raise ValueError("table headers exceed its dimensions")
     return "\n".join(text)
+
+
+def walk_blocks(blocks: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Visit each validated block and its descendants in document order."""
+    for block in blocks:
+        yield block
+        yield from walk_blocks(block.get("children", []))
 
 
 def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
     """Flatten validated blocks to stable identities and plain text."""
     result = {}
-    for block in blocks:
+    for block in walk_blocks(blocks):
         result[block["id"]] = (
             table_text(block.get("content"))
             if block["type"] == "table"
@@ -218,13 +284,12 @@ def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
             if block["type"] != "image"
             else block.get("props", {}).get("caption", "")
         )
-        result.update(block_map(block.get("children", [])))
     return result
 
 
 def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Admit a bounded BlockNote subset with unique IDs and private image references."""
-    if len(json.dumps(blocks).encode()) > 256_000:
+    if len(json.dumps(blocks, ensure_ascii=False).encode("utf-8")) > 256_000:
         raise ValueError("document exceeds 256 KB")
     seen: set[str] = set()
 
@@ -261,12 +326,14 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for name, value in props.items():
                 if (
                     name in {"textColor", "backgroundColor"}
+                    and block["type"] in _SHARED_PROPERTY_TYPES[name]
                     and isinstance(value, str)
                     and value in COLORS
                 ):
                     continue
                 if (
                     name == "textAlignment"
+                    and block["type"] in _SHARED_PROPERTY_TYPES[name]
                     and isinstance(value, str)
                     and value in {"left", "center", "right", "justify"}
                 ):
@@ -283,12 +350,6 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     and block["type"] == "numberedListItem"
                     and type(value) is int
                     and 1 <= value <= 100_000
-                ):
-                    continue
-                if (
-                    name == "isToggleable"
-                    and block["type"] == "heading"
-                    and isinstance(value, bool)
                 ):
                     continue
                 if (
@@ -328,6 +389,9 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 raise ValueError("unsupported block property")
             if block["type"] == "table":
                 table_text(block.get("content"))
+            elif block["type"] in {"image", "divider"}:
+                if block.get("content", []) != []:
+                    raise ValueError("non-text blocks cannot contain inline text")
             else:
                 inline_text(block.get("content", []))
             if block["type"] == "image" and not IMAGE_PATH.fullmatch(
@@ -367,7 +431,7 @@ class PageIn(Input):
     @model_validator(mode="after")
     def valid_references(self) -> PageIn:
         """Reject dangling targets, duplicate keys, and excessive source references."""
-        ids = block_map(self.blocks)
+        ids = {block["id"] for block in walk_blocks(self.blocks)}
         if len({t.key for t in self.targets}) != len(self.targets) or any(
             t.block_id is not None and t.block_id not in ids for t in self.targets
         ):
@@ -399,10 +463,10 @@ class DocsCommentIn(Input):
     """A page thread, block anchor, or reply pinned to exactly one revision."""
 
     revision_id: UUID
-    block_id: str | None = Field(default=None, max_length=100)
-    quote: str | None = Field(default=None, max_length=10_000)
-    start: int | None = Field(default=None, ge=0)
-    end: int | None = Field(default=None, ge=0)
+    block_id: str | None = Field(default=None, min_length=1, max_length=100)
+    quote: str | None = Field(default=None, min_length=1, max_length=10_000)
+    start: int | None = Field(default=None, ge=0, le=MAX_COMMENT_OFFSET)
+    end: int | None = Field(default=None, ge=0, le=MAX_COMMENT_OFFSET)
     body: str = Field(min_length=1, max_length=10_000)
     parent_id: UUID | None = None
 
@@ -417,10 +481,23 @@ class DocsCommentIn(Input):
     @model_validator(mode="after")
     def ordered_offsets(self) -> DocsCommentIn:
         """Require both offsets and a nonempty forward selection."""
-        if (self.start is None) != (self.end is None) or (
-            self.start is not None and self.end is not None and self.end <= self.start
+        if (
+            (self.quote is None) != (self.start is None)
+            or (self.start is None) != (self.end is None)
+            or (
+                self.start is not None
+                and self.end is not None
+                and self.end <= self.start
+            )
         ):
             raise ValueError("selection offsets must form an ordered range")
+        if self.quote is not None and self.block_id is None:
+            raise ValueError("a selection requires a block")
+        if self.parent_id is not None and any(
+            value is not None
+            for value in (self.block_id, self.quote, self.start, self.end)
+        ):
+            raise ValueError("replies inherit their parent anchor")
         return self
 
 
@@ -436,7 +513,7 @@ class ProposalIn(Input):
     page_id: UUID | None = None
     base_revision_id: UUID | None = None
     kind: Literal["replace", "insert", "new_page"]
-    target_block_id: str | None = Field(default=None, max_length=100)
+    target_block_id: str | None = Field(default=None, min_length=1, max_length=100)
     blocks: list[dict[str, Any]] = Field(min_length=1)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     slug: DocSlug | None = None
@@ -456,7 +533,7 @@ class ProposalIn(Input):
             if (
                 self.page_id
                 or self.base_revision_id
-                or self.target_block_id
+                or self.target_block_id is not None
                 or not self.slug
                 or not self.title
                 or not self.title.strip()
@@ -471,6 +548,7 @@ class ProposalIn(Input):
             or self.title
             or self.slug
             or self.parent_id
+            or self.position != 0
         ):
             raise ValueError("block proposals require page, revision and target only")
         return self

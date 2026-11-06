@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "In-app documentation persistence"
-description: "Schema and live-event foundation for later documentation APIs and readers."
+description: "Documentation persistence, live events, and the page and image API."
 resource: "services/api/src/ge_api/db/tables/docs.py"
 status: draft
 tags: [architecture, api, database, documentation]
@@ -17,6 +17,7 @@ covers:
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
   - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/src/ge_api/services/docs_responses.py"
   - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
@@ -25,6 +26,7 @@ covers:
   - "services/api/src/ge_api/services/docs_proposals.py"
   - "services/api/migrations/versions/20261105_docs_proposal_decision.py"
   - "services/api/tests/test_docs_proposals.py"
+  - "services/api/tests/test_docs_image_candidates.py"
   - "web/src/proxy.test.ts"
   - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
@@ -39,6 +41,8 @@ now present; the reader, editor, seed import and published guides remain later l
 `doc_pages` keeps separate draft and published revision pointers. Composite foreign keys
 require each pointer to name a revision of that same page. `doc_revisions` stores complete
 snapshots, including blocks, navigation metadata, search text and source references.
+The snapshot arrays and proposal blocks remain serialized text; database checks reject
+malformed JSON and non-array roots. Typed block validation belongs to the later API.
 Database triggers refuse updates and deletes of revisions and publication records.
 `doc_publications` records who published a revision and when, separately from its content.
 The published pointer also requires that record at commit. Its foreign key is deferred
@@ -84,6 +88,9 @@ Focused database tests cover this round trip, model/schema parity, immutable rec
 page and contribution revision ownership, publication autoflush, nested threads,
 proposal base kinds, accepted result/status coupling, rejection reasons and notification
 audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
+SQLAlchemy 2.0.52 recognizes a phantom `spac` token in the rejection regex during text
+construction, but PostgreSQL compilation has no bound parameters and fresh migrations
+execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Page API authorization is covered below; browser behavior belongs to later rollout steps.
@@ -93,8 +100,19 @@ Page API authorization is covered below; browser behavior belongs to later rollo
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. Backslashes and protocol-relative links are rejected. Comment
-selections require paired, ordered offsets and contributions require nonblank text.
+the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
+envelope. Page titles must contain non-whitespace text and each source reference is at
+most 1,000 characters. Backslashes and protocol-relative links are rejected. Comment
+selections require a quote with paired, ordered offsets; page, block and inherited reply
+anchors remain valid.
+Selections name a nonempty block and quote; replies supply only their parent anchor.
+Offsets fit the database integer columns; block proposals cannot set page positions, and
+new-page proposals cannot set a target block. Shared block properties are admitted only
+for types in the configured editor schema. Image and divider blocks cannot hide inline
+text; table header counts fit the grid, and merged cells neither overlap nor extend
+beyond its final row.
+All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
+PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
 type errors. The page API uses these contracts for complete revisions.
 
@@ -102,10 +120,17 @@ type errors. The page API uses these contracts for complete revisions.
 
 Signed-in readers can list, search and read published snapshots. Admin and Dev operators
 can create private drafts, edit against an expected revision, publish, restore and read
-history. Page and image lists have bounded inputs; hierarchy, slug ownership, target keys
+history. Search text includes nested blocks, table cells and image captions. Page and
+image lists have bounded inputs; hierarchy, slug ownership, target keys
 and image references are validated before writes. Image uploads use the shared CAS, with
 byte, frame and decoded-pixel limits. The image upload route bounds the request body to
 8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
+Image uploads acquire the existing per-user upload slot before consuming their bodies.
+Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
+and history responses expose their fields in OpenAPI. Image authorization releases its
+database connection before a CAS read; four image responses can run per API process at
+once. They hold admission through 64 KiB chunked delivery, and a cancelled read keeps
+its slot until the storage worker finishes.
 Readers can fetch an image only when a published snapshot references it; responses use
 private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.
@@ -116,26 +141,71 @@ A local in-process ASGI and PostgreSQL experiment read the same 75-byte image fr
 1, 10 and 100 published pages with 245,271-byte blocks. Six-read warm medians were
 4.625, 6.736 and 27.918 ms; streaming one candidate at a time measured 5.123, 6.321
 and 23.490 ms with identical bytes. The 15.9% improvement at 100 pages missed the
-predeclared 30% target, so the buffered query remains. These are synthetic warm reads,
-not production or operating-system cold-cache measurements.
+predeclared 30% latency target.
+
+A separate negative-authorization experiment used 100 published 244,875-byte snapshots
+that mention an image digest only in text. Buffering candidates peaked at 25,091,230
+traced Python bytes; an eight-row PostgreSQL cursor peaked at 3,035,523 bytes, an
+87.9% reduction. Six-read warm medians were 24.04 and 28.66 ms, within the predeclared
+29.04 ms ceiling, and the largest sampled 1 ms heartbeat gap fell from 12.4 to 1.76 ms.
+Both implementations denied the text-only reference and returned identical image bytes
+for a published image block. One-page warm medians were 4.75 and 5.16 ms. The cursor
+closes on completion or cancellation and yields between decoded candidates. These are
+synthetic local ASGI/PostgreSQL reads, not production or operating-system cold reads;
+the sparse process RSS samples did not establish a reliable memory comparison.
 
 ## Discussions
 
 Signed-in viewers can comment on the current published revision, and operators can
 comment on the current draft. Block anchors tolerate whitespace-only changes; a selection
 anchor stays current only while its stored offsets still identify the quoted text. Changed
-anchors retain their original text. Each response flattens a revision once for its anchored
-comments and skips that work for page-level comments. A thread's audience is fixed at
-creation and replies inherit it; publishing a page does not expose a private thread. Only
+anchors retain their original text. An image anchor also compares the original and current
+image URLs, so replacing an image cannot leave the anchor current just because the caption
+is unchanged. Each response loads each needed revision once, flattens it once for anchored
+comments and skips that work for page-level comments. In a local ASGI/PostgreSQL case with
+100 comments on a 239,893-byte revision, six-read warm medians were 13.30 ms before and
+5.77 ms after batching revision reads; responses matched. This is not a production measure.
+A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
-audience.
+audience. Reply responses preserve the thread's original revision while comparing anchors
+with the current published revision for public threads, or the draft for private threads
+and pages no longer published.
 
 ## Proposals and decisions
 
 Signed-in viewers may suggest a new page or insert or replace blocks in an accessible
 revision. Admission validates the complete resulting snapshot and uploaded images.
-Operators accept a pending suggestion into a private draft or reject it with a nonblank
-reason; stale bases cannot overwrite a newer draft. Each new decision stores the
+A public proposal may reference only images already available from published pages;
+this rule applies to all principals and credential types. Private operator proposals may
+use private uploaded images. If the last source page is unpublished, readers lose image
+access even for an earlier public proposal. Published slug aliases remain reserved at
+submission time.
+Under the docs write lock, each author may have at most 20 pending proposals and submit
+at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
+retain decisions and do not expire or delete history. Operators accept a pending suggestion
+into a private draft or reject it with a nonblank reason; stale bases cannot overwrite a
+newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
+
+## Authoring
+
+The npm registry records the three pinned BlockNote 0.56.0 packages on 2026-10-14;
+the authoring commit was created on 2026-11-05, more than 22 days later.
+
+The private editor keeps recoverable drafts scoped to the current operator and page.
+It serializes saves across editor remounts, verifies revision changes before presenting
+conflict recovery, and saves the chosen local version before publication. Operators can
+reopen private drafts from the reader. Recovery remains in memory and is not durable
+across a hard reload.
+
+## Contribution interface
+
+Comment and suggestion forms retain newer text when an earlier request completes and
+keep an unfinished comment when its passage changes. Pointer and keyboard selection use
+single-block anchors; a cross-block highlight clears the previous anchor. Suggestions
+are fetched and rendered only while their discussion is open. Operator feedback reports
+draft-list errors instead of presenting a failed request as an empty queue. Resolved
+threads do not offer a reply form; operators can reopen them. New-page suggestion cards
+show the proposed slug, parent and position before an operator accepts a draft.

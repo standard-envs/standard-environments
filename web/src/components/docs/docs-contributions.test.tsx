@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocsPage, DocsPageSummary } from "@/data/docs-client";
 import { DocsBlocks } from "./docs-blocks";
 import { DocsDiscussion } from "./docs-discussion";
-import { DocsFeedbackQueue, DocsProposals } from "./docs-feedback";
+import { DocsFeedbackQueue, DocsProposalForm, DocsProposals } from "./docs-feedback";
 import { DocsReader, selectedDocsAnchor } from "./docs-reader";
 import type { DocsComment, DocsProposal } from "./docs-discussions-client";
 
@@ -17,7 +17,7 @@ const state = vi.hoisted(/** Create the request test state. */ () => ({
 }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => ({ push: state.push }), usePathname: /** Return the mocked pathname. */ () => "/benchmarks" }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => ({ push: state.push }), usePathname: /** Return the mocked pathname. */ () => "/benchmarks", useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => state.contextValue ?? ({ slug: state.selectedSlug, blockId: state.blockId, contextTarget: state.contextTarget, select: state.select, showInApp: state.showInApp, follow: state.follow }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), docsRequest: state.request, fetchDocsPage: state.page, fetchDocsPageById: state.page, fetchDocsPages: state.pages }));
 
@@ -63,6 +63,27 @@ beforeEach(/** Reset contributions fixtures before each test. */ () => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
+it("keeps discussion controls on toggle headings and their children", /** Preserve discussion alongside native toggle behavior. */ () => {
+  const select = vi.fn();
+  const { container } = render(<DocsBlocks blocks={[{ id: "heading", type: "heading", props: { level: 1, isToggleable: true }, content: [{ type: "text", text: "Heading" }], children: [{ id: "child", type: "paragraph", content: [{ type: "text", text: "Child" }] }] }]} onBlockClick={select} />);
+  const details = container.querySelector("details")!;
+  fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));
+  expect(select).toHaveBeenCalledWith("heading");
+  expect(details).toHaveAttribute("open");
+  fireEvent.click(screen.getByRole("button", { name: "Discuss this paragraph block" }));
+  expect(select).toHaveBeenCalledWith("child");
+  fireEvent.click(details.querySelector("summary")!);
+  expect(details).not.toHaveAttribute("open");
+});
+
+it("keeps discussion controls on semantic list items", /** Preserve block discussion while rendering real list markup. */ () => {
+  const select = vi.fn();
+  render(<DocsBlocks blocks={[{ id: "bullet", type: "bulletListItem", content: [{ type: "text", text: "Item" }] }]} onBlockClick={select} />);
+  expect(screen.getByRole("list")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Discuss this bulletListItem block" }));
+  expect(select).toHaveBeenCalledWith("bullet");
+});
+
 describe("passage selection", /** Group passage selection checks. */ () => {
   it("anchors selected Unicode text without counting Discuss controls", /** Anchors selected Unicode text without counting Discuss controls. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "p", type: "paragraph", content: [{ type: "text", text: "🙂 Repeat repeat" }] }]} onBlockClick={vi.fn()} />);
@@ -100,8 +121,145 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(JSON.parse(posted![1].body)).toEqual({ revision_id: "revision-earlier", body: "My reply", parent_id: "comment-id" });
   });
 
+  it("does not allow replies to resolved threads", /** Keep resolved replies out of the review queue. */ async () => {
+    state.request.mockResolvedValue({ items: [{ ...comment(), resolved: true }], total: 1, offset: 0, limit: 30 });
+    mount(<DocsDiscussion page={page()} onLocate={vi.fn()} open />);
+    expect(await screen.findByText("Resolved")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+  });
+
+  it("shows new-page route and placement before review", /** Expose the placement an operator will approve. */ async () => {
+    state.request.mockResolvedValue({ items: [{ ...proposal(), kind: "new_page", page_id: null, base_revision_id: null, target_block_id: null, title: "New guide", slug: "new-guide", parent_id: "page-id", position: 3 }], total: 1, offset: 0, limit: 30 });
+    mount(<DocsProposals pages={[summary()]} />);
+    expect(await screen.findByText("Slug: new-guide")).toBeVisible();
+    expect(screen.getByText("Parent: Guide")).toBeVisible();
+    expect(screen.getByText("Position: 3")).toBeVisible();
+  });
+
+  it("submits the selected root comment with the current revision and offsets", /** Preserve the exact anchored root payload. */ async () => {
+    mount(<DocsDiscussion page={page()} anchor={{ block_id: "section", quote: "First", start: 0, end: 5 }} onLocate={vi.fn()} open />);
+    fireEvent.change(screen.getByLabelText("Comment on selected section"), { target: { value: "Clarify this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
+    await waitFor(/** Wait for the root comment request. */ () => expect(state.request).toHaveBeenCalledWith("/pages/page-id/comments", expect.objectContaining({ method: "POST" })));
+    const call = state.request.mock.calls.find(/** Find the root comment write. */ (entry) => entry[1]?.method === "POST");
+    expect(JSON.parse(call![1].body)).toEqual({ revision_id: "revision-current", block_id: "section", quote: "First", start: 0, end: 5, body: "Clarify this" });
+  });
+
+  it("submits anchored replacement and new-page suggestion payloads", /** Keep both suggestion shapes tied to the selected page. */ async () => {
+    mount(<DocsProposalForm page={page()} blockId="section" />);
+    fireEvent.click(screen.getByText("Suggest a change or new page"));
+    fireEvent.change(screen.getByLabelText("Suggestion type"), { target: { value: "replace" } });
+    fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "Updated section" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit suggestion" }));
+    await waitFor(/** Wait for the replacement request. */ () => expect(state.request).toHaveBeenCalledWith("/proposals", expect.objectContaining({ method: "POST" })));
+    const first = state.request.mock.calls.find(/** Find the replacement write. */ (entry) => entry[1]?.method === "POST");
+    expect(JSON.parse(first![1].body)).toMatchObject({ kind: "replace", page_id: "page-id", base_revision_id: "revision-current", target_block_id: "section", blocks: [{ id: "section", type: "paragraph", content: [{ text: "Updated section" }] }] });
+    await waitFor(/** Wait until the first suggestion clears. */ () => expect(screen.getByLabelText("Suggested text")).toHaveValue(""));
+    fireEvent.change(screen.getByLabelText("Suggestion type"), { target: { value: "new_page" } });
+    fireEvent.change(screen.getByLabelText("Page title"), { target: { value: "Next guide" } });
+    fireEvent.change(screen.getByLabelText("Page slug"), { target: { value: "next-guide" } });
+    fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "New guide content" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit suggestion" }));
+    await waitFor(/** Wait for both suggestion writes. */ () => expect(state.request.mock.calls.filter(/** Select suggestion writes. */ (entry) => entry[1]?.method === "POST")).toHaveLength(2));
+    const writes = state.request.mock.calls.filter(/** Select suggestion writes. */ (entry) => entry[1]?.method === "POST");
+    expect(JSON.parse(writes[1][1].body)).toMatchObject({ kind: "new_page", title: "Next guide", slug: "next-guide", parent_id: "page-id", blocks: [{ type: "paragraph", content: [{ text: "New guide content" }] }] });
+  });
+
+  it("shows a draft hierarchy failure instead of an empty queue", /** Distinguish an unavailable draft list from no drafts. */ async () => {
+    state.pages.mockImplementation(/** Fail only the operator draft request. */ async (view: string) => {
+      if (view === "draft") throw new Error("Draft list unavailable");
+      return { items: [summary()], total: 1, offset: 0, limit: 100 };
+    });
+    mount(<DocsReader slug="guide" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Feedback queue" }));
+    expect(await screen.findByText("Draft list unavailable")).toBeVisible();
+    expect(screen.queryByText("No draft pages yet.")).not.toBeInTheDocument();
+  });
+
+  it("does not fetch or render suggestions while discussion is collapsed", /** Defer untrusted proposal rendering until the reader opens discussion. */ async () => {
+    mount(<DocsReader slug="guide" />);
+    await screen.findByRole("heading", { name: "Guide" });
+    expect(state.request.mock.calls.filter(/** Find suggestion-list requests. */ (call) => call[0].startsWith("/proposals"))).toHaveLength(0);
+    expect(screen.queryByText("Suggested section")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discussion (0)" }));
+    expect(await screen.findByText("Suggested section")).toBeVisible();
+  });
+
+  it("captures selection changes when keyboard events do not target the article", /** Track caret-browsing selections emitted at the document level. */ async () => {
+    mount(<DocsReader slug="guide" />);
+    const text = await screen.findByRole("heading", { name: "First section" });
+    const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange(); range.setStart(node, 0); range.setEnd(node, 5);
+    const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    expect(screen.getByText("Highlighted text selected")).toBeVisible();
+    selection.removeAllRanges();
+  });
+
+  it("captures keyboard highlights and clears a stale anchor for cross-block selections", /** Prevent an invalid selection from retaining an older anchor. */ async () => {
+    state.page.mockResolvedValue({ ...page(), blocks: [
+      { id: "one", type: "paragraph", content: [{ type: "text", text: "First" }] },
+      { id: "two", type: "paragraph", content: [{ type: "text", text: "Second" }] },
+    ] });
+    const { container } = mount(<DocsReader slug="guide" />);
+    await screen.findByText("First");
+    const content = container.querySelectorAll("[data-doc-block-content]");
+    const selection = window.getSelection()!;
+    const firstText = document.createTreeWalker(content[0], NodeFilter.SHOW_TEXT).nextNode()!;
+    const secondText = document.createTreeWalker(content[1], NodeFilter.SHOW_TEXT).nextNode()!;
+    const first = document.createRange(); first.setStart(firstText, 0); first.setEnd(firstText, 5);
+    selection.removeAllRanges(); selection.addRange(first); fireEvent.mouseUp(content[0]);
+    expect(screen.getByText("Highlighted text selected")).toBeVisible();
+    const crossing = document.createRange(); crossing.setStart(firstText, 0); crossing.setEnd(secondText, 6);
+    selection.removeAllRanges(); selection.addRange(crossing); fireEvent.mouseUp(content[1]);
+    expect(screen.queryByText("Highlighted text selected")).not.toBeInTheDocument();
+    const keyboard = document.createRange(); keyboard.setStart(secondText, 0); keyboard.setEnd(secondText, 6);
+    selection.removeAllRanges(); selection.addRange(keyboard); fireEvent.keyUp(content[1], { key: "Shift" });
+    expect(screen.getByText("Highlighted text selected")).toBeVisible();
+    selection.removeAllRanges();
+  });
+
+  it("keeps unsent comment text when the selected passage changes", /** Preserve a comment draft while its anchor changes. */ async () => {
+    const { client, rerender } = mount(<DocsDiscussion page={page()} anchor={{ block_id: "one" }} onLocate={vi.fn()} open />);
+    fireEvent.change(screen.getByLabelText("Comment on selected section"), { target: { value: "Keep my draft" } });
+    rerender(<QueryClientProvider client={client}><DocsDiscussion page={page()} anchor={{ block_id: "two" }} onLocate={vi.fn()} open /></QueryClientProvider>);
+    expect(screen.getByLabelText("Comment on selected section")).toHaveValue("Keep my draft");
+  });
+
+  it("keeps newer comment text when an earlier submission finishes", /** Preserve text typed while the earlier comment is posting. */ async () => {
+    let finish: (value: unknown) => void = /** Hold the pending comment response. */ () => {};
+    state.request.mockImplementation(/** Hold only comment writes open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
+    mount(<DocsDiscussion page={page()} onLocate={vi.fn()} open />);
+    fireEvent.change(screen.getByLabelText("Comment on this page"), { target: { value: "First comment" } });
+    fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
+    await waitFor(/** Wait until the comment is submitted. */ () => expect(state.request).toHaveBeenCalledWith("/pages/page-id/comments", expect.objectContaining({ method: "POST" })));
+    fireEvent.change(screen.getByLabelText("Comment on this page"), { target: { value: "Newer comment" } });
+    await act(/** Complete the earlier submission. */ async () => finish({}));
+    expect(screen.getByLabelText("Comment on this page")).toHaveValue("Newer comment");
+  });
+
+  it("keeps newer suggestion text when an earlier submission finishes", /** Preserve a draft entered while a suggestion is posting. */ async () => {
+    let finish: (value: unknown) => void = /** Hold the pending suggestion response. */ () => {};
+    state.request.mockImplementation(/** Hold only suggestion writes open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
+    mount(<DocsProposalForm page={page()} blockId="section" />);
+    fireEvent.click(screen.getByText("Suggest a change or new page"));
+    fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "First suggestion" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit suggestion" }));
+    await waitFor(/** Wait until the suggestion is submitted. */ () => expect(state.request).toHaveBeenCalledWith("/proposals", expect.objectContaining({ method: "POST" })));
+    fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "Newer suggestion" } });
+    await act(/** Complete the earlier submission. */ async () => finish({}));
+    expect(screen.getByLabelText("Suggested text")).toHaveValue("Newer suggestion");
+  });
+
+  it("keeps a section anchor when a historical slug resolves to its canonical guide", /** Bind discussion to the resolved page rather than the old route alias. */ async () => {
+    state.page.mockResolvedValue({ ...page(), slug: "canonical-guide" });
+    mount(<DocsReader slug="old-guide" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Discuss this heading block" }));
+    expect(screen.getByLabelText("Comment on selected section")).toBeVisible();
+  });
+
   it("opens the comment composer only after its section icon is activated", /** Opens the comment composer only after its section icon is activated. */ async () => {
-    mount(<DocsReader slug="guide" compact />);
+    mount(<DocsReader slug="guide" />);
     expect(await screen.findByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("textbox", { name: "Comment on this page" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));

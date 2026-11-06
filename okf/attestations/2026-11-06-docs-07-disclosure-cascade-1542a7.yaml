@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T01:51:01Z"
+  kind: reread
+  status: pass
+  method: "Read disclosure passage navigation against the combined renderer and reader. The focused navigation regression failed before the fix; combined reader, renderer, client and integration tests pass. Browser acceptance remains outstanding."

@@ -18,6 +18,9 @@ function diagramRuntime(): Promise<DiagramRuntime> {
       secure: ["secure", "securityLevel", "htmlLabels", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "themeVariables", "fontFamily", "flowchart"],
     });
     return { mermaid, purify: sanitizer.default };
+  }).catch(/** Allow a later diagram to retry a failed runtime load. */ (error: unknown) => {
+    runtime = undefined;
+    throw error;
   });
   return runtime;
 }
@@ -28,11 +31,22 @@ function unsafeDiagramCss(value: string): boolean {
   return [...value.matchAll(/url\(([^)]*)\)/gi)].some(/** Reject any nonlocal URL in the CSS value. */ (match) => !/^#[\w:-]+$/.test(match[1]!.trim().replace(/^["']|["']$/g, "")));
 }
 
+/** Omit plain labels from scheme checks without masking HTML or directive syntax. */
+function diagramResourceText(code: string): string {
+  return code.split("\n").map(/** Keep resource-bearing syntax and mask only plain labels. */ (line) => {
+    if (/^\s*(?:style|classDef|linkStyle|click)\b/i.test(line)) return line;
+    if (/^\s*acc(?:Title|Descr)\s*:/i.test(line) && !/[<>\[\]\\]/.test(line)) return "";
+    return line.replace(/\[(?:"[^"<>\[\]\\]*"|[^"<>\[\]\\]*)\]/g, "[]");
+  }).join("\n");
+}
+
 /** Render strict Mermaid into a sanitized SVG image, never executable page markup. */
 export async function renderDocsDiagram(code: string, id: string) {
   if (!code.trim() || code.length > 20_000) throw new Error("Use a diagram between 1 and 20,000 characters.");
   if (/%%\s*\{|^\s*---/.test(code)) throw new Error("Remove diagram configuration directives; the app manages diagram settings.");
-  if (/\b(?:https?|ftp|file|data|javascript|vbscript):|@import|@font-face|(?:url|image-set)\s*\(|!\[|\bimg\s*:|^\s*click\b|^\s*(?:style|classDef|linkStyle)\b.*\\/im.test(code)) throw new Error("Use text and shapes in diagrams; remove embedded images, links, and external resources.");
+  const resourceSchemes = /\b(?:https?|ftp):\/\/|\b(?:file|data):(?=\S)|\b(?:javascript|vbscript):\s*\S/i;
+  const resourceSyntax = /@import|@font-face|!\[|\bimg\s*:|(?:^|;)\s*click\b|(?:^|;)\s*(?:style|classDef|linkStyle)\b.*(?:\\|\b(?:url|image-set)\s*\()/im;
+  if (resourceSchemes.test(diagramResourceText(code)) || resourceSyntax.test(code)) throw new Error("Use text and shapes in diagrams; remove embedded images, links, and external resources.");
   const { mermaid, purify } = await diagramRuntime();
   const scratch = document.createElement("div");
   scratch.setAttribute("aria-hidden", "true");

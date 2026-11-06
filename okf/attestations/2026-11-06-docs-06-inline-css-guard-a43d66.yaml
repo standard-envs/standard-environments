@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T02:29:21Z"
+  kind: reread
+  status: pass
+  method: "Read source guards against inline Mermaid directives. An escaped CSS regression failed before the fix; 15 diagram/runtime tests pass, including inline click and external-resource rejection. No browser acceptance is attested."

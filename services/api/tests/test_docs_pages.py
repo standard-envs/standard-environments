@@ -139,6 +139,116 @@ async def test_auth_and_draft_sources_are_never_public(client, users):
     ][0]["revision_id"] == changed["revision_id"]
 
 
+async def test_search_indexes_nested_table_and_image_caption(client, users):
+    """The page projection indexes validated text from real editor block shapes."""
+    import json
+    from pathlib import Path
+
+    blocks = json.loads(
+        (Path(__file__).parent / "fixtures/docs-editor-blocknote.json").read_text()
+    )
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    upload = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert upload.status_code == 200
+    paragraph = next(item for item in blocks if item["type"] == "paragraph")
+    paragraph["children"] = [block("Nestedneedle", "nested-search")]
+    table = next(item for item in blocks if item["type"] == "table")
+    table["content"]["rows"][0]["cells"][0]["content"][0]["text"] = "Tableneedle"
+    picture = next(item for item in blocks if item["type"] == "image")
+    picture["props"].update(url=upload.json()["url"], caption="Captionneedle")
+    page = await create(client, "projection", blocks=blocks, targets=[])
+    await publish(client, page)
+    for term in ("Nestedneedle", "Tableneedle", "Captionneedle"):
+        response = await client.get("/docs/search", headers=READER, params={"q": term})
+        assert response.status_code == 200
+        assert [item["id"] for item in response.json()["items"]] == [page["id"]]
+
+
+@pytest.mark.parametrize("defect", ["overlap", "unsupported-property"])
+async def test_page_write_rejects_editor_incompatible_snapshots(client, users, defect):
+    """Malformed table geometry and unsupported props fail before page creation."""
+    table = {
+        "id": "table",
+        "type": "table",
+        "props": {},
+        "content": {
+            "type": "tableContent",
+            "rows": [
+                {
+                    "cells": [
+                        [],
+                        {"type": "tableCell", "content": [], "props": {"rowspan": 2}},
+                    ]
+                },
+                {
+                    "cells": [
+                        {"type": "tableCell", "content": [], "props": {"colspan": 2}}
+                    ]
+                },
+            ],
+        },
+    }
+    if defect == "unsupported-property":
+        table["content"]["rows"][1]["cells"][0]["props"]["colspan"] = 1
+        table["props"]["backgroundColor"] = "red"
+    response = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={"slug": "invalid-table", "title": "Guide", "blocks": [table]},
+    )
+    assert response.status_code == 422
+    assert (await client.get("/docs/pages?view=draft", headers=ADMIN)).json()[
+        "total"
+    ] == 0
+
+
+async def test_reader_cannot_edit_publish_or_restore_a_draft(client, users):
+    """Denied mutations preserve draft history and the published revision."""
+    first = await create(client)
+    await publish(client, first)
+    latest = await edit(client, first, title="Private title")
+    page_id = first["id"]
+    content = {
+        key: latest[key]
+        for key in ("slug", "title", "blocks", "targets", "source_refs")
+    }
+    content["expected_revision_id"] = latest["revision_id"]
+    edit_response = await client.put(
+        f"/docs/pages/{page_id}", headers=READER, json=content
+    )
+    publish_response = await client.post(
+        f"/docs/pages/{page_id}/publish",
+        headers=READER,
+        json={"expected_revision_id": latest["revision_id"]},
+    )
+    restore_response = await client.post(
+        f"/docs/pages/{page_id}/restore",
+        headers=READER,
+        json={
+            "expected_revision_id": latest["revision_id"],
+            "revision_id": first["revision_id"],
+        },
+    )
+    assert [
+        edit_response.status_code,
+        publish_response.status_code,
+        restore_response.status_code,
+    ] == [403, 403, 403]
+    current = (
+        await client.get(f"/docs/pages/by-id/{page_id}?view=draft", headers=ADMIN)
+    ).json()
+    assert current["revision_id"] == latest["revision_id"]
+    assert current["published_revision_id"] == first["revision_id"]
+    assert (await client.get(f"/docs/pages/{page_id}/history", headers=ADMIN)).json()[
+        "total"
+    ] == 2
+
+
 async def test_edit_publish_restore_conflicts_and_immutable_history(
     client, users, session
 ):
@@ -257,6 +367,85 @@ async def test_authenticated_cas_images_require_a_public_reference(client, users
             files={"file": ("bad.png", b"<svg></svg>", "image/png")},
         )
     ).status_code == 422
+
+
+async def test_contributor_cannot_upload_image_or_create_metadata(
+    client, users, session, api_app, monkeypatch
+):
+    """Only operators can create documentation image objects or metadata."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables.docs import DocImage
+
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    put = AsyncMock()
+    monkeypatch.setattr(api_app.state.services.storage, "put_bytes", put)
+    response = await client.post(
+        "/docs/images",
+        headers=READER,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert response.status_code == 403
+    put.assert_not_awaited()
+    assert await session.scalar(sa.select(sa.func.count()).select_from(DocImage)) == 0
+
+
+async def test_missing_upload_and_duplicate_page_target_are_rejected(client, users):
+    """New drafts cannot point at missing images or claim another page's target."""
+    missing = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={"slug": "missing", "title": "Missing", "blocks": [image_block()]},
+    )
+    assert missing.status_code == 422
+    await create(client, "owner", targets=[{"key": "shared", "block_id": "intro"}])
+    collision = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={
+            "slug": "other",
+            "title": "Other",
+            "blocks": [block()],
+            "targets": [{"key": "shared", "block_id": "intro"}],
+        },
+    )
+    assert collision.status_code == 409
+
+
+@pytest.mark.parametrize("field", ["title", "blocks", "source_refs"])
+@pytest.mark.parametrize("bad", ["\x00", "\ud800"])
+async def test_page_write_rejects_postgres_invalid_text(client, users, field, bad):
+    """Invalid text cannot reach PostgreSQL or break validation error rendering."""
+    import json
+
+    body = {"slug": "invalid-text", "title": "Guide", "blocks": [block()]}
+    body[field] = {
+        "title": f"bad{bad}text",
+        "blocks": [block(f"bad{bad}text")],
+        "source_refs": [f"bad{bad}text"],
+    }[field]
+    response = await client.post(
+        "/docs/pages",
+        headers={**ADMIN, "content-type": "application/json"},
+        content=json.dumps(body, ensure_ascii=True).encode(),
+    )
+    assert response.status_code == 422
+
+
+async def test_static_image_above_pixel_limit_is_rejected(client, users, monkeypatch):
+    """A single compressed frame above the pixel cap is refused before decode."""
+    from ge_api.routers import docs as router
+
+    monkeypatch.setattr(router, "MAX_IMAGE_DECODED_PIXELS", 3)
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2), "blue").save(image, "PNG")
+    response = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert response.status_code == 422
 
 
 async def test_live_subjects_and_list_bounds(session, client, users):
@@ -428,6 +617,320 @@ async def test_image_upload_bounds_stream_before_multipart_parsing(
     assert consumed == (0 if declared == "999999999" else 5)
 
 
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("POST", "/docs/pages"),
+        ("PUT", "/docs/pages/00000000-0000-0000-0000-000000000001"),
+    ],
+)
+async def test_page_write_bounds_json_before_parsing(client, users, method, path):
+    """Oversized streamed JSON is rejected before the entire body is buffered."""
+    consumed = 0
+
+    async def chunks():
+        """Yield more than the bounded request with no reliable length."""
+        nonlocal consumed
+        for _ in range(6):
+            consumed += 1
+            yield b"x" * (512 * 1024)
+
+    response = await client.request(
+        method,
+        path,
+        headers={**ADMIN, "content-type": "application/json"},
+        content=chunks(),
+    )
+    assert response.status_code == 413
+    assert consumed < 6
+
+
+async def test_image_upload_takes_shared_slot_before_consuming_body(client, users):
+    """An operator at the upload cap cannot buffer another image request."""
+    from ge_api.deps import upload_slot
+
+    principal = Principal(user_id="dev-admin", role=Role.ADMIN)
+    held = [upload_slot(principal), upload_slot(principal)]
+    for slot in held:
+        await anext(slot)
+    consumed = False
+
+    async def chunks():
+        """Record any attempt to consume the over-cap request."""
+        nonlocal consumed
+        consumed = True
+        yield b"unneeded"
+
+    try:
+        response = await client.post(
+            "/docs/images",
+            headers={**ADMIN, "content-type": "multipart/form-data; boundary=x"},
+            content=chunks(),
+        )
+        assert response.status_code == 429
+        assert not consumed
+    finally:
+        for slot in held:
+            await slot.aclose()
+
+
+async def test_image_read_releases_database_before_storage(
+    client, users, session, api_app, monkeypatch
+):
+    """Slow CAS reads cannot retain the authorization database connection."""
+    from types import SimpleNamespace
+
+    from ge_api.routers import docs as router
+
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    uploaded = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert uploaded.status_code == 200
+    released = []
+
+    def read(_storage, _digest, _size):
+        """Inspect the caller's transaction at the storage boundary."""
+        released.append(not session.in_transaction())
+        return image.getvalue()
+
+    monkeypatch.setattr(router, "read_image", read)
+    response = await router.get_image(
+        uploaded.json()["sha256"],
+        SimpleNamespace(app=api_app),
+        Principal(user_id="dev-admin", role=Role.ADMIN),
+        session,
+        api_app.state.services.storage,
+    )
+    chunks = []
+
+    async def receive():
+        """Supply a complete empty ASGI request."""
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        """Collect the body after storage has been read."""
+        if message["type"] == "http.response.body":
+            chunks.append(message["body"])
+
+    await response({"type": "http"}, receive, send)
+    assert b"".join(chunks) == image.getvalue()
+    assert released == [True]
+
+
+async def test_image_read_slot_survives_request_cancellation(api_app, monkeypatch):
+    """Cancelled callers cannot free a slot while their CAS worker still runs."""
+    import asyncio
+    import threading
+
+    from ge_api.routers import docs as router
+
+    release, started_four = threading.Event(), asyncio.Event()
+    count = 0
+    lock = threading.Lock()
+    loop = asyncio.get_running_loop()
+
+    class ObservedSemaphore(asyncio.Semaphore):
+        """Signal when the fifth request tries and obtains its slot."""
+
+        def __init__(self):
+            """Initialize the admission signals."""
+            super().__init__(4)
+            self.attempts = 0
+            self.fifth_waiting, self.fifth_acquired = asyncio.Event(), asyncio.Event()
+
+        async def acquire(self):
+            """Observe admission without changing the underlying semaphore."""
+            self.attempts += 1
+            fifth = self.attempts == 5
+            if fifth:
+                self.fifth_waiting.set()
+            result = await super().acquire()
+            if fifth:
+                self.fifth_acquired.set()
+            return result
+
+    def read(_storage, _digest, _size):
+        """Hold each storage thread until the test permits it to finish."""
+        nonlocal count
+        with lock:
+            count += 1
+            if count == 4:
+                loop.call_soon_threadsafe(started_four.set)
+        release.wait()
+        return b"image"
+
+    monkeypatch.setattr(router, "read_image", read)
+    slots = ObservedSemaphore()
+
+    async def receive():
+        """Supply a complete empty ASGI request."""
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(_message):
+        """Accept response bytes after the storage worker finishes."""
+        return None
+
+    scope = {"type": "http"}
+    tasks = [
+        asyncio.create_task(
+            router.BoundedImageResponse(slots, None, "digest", 5, "image/png")(
+                scope, receive, send
+            )
+        )
+        for _ in range(5)
+    ]
+    try:
+        await asyncio.wait_for(started_four.wait(), 5)
+        await asyncio.wait_for(slots.fifth_waiting.wait(), 5)
+        tasks[0].cancel()
+        await asyncio.gather(tasks[0], return_exceptions=True)
+        barrier = asyncio.Event()
+
+        def mark_barrier():
+            """Let already-scheduled admission callbacks run before checking."""
+            barrier.set()
+
+        loop.call_soon(mark_barrier)
+        await barrier.wait()
+        assert not slots.fifth_acquired.is_set()
+        assert slots.locked()
+        assert count == 4
+    finally:
+        release.set()
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+    assert count == 5
+    assert slots.fifth_acquired.is_set()
+    assert all(outcome is None for outcome in outcomes[1:])
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_image_admission_stays_held_while_asgi_send_is_blocked(
+    client, users, session, api_app, monkeypatch, cancel_first
+):
+    """Slow response sends hold the four image slots until delivery finishes."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from ge_api.routers import docs as router
+
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    data = image.getvalue()
+    uploaded = await client.post(
+        "/docs/images", headers=ADMIN, files={"file": ("x.png", data, "image/png")}
+    )
+    assert uploaded.status_code == 200
+    payload = data.ljust(2 * 65_536 + 123, b"x")
+
+    def read(*_args):
+        """Return known image bytes at the storage boundary."""
+        return payload
+
+    monkeypatch.setattr(router, "read_image", read)
+    request = SimpleNamespace(app=api_app)
+    principal = Principal(user_id="dev-admin", role=Role.ADMIN)
+    responses = [
+        await router.get_image(
+            uploaded.json()["sha256"],
+            request,
+            principal,
+            session,
+            api_app.state.services.storage,
+        )
+        for _ in range(5)
+    ]
+    blocked, release, fifth_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    chunks: list[list[bytes]] = [[] for _ in range(5)]
+    sent = 0
+
+    async def receive():
+        """Supply a complete empty ASGI request."""
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    def sender(index):
+        """Capture one client's chunks while simulating ASGI backpressure."""
+
+        async def send(message):
+            """Hold each body send until the test releases the slow clients."""
+            nonlocal sent
+            if message["type"] == "http.response.body":
+                body = message["body"]
+                if body:
+                    chunks[index].append(body)
+                    if len(chunks[index]) == 1:
+                        sent += 1
+                        if sent == 4:
+                            blocked.set()
+                        if index == 4:
+                            fifth_started.set()
+                    await release.wait()
+
+        return send
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}}
+    tasks = [
+        asyncio.create_task(response(scope, receive, sender(index)))
+        for index, response in enumerate(responses[:4])
+    ]
+    fifth_attempted = asyncio.Event()
+
+    async def fifth_response():
+        """Attempt another response while all four slow sends remain held."""
+        fifth_attempted.set()
+        await responses[4](scope, receive, sender(4))
+
+    try:
+        await asyncio.wait_for(blocked.wait(), 5)
+        assert api_app.state.docs_image_read_slots.locked()
+        assert all(len(chunk) <= 65_536 for received in chunks for chunk in received)
+        tasks.append(asyncio.create_task(fifth_response()))
+        await fifth_attempted.wait()
+        assert not chunks[4]
+        if cancel_first:
+            tasks[0].cancel()
+            await asyncio.gather(tasks[0], return_exceptions=True)
+            await asyncio.wait_for(fifth_started.wait(), 5)
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert all(
+        b"".join(received) == payload for received in chunks[1 if cancel_first else 0 :]
+    )
+
+
+async def test_missing_image_storage_fails_before_response_headers(monkeypatch):
+    """A failed CAS read frees admission without sending a false success status."""
+    import asyncio
+
+    from ge_api.routers import docs as router
+
+    slots = asyncio.Semaphore(4)
+    sent = []
+
+    def missing(*_args):
+        """Simulate an unavailable CAS object before any response headers."""
+        raise FileNotFoundError("missing object")
+
+    async def receive():
+        """Supply a complete empty ASGI request."""
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        """Record any response message sent before the storage error."""
+        sent.append(message)
+
+    monkeypatch.setattr(router, "read_image", missing)
+    response = router.BoundedImageResponse(slots, None, "missing", 10, "image/png")
+    with pytest.raises(FileNotFoundError):
+        await response({"type": "http"}, receive, send)
+    assert sent == []
+    assert slots._value == 4
+
+
 async def test_image_response_schema_matches_binary_media_types(client, users):
     """The image download advertises the four supported binary formats."""
     schema = (await client.get("/openapi.json")).json()
@@ -438,6 +941,21 @@ async def test_image_response_schema_matches_binary_media_types(client, users):
     assert all(
         item["schema"] == {"type": "string", "format": "binary"}
         for item in content.values()
+    )
+
+
+async def test_page_openapi_describes_actual_response_shapes(client, users):
+    """Generated clients can see page, collection and revision fields."""
+    schema = (await client.get("/openapi.json")).json()
+    types = schema["components"]["schemas"]
+    assert {"id", "slug", "revision_id", "blocks"} <= set(
+        types["PageSnapshot"]["properties"]
+    )
+    assert {"items", "total", "limit", "offset"} <= set(
+        types["PageCollection"]["properties"]
+    )
+    assert {"id", "page_id", "blocks", "created_by"} <= set(
+        types["HistoryRevision"]["properties"]
     )
 
 
@@ -470,6 +988,20 @@ async def test_docs_errors_are_private_and_never_cached(client, users):
     )
     assert oversized.status_code == 413
     assert oversized.headers.get("cache-control") == "private, no-store"
+
+
+async def test_docs_success_and_errors_share_the_app_cache_boundary(client, users):
+    """Application middleware protects both successful and refused docs responses."""
+    await create(client)
+    responses = [
+        await client.get("/docs/pages?view=draft", headers=ADMIN),
+        await client.get("/docs/pages/missing", headers=ADMIN),
+        await client.get("/docs/pages"),
+    ]
+    assert [response.status_code for response in responses] == [200, 404, 401]
+    for response in responses:
+        assert response.headers["cache-control"] == "private, no-store"
+        assert "x-dev-user" in response.headers["vary"].lower()
 
 
 async def test_image_access_requires_an_image_block_not_a_digest_mention(client, users):

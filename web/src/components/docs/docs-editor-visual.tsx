@@ -16,7 +16,7 @@ import { useIdentity } from "@/lib/identity";
 import { DocsBlocks, docsImageUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
-import { forgetDocsRecovery, readDocsRecovery, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity } from "./docs-editor-recovery";
+import { forgetDocsRecovery, readDocsRecovery, readPendingDocsSave, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity, trackPendingDocsSave } from "./docs-editor-recovery";
 import { DocsDiagram } from "./docs-diagram";
 
 const button = "rounded-md border border-border px-3 py-2 text-sm hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50";
@@ -30,6 +30,13 @@ const diagramTemplates = {
 
 /** Explain mutation errors without discarding the operator's local document. */
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : "Documentation request failed."; }
+
+/** Identify a revision conflict without mistaking validation errors for concurrent edits. */
+async function isRevisionConflict(error: unknown, pageId: string, baseRevisionId: string): Promise<boolean> {
+  if (!(error instanceof ApiRequestError) || error.status !== 409) return false;
+  try { return (await fetchDocsPageById(pageId, "draft")).revision_id !== baseRevisionId; }
+  catch { return false; }
+}
 
 /** Offer uploaded documentation assets instead of unsupported external embeds. */
 function DocsImagePanel({ blockId }: FilePanelProps) {
@@ -173,6 +180,20 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });
   useUnsavedDocs(dirty);
+  useEffect(/** Reconcile a recovered editor when its earlier save finishes. */ () => {
+    const previous = readPendingDocsSave(userId, initial.id);
+    if (!previous || !recovery) return;
+    let active = true;
+    void previous.then(/** Apply only the matching in-flight save's new base. */ (saved) => {
+      if (!active || !saved || revision.current !== recovery.baseRevisionId) return;
+      if (initial.revision_id !== recovery.baseRevisionId && initial.revision_id !== saved.revision_id) return;
+      revision.current = saved.revision_id; halted.current = false; setConflict(false); setPage(saved);
+      if (JSON.stringify(local.current) === JSON.stringify(docsDraft(saved))) {
+        savedGeneration.current = generation.current; setDirty(false);
+      }
+    });
+    return /** Stop updating an editor that has unmounted. */ () => { active = false; };
+  }, [initial.id, initial.revision_id, recovery, userId]);
   useEffect(/** Open the revision history dialog. */ () => { if (history !== null && !historyDialog.current?.open) historyDialog.current?.showModal?.(); }, [history]);
   useEffect(/** Open the diagram dialog. */ () => { if (diagramOpen && !diagramDialog.current?.open) diagramDialog.current?.showModal?.(); }, [diagramOpen]);
 
@@ -216,23 +237,31 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   const save = useCallback(/** Save the current draft against its base revision. */ async (): Promise<DocsPage | null> => {
     if (halted.current) return null;
     if (savingPromise.current) return savingPromise.current;
-    if (generation.current === savedGeneration.current) return null;
-    const snapshot = local.current;
-    const version = generation.current;
-    const baseRevisionId = revision.current;
+    const previous = readPendingDocsSave(userId, initial.id);
+    if (!previous && generation.current === savedGeneration.current) return null;
     setSaving(true); setError("");
-    const request = saveDocsPage(initial.id, baseRevisionId, snapshot).then(/** Record the saved revision while retaining newer edits. */ (saved) => {
+    const request = (async /** Wait for an older editor and save the latest local snapshot. */ () => {
+      if (previous) {
+        const completed = await previous;
+        if (!completed) throw new Error("The previous save failed. Retry saving your draft.");
+        revision.current = completed.revision_id;
+      }
+      const snapshot = local.current;
+      const version = generation.current;
+      const baseRevisionId = revision.current;
+      const saved = await saveDocsPage(initial.id, baseRevisionId, snapshot);
       revision.current = saved.revision_id;
       savedGeneration.current = version;
       savedDocsRecovery(userId, initial.id, snapshot, baseRevisionId, saved.revision_id);
       setPage(saved); setDirty(generation.current !== version);
       return saved;
-    }).catch(/** Halt saving on revision conflict and report the error. */ (error: unknown) => {
-      if (error instanceof ApiRequestError && error.status === 409) { halted.current = true; setConflict(true); }
+    })().catch(/** Halt saving only when the stored revision actually changed. */ async (error: unknown) => {
+      if (await isRevisionConflict(error, initial.id, revision.current)) { halted.current = true; setConflict(true); }
       setError(errorMessage(error));
       return null;
     }).finally(/** Release the completed save request. */ () => { savingPromise.current = null; setSaving(false); });
     savingPromise.current = request;
+    trackPendingDocsSave(userId, initial.id, request);
     return request;
   }, [initial.id, userId]);
 
@@ -252,7 +281,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
       const published = await publishDocsPage(initial.id, revision.current);
       setPage(published); setNotice("Published. Readers can now see this revision.");
     } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 409) { halted.current = true; setConflict(true); }
+      if (await isRevisionConflict(error, initial.id, revision.current)) { halted.current = true; setConflict(true); }
       setError(errorMessage(error));
     } finally { setBusy(false); }
   }
@@ -282,7 +311,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
       applyPage(await restoreDocsRevision(initial.id, revision.current, selectedRevision.id));
       setHistory(null); setSelectedRevision(null); setNotice("Revision restored as a private draft. Publish when ready.");
     } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 409) { halted.current = true; setConflict(true); }
+      if (await isRevisionConflict(error, initial.id, revision.current)) { halted.current = true; setConflict(true); }
       setError(errorMessage(error));
     } finally { setBusy(false); }
   }
@@ -295,6 +324,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
       const latest = await fetchDocsPageById(page.id, "draft");
       if (keepLocal) {
         revision.current = latest.revision_id; halted.current = false; setConflict(false);
+        generation.current += 1; setDirty(true);
         rememberDocsRecovery(userId, initial.id, local.current, latest.revision_id);
         const saved = await save();
         if (saved) setNotice("Your local version was saved over the latest draft. Review it before publishing.");
@@ -306,7 +336,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   /** Download local work before resolving a concurrent edit or leaving the editor. */
   function download() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(local.current, null, 2)], { type: "application/json" }));
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${draft.slug}-draft.json`; anchor.click(); URL.revokeObjectURL(url);
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${draft.slug}-draft.json`; anchor.click(); setTimeout(/** Release the URL after the browser starts the download. */ () => URL.revokeObjectURL(url), 1000);
   }
 
   const sections = docsSections(draft.blocks);
@@ -318,6 +348,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
       <button className={button} onClick={/** Load revision history. */ () => void openHistory()} disabled={busy}>History</button><button className={button} onClick={/** Toggle the document preview. */ () => setPreview(!preview)}>{preview ? "Edit content" : "Preview"}</button><button className={button} onClick={/** Save the current draft. */ () => void save()} disabled={busy || saving || !dirty || conflict}>Save draft</button><button className={`${button} bg-accent text-accent-foreground`} disabled={busy || conflict || !draft.title.trim()} onClick={/** Publish the saved revision. */ () => void publish()}>{busy ? "Working…" : "Publish"}</button>
     </header>
     {(error || notice) && <p className={`border-b border-border px-5 py-3 text-sm ${error ? "text-danger" : "text-muted"}`} role={error ? "alert" : "status"}>{error || notice}</p>}
+    {error && dirty && !conflict && <p className="border-b border-border px-5 py-2 text-xs text-muted">Autosave paused. Use Save draft to retry.</p>}
     {conflict && <div className="flex flex-wrap items-center gap-3 border-b border-warning bg-warning/10 px-5 py-3 text-sm"><p className="mr-auto">Another operator changed this draft. Your local edits are preserved. Choose which version to keep.</p><button className={button} onClick={download}>Download local draft</button><button className={button} disabled={busy} onClick={/** Replace local edits with the server draft. */ () => void resolveConflict(false)}>Load server draft</button><button className={button} disabled={busy} onClick={/** Save the local draft over the latest revision. */ () => void resolveConflict(true)}>Save my version over latest draft</button></div>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <aside className="w-72 shrink-0 space-y-5 overflow-y-auto border-r border-border p-5 max-md:w-56">

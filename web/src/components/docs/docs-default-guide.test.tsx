@@ -129,8 +129,8 @@ it("preserves a reader-selected passage across its app route reveal and follows 
   const benchmarks: DocsPageSummary = { ...metadata, id: "benchmarks", slug: "benchmarks", title: "Benchmark library", position: 2, targets: [{ key: "benchmarks", block_id: null }] };
   requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "tasks", block_id: null }] }, docsPageSummarySchema.parse(run), benchmarks], total: 3, offset: 0, limit: 100 });
   requests.page.mockImplementation(/** Return the guide selected by its slug. */ async (slug: string) => slug === "run-guide" ? run : slug === "benchmarks" ? { ...benchmarks, blocks: [] } : guide);
-  requests.pathname = "/tasks";
-  window.history.replaceState(null, "", "/tasks?docs=run-guide&docsBlock=agent");
+  requests.pathname = "/registry";
+  window.history.replaceState(null, "", "/registry?docs=run-guide&docsBlock=agent");
   localStorage.setItem("ge.docs.follow", "true");
   const view = openWorkspace();
   await screen.findByRole("heading", { name: "Starting a run" });
@@ -139,27 +139,27 @@ it("preserves a reader-selected passage across its app route reveal and follows 
   const destination = String(requests.push.mock.calls.at(-1)![0]);
   await act(/** Apply navigation inside React. */ async () => {
     window.history.pushState(null, "", destination);
-    requests.pathname = "/benchmarks";
+    requests.pathname = "/tasks";
     view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
   });
   await waitFor(/** Wait until the initial reads finish. */ () => expect(view.client.isFetching()).toBe(0));
   expect(screen.getByRole("heading", { name: "Starting a run" })).toBeVisible();
   const url = new URL(window.location.href);
-  expect(url.pathname).toBe("/benchmarks");
+  expect(url.pathname).toBe("/tasks");
   expect(url.searchParams.get("docs")).toBe("run-guide");
   expect(url.searchParams.get("docsBlock")).toBe("agent");
   await act(/** Apply navigation inside React. */ async () => {
-    window.history.pushState(null, "", "/tasks");
-    requests.pathname = "/tasks";
+    window.history.pushState(null, "", "/benchmarks");
+    requests.pathname = "/benchmarks";
     view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
   });
-  expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Benchmark library" })).toBeVisible();
 });
 
 it.each([
   { key: "settings", destination: "/settings", routeKey: undefined },
-  { key: "run-agent", destination: "/benchmarks", routeKey: "benchmarks" },
-  { key: "task-qa", destination: "/tasks", routeKey: "tasks" },
+  { key: "run-agent", destination: "/tasks", routeKey: "tasks" },
+  { key: "task-qa", destination: "/benchmarks", routeKey: "benchmarks" },
 ])("retains a mobile reader's chosen passage after revealing $key and reopening Docs", /** Retains a mobile reader's chosen passage after revealing $key and reopening Docs. */ async ({ key, destination, routeKey }) => {
   vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   const chosen: DocsPage = { ...guide, id: "chosen", slug: "chosen-guide", title: "Chosen guide", targets: [{ key, block_id: "bound" }], blocks: [{ id: "bound", type: "heading", content: [{ type: "text", text: "Bound passage" }] }, { id: "chosen", type: "heading", content: [{ type: "text", text: "Chosen passage" }] }] };
@@ -195,7 +195,7 @@ it("keeps the mobile reveal guidance visible while the requested QA control is p
   openWorkspace();
   fireEvent.click(await screen.findByRole("button", { name: "Show Task QA conversation in app" }));
   expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
-  expect(screen.getByText("Choose a task and open its Task QA conversation to see this control.")).toBeVisible();
+  expect(screen.getByText("Choose a custom benchmark and open its Task QA conversation to see this control.")).toBeVisible();
 });
 
 it("restores the default guide and passage when Back removes the docs query", /** Restores the default guide and passage when Back removes the docs query. */ async () => {
@@ -209,4 +209,96 @@ it("restores the default guide and passage when Back removes the docs query", /*
   fireEvent.popState(window);
   expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
   expect(screen.getByTestId("retained-passage")).toHaveTextContent("benchmarks:");
+});
+
+
+it("keeps an unbound published guide when following an app control", /** Ignore controls with no published documentation binding. */ async () => {
+  localStorage.setItem("ge.docs.follow", "true");
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide");
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  const button = document.createElement("button"); button.dataset.docsTarget = "run-agent"; document.body.append(button);
+  fireEvent.click(button); button.remove();
+  await act(/** Flush the target-resolution effect. */ async () => { await Promise.resolve(); });
+  expect(screen.getByRole("heading", { name: "Custom guide" })).toBeVisible();
+  expect(requests.page.mock.calls.map(/** Read each requested slug. */ (call) => call[0])).not.toContain("starting-runs");
+});
+
+it("replaces history when following a published target", /** Verify automatic following does not insert a Back entry. */ async () => {
+  const bound = { ...metadata, targets: [{ key: "run-grading", block_id: "intro" }] };
+  requests.pages.mockResolvedValue({ items: [bound], total: 1, offset: 0, limit: 100 });
+  requests.page.mockResolvedValue({ ...guide, ...bound });
+  localStorage.setItem("ge.docs.follow", "true");
+  window.history.replaceState(null, "", "/tasks/example?docs=custom-guide"); requests.pathname = "/tasks/example";
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  const length = window.history.length;
+  const button = document.createElement("button"); button.dataset.docsTarget = "run-grading"; document.body.append(button);
+  fireEvent.click(button); button.remove();
+  await waitFor(/** Wait for the bound passage to be selected. */ () => expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("intro"));
+  expect(window.history.length).toBe(length);
+});
+
+
+it("restores passage selections through browser history", /** Check Back restores the previous URL and passage. */ async () => {
+  requests.page.mockResolvedValue({ ...guide, blocks: [
+    { id: "first", type: "heading", content: [{ type: "text", text: "First passage" }] },
+    { id: "second", type: "heading", content: [{ type: "text", text: "Second passage" }] },
+  ] });
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "First passage" }));
+  fireEvent.click(screen.getByRole("link", { name: "Second passage" }));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("second");
+  window.history.back();
+  await waitFor(/** Wait for the previous passage to be restored. */ () => expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:first"));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("first");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+it("restores a shared guide fragment as its selected passage", /** Keep the inherited browser fragment after a guide redirect. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide#intro");
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:intro");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+it("cancels a followed target when following is disabled before metadata arrives", /** A late hierarchy must not override the user's decision. */ async () => {
+  let finish!: (value: unknown) => void;
+  requests.pages.mockImplementation(/** Delay the hierarchy response. */ () => new Promise(/** Capture the pending response. */ (resolve) => { finish = resolve; }));
+  localStorage.setItem("ge.docs.follow", "true");
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  const button = document.createElement("button"); button.dataset.docsTarget = "run-grading"; document.body.append(button);
+  fireEvent.click(button); button.remove();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
+  await waitFor(/** Wait for the delayed request to start. */ () => expect(requests.pages).toHaveBeenCalled());
+  await act(/** Deliver a guide bound to the abandoned target. */ async () => finish({ items: [{ ...metadata, id: "other", slug: "other", targets: [{ key: "run-grading", block_id: null }] }], total: 1, offset: 0, limit: 100 }));
+  await waitFor(/** Wait until the reader finishes processing metadata. */ () => expect(view.client.isFetching()).toBe(0));
+  expect(new URL(window.location.href).searchParams.get("docs")).toBe("custom-guide");
+  expect(screen.getByRole("heading", { name: "Custom guide" })).toBeVisible();
+});
+
+it("clears an inherited fragment when another guide is selected", /** Avoid restoring an old passage for a newly selected guide. */ async () => {
+  const second = { ...metadata, id: "second", slug: "second", title: "Second guide", position: 1 };
+  requests.pages.mockResolvedValue({ items: [metadata, second], total: 2, offset: 0, limit: 100 });
+  requests.page.mockImplementation(/** Return the selected guide. */ async (slug: string) => slug === "second" ? { ...second, blocks: [] } : guide);
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide#intro");
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "Second guide" }));
+  await screen.findByRole("heading", { name: "Second guide" });
+  expect(window.location.hash).toBe("");
+});
+
+it("keeps the selected guide in the URL after app navigation", /** Preserve the reader selection when following an app link. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide&docsBlock=intro");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  window.history.pushState(null, "", "/settings?tab=credentials"); requests.pathname = "/settings";
+  view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  await waitFor(/** Wait until the retained selection is written. */ () => expect(new URL(window.location.href).searchParams.get("docs")).toBe("custom-guide"));
+  const params = new URL(window.location.href).searchParams;
+  expect(params.get("docsBlock")).toBe("intro");
+  expect(params.get("tab")).toBe("credentials");
 });

@@ -101,3 +101,40 @@ describe("documentation diagrams", /** Cover rendering, safety and cleanup. */ (
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });
+
+
+it("accepts ordinary labels that resemble URL syntax", /** Permit text and node names without admitting resource directives. */ async () => {
+  const source = "flowchart LR\nurl(Request URL) --> B[Input data: CSV]\nB --> C[File: report.csv]\nC --> D[\"Run curl (v8)\"]";
+  const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
+  await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "flowchart-v2" });
+  await expect(renderDocsDiagram(source, "diagram-labels")).resolves.toHaveProperty("svg");
+});
+
+it("rejects oversized diagram source before invoking Mermaid", /** Enforce the configured diagram source bound. */ async () => {
+  const count = mermaid.render.mock.calls.length;
+  await expect(renderDocsDiagram("a".repeat(20_001), "diagram-too-large")).rejects.toThrow("20,000");
+  expect(mermaid.render.mock.calls).toHaveLength(count);
+});
+
+
+it("rejects resource URLs and CSS functions before invoking Mermaid", /** Keep external resources out of the measuring DOM. */ async () => {
+  const count = mermaid.render.mock.calls.length;
+  for (const source of ["flowchart LR\nA@{img: data:image/png;base64,AA}", "flowchart LR\nA-->B\nstyle A fill:url(https://outside.test/x)", "flowchart LR\nA-->B\nclick A javascript:alert(1)", 'flowchart LR\nA["<img src=https://outside.test/x>"]']) {
+    await expect(renderDocsDiagram(source, "diagram-resource")).rejects.toThrow("text and shapes");
+  }
+  expect(mermaid.render.mock.calls).toHaveLength(count);
+});
+
+it("allows web addresses as plain diagram label text", /** Distinguish a text label from a loadable resource. */ async () => {
+  const source = 'flowchart LR\naccDescr: See https://example.test for context\nA["Visit https://example.test"] --> B[Done]';
+  const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
+  await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "flowchart-v2" });
+  await expect(renderDocsDiagram(source, "diagram-address-label")).resolves.toHaveProperty("svg");
+});
+
+it("rejects escaped CSS resources in inline style directives", /** Block obfuscated resources even after a Mermaid statement separator. */ async () => {
+  const calls = mermaid.render.mock.calls.length;
+  await expect(renderDocsDiagram("flowchart LR\nA-->B;style A fill:ur\\6c(test)", "diagram-inline-escaped-css")).rejects.toThrow("text and shapes");
+  await expect(renderDocsDiagram("flowchart LR\nA-->B;click A call evil()", "diagram-inline-click")).rejects.toThrow("text and shapes");
+  expect(mermaid.render.mock.calls).toHaveLength(calls);
+});

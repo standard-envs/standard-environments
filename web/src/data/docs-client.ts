@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ApiRequestError } from "./client";
+import { ApiRequestError, requestErrorDetail } from "./client";
 import { API_BASE_URL } from "@/lib/api-base";
 
 export interface DocsInline {
@@ -11,11 +11,23 @@ export interface DocsInline {
   content?: DocsInline[];
 }
 
+/** The inline or structured cell stored in a documentation table. */
+export type DocsTableCell = DocsInline[] | { type?: string; content: DocsInline[]; props?: Record<string, unknown> };
+
+/** Table geometry and cells returned by the documentation API. */
+export interface DocsTableContent {
+  type: string;
+  columnWidths?: (number | null)[];
+  headerRows?: number;
+  headerCols?: number;
+  rows: { cells: DocsTableCell[] }[];
+}
+
 export interface DocsBlock {
   id: string;
   type: string;
   props?: Record<string, unknown>;
-  content?: DocsInline[] | { type: string; columnWidths?: (number | null)[]; headerRows?: number; headerCols?: number; rows: { cells: (DocsInline[] | { type?: string; content: DocsInline[]; props?: Record<string, unknown> })[] }[] };
+  content?: DocsInline[] | DocsTableContent;
   children?: DocsBlock[];
 }
 
@@ -24,9 +36,18 @@ const inlineSchema: z.ZodType<DocsInline> = z.lazy(/** Resolve recursive inline 
   styles: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   content: z.array(inlineSchema).optional(),
 }));
+const tableCellSchema: z.ZodType<DocsTableCell> = z.union([
+  z.array(inlineSchema),
+  z.object({ type: z.string().optional(), content: z.array(inlineSchema).default([]), props: z.record(z.string(), z.unknown()).optional() }),
+]);
+const tableContentSchema: z.ZodType<DocsTableContent> = z.object({
+  type: z.string(), columnWidths: z.array(z.number().nullable()).optional(),
+  headerRows: z.number().optional(), headerCols: z.number().optional(),
+  rows: z.array(z.object({ cells: z.array(tableCellSchema) })),
+});
 export const docsBlockSchema: z.ZodType<DocsBlock> = z.lazy(/** Resolve recursive child blocks. */ () => z.object({
   id: z.string().min(1), type: z.string().min(1), props: z.record(z.string(), z.unknown()).optional(),
-  content: z.union([z.array(inlineSchema), z.object({ type: z.string(), columnWidths: z.array(z.number().nullable()).optional(), headerRows: z.number().optional(), headerCols: z.number().optional(), rows: z.array(z.object({ cells: z.array(z.union([z.array(inlineSchema), z.object({ type: z.string().optional(), content: z.array(inlineSchema), props: z.record(z.string(), z.unknown()).optional() })])) })) })]).optional(),
+  content: z.union([z.array(inlineSchema), tableContentSchema]).optional(),
   children: z.array(docsBlockSchema).optional(),
 }));
 const targetSchema = z.object({ key: z.string(), block_id: z.string().nullable() });
@@ -46,10 +67,12 @@ export type DocsRevision = z.infer<typeof revisionSchema>;
 /** Send one authenticated documentation request through the existing API bridge. */
 export async function docsRequest(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}/docs${path}`, init);
-  const payload: unknown = await response.json().catch(/** Treat a non-JSON error body as absent. */ () => null);
+  const payload: unknown = await response.json().catch(/** Ignore invalid JSON while preserving interrupted body reads. */ (error: unknown) => {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  });
   if (!response.ok) {
-    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
-    throw new ApiRequestError(typeof detail === "string" ? detail : `Documentation request failed (${response.status}).`, response.status);
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Documentation"), response.status);
   }
   return payload;
 }
@@ -110,6 +133,11 @@ export async function uploadDocsImage(file: File): Promise<string> {
 /** Import missing guides and return stable IDs for already existing guides. */
 export async function seedDocsPages() {
   return z.object({ created: z.array(docsPageSchema), skipped: z.number(), existing: z.array(z.string()) }).parse(await docsRequest("/seed", { method: "POST" }));
+}
+
+/** Search published guide metadata and excerpts. */
+export async function searchDocs(query: string, signal?: AbortSignal) {
+  return z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(query)}&limit=100`, { signal }));
 }
 
 /** Produce stable query keys shared by documentation readers and editors. */

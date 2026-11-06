@@ -62,6 +62,17 @@ async def test_comments_preserve_earlier_text_and_hide_private_threads(client, u
         await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
     ).json()
     assert public["total"] == 2 and public["items"][0]["anchor_status"] == "current"
+    operator_reply = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": comment["id"],
+            "body": "Public operator reply",
+        },
+    )
+    assert operator_reply.status_code == 200, operator_reply.text
+    assert operator_reply.json()["anchor_status"] == "current"
     await publish(client, changed)
     public = (
         await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
@@ -81,6 +92,7 @@ async def test_comments_preserve_earlier_text_and_hide_private_threads(client, u
         },
     )
     assert earlier_reply.status_code == 200, earlier_reply.text
+    assert earlier_reply.json()["anchor_status"] == "earlier"
     assert (
         await client.post(
             f"/docs/comments/{comment['id']}/resolve",
@@ -395,3 +407,132 @@ async def test_reply_parent_read_stays_within_sql_budget(client, users, session)
     assert response.status_code == 200, response.text
     parent_reads = [sql for sql in statements if "FROM doc_comments" in sql]
     assert len(parent_reads) == 1, parent_reads
+
+
+async def test_reply_boundaries_and_private_queue_authorization(client, users):
+    """Reject stale roots, nested or cross-page replies and private queue reads."""
+    first = await create(client, slug="first")
+    second = await create(client, slug="second")
+    await publish(client, first)
+    await publish(client, second)
+    root = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={"revision_id": first["revision_id"], "body": "Root"},
+    )
+    assert root.status_code == 200, root.text
+    reply = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": root.json()["id"],
+            "body": "Reply",
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    nested = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": reply.json()["id"],
+            "body": "Nested",
+        },
+    )
+    assert nested.status_code == 422
+    crossed = await client.post(
+        f"/docs/pages/{second['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": second["revision_id"],
+            "parent_id": root.json()["id"],
+            "body": "Cross-page",
+        },
+    )
+    assert crossed.status_code == 422
+    updated = await edit(client, first, blocks=[block("Updated text")])
+    await publish(client, updated)
+    stale = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={"revision_id": first["revision_id"], "body": "Stale root"},
+    )
+    assert stale.status_code == 409
+    mismatched = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": updated["revision_id"],
+            "parent_id": root.json()["id"],
+            "body": "Wrong revision",
+        },
+    )
+    assert mismatched.status_code == 409
+    old_reply = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": root.json()["id"],
+            "body": "Original thread",
+        },
+    )
+    assert old_reply.status_code == 200, old_reply.text
+    for path in ("/docs/comments", f"/docs/pages/{first['id']}/comments?view=draft"):
+        assert (await client.get(path, headers=READER)).status_code == 403
+    visible = await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
+    assert {item["body"] for item in visible.json()["items"]} == {
+        "Root",
+        "Reply",
+        "Original thread",
+    }
+
+
+async def test_image_anchor_tracks_image_replacements(client, users):
+    """A replacement image is earlier even when its caption has not changed."""
+    import io
+
+    from PIL import Image
+
+    urls = []
+    for color in ("red", "blue"):
+        image = io.BytesIO()
+        Image.new("RGB", (2, 2), color).save(image, format="PNG")
+        upload = await client.post(
+            "/docs/images",
+            headers=ADMIN,
+            files={"file": ("image.png", image.getvalue(), "image/png")},
+        )
+        assert upload.status_code == 200, upload.text
+        urls.append(upload.json()["url"])
+
+    def image_block(url):
+        """Keep the block identity and caption while changing its image."""
+        return {
+            "id": "image",
+            "type": "image",
+            "props": {"url": url, "caption": ""},
+            "children": [],
+        }
+
+    page = await create(client, blocks=[block(), image_block(urls[0])])
+    await publish(client, page)
+    response = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "block_id": "image",
+            "body": "Image comment",
+        },
+    )
+    assert response.status_code == 200, response.text
+    same = await edit(client, page, title="Same image")
+    await publish(client, same)
+    response = await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    assert response.json()["items"][0]["anchor_status"] == "current"
+    replacement = await edit(client, same, blocks=[block(), image_block(urls[1])])
+    await publish(client, replacement)
+    response = await client.get(f"/docs/pages/{page['id']}/comments", headers=READER)
+    assert response.json()["items"][0]["anchor_status"] == "earlier"

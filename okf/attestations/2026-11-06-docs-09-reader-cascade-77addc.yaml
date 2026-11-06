@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-reader-cascade"
+  at: "2026-11-06T01:49:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read resolved reader and editor merge, ran 55 focused editor/reader/shell/client tests, and scoped ESLint and TypeScript."
+  details: "Carried typed search and reader navigation alongside operator draft discovery and editor recovery."

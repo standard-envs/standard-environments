@@ -35,8 +35,8 @@ function inlineContent(items: DocsInline[] = []): ReactNode {
 }
 
 /** Read the stored diagram source without generated rendering labels. */
-function inlineText(items: DocsInline[]): string {
-  return items.map(/** Collect text from this inline span. */ (item) => item.text ?? inlineText(item.content ?? [])).join("");
+export function docsInlineText(items: DocsInline[]): string {
+  return items.map(/** Collect text from this inline span. */ (item) => item.text ?? docsInlineText(item.content ?? [])).join("");
 }
 
 /** Accept documentation images only from the authenticated image route. */
@@ -65,7 +65,8 @@ function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[
       const cellColumn = column;
       const colspan = boundedSpan(props?.colspan);
       const rowspan = boundedSpan(props?.rowspan);
-      for (let offset = 0; offset < colspan; offset++) occupiedUntil[column + offset] = index + rowspan;
+      // Crossing rowspans are HTML table-model errors; retain both occupied lifetimes.
+      for (let offset = 0; offset < colspan; offset++) occupiedUntil[column + offset] = Math.max(occupiedUntil[column + offset] ?? 0, index + rowspan);
       column += colspan;
       const headerRow = index < (content.headerRows ?? 0);
       const headerColumn = cellColumn < (content.headerCols ?? 0);
@@ -89,9 +90,10 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
     const src = docsImageUrl(block.props?.url);
     const width = Number(block.props?.previewWidth);
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
-    body = <figure>{src ? <Image unoptimized src={src} width={width > 0 && width <= 4096 ? width : 1200} height={800} alt={String(block.props?.name ?? "Documentation image")} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${imageAlignment}`} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    const name = String(block.props?.name ?? "") || "Documentation image";
+    body = <figure>{src ? block.props?.showPreview === false ? <a href={src} className="text-accent underline">{name}</a> : <Image unoptimized src={src} width={width > 0 && width <= 4096 ? width : 1200} height={800} alt={name} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${imageAlignment}`} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
-    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? inlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
+    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? docsInlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
   } else if (block.type === "quote") {
     body = <blockquote className="border-l-2 border-border pl-4 italic">{content}</blockquote>;
   } else if (block.type === "divider") {
@@ -99,28 +101,52 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
   } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
     body = <Table content={block.content} />;
   } else if (block.type === "checkListItem") {
-    body = <div className="flex gap-3"><input type="checkbox" disabled checked={Boolean(block.props?.checked)} aria-label={Array.isArray(block.content) ? inlineText(block.content) : "Checklist item"} /><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+    body = <div className="flex gap-3"><input type="checkbox" disabled checked={Boolean(block.props?.checked)} aria-label={Array.isArray(block.content) ? docsInlineText(block.content) : "Checklist item"} /><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else if (block.type === "bulletListItem" || block.type === "numberedListItem") {
-    body = <div className="flex gap-3"><span aria-hidden="true">{block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+    body = <div className="flex gap-3"><span aria-hidden={block.type === "bulletListItem" ? true : undefined}>{block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else {
     body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
   }
   const alignment = block.props?.textAlignment;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+  const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined } as const;
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id}  className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
     {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
-    <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
-    {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
+    {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
+      <summary className="cursor-pointer"><div data-doc-block-content={block.id} style={blockStyle}>{body}</div></summary>
+      <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>
+    </details> : <>
+      <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id} style={blockStyle}>{body}</div>
+      {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
+    </>}
   </div>;
 }
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
 export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "" }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string }) {
   const rendered: ReactNode[] = [];
+  let listItems: ReactNode[] = [];
+  let listKind: "numbered" | "bullet" | undefined;
+  let listKey = "";
   let listNumber = 0;
-  for (const block of blocks) {
-    const start = block.props?.start;
-    listNumber = block.type === "numberedListItem" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : listNumber + 1 : 0;
-    rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} />);
+  /** Close a contiguous run without merging different list kinds. */
+  function flushList() {
+    if (!listKind || !listItems.length) return;
+    const List = listKind === "numbered" ? "ol" : "ul";
+    rendered.push(<List key={`list-${listKey}`} role="list" className="list-none space-y-1">{listItems}</List>);
+    listItems = [];
+    listKind = undefined;
+    listNumber = 0;
   }
-  return <div className="docs-blocks space-y-1 break-words text-sm leading-[1.6]">{rendered}</div>;
+  for (const block of blocks) {
+    const kind = block.type === "numberedListItem" ? "numbered" : block.type === "bulletListItem" ? "bullet" : undefined;
+    if (kind !== listKind) flushList();
+    if (kind) {
+      if (!listKind) { listKind = kind; listKey = block.id; }
+      const start = block.props?.start;
+      listNumber = kind === "numbered" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : listNumber + 1 : 0;
+      listItems.push(<li key={block.id} value={kind === "numbered" ? listNumber : undefined}><Block block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} /></li>);
+    } else rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} />);
+  }
+  flushList();
+  return <div className="docs-blocks space-y-1 whitespace-pre-wrap break-words text-sm leading-[1.6]">{rendered}</div>;
 }

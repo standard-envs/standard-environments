@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DocsBlocks } from "./docs-blocks";
 import { docsBlockSchema } from "@/data/docs-client";
@@ -132,4 +132,71 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     render(<DocsBlocks blocks={[{ id: "links", type: "paragraph", content: valid.map(/** Make one safe link per destination. */ (href, index) => ({ type: "link", href, content: [{ type: "text", text: `valid-${index}` }] })) }]} />);
     valid.forEach(/** Compare each rendered link to its destination. */ (href, index) => expect(screen.getByRole("link", { name: `valid-${index}` })).toHaveAttribute("href", href));
   });
+  it("preserves line breaks in headings, lists, quotes and tables", /** Check common text blocks inherit preserved whitespace. */ () => {
+    const text = [{ type: "text", text: "First line\nSecond line" }];
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "heading", type: "heading", content: text }, { id: "list", type: "bulletListItem", content: text },
+      { id: "quote", type: "quote", content: text }, { id: "table", type: "table", content: { type: "tableContent", rows: [{ cells: [text] }] } },
+    ]} />);
+    expect(container.querySelector(".docs-blocks")).toHaveClass("whitespace-pre-wrap");
+    for (const id of ["heading", "list", "quote", "table"]) expect(container.querySelector(`#${id}`)?.textContent).toContain("First line\nSecond line");
+  });
+  it("exposes consecutive numbered and bullet blocks as accessible lists", /** Check list grouping and ordered values remain meaningful. */ () => {
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "one", type: "numberedListItem", props: { start: 5 }, content: [{ type: "text", text: "First" }] },
+      { id: "two", type: "numberedListItem", content: [{ type: "text", text: "Second" }] },
+      { id: "stop", type: "paragraph", content: [{ type: "text", text: "Break" }] },
+      { id: "bullet", type: "bulletListItem", content: [{ type: "text", text: "Bullet" }] },
+    ]} />);
+    const lists = screen.getAllByRole("list");
+    expect(lists).toHaveLength(2);
+    expect(lists[0].tagName).toBe("OL"); expect(lists[1].tagName).toBe("UL");
+    expect(within(lists[0]).getAllByRole("listitem")).toHaveLength(2);
+    expect(container.querySelector("#one")?.closest("li")).toHaveAttribute("value", "5");
+    expect(container.querySelector("#two")?.closest("li")).toHaveAttribute("value", "6");
+    expect(within(lists[0]).getByText("5.")).not.toHaveAttribute("aria-hidden", "true");
+  });
+  it("renders an authenticated link instead of downloading a disabled preview", /** Check image link-only mode retains its caption. */ () => {
+    const hash = "a".repeat(64);
+    render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${hash}`, name: "Diagram image", caption: "A diagram", showPreview: false } }]} />);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Diagram image" })).toHaveAttribute("href", `/api/ge/docs/images/${hash}`);
+    expect(screen.getByText("A diagram")).toBeVisible();
+  });
+  it("retains the longer rowspan after an overlapping local-preview span", /** Check an invalid overlap cannot free a still-occupied header column early. */ () => {
+    render(<DocsBlocks blocks={[{ id: "table", type: "table", content: { type: "tableContent", headerCols: 2, rows: [
+      { cells: [[{ type: "text", text: "First" }], { type: "tableCell", props: { rowspan: 3 }, content: [{ type: "text", text: "Long span" }] }] },
+      { cells: [{ type: "tableCell", props: { colspan: 2 }, content: [{ type: "text", text: "Overlap" }] }] },
+      { cells: [[{ type: "text", text: "Next header" }], [{ type: "text", text: "Next data" }]] },
+    ] } }]} />);
+    expect(screen.getByRole("rowheader", { name: "Next header" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Next data" })).toBeInTheDocument();
+  });
+});
+
+
+it("lets readers collapse a toggleable heading and its children", /** Preserve authored disclosure behavior in a read-only guide. */ () => {
+  render(<DocsBlocks blocks={[{ id: "toggle", type: "heading", props: { isToggleable: true, level: 1 }, content: [{ type: "text", text: "More detail" }], children: [{ id: "child", type: "paragraph", content: [{ type: "text", text: "Nested detail" }] }] }]} />);
+  const disclosure = screen.getByText("More detail").closest("summary");
+  expect(disclosure).not.toBeNull();
+  expect(screen.getByText("Nested detail")).toBeVisible();
+  fireEvent.click(disclosure!);
+  expect(screen.getByText("Nested detail")).not.toBeVisible();
+});
+
+it("renders an ordinary code block as text rather than a diagram", /** Keep normal code snippets readable. */ () => {
+  const view = render(<DocsBlocks blocks={[{ id: "code", type: "codeBlock", props: { language: "python" }, content: [{ type: "text", text: "print('hello')" }] }]} />);
+  expect(view.container.querySelector("pre code")).toHaveTextContent("print('hello')");
+  expect(screen.queryByRole("figure", { name: "Rendered diagram" })).not.toBeInTheDocument();
+});
+
+it("keeps a parent's block styles off independently styled children", /** Avoid inheriting parent color and alignment into nested blocks. */ () => {
+  const view = render(<DocsBlocks blocks={[{ id: "parent", type: "paragraph", props: { textColor: "red", backgroundColor: "yellow", textAlignment: "right" }, content: [{ type: "text", text: "Parent" }], children: [{ id: "child", type: "paragraph", props: { textColor: "default", backgroundColor: "default", textAlignment: "left" }, content: [{ type: "text", text: "Child" }] }] }]} />);
+  const parent = view.container.querySelector<HTMLElement>('[data-doc-block-id="parent"]')!;
+  const content = parent.querySelector<HTMLElement>(':scope > [data-doc-block-content="parent"]')!;
+  expect(parent.style.color).toBe("");
+  expect(parent.style.textAlign).toBe("");
+  expect(parent.style.backgroundColor).toBe("");
+  expect(content.style.color).toBeTruthy();
+  expect(content.style.textAlign).toBe("right");
 });

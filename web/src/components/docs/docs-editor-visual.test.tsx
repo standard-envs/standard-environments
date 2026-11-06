@@ -75,6 +75,25 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     expect(api.saveDocsPage).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a recovery download alive through browser handoff", /** Release exported recovery only after the click is handed off. */ async () => {
+    await load();
+    api.saveDocsPage.mockRejectedValueOnce(new ApiRequestError("Draft changed", 409));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Local version" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await screen.findByText(/Your local edits are preserved/);
+    const originalCreate = URL.createObjectURL; const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(/** Return a temporary recovery URL. */ () => "blob:recovery");
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(/** Avoid navigation in jsdom. */ () => {});
+    try {
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByRole("button", { name: "Download local draft" }));
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+      await act(/** Let the browser handoff deadline elapse. */ () => vi.advanceTimersByTimeAsync(1000));
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:recovery");
+    } finally { click.mockRestore(); URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke; }
+  });
+
   it("saves the current local snapshot before an explicit publish", /** Saves the current local snapshot before an explicit publish. */ async () => {
     await load();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Ready to share" } });
@@ -82,6 +101,85 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     await waitFor(/** Wait for publication of the saved revision. */ () => expect(api.publishDocsPage).toHaveBeenCalledWith(page.id, "revision-2"));
     expect(api.saveDocsPage.mock.invocationCallOrder[0]).toBeLessThan(api.publishDocsPage.mock.invocationCallOrder[0]!);
     expect(await screen.findByText(/Readers can now see/)).toBeVisible();
+  });
+
+  it("saves the displayed version after a clean draft conflicts on publish", /** Keep the displayed version before retrying publication. */ async () => {
+    await load();
+    api.publishDocsPage.mockRejectedValueOnce(new ApiRequestError("Draft changed", 409));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save my version over latest draft" }));
+    await waitFor(/** Wait for the displayed draft to be saved against the new base. */ () => expect(api.saveDocsPage).toHaveBeenCalledWith(page.id, "revision-latest", expect.objectContaining({ title: "Guide" })));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await waitFor(/** Publish only the newly saved local revision. */ () => expect(api.publishDocsPage).toHaveBeenLastCalledWith(page.id, "revision-2"));
+  });
+
+  it("waits for an earlier editor save before saving newer recovered edits", /** Serialize saves across a remount of the same editor. */ async () => {
+    const mounted = await load();
+    let finish: (value: DocsPage) => void = /** Retain the first request resolver. */ () => {};
+    api.saveDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold the first save open. */ (resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "First" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    mounted.unmount(); api.fetchDocsPageById.mockResolvedValue(page);
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("First");
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Newer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(api.saveDocsPage).toHaveBeenCalledTimes(1);
+    await act(/** Finish the earlier save before submitting newer changes. */ async () => finish({ ...page, title: "First", revision_id: "saved-in-background" }));
+    await waitFor(/** Save the newer draft against the completed revision. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "Newer" })));
+  });
+
+  it("reports a validation 409 without treating it as a concurrent edit", /** Keep validation errors separate from revision conflicts. */ async () => {
+    await load();
+    api.fetchDocsPageById.mockResolvedValue(page);
+    api.saveDocsPage.mockRejectedValueOnce(new ApiRequestError("this documentation slug is already in use", 409));
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "existing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("this documentation slug is already in use")).toBeVisible();
+    expect(screen.queryByText(/Another operator changed this draft/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "unique" } });
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+  });
+
+  it("does not publish an earlier revision after a failed save", /** Retain unsaved work when publishing cannot save it. */ async () => {
+    await load();
+    api.saveDocsPage.mockRejectedValueOnce(new Error("Network unavailable"));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved changes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText("Network unavailable")).toBeVisible();
+    expect(api.publishDocsPage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Title")).toHaveValue("Unsaved changes");
+    expect(screen.getByText(/Autosave paused/)).toBeVisible();
+  });
+
+  it("uses the completed revision for edits made after an in-flight save finishes", /** Sync a mounted recovery editor after its earlier request completes. */ async () => {
+    const mounted = await load();
+    let finish: (value: DocsPage) => void = /** Retain the earlier save response. */ () => {};
+    api.saveDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold the earlier save response. */ (resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "First" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    mounted.unmount(); api.fetchDocsPageById.mockResolvedValue(page);
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("First");
+    await act(/** Finish the earlier save while the recovered editor is open. */ async () => finish({ ...page, title: "First", revision_id: "saved-in-background" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "After completion" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(/** Save against the revision that just completed. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "After completion" })));
+  });
+
+  it("recognizes the revision from its own save when reopening during the response", /** Do not misclassify a completed local save as another operator edit. */ async () => {
+    const mounted = await load();
+    let finish: (value: DocsPage) => void = /** Retain the earlier save response. */ () => {};
+    api.saveDocsPage.mockReturnValueOnce(new Promise<DocsPage>(/** Hold the earlier save response. */ (resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Own saved version" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    mounted.unmount();
+    api.fetchDocsPageById.mockResolvedValue({ ...page, title: "Own saved version", revision_id: "saved-in-background" });
+    render(<DocsEditorVisual slug={page.id} />);
+    await screen.findByDisplayValue("Own saved version");
+    await act(/** Complete the save already reflected by the fresh page read. */ async () => finish({ ...page, title: "Own saved version", revision_id: "saved-in-background" }));
+    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/Another operator changed this draft/)).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
   });
 
   it("recovers a renamed server draft by stable ID while keeping the chosen local edits", /** Recovers a renamed server draft by stable ID while keeping the chosen local edits. */ async () => {

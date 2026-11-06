@@ -2,17 +2,14 @@
 
 import asyncio
 import io
-import json
 import re
-import warnings
 from collections.abc import Callable, Coroutine
+from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import sqlalchemy as sa
 from fastapi import (
     APIRouter,
-    Depends,
     File,
     HTTPException,
     Query,
@@ -22,53 +19,66 @@ from fastapi import (
 )
 from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
+from starlette.types import Receive, Scope, Send
 
-from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
-from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.db.tables.docs import DocImage
+from ge_api.deps import CurrentUser, DbSession, Storage, get_current_user, upload_slot
 from ge_api.services import docs_comments as comments
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
 from ge_api.services import docs_proposals as proposals
 from ge_api.services import docs_seed
+from ge_api.services.docs_responses import (
+    HistoryCollection,
+    PageCollection,
+    PageSnapshot,
+)
 from ge_core.ports.storage import ObjectStorage
-
-
-def private_response(response: Response) -> None:
-    """Keep authenticated content and discussion out of shared caches."""
-    response.headers["Cache-Control"] = "private, no-store"
-
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_BYTES + 64 * 1024
+MAX_JSON_REQUEST_BYTES = 2 * 1024 * 1024
 
 
 class DocsRoute(APIRoute):
-    """Bound image multipart requests before FastAPI parses or spools them."""
+    """Bound write bodies before FastAPI parses or spools them."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """Leave other documentation request bodies on their existing path."""
+        """Count writes and admit image uploads before body parsing."""
         handler = super().get_route_handler()
         image_upload = self.path == "/docs/images" and "POST" in (self.methods or set())
 
         async def bounded(request: Request) -> Response:
             """Count actual streamed bytes even without a truthful length header."""
-            if image_upload:
+
+            async def consume() -> Response:
+                """Limit request bytes before handing them to FastAPI."""
+                if not image_upload and request.method not in {"POST", "PUT", "PATCH"}:
+                    return await handler(request)
+                limit = (
+                    MAX_IMAGE_REQUEST_BYTES if image_upload else MAX_JSON_REQUEST_BYTES
+                )
                 declared = request.headers.get("content-length", "")
                 significant = declared.lstrip("0") if declared.isdecimal() else ""
-                maximum = str(MAX_IMAGE_REQUEST_BYTES)
+                maximum = str(limit)
                 if len(significant) > len(maximum) or (
                     len(significant) == len(maximum) and significant > maximum
                 ):
-                    raise HTTPException(413, "documentation image request is too large")
+                    raise HTTPException(413, "documentation request is too large")
                 body = bytearray()
                 async for chunk in request.stream():
-                    if len(body) + len(chunk) > MAX_IMAGE_REQUEST_BYTES:
-                        raise HTTPException(
-                            413, "documentation image request is too large"
-                        )
+                    if len(body) + len(chunk) > limit:
+                        raise HTTPException(413, "documentation request is too large")
                     body.extend(chunk)
                 request._body = bytes(body)
-            return await handler(request)
+                return await handler(request)
+
+            if not image_upload:
+                return await consume()
+            principal = await get_current_user(request)
+            docs.operator(principal)
+            async with asynccontextmanager(upload_slot)(principal):
+                return await consume()
 
         return bounded
 
@@ -76,17 +86,23 @@ class DocsRoute(APIRoute):
 router = APIRouter(
     prefix="/docs",
     tags=["docs"],
-    dependencies=[Depends(private_response)],
     route_class=DocsRoute,
 )
 MAX_IMAGE_FRAMES = 100
 MAX_IMAGE_DECODED_PIXELS = 25_000_000
+IMAGE_RESPONSE_CHUNK_BYTES = 64 * 1024
+IMAGE_TYPES = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+}
 
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100_000)]
 
 
-@router.get("/pages")
+@router.get("/pages", response_model=PageCollection, response_model_exclude_unset=True)
 async def list_pages(
     principal: CurrentUser,
     session: DbSession,
@@ -98,7 +114,11 @@ async def list_pages(
     return await docs.pages(session, principal, view, limit, offset)
 
 
-@router.get("/pages/by-id/{page_id}")
+@router.get(
+    "/pages/by-id/{page_id}",
+    response_model=PageSnapshot,
+    response_model_exclude_unset=True,
+)
 async def get_page_by_id(
     page_id: UUID,
     principal: CurrentUser,
@@ -111,7 +131,9 @@ async def get_page_by_id(
     return docs.page_out(page, revision, view)
 
 
-@router.get("/pages/{slug}")
+@router.get(
+    "/pages/{slug}", response_model=PageSnapshot, response_model_exclude_unset=True
+)
 async def get_page(
     slug: str,
     principal: CurrentUser,
@@ -122,7 +144,7 @@ async def get_page(
     return await docs.read_page(session, principal, slug, view)
 
 
-@router.post("/pages")
+@router.post("/pages", response_model=PageSnapshot, response_model_exclude_unset=True)
 async def create_page(
     body: content.PageIn, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -130,7 +152,9 @@ async def create_page(
     return await docs.create_page(session, principal, body)
 
 
-@router.put("/pages/{page_id}")
+@router.put(
+    "/pages/{page_id}", response_model=PageSnapshot, response_model_exclude_unset=True
+)
 async def edit_page(
     page_id: UUID, body: content.PageEdit, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -138,7 +162,11 @@ async def edit_page(
     return await docs.edit_page(session, principal, page_id, body)
 
 
-@router.post("/pages/{page_id}/publish")
+@router.post(
+    "/pages/{page_id}/publish",
+    response_model=PageSnapshot,
+    response_model_exclude_unset=True,
+)
 async def publish_page(
     page_id: UUID, body: content.Expected, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -146,7 +174,7 @@ async def publish_page(
     return await docs.publish_page(session, principal, page_id, body)
 
 
-@router.get("/pages/{page_id}/history")
+@router.get("/pages/{page_id}/history", response_model=HistoryCollection)
 async def page_history(
     page_id: UUID,
     principal: CurrentUser,
@@ -158,7 +186,11 @@ async def page_history(
     return await docs.history(session, principal, page_id, limit, offset)
 
 
-@router.post("/pages/{page_id}/restore")
+@router.post(
+    "/pages/{page_id}/restore",
+    response_model=PageSnapshot,
+    response_model_exclude_unset=True,
+)
 async def restore_page(
     page_id: UUID, body: content.RestoreIn, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -166,7 +198,7 @@ async def restore_page(
     return await docs.restore(session, principal, page_id, body)
 
 
-@router.get("/search")
+@router.get("/search", response_model=PageCollection, response_model_exclude_unset=True)
 async def search(
     principal: CurrentUser,
     session: DbSession,
@@ -241,11 +273,22 @@ async def list_proposals(
     return await proposals.proposals(session, principal, page_id, status, limit, offset)
 
 
-@router.post("/proposals")
+@router.post(
+    "/proposals",
+    responses={
+        429: {
+            "description": (
+                f"At most {proposals.MAX_PENDING_PER_AUTHOR} pending proposals and "
+                f"{proposals.MAX_DAILY_PER_AUTHOR} submissions per rolling 24 hours "
+                "are allowed per author."
+            )
+        }
+    },
+)
 async def add_proposal(
     body: content.ProposalIn, principal: CurrentUser, session: DbSession
 ) -> dict:
-    """Suggest a block replacement, insertion, or new page without editing drafts."""
+    """Public suggestions require published images; unpublishing revokes access."""
     return await proposals.add_proposal(session, principal, body)
 
 
@@ -271,41 +314,34 @@ async def reject_proposal(
     return await proposals.reject_proposal(session, principal, proposal_id, body)
 
 
+# Asset routes use shared CAS and upload admission.
 def image_type(data: bytes) -> str:
     """Decode and verify an allowlisted raster image under a bounded pixel budget."""
-    allowed = {
-        "PNG": "image/png",
-        "JPEG": "image/jpeg",
-        "WEBP": "image/webp",
-        "GIF": "image/gif",
-    }
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as image:
-                content_type = allowed.get(image.format or "")
+        with Image.open(io.BytesIO(data)) as image:
+            content_type = IMAGE_TYPES.get(image.format or "")
+            if (
+                content_type is None
+                or image.width * image.height > MAX_IMAGE_DECODED_PIXELS
+            ):
+                raise HTTPException(
+                    422, "image must be PNG, JPEG, WebP or GIF under 25 megapixels"
+                )
+            image.verify()
+        with Image.open(io.BytesIO(data)) as image:
+            decoded_pixels = 0
+            for number, frame in enumerate(ImageSequence.Iterator(image), start=1):
+                decoded_pixels += frame.width * frame.height
                 if (
-                    content_type is None
-                    or image.width * image.height > MAX_IMAGE_DECODED_PIXELS
+                    number > MAX_IMAGE_FRAMES
+                    or decoded_pixels > MAX_IMAGE_DECODED_PIXELS
                 ):
                     raise HTTPException(
-                        422, "image must be PNG, JPEG, WebP or GIF under 25 megapixels"
+                        422,
+                        f"images allow at most {MAX_IMAGE_FRAMES} frames and "
+                        f"{MAX_IMAGE_DECODED_PIXELS} total decoded pixels",
                     )
-                image.verify()
-            with Image.open(io.BytesIO(data)) as image:
-                decoded_pixels = 0
-                for number, frame in enumerate(ImageSequence.Iterator(image), start=1):
-                    decoded_pixels += frame.width * frame.height
-                    if (
-                        number > MAX_IMAGE_FRAMES
-                        or decoded_pixels > MAX_IMAGE_DECODED_PIXELS
-                    ):
-                        raise HTTPException(
-                            422,
-                            f"images allow at most {MAX_IMAGE_FRAMES} frames and "
-                            f"{MAX_IMAGE_DECODED_PIXELS} total decoded pixels",
-                        )
-                    frame.load()
+                frame.load()
     except (
         UnidentifiedImageError,
         OSError,
@@ -357,6 +393,73 @@ def read_image(storage: ObjectStorage, digest: str, size: int) -> bytes:
         return reader.read()
 
 
+class BoundedImageResponse(Response):
+    """Hold image admission through storage and backpressured response delivery."""
+
+    def __init__(
+        self,
+        slots: asyncio.Semaphore,
+        storage: ObjectStorage,
+        digest: str,
+        size: int,
+        media_type: str,
+    ) -> None:
+        """Keep authorized metadata until the bounded response is served."""
+        super().__init__(
+            b"", media_type=media_type, headers={"X-Content-Type-Options": "nosniff"}
+        )
+        self._slots, self._storage, self._digest, self._size = (
+            slots,
+            storage,
+            digest,
+            size,
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send bounded chunks and release only after delivery or the worker ends."""
+        del scope, receive
+        await self._slots.acquire()
+        task: asyncio.Task[bytes] | None = None
+
+        def release(finished: asyncio.Task[bytes]) -> None:
+            """Return the slot when any surviving storage worker has stopped."""
+            if not finished.cancelled():
+                finished.exception()
+            self._slots.release()
+
+        try:
+            task = asyncio.create_task(
+                asyncio.to_thread(read_image, self._storage, self._digest, self._size)
+            )
+            data = await asyncio.shield(task)
+            self.headers["content-length"] = str(len(data))
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": self.status_code,
+                    "headers": self.raw_headers,
+                }
+            )
+            for offset in range(0, len(data), IMAGE_RESPONSE_CHUNK_BYTES):
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": data[offset : offset + IMAGE_RESPONSE_CHUNK_BYTES],
+                        "more_body": True,
+                    }
+                )
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            if self.background is not None:
+                await self.background()
+        finally:
+            if task is None:
+                self._slots.release()
+            elif task.done():
+                release(task)
+            else:
+                task.add_done_callback(release)
+
+
 @router.get(
     "/images/{sha256}",
     response_class=Response,
@@ -365,13 +468,17 @@ def read_image(storage: ObjectStorage, digest: str, size: int) -> bytes:
             "description": "The requested image bytes",
             "content": {
                 mime: {"schema": {"type": "string", "format": "binary"}}
-                for mime in ("image/png", "image/jpeg", "image/webp", "image/gif")
+                for mime in IMAGE_TYPES.values()
             },
         }
     },
 )
 async def get_image(
-    sha256: str, principal: CurrentUser, session: DbSession, storage: Storage
+    sha256: str,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
 ) -> Response:
     """Serve authenticated images only when published content references them."""
     if not re.fullmatch(r"[a-f0-9]{64}", sha256):
@@ -379,33 +486,17 @@ async def get_image(
     image = await session.get(DocImage, sha256)
     if image is None:
         raise HTTPException(404, "documentation image not found")
-    if not principal.is_admin:
-        # Review: streaming one candidate missed the 30% target at 100 pages
-        # (27.918 vs 23.490 ms warm median in local ASGI with 245 KB blocks).
-        published = await session.scalars(
-            sa.select(DocRevision.blocks)
-            .join(DocPage, DocPage.published_revision_id == DocRevision.id)
-            .where(DocRevision.blocks.contains(sha256))
-        )
-        if not any(
-            any(
-                b["type"] == "image"
-                and b.get("props", {}).get("url") == f"/api/ge/docs/images/{sha256}"
-                for b in docs.walk_blocks(json.loads(blocks))
-            )
-            for blocks in published
-        ):
-            raise HTTPException(404, "documentation image not found")
-    data = await asyncio.to_thread(
-        read_image, storage, f"sha256:{sha256}", image.size_bytes
-    )
-    return Response(
-        data,
-        media_type=image.content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+    if not principal.is_admin and sha256 not in await docs.published_image_digests(
+        session, {sha256}
+    ):
+        raise HTTPException(404, "documentation image not found")
+    image_size, media_type = image.size_bytes, image.content_type
+    await session.close()
+    slots = getattr(request.app.state, "docs_image_read_slots", None)
+    if slots is None:
+        slots = request.app.state.docs_image_read_slots = asyncio.Semaphore(4)
+    return BoundedImageResponse(
+        slots, storage, f"sha256:{sha256}", image_size, media_type
     )
 
 
