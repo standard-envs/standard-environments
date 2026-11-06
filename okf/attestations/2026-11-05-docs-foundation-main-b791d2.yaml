@@ -1,0 +1,14 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-main"
+  at: "2026-11-05T23:01:07Z"
+  kind: reread
+  status: pass
+  method: "Read the migration boundary against the merged migration and single runtime head; other persistence sections were not reverified in this pass."
+  details: "Rebased the unreleased docs creation migration on the activity migration."
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-foundation-main"
+  at: "2026-11-05T23:01:09Z"
+  kind: reread
+  status: pass
+  method: "Read the activity and stream authorization sections against the registry, reauthentication and stream implementation; remaining sections were not reverified."
+  details: "Owner-only subjects now receive the existing event-driven credential and role reauthorization."

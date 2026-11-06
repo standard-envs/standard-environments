@@ -378,6 +378,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
         )
     for line in shell.splitlines():
         command = True
+        command_options = False
         for token in re.finditer(
             r"(for\s*\(\([^\n]*?\)\)\s*;?\s*do\b|"
             r"\b(?:while|until|for|select)\b[^;\n]*;\s*do\b|"
@@ -387,9 +388,17 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
             word = token[0].strip()
             if word in {";", "&", "|", "(", ")", "{", "}"}:
                 command = True
+                command_options = False
                 continue
             if not command:
                 continue
+            if command_options and word in {"-v", "-V"}:
+                command = False
+                continue
+            if word == "command":
+                command_options = True
+            elif not word.startswith("-"):
+                command_options = False
             command = (
                 bool(token[1])
                 or word in {"then", "else", "command", "env", "time"}
@@ -517,13 +526,16 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
         r"(?:" + JAVASCRIPT_PARAMETERS + r"|[\w$]+)\s*=>\s*\{", masked
     ):
         start = match.end() - 1
-        callbacks.append((start, closing(masked, start, "{", "}")))
+        if not re.search(r"\bnew\s+Promise\s*\(\s*$", masked[: match.start()]):
+            callbacks.append((start, closing(masked, start, "{", "}")))
     for match in re.finditer(
         r"\bfunction\s*" + JAVASCRIPT_PARAMETERS + r"\s*\{", masked
     ):
         start = match.end() - 1
         end = closing(masked, start, "{", "}")
-        if not re.match(r"\s*\)?\s*\(", masked[end + 1 :]):
+        if not re.match(r"\s*\)?\s*\(", masked[end + 1 :]) and not re.search(
+            r"\bnew\s+Promise\s*\(\s*$", masked[: match.start()]
+        ):
             callbacks.append((start, end))
     loops = []
     for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", masked):

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-round6"
+  at: "2026-11-06T01:27:05Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook against the shell and JavaScript scanner paths and their focused regressions. Compared the new main live router waits with both the source and prior inventory; other runtime behavior and deployment were not reverified."
+  details: "Immediate Promise executors retain loop context, command lookup options do not execute sleep, and the new credential failure retry and stream batching waits have reviewed classifications."

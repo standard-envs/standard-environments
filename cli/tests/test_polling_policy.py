@@ -1007,6 +1007,13 @@ def test_anonymous_function_callbacks_are_deferred(function):
     assert sum(policy.scan_source("web/src/example.ts", immediate).values()) == 1
 
 
+@pytest.mark.parametrize("executor", ["function(resolve)", "(resolve) =>"])
+def test_promise_executor_inherits_loop_scope(executor):
+    """A Promise executor runs immediately within its enclosing loop."""
+    source = f"while (pending()) {{ await new Promise({executor} {{ setTimeout(resolve, 1); }}); }}"
+    assert sum(policy.scan_source("web/src/example.ts", source).values()) == 1
+
+
 def test_assigned_javascript_regex_is_not_a_timer():
     """Mask simple assigned regex literals without hiding division or real timers."""
     source = (
@@ -1059,6 +1066,13 @@ def test_shell_execution_wrappers_keep_waits_visible(wrapper):
         == 1
     )
     assert not policy.shell_sites("infra/example.sh", f"echo {wrapper} sleep 1")
+
+
+@pytest.mark.parametrize("option", ["-v", "-V"])
+def test_shell_command_lookup_does_not_wait(option):
+    """Command lookup describes sleep without executing it."""
+    source = f"while read item; do command {option} sleep; done"
+    assert not policy.shell_sites("infra/example.sh", source)
 
 
 def test_shell_environment_assignments_keep_wrapped_waits_visible():

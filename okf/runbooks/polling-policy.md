@@ -91,7 +91,9 @@ do not start comments. An assigned function's literal internal name remains
 available for direct recursion; flat destructured parameters are recognized for
 functions and arrows.
 Shell function bodies have their own loop scope; literal `command`, `env` and
-`time` wrappers preserve command position. Terraform Cloud Scheduler resources
+`time` wrappers preserve command position, except `command -v` and `-V` lookups.
+Promise executors run immediately and retain their enclosing JavaScript loop scope.
+Terraform Cloud Scheduler resources
 are inventoried by resource name and declared cadence, so a cadence change
 requires a reviewed row change.
 Zero 1.11.1 treats a defined zero interval as due now, so zero remains a security

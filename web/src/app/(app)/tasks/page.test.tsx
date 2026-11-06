@@ -1210,12 +1210,11 @@ describe("TasksPage", () => {
       customBenchmark({ visibility: "public" }),
     ]);
 
-    const user = userEvent.setup();
-
     renderPage();
-    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    await screen.findByRole("link", { name: /Tuning set/ });
 
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]);
+    // A published card offers no Share either, so nothing is left for a menu to hold.
+    expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
   });
 
   // Review (PR 890): an admin may delete a public benchmark, so its card offers Delete.
@@ -1274,9 +1273,8 @@ describe("TasksPage", () => {
     await user.click(await screen.findByRole("button", { name: "Delete" }));
 
     expect(await screen.findByText(/changed meanwhile and was kept/)).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
     await waitFor(() =>
-      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]),
+      expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull(),
     );
     expect(screen.getByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open it to delete again" })).toBeNull();
