@@ -119,7 +119,7 @@
     {"path": "web/src/app/(app)/settings/api-keys.tsx", "symbol": "ApiKeys", "kind": "interval", "count": 1, "category": "lease-expiry", "reason": "Refreshes the local clock used to display credential expiry; does not read server state."},
     {"path": "web/src/components/studio-load-form.tsx", "symbol": "readWithRetries", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Delay follows a failed operation; successful unchanged state does not schedule another read."},
     {"path": "web/src/data/task-qa-client.ts", "symbol": "connect", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Reconnects the failed event stream; successful events drive state reads."},
-    {"path": "web/src/lib/live-events.tsx", "symbol": "open", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Reconnects the failed event stream; successful events drive state reads."},
+    {"path": "web/src/lib/live-events.tsx", "symbol": "LiveEvents.open", "kind": "recursive-timeout", "count": 1, "category": "retry", "reason": "Reconnects the failed event stream; successful events drive state reads."},
     {"path": "web/src/lib/zero-reads.tsx", "symbol": "ZeroReadProvider.connect", "kind": "recursive-timeout", "count": 2, "category": "lease-expiry", "reason": "Renews the dedicated expiring sync token and retries a failed authorization connection."},
     {"path": "web/src/modules/grade-panel/module.tsx", "symbol": "useAnimatedScore", "kind": "interval", "count": 1, "category": "sampling", "reason": "Advances a bounded local score animation without a server read."}
   ]

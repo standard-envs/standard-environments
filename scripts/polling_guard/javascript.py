@@ -12,7 +12,7 @@ from scripts.polling_guard.common import CONFIG_NAMES, Site, closing
 JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
 
 
-JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{[^{};]*\})*\)"
+JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{(?:[^{};]|\{[^{};]*\})*\})*\)"
 
 
 JAVASCRIPT_MASK_PATTERN = (
@@ -91,6 +91,7 @@ def mask_template_text(source: str) -> str:
 
 def mask_javascript(source: str, *, strings: bool = True) -> str:
     """Mask comments and string bodies while preserving offsets and newlines."""
+    # Preserve the public strings=False mode even though repository callers omit it.
     pattern = JAVASCRIPT_MASK_PATTERN + r"|`(?:\\.|[^`\\])*`"
 
     def masked(match: re.Match[str]) -> str:
@@ -145,8 +146,8 @@ def mask_jsx_text(source: str) -> str:
 def mask_types(source: str, code: str) -> str:
     """Mask simple TypeScript interface and object type declaration bodies."""
     pattern = (
-        r"\b(?:interface\s+[\w$]+(?:\s+extends\s+[\w$.,\s]+)?|"
-        r"type\s+[\w$]+\s*=)\s*\{"
+        r"\b(?:interface\s+[\w$]+(?:<[^{};]*>)?(?:\s+extends\s+[\w$.,\s]+)?|"
+        r"type\s+[\w$]+(?:<[^{};]*>)?\s*=)\s*\{"
     )
     for match in list(re.finditer(pattern, code)):
         end = closing(code, match.end() - 1, "{", "}")
@@ -175,6 +176,16 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
         r"\b([\w$]+)\s*(?:<[^{};]*>)?\s*" + parameters + r"\s*(?::[^{};=]+)?\s*\{",
     )
     spans: dict[int, JavaScriptOwner] = {}
+    for match in re.finditer(
+        r"\b(?:class\s+([\w$]+)(?:\s+extends\s+[\w$.]+)?|"
+        r"(?:const|let|var)\s+([\w$]+)\s*=)\s*\{",
+        source,
+    ):
+        start = match.end() - 1
+        symbol = match[1] or match[2]
+        spans[start] = JavaScriptOwner(
+            start, closing(source, start, "{", "}"), symbol, ()
+        )
     for pattern in patterns:
         for match in re.finditer(pattern, source):
             if match[1] in {
@@ -228,7 +239,7 @@ def javascript_expression_end(source: str, start: int) -> int:
             before = source[start:offset].rstrip()
             after = source[offset + 1 :].lstrip()
             if before.endswith(("?", ":", "&&", "||", "??")) or after.startswith(
-                ("?", ":", "&&", "||", "??")
+                ("?", ":", "&&", "||", "??", ".")
             ):
                 continue
             return offset
@@ -244,9 +255,7 @@ def shadowed_name(source: str, span: JavaScriptOwner, name: str, end: int) -> bo
         if source[span.start : span.start + 1] == "{"
         else source[span.start : source.find("=>", span.start, end) + 2]
     )
-    declaration = re.search(
-        r"\bfunction\s+" + re.escape(name) + r"\s*\(([^()]*)\)\s*$", header
-    )
+    declaration = re.search(r"\b[\w$]+\s*(?:<[^{};]*>)?\s*\(([^()]*)\)\s*$", header)
     arrow = re.search(r"(?:\(([^()]*)\)|([\w$]+))\s*=>\s*\{?\s*$", header)
     if declaration and re.search(rf"\b{re.escape(name)}\b", declaration[1]):
         return True
@@ -303,7 +312,10 @@ def arrow_iife_prefix(prefix: str) -> bool:
     if not before or before[-1] in "=({[,:;!" or re.search(r"\bdo$", before):
         return True
     for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", before):
-        if closing(before, match.end() - 1, "(", ")") == len(before) - 1:
+        if (
+            not before[: match.start()].rstrip().endswith(".")
+            and closing(before, match.end() - 1, "(", ")") == len(before) - 1
+        ):
             return True
     return False
 
@@ -318,6 +330,26 @@ def callback_shadows(callback: str, name: str) -> bool:
         parameters
         and re.search(rf"\b{re.escape(name)}\b", parameters[1] or parameters[2] or "")
     )
+
+
+def qualified_owner(
+    source: str, container: JavaScriptOwner, owner: JavaScriptOwner
+) -> bool:
+    """Allow object methods and class-qualified static methods as direct owners."""
+    prefix = source[: container.start]
+    if not re.search(
+        r"\bclass\s+" + re.escape(container.symbol) + r"(?:\s+extends\s+[\w$.]+)?\s*$",
+        prefix,
+    ):
+        return True
+    method = (
+        r"\bstatic\s+(?:async\s+)?"
+        + re.escape(owner.symbol)
+        + r"\s*(?:<[^{};]*>)?\s*"
+        + JAVASCRIPT_PARAMETERS
+        + r"\s*(?::[^{};=]+)?\s*$"
+    )
+    return bool(re.search(method, source[container.start : owner.start]))
 
 
 def javascript_timers(
@@ -365,7 +397,8 @@ def javascript_timers(
         end = closing(masked, start, "{", "}")
         prefix = masked[: match.start()]
         immediate = bool(
-            re.match(r"\s*\)?\s*\(", masked[end + 1 :])
+            re.search(r"(?:\(|[=,:!])\s*$", prefix)
+            and re.match(r"\s*\)?\s*\(", masked[end + 1 :])
             or re.search(
                 r"\bnew\s+Promise\s*(?:<[^()]*>)?\s*\(\s*(?:async\s+)?$", prefix
             )
@@ -378,7 +411,9 @@ def javascript_timers(
             if re.search(r"\.addEventListener\s*\([^,]*,\s*$", prefix):
                 event_callbacks.append((start, end))
     loops = []
-    for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", masked):
+    for match in re.finditer(r"(?<![\w$.])(?:while|for(?:\s+await)?)\s*\(", masked):
+        if masked[: match.start()].rstrip().endswith("."):
+            continue
         end = closing(masked, match.end() - 1, "(", ")")
         header = masked[match.end() : end]
         if match[0].startswith("while"):
@@ -400,7 +435,9 @@ def javascript_timers(
             else javascript_expression_end(masked, start)
         )
         loops.append((start - 1, end))
-    for match in re.finditer(r"\b(setInterval|setTimeout|sleep)\s*\(", masked):
+    for match in re.finditer(
+        r"\b(setInterval|setTimeout|sleep)\s*(?:\?\.)?\s*\(", masked
+    ):
         call_end = closing(masked, match.end() - 1, "(", ")")
         if re.match(r"\s*(?::[^{};=]+)?\s*\{", masked[call_end + 1 :]):
             continue
@@ -420,6 +457,19 @@ def javascript_timers(
         recursive = any(
             callback == f"this.{name}"
             or re.search(rf"(?<![\w$.])this\.{re.escape(name)}\s*\(", callback)
+            or any(
+                callback == f"{container.symbol}.{name}"
+                or re.search(
+                    rf"(?<![\w$.]){re.escape(container.symbol)}\.{re.escape(name)}\s*\(",
+                    callback,
+                )
+                for container in enclosing
+                if not container.names
+                and container.start < span.start
+                and qualified_owner(masked, container, span)
+                and not shadowed_name(masked, span, container.symbol, match.start())
+                and not callback_shadows(callback, container.symbol)
+            )
             or not shadowed_name(masked, span, name, match.start())
             and not callback_shadows(callback, name)
             and (
@@ -431,12 +481,7 @@ def javascript_timers(
             if span.start >= boundary
         )
         owner_start = max(
-            [
-                span.start
-                for span in enclosing
-                if span.start not in immediate_functions
-                and not re.match(r"\s*\)?\s*\(", masked[span.end + 1 :])
-            ]
+            [span.start for span in enclosing if span.start not in immediate_functions]
             + [start for start, end in callbacks if start < match.start() < end],
             default=-1,
         )
@@ -458,6 +503,8 @@ def javascript_timers(
 
 def javascript_query_member(source: str, offset: int) -> bool:
     """Recognize option members in object values, excluding bindings and arguments."""
+    # Simple parameter annotations and assertions lack object-value context;
+    # more complex TypeScript type expressions still need manual review.
     stack: list[tuple[str, int]] = []
     pairs = {")": "(", "]": "[", "}": "{"}
     for index, char in enumerate(source[:offset]):
@@ -495,12 +542,14 @@ def javascript_queries(
     """Count enabled query refetch intervals under their enclosing owners."""
     sites: Counter[Site] = Counter()
     for match in re.finditer(
-        r"\brefetchInterval\s*(?::\s*([^,}\n]+)|(?=[,}]))", masked
+        r"\brefetchInterval\s*(?::\s*([^,}\n]+)|(?=[,}]|\())", masked
     ):
         if not javascript_query_member(masked, match.start()):
             continue
         value = match[1]
-        if value is None:
+        if value is None and masked[match.end() :].lstrip().startswith("("):
+            value = "method"
+        elif value is None:
             binding = re.search(
                 r"\bconst\s+refetchInterval\s*=\s*([^;\n]+);\s*"
                 r"(?:return\s+|(?:const|let|var)\s+\w+\s*=\s*)?"
@@ -544,17 +593,42 @@ def first_javascript_argument(source: str) -> str:
 def astro_code(source: str) -> str:
     """Extract Astro frontmatter and script blocks, preserving source offsets."""
     masked = ["\n" if char == "\n" else " " for char in source]
-    frontmatter = re.match(r"\A---[^\S\n]*\n([\s\S]*?)\n---", source)
+    frontmatter = re.match(r"\A---[^\S\n]*\n([\s\S]*?)\n---[^\S\n]*(?:\n|$)", source)
     if frontmatter:
         masked[frontmatter.start(1) : frontmatter.end(1)] = frontmatter[1]
-    pattern = r"<!--[\s\S]*?-->|<script\b[^>]*>([\s\S]*?)</script\s*>"
+    pattern = r"<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)</script\s*>"
     for match in re.finditer(
         pattern, source[frontmatter.end() if frontmatter else 0 :], re.IGNORECASE
     ):
-        if match[1] is not None:
+        if match[1] is not None and astro_script_executable(match[1]):
             offset = frontmatter.end() if frontmatter else 0
-            masked[offset + match.start(1) : offset + match.end(1)] = match[1]
+            masked[offset + match.start(2) : offset + match.end(2)] = match[2]
     return "".join(masked)
+
+
+def astro_script_executable(attributes: str) -> bool:
+    """Recognize literal HTML script types while retaining dynamic types."""
+    match = re.search(
+        r"(?:^|\s)type\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>{]+))", attributes, re.I
+    )
+    if not match:
+        return True
+    value = next(part for part in match.groups() if part is not None).strip().lower()
+    return value in {
+        "",
+        "module",
+        "application/ecmascript",
+        "application/javascript",
+        "application/x-ecmascript",
+        "application/x-javascript",
+        "text/ecmascript",
+        "text/javascript",
+        "text/jscript",
+        "text/livescript",
+        "text/x-ecmascript",
+        "text/x-javascript",
+        *(f"text/javascript1.{n}" for n in range(6)),
+    }
 
 
 def scan_javascript(path: str, source: str) -> Counter[Site]:
