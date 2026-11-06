@@ -722,7 +722,7 @@ async def test_image_read_releases_database_before_storage(
 
 
 async def test_image_read_slot_survives_request_cancellation(api_app, monkeypatch):
-    """Cancelled callers cannot free a slot while their CAS worker still runs."""
+    """A cancelled caller retains admission until its storage worker stops."""
     import asyncio
     import threading
 
@@ -732,26 +732,6 @@ async def test_image_read_slot_survives_request_cancellation(api_app, monkeypatc
     count = 0
     lock = threading.Lock()
     loop = asyncio.get_running_loop()
-
-    class ObservedSemaphore(asyncio.Semaphore):
-        """Signal when the fifth request tries and obtains its slot."""
-
-        def __init__(self):
-            """Initialize the admission signals."""
-            super().__init__(4)
-            self.attempts = 0
-            self.fifth_waiting, self.fifth_acquired = asyncio.Event(), asyncio.Event()
-
-        async def acquire(self):
-            """Observe admission without changing the underlying semaphore."""
-            self.attempts += 1
-            fifth = self.attempts == 5
-            if fifth:
-                self.fifth_waiting.set()
-            result = await super().acquire()
-            if fifth:
-                self.fifth_acquired.set()
-            return result
 
     def read(_storage, _digest, _size):
         """Hold each storage thread until the test permits it to finish."""
@@ -764,47 +744,45 @@ async def test_image_read_slot_survives_request_cancellation(api_app, monkeypatc
         return b"image"
 
     monkeypatch.setattr(router, "read_image", read)
-    slots = ObservedSemaphore()
+    slots = asyncio.Semaphore(4)
+    readers: dict[str, int] = {}
 
     async def receive():
         """Supply a complete empty ASGI request."""
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    async def send(_message):
-        """Accept response bytes after the storage worker finishes."""
-        return None
+    messages = []
+
+    async def send(message):
+        """Collect response messages for the admission check."""
+        messages.append(message)
 
     scope = {"type": "http"}
-    tasks = [
-        asyncio.create_task(
-            router.BoundedImageResponse(slots, None, "digest", 5, "image/png")(
-                scope, receive, send
-            )
+
+    def response(index):
+        """Create a response for a separate authenticated principal."""
+        return router.BoundedImageResponse(
+            slots, None, "digest", 5, "image/png", readers, str(index)
         )
-        for _ in range(5)
+
+    tasks = [
+        asyncio.create_task(response(index)(scope, receive, send)) for index in range(4)
     ]
     try:
         await asyncio.wait_for(started_four.wait(), 5)
-        await asyncio.wait_for(slots.fifth_waiting.wait(), 5)
         tasks[0].cancel()
         await asyncio.gather(tasks[0], return_exceptions=True)
-        barrier = asyncio.Event()
-
-        def mark_barrier():
-            """Let already-scheduled admission callbacks run before checking."""
-            barrier.set()
-
-        loop.call_soon(mark_barrier)
-        await barrier.wait()
-        assert not slots.fifth_acquired.is_set()
-        assert slots.locked()
-        assert count == 4
+        await response(4)(scope, receive, send)
+        assert messages[0]["status"] == 429
+        assert slots.locked() and count == 4 and len(readers) == 4
     finally:
         release.set()
-        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
-    assert count == 5
-    assert slots.fifth_acquired.is_set()
-    assert all(outcome is None for outcome in outcomes[1:])
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert slots._value == 4 and not readers
+    messages.clear()
+    await response(4)(scope, receive, send)
+    assert messages[0]["status"] == 200 and count == 5
+    assert slots._value == 4 and not readers
 
 
 @pytest.mark.parametrize("cancel_first", [False, True])
@@ -832,19 +810,19 @@ async def test_image_admission_stays_held_while_asgi_send_is_blocked(
 
     monkeypatch.setattr(router, "read_image", read)
     request = SimpleNamespace(app=api_app)
-    principal = Principal(user_id="dev-admin", role=Role.ADMIN)
     responses = [
         await router.get_image(
             uploaded.json()["sha256"],
             request,
-            principal,
+            Principal(user_id=f"operator-{index}", role=Role.ADMIN),
             session,
             api_app.state.services.storage,
         )
-        for _ in range(5)
+        for index in range(5)
     ]
     blocked, release, fifth_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
     chunks: list[list[bytes]] = [[] for _ in range(5)]
+    statuses: list[int | None] = [None] * 5
     sent = 0
 
     async def receive():
@@ -857,6 +835,8 @@ async def test_image_admission_stays_held_while_asgi_send_is_blocked(
         async def send(message):
             """Hold each body send until the test releases the slow clients."""
             nonlocal sent
+            if message["type"] == "http.response.start":
+                statuses[index] = message["status"]
             if message["type"] == "http.response.body":
                 body = message["body"]
                 if body:
@@ -876,30 +856,30 @@ async def test_image_admission_stays_held_while_asgi_send_is_blocked(
         asyncio.create_task(response(scope, receive, sender(index)))
         for index, response in enumerate(responses[:4])
     ]
-    fifth_attempted = asyncio.Event()
-
-    async def fifth_response():
-        """Attempt another response while all four slow sends remain held."""
-        fifth_attempted.set()
-        await responses[4](scope, receive, sender(4))
-
     try:
         await asyncio.wait_for(blocked.wait(), 5)
         assert api_app.state.docs_image_read_slots.locked()
         assert all(len(chunk) <= 65_536 for received in chunks for chunk in received)
-        tasks.append(asyncio.create_task(fifth_response()))
-        await fifth_attempted.wait()
-        assert not chunks[4]
+        await responses[4](scope, receive, sender(4))
+        assert statuses[4] == 429 and not chunks[4]
         if cancel_first:
             tasks[0].cancel()
             await asyncio.gather(tasks[0], return_exceptions=True)
+            replacement = await router.get_image(
+                uploaded.json()["sha256"],
+                request,
+                Principal(user_id="operator-4", role=Role.ADMIN),
+                session,
+                api_app.state.services.storage,
+            )
+            tasks.append(asyncio.create_task(replacement(scope, receive, sender(4))))
             await asyncio.wait_for(fifth_started.wait(), 5)
     finally:
         release.set()
         await asyncio.gather(*tasks, return_exceptions=True)
-    assert all(
-        b"".join(received) == payload for received in chunks[1 if cancel_first else 0 :]
-    )
+    completed = chunks[1:5] if cancel_first else chunks[:4]
+    assert all(b"".join(received) == payload for received in completed)
+    assert not api_app.state.docs_image_readers
 
 
 async def test_missing_image_storage_fails_before_response_headers(monkeypatch):

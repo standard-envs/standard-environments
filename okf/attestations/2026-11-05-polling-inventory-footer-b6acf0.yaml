@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-inventory-footer"
+  at: "2026-11-05T22:11:25Z"
+  kind: reread
+  status: pass
+  method: "Read the architecture footer against merged PR1477 and its retained scope/removal gates. Removed the obsolete dated inventory and parked/no-PRs status sentence; no runtime or other architecture section was reverified."
+  details: "Keep current scope and removal gates; provenance and project status remain in Git/PR records."
