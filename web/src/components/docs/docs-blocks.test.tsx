@@ -4,27 +4,27 @@ import { DocsBlocks } from "./docs-blocks";
 import { docsBlockSchema } from "@/data/docs-client";
 import editorBlocks from "./docs-editor-blocknote.fixture.json";
 
-vi.mock("./docs-diagram", () => ({ DocsDiagram: ({ code }: { code: string }) => <figure aria-label="Rendered diagram">{code}</figure> }));
+vi.mock("./docs-diagram", /** Replace diagram rendering for block tests. */ () => ({ DocsDiagram: /** Show the diagram source. */ ({ code }: { code: string }) => <figure aria-label="Rendered diagram">{code}</figure> }));
 
-describe("documentation blocks", () => {
-  it("retains stable nested block anchors", () => {
+describe("documentation blocks", /** Cover the read-only block renderer. */ () => {
+  it("retains stable nested block anchors", /** Check anchors survive nested rendering. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "section", type: "heading", content: [{ type: "text", text: "Start here" }], children: [{ id: "child", type: "paragraph", content: [{ type: "text", text: "Details" }] }] }]} />);
     expect(container.querySelector("#section")).toHaveTextContent("Start here");
     expect(container.querySelector("#child")).toHaveAttribute("data-doc-block-id", "child");
   });
-  it("allows only safe links and authenticated documentation image URLs", () => {
+  it("allows only safe links and authenticated documentation image URLs", /** Check link schemes and image route restrictions. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "p", type: "paragraph", content: [{ type: "link", href: "javascript:alert(1)", content: [{ type: "text", text: "Unsafe" }] }] }, { id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }, { id: "external", type: "image", props: { url: "https://external.test/track.png" } }]} />);
     expect(screen.getByText("Unsafe")).not.toHaveAttribute("href");
     expect(screen.getByAltText("Example")).toHaveAttribute("src", `/api/ge/docs/images/${"a".repeat(64)}`);
     expect(container.querySelectorAll("img")).toHaveLength(1);
   });
-  it("renders Mermaid source as a diagram", () => {
+  it("renders Mermaid source as a diagram", /** Check diagram blocks retain their source. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "diagram", type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text: "flowchart LR\nA[Choose task] --> B[Run agent]" }] }]} />);
     expect(screen.getByRole("figure", { name: "Rendered diagram" })).toHaveTextContent("Choose task");
     expect(container.querySelector('[data-doc-block-id="diagram"] [data-doc-block-content]')).toBeNull();
   });
-  it("preserves editor table headers, column widths, and formatted cells", () => {
-    const table = editorBlocks.find((block) => block.type === "table")!;
+  it("preserves editor table headers, column widths, and formatted cells", /** Check table geometry and formatted inline content. */ () => {
+    const table = editorBlocks.find(/** Select the serialized table fixture. */ (block) => block.type === "table")!;
     if (!table.content || !("rows" in table.content)) throw new Error("Expected the serialized table fixture");
     const cell = table.content.rows[0].cells[0];
     const block = docsBlockSchema.parse({ ...table, content: {
@@ -47,7 +47,7 @@ describe("documentation blocks", () => {
     expect(columns[0]).toHaveStyle({ width: "180px" });
     expect(columns[1]).toHaveStyle({ width: "240px" });
   });
-  it("preserves merged and legacy inline-array table cells", () => {
+  it("preserves merged and legacy inline-array table cells", /** Check merged cells and legacy inline arrays. */ () => {
     render(<DocsBlocks blocks={[{ id: "merged", type: "table", content: { type: "tableContent", headerRows: 1, rows: [
       { cells: [{ type: "tableCell", props: { colspan: 2, rowspan: 1 }, content: [{ type: "text", text: "Shared heading" }] }] },
       { cells: [{ type: "tableCell", props: { colspan: 1, rowspan: 2 }, content: [{ type: "text", text: "Spanning cell" }] }, [{ type: "text", text: "Legacy cell", styles: { underline: true } }]] },
@@ -57,7 +57,7 @@ describe("documentation blocks", () => {
     expect(screen.getByRole("cell", { name: "Spanning cell" })).toHaveAttribute("rowspan", "2");
     expect(screen.getByRole("cell", { name: "Legacy cell" }).querySelector("u")).toHaveTextContent("Legacy cell");
   });
-  it("assigns row headers by displayed column across row and column spans", () => {
+  it("assigns row headers by displayed column across row and column spans", /** Check header roles after row and column spans. */ () => {
     render(<DocsBlocks blocks={[docsBlockSchema.parse({ id: "merged-headers", type: "table", content: { type: "tableContent", headerCols: 2, rows: [
       { cells: [{ type: "tableCell", props: { colspan: 2, rowspan: 2 }, content: [{ type: "text", text: "Both header columns" }] }, [{ type: "text", text: "First data" }]] },
       { cells: [[{ type: "text", text: "Data below merged header" }]] },
@@ -70,16 +70,16 @@ describe("documentation blocks", () => {
     expect(screen.getByRole("rowheader", { name: "New second header" })).toHaveAttribute("scope", "row");
     expect(screen.getAllByRole("rowheader")).toHaveLength(3);
   });
-  it("applies only bounded table widths and supported cell styles in draft previews", () => {
+  it("applies only bounded table widths and supported cell styles in draft previews", /** Check invalid preview styles and widths are ignored. */ () => {
     render(<DocsBlocks blocks={[{ id: "preview", type: "table", content: { type: "tableContent", columnWidths: [null, 0, -1, 4097, Infinity, 4096], rows: [{ cells: [
       { type: "tableCell", props: { textColor: "url(https://external.test)", backgroundColor: "#ffffff", textAlignment: "invalid" }, content: [{ type: "text", text: "Unstyled" }] },
     ] }] } }]} />);
     const columns = screen.getByRole("table").querySelectorAll("col");
     expect(columns).toHaveLength(6);
-    expect(Array.from(columns).map((column) => column.style.width)).toEqual(["", "", "", "", "", "4096px"]);
+    expect(Array.from(columns).map(/** Read each rendered width. */ (column) => column.style.width)).toEqual(["", "", "", "", "", "4096px"]);
     expect(screen.getByRole("cell", { name: "Unstyled" })).not.toHaveAttribute("style");
   });
-  it("bounds malformed local preview spans", () => {
+  it("bounds malformed local preview spans", /** Check malformed spans cannot distort later cells. */ () => {
     render(<DocsBlocks blocks={[{ id: "bad", type: "table", content: { type: "tableContent", headerCols: 1, rows: [
       { cells: [{ type: "tableCell", props: { colspan: 101, rowspan: -1 }, content: [{ type: "text", text: "Header" }] }, [{ type: "text", text: "Data" }]] },
       { cells: [[{ type: "text", text: "Next header" }], [{ type: "text", text: "Next data" }]] },
@@ -88,12 +88,48 @@ describe("documentation blocks", () => {
     expect(screen.getByRole("rowheader", { name: "Next header" })).toHaveAttribute("scope", "row");
     expect(screen.getByRole("cell", { name: "Next data" })).toBeInTheDocument();
   });
-  it("exposes checked and unchecked checklist states to assistive technology", () => {
+  it("exposes checked and unchecked checklist states to assistive technology", /** Check checklist state is accessible. */ () => {
     render(<DocsBlocks blocks={[
       { id: "done", type: "checkListItem", props: { checked: true }, content: [{ type: "text", text: "Finished task" }] },
       { id: "todo", type: "checkListItem", props: { checked: false }, content: [{ type: "text", text: "Remaining task" }] },
     ]} />);
     expect(screen.getByRole("checkbox", { name: "Finished task" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Remaining task" })).not.toBeChecked();
+  });
+  it("renders rejected links as unstyled text while keeping allowed links clickable", /** Check invalid local-preview links do not look interactive. */ () => {
+    const { container } = render(<DocsBlocks blocks={[{ id: "links", type: "paragraph", content: [
+      { type: "link", href: "javascript:alert(1)", content: [{ type: "text", text: "Unsafe", styles: { bold: true } }] },
+      { type: "link", href: "", content: [{ type: "text", text: "Blank" }] },
+      { type: "link", href: "/tasks", content: [{ type: "text", text: "Tasks" }] },
+    ] }]} />);
+    expect(screen.getByText("Unsafe").closest("a")).toBeNull();
+    expect(screen.getByText("Blank").closest("a")).toBeNull();
+    expect(screen.getByText("Unsafe").tagName).toBe("STRONG");
+    expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/tasks");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+  });
+  it("keeps numbered previews finite and retains explicit valid starts", /** Check malformed provisional starts do not poison the rest of a list. */ () => {
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "first", type: "numberedListItem", props: { start: 5 }, content: [{ type: "text", text: "First" }], children: [{ id: "child", type: "numberedListItem", content: [{ type: "text", text: "Child" }] }] },
+      { id: "invalid", type: "numberedListItem", props: { start: NaN }, content: [{ type: "text", text: "Invalid" }] },
+      { id: "next", type: "numberedListItem", props: { start: "broken" }, content: [{ type: "text", text: "Next" }] },
+      { id: "restart", type: "numberedListItem", props: { start: 3 }, content: [{ type: "text", text: "Restart" }] },
+    ]} />);
+    expect(container.querySelector("#first > div > div > span")).toHaveTextContent("5.");
+    expect(container.querySelector("#child > div > div > span")).toHaveTextContent("1.");
+    expect(container.querySelector("#invalid > div > div > span")).toHaveTextContent("6.");
+    expect(container.querySelector("#next > div > div > span")).toHaveTextContent("7.");
+    expect(container.querySelector("#restart > div > div > span")).toHaveTextContent("3.");
+  });
+  it("rejects backslashes and control characters in preview links", /** Keep malformed links out of rendered anchors. */ () => {
+    const invalid = ["/\\evil.example", "/safe\\path", "/tasks\nother", "https://example.test/\tother", "mailto:user@example.test\r", "#section\u0000"];
+    const { container } = render(<DocsBlocks blocks={[{ id: "links", type: "paragraph", content: invalid.map(/** Make one untrusted link per value. */ (href, index) => ({ type: "link", href, content: [{ type: "text", text: `invalid-${index}` }] })) }]} />);
+    expect(container.querySelectorAll("a")).toHaveLength(0);
+    for (let index = 0; index < invalid.length; index++) expect(container).toHaveTextContent(`invalid-${index}`);
+  });
+  it("keeps ordinary app, web, mail and fragment links", /** Preserve valid link destinations. */ () => {
+    const valid = ["/tasks?view=mine", "https://example.test/path", "http://example.test/path", "mailto:reader@example.test", "#section"];
+    render(<DocsBlocks blocks={[{ id: "links", type: "paragraph", content: valid.map(/** Make one safe link per destination. */ (href, index) => ({ type: "link", href, content: [{ type: "text", text: `valid-${index}` }] })) }]} />);
+    valid.forEach(/** Compare each rendered link to its destination. */ (href, index) => expect(screen.getByRole("link", { name: `valid-${index}` })).toHaveAttribute("href", href));
   });
 });

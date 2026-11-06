@@ -15,19 +15,23 @@ covers:
 
 The typed client validates page and hierarchy responses before use. The shared
 block renderer preserves block anchors, formatted text, table headers, widths and
-merged cells. Read-only checklist controls expose their checked state. Invalid preview spans are limited before table layout. Image URLs
-must name the authenticated documentation image route.
+merged cells. Read-only checklist controls expose their checked state. Invalid
+preview spans are limited before table layout, and invalid numbered-list starts
+continue the current sequence. Links with backslashes or ASCII control characters
+are rejected and render as text; image URLs must name the authenticated
+documentation image route.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. Invalid diagrams retain their source as a readable fallback.
+remain supported. An attribute mixing local and external URLs is removed whole;
+local-only markers remain. Invalid diagrams retain their source as a readable fallback.
 
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
 Narrow screens use a modal reader and make the app header and workspace inert.
-Navigation starts open and its manual collapse
-state is saved locally. Search, hierarchy and section links remain in the pane;
-explicit missing guides show an error and an unspecified entry selects an available
-guide. Search accepts 2 to 200 characters, and Back restores the selection in its
-URL. The reader uses its own paper palette and receives published live updates.
+Navigation starts open and its manual collapse state is saved locally. Search,
+hierarchy and section links remain in the pane; explicit missing guides show an
+error and an unspecified entry selects an available guide. Search accepts 2 to
+200 characters, and Back restores the selection in its URL. The reader uses its
+own paper palette and receives published live updates.
