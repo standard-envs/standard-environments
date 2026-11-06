@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-guards-cascade"
+  at: "2026-11-06T01:49:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged proposal and content admission paths; verified 30 proposal tests and schema parity, scoped Ruff/mypy and regenerated OpenAPI."
+  details: "Carried stricter input guards and streamed image responses while preserving bounded proposal admission."

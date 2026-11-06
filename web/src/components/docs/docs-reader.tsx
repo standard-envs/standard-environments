@@ -80,12 +80,16 @@ export function DocsReader({ slug }: { slug?: string }) {
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
-    if (nextSlug === docs.slug && blockId && blockId === docs.blockId) scrollToBlock(blockId);
+    if (blockId && (nextSlug === selectedSlug || nextSlug === page.data?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
   }
   /** Reveal a passage in the documentation pane. */
   function scrollToBlock(id: string) {
-    Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const target = Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id);
+    for (let parent = target?.parentElement; parent && parent !== article.current; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    target?.scrollIntoView({ block: "start", behavior: "smooth" });
   }
   /** Handle ordinary links to published guides without remounting the workspace. */
   function followArticleLink(event: React.MouseEvent<HTMLDivElement>) {

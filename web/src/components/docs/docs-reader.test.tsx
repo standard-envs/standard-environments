@@ -139,3 +139,15 @@ it("does not report an empty catalog when hierarchy loading fails", /** Distingu
   expect(await screen.findByRole("alert")).toHaveTextContent("Hierarchy unavailable");
   expect(screen.queryByText("No documentation has been published yet.")).not.toBeInTheDocument();
 });
+
+it("opens a collapsed heading when selecting a nested passage", /** Make outline destinations visible inside authored disclosures. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "outer", type: "heading", props: { isToggleable: true, level: 1 }, content: [{ type: "text", text: "Outer" }], children: [{ id: "nested", type: "heading", content: [{ type: "text", text: "Nested" }] }] }] });
+  mount();
+  const link = await screen.findByRole("link", { name: "Nested" });
+  const details = screen.getByText("Outer", { selector: "h2" }).closest("details")!;
+  fireEvent.click(details.querySelector("summary")!);
+  expect(details).not.toHaveAttribute("open");
+  fireEvent.click(link);
+  expect(details).toHaveAttribute("open");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});

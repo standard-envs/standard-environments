@@ -13,10 +13,12 @@ covers:
 
 # Documentation rendering
 
-The typed client validates page, hierarchy and search responses before use. The shared
+The typed client validates page, hierarchy and search responses before use and preserves
+cancellation while reading response bodies. The shared
 block renderer preserves block anchors, line breaks, table headers, widths and
 merged cells. Empty table cells default to empty content. Consecutive bullet and
-numbered items use accessible lists; read-only checklist controls expose their
+numbered items use accessible lists, toggleable headings provide disclosures,
+and read-only checklist controls expose their
 checked state. Invalid preview spans are limited before table layout, and invalid
 numbered-list starts continue the current sequence. An overlapping preview span
 does not release a longer occupied rowspan early. Links with backslashes or ASCII control characters
@@ -26,7 +28,9 @@ not fetched until opened.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. An attribute mixing local and external URLs is removed whole;
+remain supported. Plain diagram labels may contain words such as data or file;
+resource directives remain rejected before rendering. An attribute mixing local
+and external URLs is removed whole;
 local-only markers remain. A failed runtime load can be retried by a later diagram;
 invalid diagrams retain their source as a readable fallback.
 
@@ -41,7 +45,8 @@ modified link clicks retain browser behavior and section links preserve the curr
 workspace query. A hierarchy error is shown as an error, not an empty catalog.
 Historical guide URLs highlight the
 current guide in the tree. Switching guides returns the reader
-to the title unless a passage is selected. Explicit missing guides show an
+to the title unless a passage is selected; selecting a nested passage opens its
+parent disclosures. Explicit missing guides show an
 error and an unspecified entry selects an available guide. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments. The reader uses its
