@@ -21,6 +21,8 @@ export const credentialVaultConfigSchema = z.object({
   /** In-place rename and secret replacement. Off unless a layout asks for it,
    *  like every control added after the panel shipped. */
   allowEdit: z.boolean().default(false),
+  /** Off unless a layout asks. The settings page is the one that does. */
+  allowUsageCheck: z.boolean().default(false),
   /**
    * Narrows what the add form offers, so a deployment that has verified only
    * some providers' terms can offer only those without a code change (SPEC
@@ -50,6 +52,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.revoke",
     "credentials.setDefault",
     "credentials.update",
+    "credentials.checkUsage",
   ],
   load: () => import("./module"),
 });

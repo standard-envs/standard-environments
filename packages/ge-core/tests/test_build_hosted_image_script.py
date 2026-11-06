@@ -114,6 +114,19 @@ def test_a_push_prints_the_digest_reference_buildx_reported(
     )
 
 
+def test_the_control_plane_image_installs_the_anthropic_usage_sdk() -> None:
+    """The API image's requirements include the Agent SDK the usage check imports."""
+    mod = _load()
+    requirements = mod.control_plane_export(
+        "--no-emit-workspace",
+        "--no-emit-package",
+        "harbor",
+        "--no-emit-package",
+        "harbor-rewardkit",
+    )
+    assert "claude-agent-sdk==0.2.169" in requirements
+
+
 def test_the_control_plane_requirements_leave_out_workspace_and_harbor(
     monkeypatch,
 ) -> None:

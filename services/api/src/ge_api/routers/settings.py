@@ -64,10 +64,13 @@ from ge_api.schemas import (
     CredentialModelsRead,
     CredentialModelsRefreshRead,
     CredentialOptionRead,
+    CredentialUsageRead,
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
     SpendLimitRead,
+    UsageBalanceRead,
+    UsageWindowRead,
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialUpdate,
@@ -79,6 +82,11 @@ from ge_api.services.api_keys import (
     issue_own_key,
     list_own_keys,
     revoke_own_key,
+)
+from ge_api.services.credential_usage import (
+    CredentialUsageReport,
+    check_credential_usage,
+    usage_http_client,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -163,32 +171,75 @@ _LISTING_WINDOW_LIMIT = 30
 _LISTING_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
 _LISTING_RECENT_USERS = 1024
 
+#: Same shape as a model listing: one in-flight usage check per principal,
+#: four on the process, and the same per-principal window.
+_USAGE_PROCESS_SLOTS = asyncio.Semaphore(4)
+_USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
+_USAGE_WINDOW_SECONDS = 60.0
+_USAGE_WINDOW_LIMIT = 30
+_USAGE_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
+_USAGE_RECENT_USERS = 1024
 
-def _admit_listing(user_id: str) -> None:
-    """Sliding-window admission; a full window is a 429 with `Retry-After`."""
+
+def _admit_window(
+    user_id: str,
+    recent_by_user: OrderedDict[str, deque[float]],
+    *,
+    limit: int,
+    window_seconds: float,
+    what: str,
+    tracked_users: int,
+) -> None:
+    """Sliding-window admission. A full window is a 429 with `Retry-After`."""
     now = time.monotonic()
-    recent = _LISTING_RECENT.setdefault(user_id, deque())
-    _LISTING_RECENT.move_to_end(user_id)
-    while recent and now - recent[0] >= _LISTING_WINDOW_SECONDS:
+    recent = recent_by_user.setdefault(user_id, deque())
+    recent_by_user.move_to_end(user_id)
+    while recent and now - recent[0] >= window_seconds:
         recent.popleft()
-    if len(recent) >= _LISTING_WINDOW_LIMIT:
-        retry_after = max(1, int(_LISTING_WINDOW_SECONDS - (now - recent[0])) + 1)
+    if len(recent) >= limit:
+        retry_after = max(1, int(window_seconds - (now - recent[0])) + 1)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
-                f"at most {_LISTING_WINDOW_LIMIT} credential listings per "
-                f"{int(_LISTING_WINDOW_SECONDS)} s; retry in {retry_after} s"
+                f"at most {limit} {what} per {int(window_seconds)} s; "
+                f"retry in {retry_after} s"
             ),
             headers={"Retry-After": str(retry_after)},
         )
     recent.append(now)
     # Only expired windows are evicted (CodeRabbit r9): the least-recent entry
     # is the oldest, so once it is still live every later one is too.
-    while len(_LISTING_RECENT) > _LISTING_RECENT_USERS:
-        _oldest, window = next(iter(_LISTING_RECENT.items()))
-        if window and now - window[-1] < _LISTING_WINDOW_SECONDS:
+    while len(recent_by_user) > tracked_users:
+        _oldest, window = next(iter(recent_by_user.items()))
+        if window and now - window[-1] < window_seconds:
             break
-        _LISTING_RECENT.popitem(last=False)
+        recent_by_user.popitem(last=False)
+
+
+def _admit_usage(user_id: str) -> None:
+    """One principal's usage-check window."""
+    _admit_window(
+        user_id,
+        _USAGE_RECENT,
+        limit=_USAGE_WINDOW_LIMIT,
+        window_seconds=_USAGE_WINDOW_SECONDS,
+        what="usage checks",
+        tracked_users=_USAGE_RECENT_USERS,
+    )
+
+
+def _admit_listing(user_id: str) -> None:
+    """One principal's credential-listing window."""
+    _admit_window(
+        user_id,
+        _LISTING_RECENT,
+        limit=_LISTING_WINDOW_LIMIT,
+        window_seconds=_LISTING_WINDOW_SECONDS,
+        what="credential listings",
+        tracked_users=_LISTING_RECENT_USERS,
+    )
 
 
 async def _validate_registration_material(
@@ -340,6 +391,46 @@ def _read(credential: UserCredential) -> UserCredentialRead:
     )
 
 
+def _usage(report: CredentialUsageReport) -> CredentialUsageRead:
+    """The wire form of one allowance. The report has no secret to copy."""
+    read = report.read
+    balance = read.balance
+    spent = read.spent
+    return CredentialUsageRead(
+        credential_id=report.credential_id,
+        status=read.status,
+        detail=read.detail,
+        windows=[
+            UsageWindowRead(
+                label=window.label,
+                used_percent=window.used_percent,
+                remaining_percent=window.remaining_percent,
+                resets_at=window.resets_at,
+            )
+            for window in read.windows
+        ],
+        balance=(
+            None
+            if balance is None
+            else UsageBalanceRead(
+                amount=balance.amount,
+                currency=balance.currency,
+                label=balance.label,
+            )
+        ),
+        spent=(
+            None
+            if spent is None
+            else UsageBalanceRead(
+                amount=spent.amount,
+                currency=spent.currency,
+                label=spent.label,
+            )
+        ),
+        checked_at=report.checked_at,
+    )
+
+
 def _refuse_disabled_byok(provider: CredentialProvider, services: Services) -> None:
     """409 for new custody of a gateway-only key while user-funded routing is off."""
     if (
@@ -407,6 +498,31 @@ async def list_user_credentials(
         session, user_id=principal.user_id, include_revoked=include_revoked
     )
     return [_read(credential) for credential in credentials]
+
+
+@router.post(
+    "/credentials/usage",
+    response_model=list[CredentialUsageRead],
+    summary="Check allowance on your own live credentials",
+)
+async def check_user_credential_usage(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+) -> list[CredentialUsageRead]:
+    """One click for every live credential. Nothing is stored and no secret returns."""
+    _admit_usage(principal.user_id)
+    tenant_slot = _USAGE_TENANT_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    async with tenant_slot, _USAGE_PROCESS_SLOTS, usage_http_client() as http:
+        reports = await check_credential_usage(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            http=http,
+        )
+    return [_usage(report) for report in reports]
 
 
 @router.post(
