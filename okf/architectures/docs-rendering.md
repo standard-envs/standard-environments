@@ -5,6 +5,8 @@ description: "Typed documentation reads and safe rendering of persisted blocks."
 resource: "web/src/data/docs-client.ts"
 status: draft
 tags: [architecture, web, documentation]
+related:
+  - "okf/architectures/in-app-docs.md"
 covers:
   - "web/src/data/docs-client.ts"
   - "web/src/components/docs/docs-blocks.tsx"
@@ -23,14 +25,15 @@ disclosures, and read-only checklist controls expose their checked state. Invali
 numbered-list starts continue the current sequence. An overlapping preview span
 does not release a longer occupied rowspan early. Links with backslashes or ASCII
 control characters are rejected and render as text; image URLs must name the
-authenticated documentation image route. An image with its preview disabled is
-a link and is not fetched until opened. Preview images use at most two active
-loads, with three failure-only retries and an explicit retry control after exhaustion.
+authenticated documentation image route. An image with its preview disabled has
+a reveal button and is not fetched until opened. Both revealed and preview images
+share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
 remain supported. Plain diagram labels, including round and diamond nodes, and
-descriptions may contain web addresses and words such as data or file; resource
+descriptions, sequence messages and notes, and supported state and pie labels may
+contain web addresses and words such as data or file; resource
 directives remain rejected before rendering. An attribute mixing local and external
 URLs is removed whole; local-only markers remain. A failed runtime load can be
 retried by a later diagram;
@@ -45,7 +48,8 @@ including disclosure summaries.
 Navigation starts open and its manual collapse state is saved locally. Search,
 hierarchy, section links and ordinary inline guide links remain in the pane;
 modified link clicks retain browser behavior and section links preserve the current
-workspace query. A hierarchy error is shown as an error, not an empty catalog.
+workspace query. Fragment-only article links select their passage without overwriting
+an app-owned fragment. A hierarchy error is shown as an error, not an empty catalog.
 Historical guide URLs highlight the
 current guide in the tree. Switching guides returns the reader
 to the title unless a passage is selected; selecting a nested passage opens its
@@ -56,7 +60,8 @@ stale cached content. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments; choosing a different
 guide clears an inherited documentation fragment while preserving an app-owned
-fragment; app navigation retains a selected guide in the URL. The reader uses its
+fragment; app navigation retains a selected guide in the URL, including same-route
+filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
 own paper palette and receives published live updates.
 
 ## Following app context

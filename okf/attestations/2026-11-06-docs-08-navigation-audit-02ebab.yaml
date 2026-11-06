@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T05:13:19Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering architecture note and inspected host matching, URL restoration, fallback navigation and their focused regressions."
+  details: "Documented host route exclusions, same-route selection retention, and legacy passage preservation."
