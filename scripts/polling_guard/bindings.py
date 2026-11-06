@@ -43,6 +43,23 @@ def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
     return target if is_timing_target(target) else None
 
 
+def definition_expressions(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> Iterable[ast.AST]:
+    """Yield evaluated definition expressions in Python 3.13 order."""
+    expressions = (
+        *node.decorator_list,
+        *node.args.defaults,
+        *node.args.kw_defaults,
+        *(arg.annotation for arg in (*node.args.args, *node.args.posonlyargs)),
+        node.args.vararg.annotation if node.args.vararg else None,
+        *(arg.annotation for arg in node.args.kwonlyargs),
+        node.args.kwarg.annotation if node.args.kwarg else None,
+        node.returns,
+    )
+    return (expression for expression in expressions if expression is not None)
+
+
 def function_bindings(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[set[str], set[str]]:
@@ -87,24 +104,8 @@ def function_bindings(
         ) -> None:
             """Bind the declaration and visit expressions evaluated in this scope."""
             local.add(node.name)
-            for value in (
-                *node.decorator_list,
-                *node.args.defaults,
-                *node.args.kw_defaults,
-                *(
-                    arg.annotation
-                    for arg in (
-                        *node.args.posonlyargs,
-                        *node.args.args,
-                    )
-                ),
-                node.args.vararg.annotation if node.args.vararg else None,
-                *(arg.annotation for arg in node.args.kwonlyargs),
-                node.args.kwarg.annotation if node.args.kwarg else None,
-                node.returns,
-            ):
-                if value is not None:
-                    self.visit(value)
+            for value in definition_expressions(node):
+                self.visit(value)
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
             """Apply the same definition-time rules to async functions."""
@@ -444,24 +445,8 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_FunctionDef(self, value: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         """Visit definition-time expressions without entering the body."""
-        for expression in (
-            *value.decorator_list,
-            *value.args.defaults,
-            *value.args.kw_defaults,
-            *(
-                arg.annotation
-                for arg in (
-                    *value.args.posonlyargs,
-                    *value.args.args,
-                )
-            ),
-            value.args.vararg.annotation if value.args.vararg else None,
-            *(arg.annotation for arg in value.args.kwonlyargs),
-            value.args.kwarg.annotation if value.args.kwarg else None,
-            value.returns,
-        ):
-            if expression is not None:
-                self.visit(expression)
+        for expression in definition_expressions(value):
+            self.visit(expression)
         self.aliases.pop(value.name, None)
 
     def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:

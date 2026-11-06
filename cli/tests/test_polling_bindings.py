@@ -449,3 +449,53 @@ def test_branch_ranking_keeps_broad_hints_and_recognized_timers() -> None:
         "if condition:\n    import unrelated as candidate\n"
         "else:\n    from loop import call_later as candidate"
     ) == {"candidate": "loop.call_later"}
+
+
+@pytest.mark.parametrize("declaration", ["def", "async def"])
+def test_regular_annotation_precedes_positional_only(declaration: str) -> None:
+    """Regular annotations bind before positional-only annotations on Python 3.13."""
+    assert aliases(
+        "import time as clock\n"
+        f"{declaration} f(a: (clock := other), /, "
+        "b: (pause := clock.sleep)):\n    pass"
+    ) == {"pause": "time.sleep"}
+
+
+@pytest.mark.parametrize("declaration", ["def", "async def"])
+def test_definition_expressions_preserve_enclosing_bindings(declaration: str) -> None:
+    """Both function forms visit defaults, annotations, returns and decorators."""
+    source = (
+        "@decorate(decorated := clock.sleep)\n"
+        f"{declaration} f(a: (posonly := clock.sleep), /, "
+        "b: (regular := clock.sleep) = (default := clock.sleep), "
+        "*args: (vararg := clock.sleep), "
+        "kw: (kwonly := clock.sleep) = (kwdefault := clock.sleep), "
+        "**kwargs: (kwarg := clock.sleep)) -> (returned := clock.sleep):\n"
+        "    hidden = object()\n"
+    )
+    expected = {
+        "decorated",
+        "posonly",
+        "regular",
+        "default",
+        "vararg",
+        "kwonly",
+        "kwdefault",
+        "kwarg",
+        "returned",
+    }
+    assert aliases("import time as clock\n" + source) == {
+        "clock": "time",
+        **dict.fromkeys(expected, "time.sleep"),
+    }
+    outer = function("def outer():\n" + textwrap.indent(source, "    "))
+    assert function_bindings(outer) == (expected | {"f"}, set())
+
+
+def test_definition_decorator_precedes_default() -> None:
+    """A decorator expression observes bindings before defaults replace them."""
+    assert aliases(
+        "import time as clock\n"
+        "@decorate(saved := clock.sleep)\n"
+        "def f(arg=(clock := other)):\n    pass"
+    ) == {"saved": "time.sleep"}
