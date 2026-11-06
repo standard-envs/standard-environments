@@ -45,7 +45,7 @@ contracts-temp:
 	! grep -q test_temp_folder_guard.py Makefile || { \
 		if test -z "$(GE_PRE_PUSH_TEMP_GUARD_DONE)" || test ! -f "$(GE_PRE_PUSH_TEMP_GUARD_DONE)"; then \
 			mkdir -p "$$HOME/.cache/ge-gate-tmp/contracts" && \
-			TMPDIR="$$HOME/.cache/ge-gate-tmp/contracts" uv run pytest cli/tests/test_temp_folder_guard.py -q -p no:cacheprovider && { \
+			TMPDIR="$$HOME/.cache/ge-gate-tmp/contracts" uv run python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/lanes/bounded_suite.py" gate --suite-lock cli/tests/test_temp_folder_guard.py -- -p no:cacheprovider && { \
 				test -z "$(GE_PRE_PUSH_TEMP_GUARD_DONE)" || touch "$(GE_PRE_PUSH_TEMP_GUARD_DONE)"; \
 			}; \
 		fi; \

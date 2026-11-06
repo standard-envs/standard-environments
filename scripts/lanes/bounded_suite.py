@@ -5,10 +5,13 @@ each lane under an xdist worker identity, which gives it the per-worker database
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import functools
 import os
 import platform
 import re
+import select
+import selectors
 import shlex
 import shutil
 import signal
@@ -16,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -263,12 +267,175 @@ def guard(
                         os.kill(pid, signal.SIGKILL)
 
 
+#: One grace deadline for all lane members before the pinned groups are killed.
+CLEANUP_GRACE = 1.0
+
+
+def _open_pidfd(pid: int) -> int:
+    """Open Linux's native process descriptor through Python or public libc."""
+    if opener := getattr(os, "pidfd_open", None):
+        return opener(pid)
+    if sys.platform != "linux":
+        raise RuntimeError("bounded-suite needs kqueue or Linux pidfds")
+    library = ctypes.CDLL(None, use_errno=True)
+    native = library.pidfd_open
+    native.argtypes = (ctypes.c_int, ctypes.c_uint)
+    native.restype = ctypes.c_int
+    descriptor = native(pid, 0)
+    if descriptor < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    return descriptor
+
+
+class _Exits:
+    """Native exit notifications that never consume a child's wait status."""
+
+    def __init__(self) -> None:
+        """Refuse unsupported exit watching before any lane starts."""
+        self.members: dict[int, int] = {}
+        self.queue = select.kqueue() if sys.platform == "darwin" else None
+        self.selector = selectors.DefaultSelector() if self.queue is None else None
+        self.open_pid = _open_pidfd
+        try:
+            self.add(os.getpid())
+            self.remove(os.getpid())
+        except BaseException:
+            self.close()
+            raise
+
+    def add(self, pid: int, group: int | None = None) -> bool:
+        """Watch an existing identity, then validate its observed group membership."""
+        try:
+            if self.queue is not None:
+                event = select.kevent(
+                    pid,
+                    filter=select.KQ_FILTER_PROC,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                    fflags=select.KQ_NOTE_EXIT,
+                )
+                self.queue.control([event], 0, 0)
+                self.members[pid] = pid
+            else:
+                descriptor = self.open_pid(pid)
+                assert self.selector is not None
+                try:
+                    self.selector.register(descriptor, selectors.EVENT_READ, pid)
+                except BaseException:
+                    os.close(descriptor)
+                    raise
+                self.members[pid] = descriptor
+            if group is not None and os.getpgid(pid) != group:
+                self.remove(pid)
+                return False
+        except ProcessLookupError:
+            self.remove(pid)
+            return False
+        return True
+
+    def remove(self, pid: int) -> None:
+        """Release a watch after exit or a stale process-table entry."""
+        descriptor = self.members.pop(pid, None)
+        if descriptor is None:
+            return
+        if self.selector is not None:
+            self.selector.unregister(descriptor)
+            os.close(descriptor)
+        elif self.queue is not None:
+            with contextlib.suppress(ProcessLookupError, FileNotFoundError):
+                self.queue.control(
+                    [
+                        select.kevent(
+                            pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_DELETE
+                        )
+                    ],
+                    0,
+                    0,
+                )
+
+    def wait(self, timeout: float | None) -> list[int]:
+        """Wait for native exits or one deadline, without sampling process state."""
+        if not self.members:
+            return []
+        if self.queue is not None:
+            events = self.queue.control(None, len(self.members), timeout)
+            exited = [event.ident for event in events]
+        else:
+            assert self.selector is not None
+            exited = [key.data for key, _ in self.selector.select(timeout)]
+        for pid in exited:
+            self.remove(pid)
+        return exited
+
+    def close(self) -> None:
+        """Close every watch without reaping any lane."""
+        for pid in tuple(self.members):
+            self.remove(pid)
+        if self.queue is not None:
+            self.queue.close()
+        if self.selector is not None:
+            self.selector.close()
+
+
+def _group_members(groups: Collection[int]) -> dict[int, int]:
+    """Snapshot only members of the owned, pinned lane process groups."""
+    result = _RUN(
+        ["ps", "-A", "-o", "pid=,pgid=,stat="],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    rows = (line.split() for line in result.stdout.splitlines())
+    return {
+        int(pid): int(group)
+        for pid, group, state in rows
+        if int(group) in groups and not state.startswith("Z")
+    }
+
+
+def _signal_groups(groups: Collection[int], signum: int) -> None:
+    """Signal pinned groups, accepting a denied signal only after their live exit."""
+    for group in groups:
+        try:
+            os.killpg(group, signum)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            if _group_members([group]):
+                raise
+
+
 def end_lanes(pids: Collection[int]) -> None:
-    """Send SIGTERM to each lane's whole session, so a child a test started goes too;
-    never `Popen.terminate`, whose poll would reap a lane `os.wait` must report."""
-    for pid in pids:
-        with contextlib.suppress(OSError):
-            os.killpg(pid, signal.SIGTERM)
+    """Await every owned group's exit; its leader must remain live or unreaped.
+    Unreaped leaders pin PGIDs until the runner alone consumes their wait status."""
+    if not pids:
+        return
+    try:
+        members = _group_members(pids)
+        if not members:
+            return
+        groups = set(members.values())
+        with contextlib.closing(_Exits()) as exits:
+            for pid, group in members.items():
+                exits.add(pid, group)
+            _signal_groups(groups, signal.SIGTERM)
+            deadline = time.monotonic() + CLEANUP_GRACE
+            while exits.members:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not exits.wait(remaining):
+                    break
+            _signal_groups(groups, signal.SIGKILL)
+            # After KILL, include children forked during the TERM grace.
+            for pid, group in _group_members(pids).items():
+                if pid not in exits.members:
+                    exits.add(pid, group)
+            while exits.members:
+                exits.wait(None)
+    except BaseException:
+        for group in pids:
+            with contextlib.suppress(OSError):
+                os.killpg(group, signal.SIGKILL)
+        raise
 
 
 class _Stops:
@@ -419,6 +586,7 @@ def run(
     codes: set[int] = set()
     fatal = started = 0
     turn_started = False
+    completed: list[int] = []
     over: set[int] = set()
     stop = threading.Event()
     if share := environment.get(SHARE):
@@ -427,7 +595,10 @@ def run(
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     stops = _Stops()
-    with tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs:
+    with (
+        tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs,
+        contextlib.closing(_Exits()) as exits,
+    ):
         try:
             stops.take()
             while pending or running:
@@ -454,17 +625,21 @@ def run(
                         )
                         running[process.pid] = (process, lane, chunk, log)
                         turn_started = True
+                        if not exits.add(process.pid):
+                            completed.append(process.pid)
                 if not running:
                     if not (stepping and lock is not None):
                         break
                     lock.step_aside()
                     turn_started = False
                     continue
-                pid, status = os.wait()
-                if pid not in running:
-                    continue
-                process, lane, chunk, log = running.pop(pid)
-                end_lanes([pid])  # anything its tests left running goes with it
+                if not completed:
+                    completed.extend(exits.wait(None))
+                pid = completed.pop(0)
+                process, lane, chunk, log = running[pid]
+                end_lanes([pid])  # the unreaped leader pins its process group
+                _, status = os.waitpid(pid, 0)
+                running.pop(pid)
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
                 codes.add(code)

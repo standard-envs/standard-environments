@@ -32,3 +32,10 @@
   status: pass
   method: "Read the turn_started admission/reset rule and unchanged child-drain loop against the deterministic requeue regression, native handoff traces and corrected four-target Makefile wording; unchanged watcher sections not reverified."
   details: "Document progress in every admitted turn, preventing lock handoff without test work; Mac focused and real PostgreSQL invalidation checks passed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T19:13:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed bounded runner cleanup and native watcher, current/shared contracts-temp recipe, extracted lock tests, real child-exit regressions and runbook source list against each other; unchanged watcher and recording implementation were not reverified."
+  details: "Document unreaped lane ownership, kqueue and Python/libc pidfds, one TERM grace then KILL and native exit waits, the process-group boundary, current/shared locked guard and historical/local static-check limits. Final Mac affected checks passed; Linux native preflight passed but behavioral smoke was blocked by the host lock."
