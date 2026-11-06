@@ -1,0 +1,28 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex"
+  at: "2026-11-06T20:19:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: comment-only-source-comparison"
+  details: "Compared the whole Runner executable AST with origin/main and read the phase-wake ownership comments and live-events Runner item. Searched Runner references in the other named notes without rereading their bodies; no executable source or architecture contract changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex"
+  at: "2026-11-06T20:19:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: comment-only-source-comparison"
+  details: "Compared the whole Runner executable AST with origin/main and read the phase-wake ownership comments and live-events Runner item. Searched Runner references in the other named notes without rereading their bodies; no executable source or architecture contract changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex"
+  at: "2026-11-06T20:19:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: comment-only-source-comparison"
+  details: "Compared the whole Runner executable AST with origin/main and read the phase-wake ownership comments and live-events Runner item. Searched Runner references in the other named notes without rereading their bodies; no executable source or architecture contract changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex"
+  at: "2026-11-06T20:19:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: comment-only-source-comparison"
+  details: "Compared the whole Runner executable AST with origin/main and read the phase-wake ownership comments and live-events Runner item. Searched Runner references in the other named notes without rereading their bodies; no executable source or architecture contract changed."
