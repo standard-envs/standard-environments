@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -311,6 +312,53 @@ async def test_a_due_refresh_commits_before_the_provider_read(
 
     assert response.status_code == 200, response.text
     assert order == ["refresh", "commit", "read"]
+
+
+async def test_a_fresh_sign_in_is_rechecked_when_the_click_reaches_it(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A token that is fresh at the list is checked again before it is read."""
+    del no_provider_validation
+    seen: list[object] = []
+
+    async def refresh(session, store, **kwargs):
+        """Record the recheck. The token is still fresh, so publish nothing."""
+        del session, store
+        seen.append(kwargs["within"])
+        return None
+
+    async def read(provider, kind, secret, *, http):
+        """The allowance read still runs after the recheck."""
+        del provider, kind, secret, http
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_usage.refresh_subscription_credential_if_due",
+        refresh,
+    )
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            kind="oauth_subscription",
+            label="fresh codex",
+            secret=OPENAI,
+        ),
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert seen == [timedelta(0)]
 
 
 async def test_an_api_key_commits_the_list_before_its_read(

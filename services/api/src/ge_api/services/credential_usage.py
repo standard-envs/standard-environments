@@ -11,10 +11,10 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.credentials import (
+    REFRESHABLE,
     CredentialUnusable,
     list_credentials,
     read_credential,
-    refresh_due,
     refresh_subscription_credential_if_due,
 )
 from ge_core.credentials.oauth_refresh import (
@@ -62,7 +62,7 @@ async def check_credential_usage(
     http: httpx.AsyncClient,
     now: datetime | None = None,
 ) -> list[CredentialUsageReport]:
-    """Read each live credential. Refresh only an expired token a reader will use.
+    """Read each live credential. Recheck a subscription when the click reaches it.
     The list transaction ends before those reads, and a refresh commits first."""
     moment = now or datetime.now(UTC)
     credentials = list(await list_credentials(session, user_id=user_id))
@@ -72,7 +72,6 @@ async def check_credential_usage(
             credential.provider,
             credential.kind,
             credential.secret_ref,
-            refresh_due(credential, within=timedelta(0), now=moment),
         )
         for credential in credentials
     ]
@@ -81,7 +80,7 @@ async def check_credential_usage(
     prepared: list[
         tuple[UUID, CredentialProvider, CredentialKind, str | None, UsageRead | None]
     ] = []
-    for credential_id, provider, kind, secret_ref, due in subjects:
+    for credential_id, provider, kind, secret_ref in subjects:
         if (provider, kind) not in USAGE_READERS:
             prepared.append(
                 (
@@ -93,7 +92,7 @@ async def check_credential_usage(
                 )
             )
             continue
-        if due:
+        if (provider, kind) in REFRESHABLE:
             try:
                 refreshed = await refresh_subscription_credential_if_due(
                     session,
