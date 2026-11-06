@@ -73,8 +73,8 @@ back to the benchmark library and
 appears on custom benchmark details. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
-and navigation within that family keep it pending. On narrow screens the reader closes before showing the app, and
-any pending reveal guidance remains visible above the workspace, including after
-the viewport widens while the dock is closed. Manual selections
+and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
+following keeps it open. Pending guidance remains visible when the dock is closed,
+including after the viewport widens. Manual selections
 add browser history entries; automatic following replaces them. Disabling Follow
 cancels its pending reveals but keeps explicitly requested reveals.

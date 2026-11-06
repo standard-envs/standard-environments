@@ -192,9 +192,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
     if (!target) return;
     const narrow = window.matchMedia?.(DOCS_MODAL_QUERY).matches ?? false;
-    const mounted = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${key}"]`)).find(/** Find a target under the temporarily inert workspace. */ (node) => isVisible(node, narrow));
-    // A narrow reveal dismisses the modal; keep its choice without a query that reopens it.
-    if (narrow) {
+    const closeForReveal = narrow && origin === "manual";
+    const mounted = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${key}"]`)).find(/** Find a target under a workspace about to leave inert mode. */ (node) => isVisible(node, closeForReveal));
+    // An explicit narrow reveal dismisses the modal without a query that reopens it.
+    if (closeForReveal) {
       setOpen(false);
       setSelection(/** Preserve the selected documentation passage. */ (previous) => ({ ...previous, pathname: mounted ? window.location.pathname : target.href }));
     }
