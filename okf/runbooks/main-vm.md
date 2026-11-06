@@ -692,6 +692,11 @@ route `^/task-qa/runtime/[0-9a-fA-F-]{36}/[0-9]+/(next|events|tools)$` to
 `http://127.0.0.1:8001`. These routes validate the per-generation capability;
 ordinary session, settings and browser routes retain the web sign-in boundary.
 An invalid capability must return 401 from the API, not a sign-in page.
+`GET /events` carries runtime command SSE and `POST /events` ingests transcript
+events; both use `X-QA-Capability` through that existing tunnel path. Command
+keepalives preserve the connection without reading database state. After the main
+VM reports its release, `deploy.yml` updates the plugin-run job image. Legacy
+generations drain within their 110-minute lifetime.
 
 Apply `infra/gcpbatch`'s `worker_plugin_secrets` condition before retrying a turn:
 it permits `ge-plugin-` and `ge-task-qa-` secrets. The plugin job's existing account

@@ -1,12 +1,5 @@
-"""Rebuild usage records for compute that ran before metering, then split it (KTD16).
-
-Every record is written with the live key its launch path would have used, so a rerun,
-or an overlap with live records, writes nothing twice. What history cannot say is
-named on the record: a job-level machine type, the plugin job's current template
-shape, a Task QA session's start and last heartbeat.
-
-Run once after deploy: `uv run python -m ge_worker.usage_backfill`.
-"""
+"""Rebuild deduplicated historical compute usage with recorded uncertainty.
+Run once after deploy: `uv run python -m ge_worker.usage_backfill`."""
 
 from __future__ import annotations
 
@@ -21,7 +14,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission, TaskQaSession
+from ge_api.db.tables import (
+    Analysis,
+    ComputeUsageAttempt,
+    JobProviderPhase,
+    JobSubmission,
+    TaskQaSession,
+)
 from ge_core.adapters.cloud_run_jobs import JobShape
 from ge_core.adapters.factory import gcp_worker_credentials
 from ge_core.lanes import METERED_LANES
@@ -206,11 +205,22 @@ async def backfill_analyses(
 async def backfill_task_qa(
     session: AsyncSession, since: datetime, shape: JobShape | None
 ) -> int:
-    """Covers AE6: each session's latest generation, closed at its last heartbeat."""
-    rows = await session.scalars(
-        sa.select(TaskQaSession)
+    """Close launched generations at terminal time, with legacy activity fallback."""
+    rows = await session.execute(
+        sa.select(TaskQaSession, ComputeUsageAttempt.started_at)
+        .outerjoin(
+            ComputeUsageAttempt,
+            ComputeUsageAttempt.attempt_key
+            == sa.func.concat(
+                "task_qa:",
+                sa.cast(TaskQaSession.session_id, sa.Text),
+                ":",
+                TaskQaSession.generation,
+            ),
+        )
         .where(
             TaskQaSession.generation > 0,
+            # Execution names and pre-run records do not prove the container started.
             TaskQaSession.heartbeat_at.is_not(None),
             # A live generation is closed by its own finish, never at a heartbeat.
             TaskQaSession.status.not_in(("starting", "running")),
@@ -219,13 +229,21 @@ async def backfill_task_qa(
         .order_by(TaskQaSession.created_at)
     )
     count = 0
-    flags = ("backfill", "session_start", "heartbeat_close", "current_template_shape")
-    for row in rows:
-        assert row.heartbeat_at is not None
+    for row, recorded_start in rows.tuples():
+        key = task_qa_attempt_key(str(row.session_id), row.generation)
+        started_at = recorded_start or row.created_at
+        flags = (
+            "backfill",
+            "launch_to_terminal" if recorded_start else "session_start",
+            "session_terminal_close" if row.execution_ended_at else "heartbeat_close",
+            *(("current_template_shape",) if recorded_start is None else ()),
+        )
+        ended_at = row.execution_ended_at or row.heartbeat_at
+        assert ended_at is not None
         await _record(
             session,
             Launch(
-                attempt_key=task_qa_attempt_key(str(row.session_id), row.generation),
+                attempt_key=key,
                 user_id=row.owner_id,
                 feature=conversation_feature(row.plugin),
                 lane=CLOUD_RUN_LANE,
@@ -236,12 +254,12 @@ async def backfill_task_qa(
                 provisioning_model="STANDARD",
                 vcpus=shape.vcpus if shape else None,
                 memory_mib=shape.memory_mib if shape else None,
-                started_at=row.created_at,
+                started_at=started_at,
                 source=UsageSource.BACKFILL,
                 approximations=flags,
             ),
-            running_at=row.created_at,
-            ended_at=row.heartbeat_at,
+            running_at=started_at,
+            ended_at=ended_at,
             outcome=AttemptOutcome.FAILED
             if row.status == "failed"
             else AttemptOutcome.COMPLETED,

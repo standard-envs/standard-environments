@@ -1,0 +1,6 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-polling-worker-wakes"
+  at: "2026-11-06T01:06:23Z"
+  kind: reread
+  status: pass
+  method: "Read the database trigger overview and worker suspension paragraph against the live-change registry and both standalone migrations, including 20261105_worker_user_wakes. Corrected the overview to name the second standalone users pair. Checked claim_and_launch against its image-build early return and runner-handle path; changed only its docstring, and clarified the cancellation fixture docstring without removing required function documentation. The image-build test AST is unchanged from 5fd05b0e7 after stripping docstrings, so the repeated file-split finding adds no new lifecycle case. Ruff format and scoped Ruff passed; runtime tests and another independent review cannot judge these prose changes and were skipped under Git rule 10. No whole-note or deployment verification."

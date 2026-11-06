@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-lock-fence"
+  at: "2026-11-06T07:19:15Z"
+  kind: reread
+  status: pass
+  method: "Read listener-loss ownership and cancellation recovery against the actual refresh and conflicting update test; other sections and deployment were not reverified."
+  details: "FOR NO KEY UPDATE admits key-share references while fencing non-key job updates."

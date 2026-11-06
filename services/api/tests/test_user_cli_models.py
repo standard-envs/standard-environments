@@ -15,6 +15,7 @@ from ge_api.db.tables import User, UserCliModels
 from ge_api.services.user_cli_models import (
     claim_listings,
     drop_credential_listings,
+    next_listing_delay,
     read_listing,
     record_listing,
     request_listing,
@@ -231,15 +232,210 @@ async def test_a_claim_leases_each_request_once(session) -> None:
         )
 
     claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    blocked = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
+    assert len(claimed) == 1 and blocked == []
+    assert claimed[0].user_id == user_id and claimed[0].version == "0.159.3"
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    first = next(
+        r for r in row.requested if r["credential_id"] == str(claimed[0].credential_id)
+    )
+    assert first["claimed_until"] and first["attempts"] == 1
+    assert 0 < await next_listing_delay(session) <= 300
+    await _record(session, user_id=user_id, credential_id=claimed[0].credential_id)
     rest = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
     none_left = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
 
-    assert len(claimed) == 1 and len(rest) == 1
+    assert len(rest) == 1
     assert {claimed[0].credential_id, rest[0].credential_id} == {A, B}
-    assert claimed[0].user_id == user_id and claimed[0].version == "0.159.3"
     assert none_left == []
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert all(r["claimed_until"] and r["attempts"] == 1 for r in row.requested)
+
+
+@pytest.mark.parametrize("second_harness", ["codex", "claude-code"])
+async def test_a_batch_serves_waiting_principals_before_a_second_listing(
+    session, second_harness
+) -> None:
+    """One principal cannot occupy every slot while another principal waits."""
+    attacker = await _user(session, "attacker")
+    other = await _user(session, "other")
+    for user_id, credential_id, harness in (
+        (attacker, A, "codex"),
+        (attacker, B, second_harness),
+        (other, A, "codex"),
+    ):
+        await request_listing(
+            session,
+            user_id=user_id,
+            harness=harness,
+            credential_id=credential_id,
+            version="*" if harness == "claude-code" else "0.159.3",
+        )
+
+    claims = await claim_listings(session, lease=timedelta(minutes=5), limit=2)
+    assert {claim.user_id for claim in claims} == {attacker, other}
+    assert len(claims) == 2
+
+
+async def test_an_active_lease_fences_other_rows_for_the_same_principal(
+    session,
+) -> None:
+    """Overlapping consumers cannot lease a principal's second CLI listing."""
+    user_id = await _user(session)
+    for harness, version in (("codex", "0.159.3"), ("claude-code", "*")):
+        await request_listing(
+            session, user_id=user_id, harness=harness, credential_id=A, version=version
+        )
+    first = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert len(first) == 1
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=2) == []
+    assert 0 < await next_listing_delay(session) <= 300
+
+
+async def test_overlapping_claim_transactions_share_the_principal_lease(
+    isolated_engine,
+) -> None:
+    """Concurrent claimers cannot occupy two slots with one principal's requests."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as session, session.begin():
+        user_id = await _user(session)
+        for credential_id in (A, B):
+            await request_listing(
+                session,
+                user_id=user_id,
+                harness="codex",
+                credential_id=credential_id,
+                version="0.159.3",
+            )
+
+    async def claim():
+        """Commit one competing claim using an independent database session."""
+        async with sessions() as session, session.begin():
+            return await claim_listings(session, lease=timedelta(minutes=5), limit=2)
+
+    batches = await asyncio.gather(claim(), claim())
+    assert sum(map(len, batches)) == 1
+    first = next(batch[0] for batch in batches if batch)
+    async with sessions() as session, session.begin():
+        assert 0 < await next_listing_delay(session) <= 300
+        await _record(session, user_id=user_id, credential_id=first.credential_id)
+    second = await claim()
+    assert len(second) == 1 and second[0].credential_id != first.credential_id
+
+
+async def test_claim_rechecks_after_snapshot_precedes_another_commit(
+    isolated_engine,
+) -> None:
+    """A stale candidate snapshot cannot lease a second request after a commit."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    gate_key = 78494321
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        for credential_id in (A, B):
+            await request_listing(
+                setup,
+                user_id=user_id,
+                harness="codex",
+                credential_id=credential_id,
+                version="0.159.3",
+            )
+        await setup.execute(
+            sa.text(
+                "CREATE FUNCTION ge_test_claim_barrier() RETURNS boolean "
+                "LANGUAGE plpgsql VOLATILE AS $$ BEGIN "
+                "RAISE NOTICE 'ge-cli-snapshot-barrier'; "
+                f"PERFORM pg_advisory_xact_lock({gate_key}); RETURN true; END $$"
+            )
+        )
+
+    async with sessions() as gate, sessions() as delayed:
+        await gate.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:key)"), {"key": gate_key}
+        )
+        connection = await delayed.connection()
+        raw = await connection.get_raw_connection()
+        driver = raw.driver_connection
+        reached = asyncio.Event()
+        injected = False
+
+        def on_notice(_connection, message):
+            """Signal that the server entered the scan before its row lock."""
+            if message.message == "ge-cli-snapshot-barrier":
+                reached.set()
+
+        def stall_snapshot(
+            _connection, _cursor, statement, parameters, _context, _many
+        ):
+            """Pause the candidate scan after its statement snapshot exists."""
+            nonlocal injected
+            if (
+                not injected
+                and "row_number()" in statement
+                and "candidate.requested" in statement
+            ):
+                needle = "WHERE candidate.requested"
+                assert needle in statement
+                injected = True
+                statement = statement.replace(
+                    needle, "WHERE ge_test_claim_barrier() AND candidate.requested", 1
+                )
+            return statement, parameters
+
+        driver.add_log_listener(on_notice)
+        sa.event.listen(
+            connection.sync_connection,
+            "before_cursor_execute",
+            stall_snapshot,
+            retval=True,
+        )
+        blocked = asyncio.create_task(
+            claim_listings(delayed, lease=timedelta(minutes=5), limit=2)
+        )
+        try:
+            await asyncio.wait_for(reached.wait(), 5)
+            assert injected
+            async with sessions() as first, first.begin():
+                initial = await claim_listings(
+                    first, lease=timedelta(minutes=5), limit=2
+                )
+                assert len(initial) == 1
+            await gate.rollback()
+            assert await asyncio.wait_for(blocked, 5) == []
+        finally:
+            await gate.rollback()
+            if not blocked.done():
+                blocked.cancel()
+            await asyncio.gather(blocked, return_exceptions=True)
+            sa.event.remove(
+                connection.sync_connection, "before_cursor_execute", stall_snapshot
+            )
+            driver.remove_log_listener(on_notice)
+            await delayed.rollback()
+
+
+async def test_one_slot_serves_an_older_waiter_before_a_requeued_listing(
+    session,
+) -> None:
+    """A fast principal cannot overtake another principal with one worker slot."""
+    first = await _user(session, "first")
+    other = await _user(session, "other")
+    for user_id in (first, other):
+        await request_listing(
+            session,
+            user_id=user_id,
+            harness="codex",
+            credential_id=A,
+            version="0.159.3",
+        )
+    claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert [claim.user_id for claim in claimed] == [first]
+    await _record(session, user_id=first)
+    await request_listing(
+        session, user_id=first, harness="codex", credential_id=A, version="0.159.3"
+    )
+
+    claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert [claim.user_id for claim in claimed] == [other]
 
 
 async def test_an_expired_lease_is_retried_then_recorded_failed(session) -> None:
@@ -331,6 +527,29 @@ async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:
     assert skipped == []
 
 
+async def test_leased_oldest_row_does_not_hide_a_ready_row(session) -> None:
+    """A leased principal cannot hide another principal's ready row."""
+    user_id = await _user(session)
+    other = await _user(session, "other")
+    await request_listing(
+        session, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+    )
+    await claim_listings(session, lease=timedelta(minutes=10), limit=1)
+    await session.execute(
+        sa.update(UserCliModels).values(updated_at=sa.func.now() - timedelta(days=1))
+    )
+    await request_listing(
+        session, user_id=other, harness="claude-code", credential_id=B, version="*"
+    )
+
+    claims = await claim_listings(session, lease=timedelta(minutes=10), limit=1)
+
+    assert [(claim.harness, claim.credential_id) for claim in claims] == [
+        ("claude-code", B)
+    ]
+    assert claims[0].user_id == other
+
+
 async def test_a_claim_locks_only_the_rows_it_can_lease(isolated_engine) -> None:
     """PR 624 review: a sweep with `limit=1` leaves other waiting rows free for the
     next sweep and for `request_listing` while its transaction is open."""
@@ -362,6 +581,32 @@ async def test_a_claim_locks_only_the_rows_it_can_lease(isolated_engine) -> None
 
     assert len(claimed) == 1
     assert free == [user for user in users if user != claimed[0].user_id]
+
+
+async def test_principal_claim_lock_allows_another_cli_row_to_be_inserted(
+    isolated_engine,
+) -> None:
+    """Claim serialization does not block the user foreign-key check for new rows."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup, setup.begin():
+        user_id = await _user(setup)
+        await request_listing(
+            setup, user_id=user_id, harness="codex", credential_id=A, version="0.159.3"
+        )
+    async with sessions() as holder:
+        assert (
+            len(await claim_listings(holder, lease=timedelta(minutes=5), limit=1)) == 1
+        )
+        async with sessions() as writer, writer.begin():
+            async with asyncio.timeout(2):
+                assert await request_listing(
+                    writer,
+                    user_id=user_id,
+                    harness="claude-code",
+                    credential_id=B,
+                    version="*",
+                )
+        await holder.rollback()
 
 
 async def test_dropping_a_credential_keeps_the_other_sign_ins(session) -> None:
