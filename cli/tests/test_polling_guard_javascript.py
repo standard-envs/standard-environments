@@ -527,17 +527,16 @@ def test_javascript_cli_check_exit_status(tmp_path):
     import shutil
 
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    for name in (
-        "polling_policy.py",
-        "polling_guard/__init__.py",
-        "polling_guard/common.py",
-        "polling_guard/python.py",
-        "polling_guard/javascript.py",
-        "polling_guard/shell.py",
-    ):
-        target = tmp_path / "scripts" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(policy.ROOT / "scripts" / name, target)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copyfile(
+        policy.ROOT / "scripts/polling_policy.py", scripts / "polling_policy.py"
+    )
+    shutil.copytree(
+        policy.ROOT / "scripts/polling_guard",
+        scripts / "polling_guard",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     (tmp_path / "scripts/polling_policy.json").write_text('{"version": 1, "sites": []}')
     source = tmp_path / "services/demo/src/app.ts"
     source.parent.mkdir(parents=True)

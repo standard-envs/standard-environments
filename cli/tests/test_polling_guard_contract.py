@@ -286,18 +286,16 @@ def test_python_inventory_cli_requires_explicit_scope():
 def test_python_inventory_cli_check_exit_status(tmp_path):
     """The documented check accepts a matching ledger and rejects new waits."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    for name in (
-        "scripts/polling_policy.py",
-        "scripts/polling_guard/__init__.py",
-        "scripts/polling_guard/common.py",
-        "scripts/polling_guard/config.py",
-        "scripts/polling_guard/javascript.py",
-        "scripts/polling_guard/python.py",
-        "scripts/polling_guard/shell.py",
-    ):
-        target = tmp_path / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(policy.ROOT / name, target)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copyfile(
+        policy.ROOT / "scripts/polling_policy.py", scripts / "polling_policy.py"
+    )
+    shutil.copytree(
+        policy.ROOT / "scripts/polling_guard",
+        scripts / "polling_guard",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     (tmp_path / "scripts/polling_policy.json").write_text('{"version": 1, "sites": []}')
     source = tmp_path / "services/demo/src/app.py"
     source.parent.mkdir(parents=True)

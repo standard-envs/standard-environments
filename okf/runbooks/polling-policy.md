@@ -28,6 +28,8 @@ language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change. Comparison aggregates by path,
 symbol, kind and count: changing a Python wait or configuration setting's delay
 without changing that identity is not detected and requires manual review.
+Temporary CLI checks copy the scanner package from the checkout, so they include
+all modules imported by the executable.
 
 Automatic whole-runtime pre-push enforcement remains pending. The shell scanner
 checks Python string literals under their owner; docstrings are excluded.

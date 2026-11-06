@@ -421,23 +421,16 @@ def test_compose_scalar_shell_command(command, expected):
 def test_compose_candidates_fail_real_cli_without_ledger_rows(tmp_path):
     """The actual Config check rejects enabled settings and scalar shell loops."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    for path in (
-        "scripts/polling_policy.py",
-        *(
-            f"scripts/polling_guard/{name}.py"
-            for name in (
-                "__init__",
-                "common",
-                "config",
-                "javascript",
-                "python",
-                "shell",
-            )
-        ),
-    ):
-        target = tmp_path / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(policy.ROOT / path, target)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copyfile(
+        policy.ROOT / "scripts/polling_policy.py", scripts / "polling_policy.py"
+    )
+    shutil.copytree(
+        policy.ROOT / "scripts/polling_guard",
+        scripts / "polling_guard",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     (tmp_path / "scripts/polling_policy.json").write_text('{"version": 1, "sites": []}')
     compose = tmp_path / "infra/compose.yaml"
     compose.parent.mkdir()

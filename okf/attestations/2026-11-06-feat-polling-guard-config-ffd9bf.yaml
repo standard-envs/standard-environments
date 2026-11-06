@@ -96,3 +96,10 @@
   status: pass
   method: "Read the changed configuration passage against the pending Config scanner changes and systemd calendar parser documentation; behavioral tests have not yet run. Other language sections were not re-read."
   details: "Document bounded Compose lifecycle commands, named calendar zones, env options and scheduler timezone review."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T22:38:47Z"
+  kind: reread
+  status: pass
+  method: "Read the new CLI fixture sentence against the three CLI fixture builders; isolated JavaScript failure reproduced with missing config.py and the JavaScript, Python and Config cases then passed. Other language sections were not re-read."
+  details: "Copy the actual scanner package into all three temporary CLI check repositories."
