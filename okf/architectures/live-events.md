@@ -12,6 +12,7 @@ timestamp: "2026-11-03T12:00:00Z"
 status: draft
 sources:
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
@@ -34,6 +35,8 @@ sources:
   - resource: "scripts/polling_guard/common.py"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
+  - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
@@ -436,8 +439,13 @@ authorization and durable evidence rules.
    fences apply across Claude, Codex and Antigravity. Command wire keepalives read no
    database state. Already-running older runtimes retain their two-second calls until
    their current execution ends; browser stream reads remain a separate owner below.
-4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
-   database every 2 s until endpoint use ends or its 900 s deadline expires.
+4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` subscribes
+   to a private shared job/route subject and an endpoint-specific model subject before
+   reading, then rereads after a committed notice or listener reconnection. Job and
+   route writes can wake unrelated endpoint waiters; PostgreSQL folds duplicate
+   notices in one transaction. Endpoint-model moves notify both endpoints. The API
+   and worker receive these subjects; listener loss prevents waiting while still busy,
+   while an idle endpoint can proceed. The 900 s settings deadline is one-shot.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. Database failures use bounded backoff.

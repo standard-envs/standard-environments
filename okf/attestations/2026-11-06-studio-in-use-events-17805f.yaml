@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T20:15:28Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio event and load sections against the migration, wait, API and worker listener code; checked the 69-test batch, post-format migration tests, MVCC red and green, and local comparison. Other sections were not re-read."
+  details: "Wait on shared job/route notices and endpoint-specific model notices, retaining the deadline and listener failure behavior."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T20:15:28Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio event and load sections against the migration, wait, API and worker listener code; checked the 69-test batch, post-format migration tests, MVCC red and green, and local comparison. Other sections were not re-read."
+  details: "Wait on shared job/route notices and endpoint-specific model notices, retaining the deadline and listener failure behavior."
