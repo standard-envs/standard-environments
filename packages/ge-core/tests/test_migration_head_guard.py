@@ -60,7 +60,15 @@ def _github(
         f"{REPO}/compare/{TESTED}...{MAIN}": {"status": status},
         f"{REPO}/actions/workflows/ci.yml/runs": {
             "workflow_runs": [
-                {"run_started_at": "2026-10-19T15:35:00Z", "conclusion": ci}
+                {
+                    "run_started_at": "2026-10-19T15:35:00Z",
+                    "head_sha": sha,
+                    "head_branch": "main",
+                    "event": "push",
+                    "status": "completed",
+                    "conclusion": ci,
+                }
+                for sha in (TESTED, MAIN)
             ]
         },
     }

@@ -6,7 +6,7 @@ from alembic import op
 from ge_api.db.zero_publication import load_document, quote
 
 revision = "b32e4c81a709"
-down_revision = "d4f7a1c93e2b"
+down_revision = "9c4e7b2a6d18"
 branch_labels = None
 depends_on = None
 

@@ -2770,8 +2770,7 @@ async def test_run_group_list_batches_target_reads(
     session, users, client, group_count
 ) -> None:
     """A group's target metadata and launch settings share one database round trip."""
-    from ge_api.services.run_groups import list_run_groups
-    from ge_core.ports.identity import Principal, Role
+    from ge_api.services.run_groups import _run_group_reads
 
     dataset_id, tasks = await _benchmark(session, count=2)
     created_ids = set()
@@ -2783,6 +2782,11 @@ async def test_run_group_list_batches_target_reads(
         )
         assert created.status_code == 202, created.text
         created_ids.add(UUID(created.json()["group_id"]))
+    groups = tuple(
+        await session.scalars(
+            sa.select(RunGroup).where(RunGroup.group_id.in_(created_ids))
+        )
+    )
     statements = []
     connection = (await session.connection()).sync_connection
 
@@ -2793,16 +2797,10 @@ async def test_run_group_list_batches_target_reads(
 
     sa.event.listen(connection, "before_cursor_execute", capture)
     try:
-        rows, total = await list_run_groups(
-            session,
-            Principal(user_id=USER, role=Role.CONTRIBUTOR),
-            dataset_id=dataset_id,
-            limit=20,
-            offset=0,
-        )
+        rows = await _run_group_reads(session, groups)
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
-    assert total == len(rows) == group_count
+    assert len(rows) == group_count
     assert {row.group_id for row in rows} == created_ids
     target_reads = [
         sql

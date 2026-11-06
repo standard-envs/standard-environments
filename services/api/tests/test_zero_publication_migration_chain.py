@@ -63,8 +63,8 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 / "20261106_zero_publication_revision.py"
             ).resolve()
         )
-        assert revision.down_revision == "d4f7a1c93e2b"
-        command.upgrade(config, "d4f7a1c93e2b")
+        assert revision.down_revision == "9c4e7b2a6d18"
+        command.upgrade(config, "9c4e7b2a6d18")
 
         def snapshot():
             """Read the existing docs columns and named wake triggers."""
@@ -84,7 +84,9 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                             "'live_user_runs_update', 'task_qa_command', "
                             "'task_qa_command_write', 'task_qa_command_update', "
                             "'cli_model_listing_insert_delete', "
-                            "'cli_model_listing_update'))"
+                            "'cli_model_listing_update', "
+                            "'run_group_summary_asks_wake', 'live_change_write', "
+                            "'run_group_ask_insert', 'run_group_ask_update'))"
                         )
                     ).tuples()
                 )
@@ -105,24 +107,50 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                         sa.text(
                             "SELECT proname, pg_get_functiondef(oid) FROM pg_proc "
                             "WHERE proname IN ('refresh_stored_page_flags', "
-                            "'refresh_stored_page_mark_flag')"
+                            "'refresh_stored_page_mark_flag', "
+                            "'queue_score_refresh', 'wake_run_group_summaries')"
                         )
                     )
                     .tuples()
                     .all()
                 )
-                return columns, triggers, dataset_columns, indexes, functions
+                summary_columns = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns("run_group_summaries")
+                }
+                ask_columns = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns("run_group_summary_asks")
+                }
+                ask_indexes = {
+                    index["name"]
+                    for index in sa.inspect(connection).get_indexes("run_group_summary_asks")
+                }
+                score_columns = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns("score_refresh_queue")
+                }
+                return (columns, triggers, dataset_columns, indexes, functions,
+                        summary_columns, ask_columns, ask_indexes, score_columns)
 
         before = snapshot()
         assert {"page", "page_id", "scores_updating", "scores_stale"} <= before[2]
         assert "ix_analyze_dataset_stats_page_id" in before[3]
-        assert set(before[4]) == {
-            "refresh_stored_page_flags",
-            "refresh_stored_page_mark_flag",
-        }
+        assert {"refresh_stored_page_flags", "refresh_stored_page_mark_flag",
+                "queue_score_refresh", "wake_run_group_summaries"} <= set(before[4])
         assert all(
-            "analyze_dataset_stats" in definition for definition in before[4].values()
+            "analyze_dataset_stats" in before[4][name]
+            for name in ("refresh_stored_page_flags", "refresh_stored_page_mark_flag")
         )
+        assert "queued_by_insert" in before[4]["queue_score_refresh"]
+        assert {"group_id", "summary", "detail", "digest", "shape"} <= before[5]
+        assert {"ask_id", "group_id"} <= before[6]
+        assert "ix_run_group_summary_asks_group_id" in before[7]
+        assert "queued_by_insert" in before[8]
+        assert ("run_group_summary_asks", "run_group_summary_asks_wake") in before[1]
+        assert ("run_group_summaries", "live_change_write") in before[1]
+        assert ("trials", "run_group_ask_insert") in before[1]
+        assert ("trials", "run_group_ask_update") in before[1]
         assert {"decided_by", "decided_by_name", "decided_at"} <= before[0]
         assert ("users", "live_change_update") in before[1]
         assert sum(name.startswith("live_user_runs_") for _, name in before[1]) == 4
@@ -157,7 +185,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                     connection.scalar(
                         sa.text("SELECT version_num FROM alembic_version")
                     )
-                    == "d4f7a1c93e2b"
+                    == "9c4e7b2a6d18"
                 )
             return
         command.upgrade(config, "head")
@@ -192,6 +220,20 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 == 0
             )
+        command.downgrade(config, "9c4e7b2a6d18")
+        assert snapshot() == before
+        with engine.connect() as connection:
+            assert connection.scalar(
+                sa.text("SELECT to_regclass('public.zero_publication_revisions')")
+            ) is None
+        command.upgrade(config, "head")
+        assert snapshot() == before
+        with engine.connect() as connection:
+            assert connection.scalar(
+                sa.text("SELECT has_column_privilege(:role, "
+                        "'public.zero_publication_revisions', 'generation', 'SELECT')"),
+                {"role": login},
+            ) is (publication == "active")
     finally:
         engine.dispose()
         if created:
@@ -205,7 +247,7 @@ def test_publication_marker_migration_emits_offline_sql(database_url):
     config = _alembic_config(database_url)
     output = StringIO()
     config.output_buffer = output
-    command.upgrade(config, "d4f7a1c93e2b:b32e4c81a709", sql=True)
+    command.upgrade(config, "9c4e7b2a6d18:b32e4c81a709", sql=True)
     script = output.getvalue()
     assert "IF EXISTS (SELECT 1 FROM pg_publication" in script
     assert "GRANT SELECT (name, generation)" in script

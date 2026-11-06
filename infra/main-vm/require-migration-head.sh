@@ -44,9 +44,12 @@ conclusion="$(gh api --method GET \
   -f head_sha="$sha" \
   -f branch=main \
   -f event=push \
-  -f status=completed \
   -f per_page=20 \
-  --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
+  | jq -r --arg sha "$sha" '
+    .workflow_runs
+    | map(select(.head_sha == $sha and .head_branch == "main"
+                 and .event == "push" and .status == "completed"))
+    | sort_by(.run_started_at) | last | .conclusion // empty')"
 if [ "$conclusion" != success ]; then
   echo "CI on ${sha} ended '${conclusion}', not success" >&2
   exit 1
