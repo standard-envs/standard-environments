@@ -5,7 +5,7 @@ import io
 import re
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import (
@@ -28,6 +28,7 @@ from ge_api.deps import CurrentUser, DbSession, Storage, get_current_user, uploa
 from ge_api.services import docs_comments as comments
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
+from ge_api.services import docs_proposals as proposals
 from ge_api.services.docs_responses import (
     HistoryCollection,
     PageCollection,
@@ -273,7 +274,61 @@ async def resolve_comment(
     return await comments.resolve_comment(session, principal, comment_id, body)
 
 
-# These are the only documentation asset endpoints; they share CAS and upload admission.
+@router.get("/proposals")
+async def list_proposals(
+    principal: CurrentUser,
+    session: DbSession,
+    page_id: UUID | None = None,
+    status: Literal["pending", "accepted", "rejected"] | None = None,
+    limit: Limit = 100,
+    offset: Offset = 0,
+) -> dict:
+    """Read public suggestions, including private draft suggestions for operators."""
+    return await proposals.proposals(session, principal, page_id, status, limit, offset)
+
+
+@router.post(
+    "/proposals",
+    responses={
+        429: {
+            "description": (
+                f"At most {proposals.MAX_PENDING_PER_AUTHOR} pending proposals and "
+                f"{proposals.MAX_DAILY_PER_AUTHOR} submissions per rolling 24 hours "
+                "are allowed per author."
+            )
+        }
+    },
+)
+async def add_proposal(
+    body: content.ProposalIn, principal: CurrentUser, session: DbSession
+) -> dict:
+    """Public suggestions require published images; unpublishing revokes access."""
+    return await proposals.add_proposal(session, principal, body)
+
+
+@router.post("/proposals/{proposal_id}/accept")
+async def accept_proposal(
+    proposal_id: UUID,
+    body: content.AcceptIn,
+    principal: CurrentUser,
+    session: DbSession,
+) -> dict:
+    """Accept a pending suggestion into a draft without publishing it."""
+    return await proposals.accept_proposal(session, principal, proposal_id, body)
+
+
+@router.post("/proposals/{proposal_id}/reject")
+async def reject_proposal(
+    proposal_id: UUID,
+    body: content.RejectIn,
+    principal: CurrentUser,
+    session: DbSession,
+) -> dict:
+    """Reject a pending suggestion as an operator."""
+    return await proposals.reject_proposal(session, principal, proposal_id, body)
+
+
+# Asset routes use shared CAS and upload admission.
 def image_type(data: bytes) -> str:
     """Decode and verify an allowlisted raster image under a bounded pixel budget."""
     try:

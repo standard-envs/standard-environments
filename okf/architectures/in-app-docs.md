@@ -24,6 +24,9 @@ covers:
   - "services/api/src/ge_api/services/docs_comments.py"
   - "services/api/src/ge_api/services/docs_collections.py"
   - "services/api/tests/test_docs_comments.py"
+  - "services/api/src/ge_api/services/docs_proposals.py"
+  - "services/api/migrations/versions/20261105_docs_proposal_decision.py"
+  - "services/api/tests/test_docs_proposals.py"
   - "services/api/tests/test_docs_image_candidates.py"
   - "services/api/tests/test_docs_image_admission.py"
   - "web/src/proxy.test.ts"
@@ -77,8 +80,9 @@ to `docs`. These subjects expose change names only.
 
 ## Migration and verification boundary
 
-The creation migration is `acc71bf3f720` → `09c37f5a812d`, matching the runtime schema
-revision. It creates the final stored audiences and constraints directly; no released
+The creation migration is `acc71bf3f720` → `09c37f5a812d`; decision audit migration
+`b5d3a9f728e1` follows it and matches the runtime schema revision. The creation migration
+adds the final stored audiences and constraints directly; no released
 documentation schema or legacy discussion data needs conversion. Downgrading to the
 former main head removes the documentation tables and all three trigger functions.
 
@@ -184,3 +188,34 @@ and a per-item allowance covers fixed fields. A local ASGI/PostgreSQL experiment
 24,040,936 to 1,923,317 bytes and traced peak from 48,970,770 to 4,622,123 bytes. Warm
 medians fell from 32.27 to 13.82 ms. The fixture database was warm from setup; these are
 synthetic local reads, not production or operating-system cold measurements.
+
+
+## Proposals and decisions
+
+Signed-in viewers may suggest a new page or insert or replace blocks in an accessible
+revision. Admission validates the complete resulting snapshot and uploaded images.
+A public proposal may reference only images already available from published pages;
+this rule applies to all principals and credential types. Private operator proposals may
+use private uploaded images. If the last source page is unpublished, readers lose image
+access even for an earlier public proposal. Published slug aliases remain reserved at
+submission time. Operators can also check current private draft slugs; public submission
+does not disclose private ownership. A public suggestion may therefore collide with a
+private slug, and operator acceptance rejects it without changing that draft.
+A block proposal's audience follows
+the page's current published pointer; an operator's suggestion on an unpublished page
+stays private even when its base was published previously.
+Under the docs write lock, each author may have at most 20 pending proposals and submit
+at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
+retain decisions and do not expire or delete history. Operators accept a pending suggestion
+into a private draft or reject it with a nonblank reason; stale bases cannot overwrite a
+newer draft. Each new decision stores the
+operator's user ID, display name if available, and time. Pre-existing decisions have
+unknown audit fields; the migration does not invent attribution. Readers cannot see
+private proposals or accepted draft revision IDs.
+Proposal pages share the discussion collection's encoded-content budget and contiguous
+offset pagination. PostgreSQL sizes stored block JSON before the API loads and decodes
+the selected rows. In a local warm-fixture ASGI/PostgreSQL case with 100 historical
+rejected 240,000-byte suggestions, response bytes fell from 24,065,026 to 1,925,230 and
+traced peak from 72,676,573 to 6,107,203 bytes; warm medians fell from 28.79 to 6.75 ms.
+Content, ordering and full totals are preserved, and later items remain available through
+Load more. These synthetic local measurements are not production results.

@@ -143,6 +143,7 @@ class DocProposal(Base):
 
     __tablename__ = "doc_proposals"
     __table_args__ = (
+        sa.Index("ix_doc_proposals_author_created_at", "author_id", "created_at"),
         sa.CheckConstraint(
             "jsonb_typeof(CAST(blocks AS jsonb)) = 'array'", name="blocks_array"
         ),
@@ -194,6 +195,9 @@ class DocProposal(Base):
     status: Mapped[str] = mapped_column(sa.Text, default="pending", index=True)
     public: Mapped[bool] = mapped_column(sa.Boolean, default=False)
     decision_note: Mapped[str | None] = mapped_column(sa.Text)
+    decided_by: Mapped[str | None] = mapped_column(sa.Text)
+    decided_by_name: Mapped[str | None] = mapped_column(sa.Text)
+    decided_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     author_id: Mapped[str] = mapped_column(sa.Text, sa.ForeignKey("users.user_id"))
     author_name: Mapped[str | None] = mapped_column(sa.Text)
     accepted_revision_id: Mapped[UUID | None] = mapped_column(
