@@ -108,7 +108,7 @@ def mask_javascript(source: str, *, strings: bool = True) -> str:
 def mask_jsx_text(source: str) -> str:
     """Hide text in paired JSX elements while preserving brace expressions."""
     chars = list(source)
-    pattern = r"<([A-Za-z][\w.-]*)\b[^>]*>([\s\S]*?)</\1\s*>"
+    pattern = r"(?=(<([A-Za-z][\w.-]*)\b[^>]*>([\s\S]*?)</\2\s*>))"
     literals = [
         (match.start(), match.end())
         for match in re.finditer(JAVASCRIPT_MASK_PATTERN, source)
@@ -117,7 +117,7 @@ def mask_jsx_text(source: str) -> str:
         if any(start <= match.start() < end for start, end in literals):
             continue
         depth = 0
-        for offset in range(match.start(2), match.end(2)):
+        for offset in range(match.start(3), match.end(3)):
             char = source[offset]
             if char == "{":
                 depth += 1

@@ -580,3 +580,9 @@ def test_for_of_iterable_with_semicolons_executes_once():
         "{ read(item); }"
     )
     assert not javascript.scan_javascript("web/src/example.ts", source)
+
+
+def test_tag_shaped_string_does_not_consume_a_later_jsx_element():
+    """A tag-shaped string cannot prevent masking the later displayed example."""
+    source = 'const prefix = "<p>"; const help = <p>setInterval(read, 1)</p>;'
+    assert not javascript.scan_javascript("web/src/example.tsx", source)
