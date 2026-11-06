@@ -36,11 +36,11 @@ INSTRUCTION_FILES = ("task.toml", "instruction.md", "steps/*/instruction.md")
 CHUNK_RECORDS = 500
 #: Failure lines kept per category in the report.
 SAMPLE_CAP = 10
-#: Every outcome a record can have; all but the first three are failures.
+#: Outcomes that are not failures; `shared` is a version another folder's record wrote.
+SETTLED = ("written", "replaced", "unchanged", "shared")
+#: Every outcome a record can have, settled ones first.
 OUTCOMES = (
-    "written",
-    "replaced",
-    "unchanged",
+    *SETTLED,
     "unknown_dataset",
     "unknown_task",
     "stale_instruction",
@@ -69,7 +69,7 @@ class MetadataImportReport:
     @property
     def failed(self) -> bool:
         """Whether any record was refused, which makes the command exit 1."""
-        return any(self.counts[name] for name in OUTCOMES[3:])
+        return any(self.counts[name] for name in OUTCOMES if name not in SETTLED)
 
     def as_json(self) -> dict[str, Any]:
         """The report as printed and written by the command."""
@@ -115,6 +115,8 @@ def parse_record(
         return f"line {line_no}: not JSON ({exc.msg})"
     if not isinstance(data, dict):
         return f"line {line_no}: not a JSON object"
+    if "\\u0000" in json.dumps(data):
+        return f"line {line_no}: holds a NUL character, which JSONB cannot store"
     dataset, task, sha = (
         data.get(key) for key in ("dataset", "task", "instruction_sha256")
     )
@@ -225,7 +227,10 @@ async def import_task_metadata(
     """Resolve, check and (with *apply*) store every record in the JSONL at *path*."""
     report = MetadataImportReport()
     semaphore = asyncio.Semaphore(concurrency)
-    seen: set[UUID] = set()
+    seen: set[UUID] = (
+        set()
+    )  # one row per version per run, so an upsert never repeats a key
+    seen_records: set[tuple[str, str]] = set()
 
     async def current_sha(target: _Target) -> tuple[str | None, str]:
         """The stored instruction's hash, or None and why the bundle cannot be read."""
@@ -243,16 +248,22 @@ async def import_task_metadata(
         known, targets = await _resolve(session, records) if records else (set(), {})
         matched: list[tuple[_Record, _Target]] = []
         for record in records:
-            found = targets.get((record.dataset, record.task), [])
+            key = (record.dataset, record.task)
+            if key in seen_records:
+                report.add(
+                    "invalid", f"{record.label}: task appears twice in the input"
+                )
+                continue
+            seen_records.add(key)
+            found = targets.get(key, [])
             if record.dataset not in known:
                 report.add("unknown_dataset", record.label)
             elif not found:
                 report.add("unknown_task", record.label)
             for target in found if record.dataset in known else []:
+                # Identical tasks in two benchmarks share a row; the first record wins.
                 if target.task_id in seen:
-                    report.add(
-                        "invalid", f"{record.label}: task appears twice in the input"
-                    )
+                    report.add("shared")
                 else:
                     seen.add(target.task_id)
                     matched.append((record, target))

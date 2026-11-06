@@ -61,10 +61,12 @@ Each line is resolved in this order:
 4. A missing row is inserted, a row whose `document`, `generator` or hashes
    differ is replaced, and an identical row is left alone.
 
-The report counts `written`, `replaced`, `unchanged`, `unknown_dataset`,
-`unknown_task`, `stale_instruction`, `unreadable` and `invalid` (bad JSON, bad hash, no
-generator, or a task named twice in the file), with up to 10 sample lines for
-each failure. Dry-run counts are what `--apply` would do. Apply commits every 500
+The report counts `written`, `replaced`, `unchanged`, `shared` (a version
+another folder's record already wrote: identical tasks in two benchmarks share
+one row, and the first record wins), `unknown_dataset`, `unknown_task`,
+`stale_instruction`, `unreadable` and `invalid` (bad JSON, bad hash, no
+generator, a NUL character JSONB cannot store, or the same folder task twice in
+the file), with up to 10 sample lines for each failure. Dry-run counts are what `--apply` would do. Apply commits every 500
 records, so an interrupted run keeps what it finished and a re-run reports
 those as `unchanged`.
 

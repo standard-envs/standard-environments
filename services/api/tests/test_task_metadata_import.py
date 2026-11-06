@@ -299,6 +299,52 @@ async def test_one_task_version_in_two_catalog_datasets_is_written_once(
     assert (report["written"], report["invalid"]) == (1, 0), report
 
 
+async def test_two_folders_sharing_one_version_write_it_once(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Identical tasks in two benchmarks share a row: written once, never 'invalid'."""
+    first = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-p", source_task_ids=("t1",)
+    )
+    await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-q",
+        source_task_ids=("t1",),
+        reuse=first,
+    )
+    sha = first[0][1]
+    path = _write(
+        tmp_path / "m.jsonl",
+        _record("bench-p", "t1", sha),
+        _record("bench-q", "t1", sha),
+    )
+
+    report = await _run(session, bundle_storage, path, apply=True)
+
+    counts = report.as_json()
+    assert (counts["written"], counts["shared"], counts["invalid"]) == (1, 1, 0)
+    assert not report.failed
+
+
+async def test_a_repeated_line_is_invalid_and_a_nul_is_refused_alone(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A line twice is invalid; a NUL, which JSONB refuses, fails only its record."""
+    first = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-n", source_task_ids=("t1", "t2")
+    )
+    nul = _record("bench-n", "t2", first[1][1])
+    nul["judgment"] = {"summary": "Fix the \u0000 bug.", "keywords": ["python"]}
+    good = _record("bench-n", "t1", first[0][1])
+    path = _write(tmp_path / "m.jsonl", good, good, nul)
+
+    counts = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (counts["written"], counts["invalid"]) == (1, 2), counts
+
+
 async def test_unknown_dataset_and_unknown_task_are_reported(
     session, users, bundle_storage, tmp_path
 ) -> None:
