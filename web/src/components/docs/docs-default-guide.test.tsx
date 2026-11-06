@@ -159,7 +159,7 @@ it("preserves a reader-selected passage across its app route reveal and follows 
 it.each([
   { key: "settings", destination: "/settings", routeKey: undefined },
   { key: "run-agent", destination: "/tasks", routeKey: "tasks" },
-  { key: "task-qa", destination: "/tasks", routeKey: "tasks" },
+  { key: "task-qa", destination: "/benchmarks", routeKey: "benchmarks" },
 ])("retains a mobile reader's chosen passage after revealing $key and reopening Docs", /** Retains a mobile reader's chosen passage after revealing $key and reopening Docs. */ async ({ key, destination, routeKey }) => {
   vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   const chosen: DocsPage = { ...guide, id: "chosen", slug: "chosen-guide", title: "Chosen guide", targets: [{ key, block_id: "bound" }], blocks: [{ id: "bound", type: "heading", content: [{ type: "text", text: "Bound passage" }] }, { id: "chosen", type: "heading", content: [{ type: "text", text: "Chosen passage" }] }] };
@@ -195,7 +195,7 @@ it("keeps the mobile reveal guidance visible while the requested QA control is p
   openWorkspace();
   fireEvent.click(await screen.findByRole("button", { name: "Show Task QA conversation in app" }));
   expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
-  expect(screen.getByText("Choose a task and open its Task QA conversation to see this control.")).toBeVisible();
+  expect(screen.getByText("Choose a custom benchmark and open its Task QA conversation to see this control.")).toBeVisible();
 });
 
 it("restores the default guide and passage when Back removes the docs query", /** Restores the default guide and passage when Back removes the docs query. */ async () => {
