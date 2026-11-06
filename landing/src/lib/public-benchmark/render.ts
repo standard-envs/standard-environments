@@ -8,7 +8,7 @@ const CHUNK = 50;
 /** The app shows pass rates this many columns at a time. */
 const PASS_RATE_COLUMNS = 10;
 /** The page sizes the app offers, and its default. */
-export const PAGE_SIZES = [50, 100, 200, 500];
+const PAGE_SIZES = [50, 100, 200, 500];
 const DEFAULT_PAGE_SIZE = 100;
 /** The leaderboard's columns by the id its stored orders use. */
 const COLUMNS = [
@@ -91,7 +91,7 @@ export function nextSort(sort: string | null, column: string): string | null {
 }
 
 /** The stored documents as the page reads them, tasks in member order. */
-export function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; tasks: PublicTask[] } {
+function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; tasks: PublicTask[] } {
   /** The content of the part named *name*. */
   const content = <T>(name: string) => parts.find(part => part.part === name)?.content as T | undefined;
   const tasks = parts.filter(part => part.part.startsWith("tasks:")).flatMap(part => (part.content as { tasks: PublicTask[] }).tasks);
@@ -230,7 +230,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   status.setAttribute("role", "status");
   const board = tableFrame(doc, "Leaderboard table");
   const taskList = tableFrame(doc, "Task table");
-  const span = el(doc, "span", "");
+  const position = el(doc, "span", "");
   const toggle = button(doc, "pageButton", "", () => { showing = !showing; renderTasks(); });
   const previous = button(doc, "pageButton", "Previous page", () => { page -= 1; renderTasks(); });
   const next = button(doc, "pageButton", "Next page", () => { page += 1; renderTasks(); });
@@ -242,11 +242,10 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   }));
   sizes.setAttribute("aria-label", "Tasks per page");
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
-  const pager = el(doc, "nav", "taskPager", span, sizes, previous, next);
+  const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const boardHeading = el(doc, "h2", "", "Leaderboard");
-  const taskHeading = el(doc, "h2", "", "Tasks");
-  const results = el(doc, "div", "benchmarkResults", boardHeading, board, taskHeading, el(doc, "div", "taskToolbar", toggle, pager), taskList);
+  const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), board, el(doc, "h2", "", "Tasks"),
+    el(doc, "div", "taskToolbar", toggle, pager), taskList);
   root.append(el(doc, "h1", "", "Benchmarks"), name, status, results);
 
   /** Say what state the results are in; a live page with nothing to report says nothing. */
@@ -276,7 +275,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     const visible = tasks.slice(start, start + pageSize);
     const chunks = showing ? runChunks(visible) : new Set<number>();
     for (const chunk of runs.keys()) if (!chunks.has(chunk)) runs.delete(chunk);
-    span.textContent = tasks.length ? `${start + 1}–${Math.min(start + pageSize, tasks.length)} of ${tasks.length}` : "0 of 0";
+    position.textContent = tasks.length ? `${start + 1}–${Math.min(start + pageSize, tasks.length)} of ${tasks.length}` : "0 of 0";
     previous.disabled = page === 0;
     next.disabled = page >= lastPage;
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";

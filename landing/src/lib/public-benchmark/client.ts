@@ -1,4 +1,4 @@
-// The page's socket: no credentials, nothing kept in the browser, and no read but Zero's.
+// Opens the page's Zero socket with no credentials and keeps nothing in the browser.
 import { Zero } from "@rocicorp/zero";
 import { connectionKind, mountPage, type PublicRun, type StoredPart } from "./render.ts";
 import { publicQueries, publicSchema } from "./schema.ts";

@@ -453,7 +453,6 @@ async def _store(
         if stored.get(document.part) != (document.digest, document.source_digest)
     ]
     for document in changed:
-        # The table's own column names: the `content` attribute is the `value` column.
         statement = insert(_PARTS).values(
             listing_id=listing_id,
             part=document.part,
@@ -498,7 +497,6 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             ).where(AnalyzeModelStats.settings_id == listing.settings_id)
         )
     ).one_or_none()
-    # `page_id` hashes ids only, so a re-projection that moves a value keeps it.
     source = _digest(
         [benchmark.name, len(members)]
         + ([page.page, page.page_orders] if page is not None else [])

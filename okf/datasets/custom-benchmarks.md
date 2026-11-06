@@ -356,9 +356,9 @@ no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a cont
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
 
-What the page hides, on every lane: owner-only runs and draft-revision runs are neither counted nor listed, as for
-any other account; the page never shows a saved model group's name or a Group column, and a row names its model,
-harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
+The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
+listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
+its model, harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
 numbers. Details, trial links, votes, selection, task contents, files, the Queued line and the token breakdown stay
 in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
