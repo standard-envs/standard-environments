@@ -114,7 +114,7 @@ def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
 
 async def store_run_group(
     session: AsyncSession, group: RunGroup, read: RunGroupRead
-) -> bool:
+) -> None:
     """Write *read* when it differs from the stored row; a pass that changes nothing
     writes nothing, so `computed_at` moves only when the numbers do."""
     summary, detail = _parts(read)
@@ -128,7 +128,7 @@ async def store_run_group(
     digest = canonical_run_group_digest([SHAPE, source, summary, detail])
     row = await session.get(RunGroupSummary, group.group_id, populate_existing=True)
     if row is not None and row.digest == digest:
-        return False
+        return
     if row is None:
         row = RunGroupSummary(group_id=group.group_id)
         session.add(row)
@@ -143,7 +143,6 @@ async def store_run_group(
     row.shape = SHAPE
     row.computed_at = sa.func.now()
     await session.flush()
-    return True
 
 
 async def store_answer(session: AsyncSession, read: RunGroupRead) -> RunGroupRead:
