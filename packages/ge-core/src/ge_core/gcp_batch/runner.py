@@ -522,7 +522,9 @@ async def run_phase(
                             ),
                         )
                     if exit_seen and (
-                        not group_exited or (remaining is not None and remaining > 0)
+                        not group_exited
+                        or changed
+                        or (remaining is not None and remaining > 0)
                     ):
                         group = asyncio.create_task(
                             _runtime_group_exit(

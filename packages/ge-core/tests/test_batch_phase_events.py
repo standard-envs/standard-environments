@@ -13,6 +13,7 @@ from test_gcp_batch_runner_script import _stage, _stores
 from test_source_token_phase import setup as setup_source_phase
 
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.filesystem_events import _AsyncTreeChanges
 from ge_core.gcp_batch.manifest import BatchPhase, manifest_object
 from ge_core.gcp_batch.runner import run_phase
 from ge_core.ports.runner import RunHandle, RunStatus
@@ -226,11 +227,27 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
             / "trial-1"
             / "config.json"
         )
-        deadline = asyncio.get_running_loop().time() + 10
-        while not trial.exists():
-            assert not task.done(), "phase exited before the real child started"
-            assert asyncio.get_running_loop().time() < deadline, "child did not start"
-            await asyncio.sleep(0.01)
+        changes = _AsyncTreeChanges([trial])
+        try:
+            async with asyncio.timeout(10):
+                while True:
+                    changes.changed.clear()
+                    changes.check()
+                    if trial.exists():
+                        break
+                    changed = asyncio.create_task(changes.changed.wait())
+                    try:
+                        done, _ = await asyncio.wait(
+                            {changed, task}, return_when=asyncio.FIRST_COMPLETED
+                        )
+                        assert task not in done, (
+                            "phase exited before the real child started"
+                        )
+                    finally:
+                        changed.cancel()
+                        await asyncio.gather(changed, return_exceptions=True)
+        finally:
+            await changes.close()
         await asyncio.sleep(0.12)
         initial_reads = len(reads)
         await asyncio.sleep(0.12)
@@ -607,7 +624,7 @@ async def test_phase_consumes_receipt_before_supervisor_callback(
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
 @pytest.mark.parametrize(
-    "transition", ["group", "intent", "intent-clock", "intent-staged"]
+    "transition", ["group", "intent", "intent-clock", "intent-staged", "handoff"]
 )
 async def test_phase_checks_only_after_runtime_group_exit(
     tmp_path, monkeypatch, phase, transition
@@ -629,6 +646,8 @@ async def test_phase_checks_only_after_runtime_group_exit(
     group_gone = asyncio.Event()
     started = asyncio.Event()
     armed = asyncio.Event()
+    handoff = asyncio.Event()
+    handoff_read = asyncio.Event()
     clock_offset = [0.0]
     reads = []
     runners = []
@@ -664,7 +683,7 @@ async def test_phase_checks_only_after_runtime_group_exit(
 
         async def submit(self, spec):
             """Return a running phase with a dead owner's near-expiry intent."""
-            if transition != "group":
+            if transition not in {"group", "handoff"}:
                 _publish_launch_intent(
                     self.job_dir(options["job_id"]) / "runtime.json",
                     LaunchIntent(str(options["job_id"]), 999999, "dead", time.time()),
@@ -679,7 +698,7 @@ async def test_phase_checks_only_after_runtime_group_exit(
             """Count authoritative reads before and after the terminal transition."""
             done = (
                 group_gone.is_set()
-                if transition == "group"
+                if transition in {"group", "handoff"}
                 else (
                     runtime_state(
                         self.job_dir(handle.job_id) / "runtime.json",
@@ -689,6 +708,8 @@ async def test_phase_checks_only_after_runtime_group_exit(
                 )
             )
             reads.append(done)
+            if transition == "handoff" and len(reads) == 2:
+                handoff_read.set()
             return handle.model_copy(
                 update={"status": RunStatus.SUCCEEDED if done else RunStatus.RUNNING}
             )
@@ -716,7 +737,7 @@ async def test_phase_checks_only_after_runtime_group_exit(
     if transition == "group":
         monkeypatch.setattr("ge_core.gcp_batch.runner.read_runtime_record", read_record)
         monkeypatch.setattr("ge_core.gcp_batch.runner.os.killpg", group_probe)
-    else:
+    elif transition != "handoff":
         monkeypatch.setattr(
             "ge_core.harbor_runtime.process_start_identity", missing_owner
         )
@@ -741,6 +762,20 @@ async def test_phase_checks_only_after_runtime_group_exit(
             "ge_core.harbor_runtime.time",
             SimpleNamespace(time=shifted_time),
         )
+    if transition == "handoff":
+        monitors = []
+
+        async def monitor(_job_dir, _interval, _timeout):
+            """Deliver handoff and deadline together, then wait for group exit."""
+            monitors.append(True)
+            if len(monitors) == 1:
+                armed.set()
+                await handoff.wait()
+                watchers[0].changed.set()
+            else:
+                await group_gone.wait()
+
+        monkeypatch.setattr("ge_core.gcp_batch.runner._runtime_group_exit", monitor)
     task = asyncio.create_task(run_phase(**options, on_started=on_started))
     try:
         await asyncio.wait_for(started.wait(), 5)
@@ -752,6 +787,11 @@ async def test_phase_checks_only_after_runtime_group_exit(
         assert reads == [False]
         if transition == "group":
             group_gone.set()
+        elif transition == "handoff":
+            await asyncio.wait_for(armed.wait(), 2)
+            handoff.set()
+            await asyncio.wait_for(handoff_read.wait(), 2)
+            group_gone.set()
         elif transition == "intent-staged":
             await asyncio.sleep(0.7)
             assert reads == [False, False]
@@ -762,7 +802,7 @@ async def test_phase_checks_only_after_runtime_group_exit(
         ).status is RunStatus.SUCCEEDED
         assert reads == (
             [False, False, True]
-            if transition in {"intent-clock", "intent-staged"}
+            if transition in {"intent-clock", "intent-staged", "handoff"}
             else [False, True]
         )
     finally:

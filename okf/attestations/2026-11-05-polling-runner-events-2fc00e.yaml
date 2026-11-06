@@ -57,3 +57,10 @@
   status: pass
   method: "Read the VM live-publication and local-runner notification entries against the shared watcher and caller predicates; the other sections were not reread."
   details: "Live-preview exclusion belongs to the publisher, leaving configured runner work paths observable."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T15:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch VM completion paragraph against the coalesced runtime-handoff and expiry wake; other sections were not reread."
+  details: "A runtime handoff sharing an expiry wake retains its group-exit observer."
