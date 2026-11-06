@@ -17,7 +17,7 @@ async function forwardIdentifiedRequest(
   fetcher: typeof fetch,
   // Each bridge states its policy: whether its identity rides ambient browser credentials
   // (so needs the origin check), and its largest body, else the bundle limit plus framing.
-  { ambient, maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024 }: { ambient: boolean; maxBodyBytes?: number },
+  { ambient, maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024, lifetimeSignal }: { ambient: boolean; maxBodyBytes?: number; lifetimeSignal?: AbortSignal },
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
@@ -83,7 +83,7 @@ async function forwardIdentifiedRequest(
   try {
     const init: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, cache: "no-store", redirect: "manual",
-      signal: AbortSignal.any([request.signal, headerDeadline.signal, uploadDeadline.signal]),
+      signal: AbortSignal.any([request.signal, headerDeadline.signal, uploadDeadline.signal, ...(lifetimeSignal ? [lifetimeSignal] : [])]),
     };
     if (sendsBody) { init.body = body; init.duplex = "half"; }
     const upstreamStarted = performance.now();
@@ -115,7 +115,7 @@ async function forwardIdentifiedRequest(
     if (exceeded) return error(413, "Request body is too large");
     if (stalled) return error(408, "Upload stalled or took too long");
     // A client that walked away is not an outage; only log when the upstream failed us.
-    if (!request.signal.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
+    if (!request.signal.aborted && !lifetimeSignal?.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
     return error(502, loopback ? `${SITE_SHORT_NAME} API is unavailable at ${configuration.upstream}` : `${SITE_SHORT_NAME} API is unavailable`);
   } finally {
@@ -123,6 +123,35 @@ async function forwardIdentifiedRequest(
     clearTimeout(idleTimer);
     clearTimeout(totalTimer);
   }
+}
+
+/** Read expiry only for scheduling; AuthKit has already verified this bearer. */
+function liveTokenExpiry(token: string): number | null {
+  try {
+    const payload: unknown = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    if (!payload || typeof payload !== "object" || !("exp" in payload)) return null;
+    const exp = payload.exp;
+    if (typeof exp !== "number" || !Number.isFinite(exp)) return null;
+    const expiry = Math.ceil(exp * 1000);
+    return Number.isSafeInteger(expiry) ? expiry : null;
+  } catch { return null; }
+}
+
+/** Clear the stream deadline when its response finishes or its reader leaves. */
+function withLiveDeadline(body: ReadableStream<Uint8Array>, clear: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream({
+    /** Relay the next chunk and clear the deadline at EOF or failure. */
+    async pull(controller) {
+      try {
+        const result = await reader.read();
+        if (result.done) { clear(); controller.close(); }
+        else controller.enqueue(result.value);
+      } catch (error) { clear(); controller.error(error); }
+    },
+    /** Cancel the upstream reader and clear its deadline. */
+    async cancel(reason) { clear(); await reader.cancel(reason); },
+  });
 }
 
 /** OIDC bridge: the browser holds a WorkOS session, never a bearer token. */
@@ -135,9 +164,31 @@ export async function forwardAuthenticatedRequest(
   if (!accessToken) {
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
-  return withUploadSlot(request, path, `session:${accessToken}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path) },
-  ));
+  const live = request.method === "GET" && path.length === 2 && path[0] === "live" && path[1] === "stream";
+  const expiry = live ? liveTokenExpiry(accessToken) : null;
+  const remaining = expiry === null ? null : expiry - Date.now();
+  // Node timers cannot represent a delay above 2^31-1 ms without firing early.
+  if (live && (remaining === null || remaining <= 0 || remaining > 2_147_483_647)) {
+    return Response.json({ detail: "Live session credential has no usable expiry" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+  }
+  const deadline = live ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Release the one-shot expiry deadline after the stream ends or disconnects. */
+  function clear() { clearTimeout(timer); request.signal.removeEventListener("abort", clear); }
+  if (deadline && remaining !== null) {
+    timer = setTimeout(/** Abort the upstream when its credential expires. */ () => { clear(); deadline.abort(new DOMException("Live credential expired", "AbortError")); }, remaining);
+    request.signal.addEventListener("abort", clear, { once: true });
+    if (request.signal.aborted) clear();
+  }
+  let streaming = false;
+  try {
+    const response = await withUploadSlot(request, path, `session:${accessToken}`, /** Forward with the live credential deadline. */ () => forwardIdentifiedRequest(
+      request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path), lifetimeSignal: deadline?.signal },
+    ));
+    if (!deadline || !response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) return response;
+    streaming = true;
+    return new Response(withLiveDeadline(response.body, clear), { status: response.status, statusText: response.statusText, headers: response.headers });
+  } finally { if (!streaming) clear(); }
 }
 
 /**

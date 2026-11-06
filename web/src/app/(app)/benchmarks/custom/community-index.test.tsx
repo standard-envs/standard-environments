@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import * as identityStore from "@/lib/identity-store";
 
 import CommunityBenchmarksPage from "./page";
 
@@ -23,7 +24,10 @@ beforeEach(() => {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
 
 it("lists published benchmarks with their owner, never the caller's private ones", async () => {
   const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
@@ -57,4 +61,17 @@ it("narrows the list by domain and says when nothing matches", async () => {
     expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
   );
   expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+});
+
+it("offers no Share on a published card, whose readers are already everyone", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", canShare: true }),
+  ]);
+  const user = userEvent.setup();
+
+  renderPage();
+  await user.click(await screen.findByRole("button", { name: "Actions for RandomBench" }));
+  const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(items).toEqual(["Delete…"]);
 });

@@ -1,0 +1,21 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-delete-events"
+  at: "2026-11-05T21:15:57Z"
+  kind: reread
+  status: pass
+  method: "Read the architecture against the docs models, both unmerged migration notification functions and trigger registrations, and the full foundation tests. Verified OLD-row delete audiences, initial and downgraded revision-based comments, stored final comment audiences, retained proposal withdrawal notifications, safe empty-page deletion and existing history foreign keys. Focused database tests passed; no docs API or UI is present."
+  details: "Added commit-time delete notifications for pages, comments and proposals at every migration state, with rollback silence and retained-data regressions."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-delete-events"
+  at: "2026-11-05T21:21:10Z"
+  kind: reread
+  status: pass
+  method: "Reread the final architecture, both unmerged migrations and foundation regressions against the docs models. Final 50-test foundation and schema-parity run passed, covering supported DELETE audiences and retained data, comment INSERT/UPDATE at initial/head/downgraded schemas, committed unpublish and SQL replacement drift. Unpublish was already correct before this coverage addition. No docs API or UI is present."
+  details: "Final verification includes the exact-clause guard, legacy comment restoration and production-shaped private-thread publication before deletion."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-consolidated"
+  at: "2026-11-05T21:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read the consolidated creation migration against the unchanged final docs models, runtime head, retained foundation tests and architecture. Verified direct final public defaults and thread constraints, all immutable guards, commit-time audiences, proposal withdrawals, nested publication privacy and rollback cleanup preserving unrelated data. Fresh consolidated database foundation and schema parity passed 30 tests; no released legacy docs state exists. The original preview database and source were not changed."
+  details: "Collapsed the two unreleased migrations into one final-schema creation migration; removed only phantom legacy schema variants and obsolete replacement-drift checks."

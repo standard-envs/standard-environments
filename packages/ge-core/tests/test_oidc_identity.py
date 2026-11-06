@@ -336,3 +336,31 @@ async def test_a_missing_or_unusable_email_claim_still_signs_in(signing_key, ema
     repository.resolve.assert_awaited_once_with(
         "oidc:https://api.workos.com/:client_test", "user_alice", email=None
     )
+
+
+async def test_stream_auth_distinguishes_temporary_jwks_failure(signing_key):
+    """A discovery outage stays fail-closed for requests and retryable for streams."""
+    from ge_core.adapters.api_key_identity import ApiKeyIdentity
+    from ge_core.ports.identity import IdentityUnavailable
+
+    now = [100.0]
+    unavailable = [True]
+    identity, repository, requests = setup_identity(
+        signing_key,
+        clock=lambda: now[0],
+        handler=lambda _: httpx.Response(503) if unavailable[0] else None,
+    )
+    wrapped = ApiKeyIdentity(identity, AsyncMock(), "ge-sk-")
+    headers = {"Authorization": f"Bearer {token(signing_key)}"}
+    assert await wrapped.authenticate(headers) is None
+    with pytest.raises(IdentityUnavailable):
+        await wrapped.authenticate_for_stream(headers)
+    assert len(requests) == 1
+    now[0] += 31
+    unavailable[0] = False
+    assert await wrapped.authenticate_for_stream(headers) is not None
+    assert len(requests) == 2
+    repository.resolve.assert_awaited_once()
+    wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    bad = {"Authorization": f"Bearer {token(wrong_key)}"}
+    assert await wrapped.authenticate_for_stream(bad) is None

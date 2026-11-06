@@ -128,6 +128,14 @@ from ge_api.db.tables.display_projections import (
     TrialDisplayChunk,
     TrialDisplayProjection,
 )
+from ge_api.db.tables.docs import (
+    DocComment,
+    DocImage,
+    DocPage,
+    DocProposal,
+    DocPublication,
+    DocRevision,
+)
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.db.tables.gateway_routes import GatewayLoginModel, JobGatewayRoute
 from ge_api.db.tables.grading import (
@@ -261,6 +269,12 @@ from ge_api.db.tables.trial_records import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "DocPage",
+    "DocRevision",
+    "DocPublication",
+    "DocComment",
+    "DocProposal",
+    "DocImage",
     "Campaign",
     "CampaignTask",
     "ADDITIONAL_GRADING",
