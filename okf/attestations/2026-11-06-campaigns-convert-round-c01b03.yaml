@@ -82,3 +82,10 @@
   status: pass
   method: "Re-read the Converting a round claim sentence against campaigns._claim's gap_first ordering and start_campaign's _Join.first"
   details: "PR 1547 review round 2: a converted start claims the round's missing tasks before tasks it covered on another setup."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T17:14:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carried-tile regrade sentence against campaign_cells.follow_jobs and _regraded_carry, and the convert claim paragraph against launchCampaignRange's stop condition in web/src/data/campaigns-client.ts"
+  details: "PR 1547 review round 5: names the real carried-regrade code (follow_jobs via _regraded_carry, not _follow_carried) and states that the client sends no join after a convert's start."

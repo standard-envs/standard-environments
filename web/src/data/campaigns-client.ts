@@ -424,7 +424,7 @@ export async function launchCampaignRange(input: {
   readonly maxTasks?: number;
   /** A start that fires at once; later pieces join an open campaign, which runs them. */
   readonly runImmediately?: boolean;
-  /** A start that converts this round; its scored tasks start finished. */
+  /** A start that converts this round, sent alone; its scored tasks start finished. */
   readonly round?: ConvertedRound;
   readonly idempotencyKey: string;
   /** The run, or a server-built `run` body posted unchanged (a round's own plan). */
@@ -458,7 +458,9 @@ export async function launchCampaignRange(input: {
       claimed += reply.claimed;
       // A short piece means the count is met or nothing is left: the server replaces rows
       // it loses to a join. A reloaded form's replay can already cover its smaller count.
+      // A convert claims its round's tasks by id in the start alone; a join would not.
       if (
+        input.round !== undefined ||
         reply.claimed < CAMPAIGN_LAUNCH_TASKS ||
         reply.last_ordinal >= input.toOrdinal ||
         (input.maxTasks !== undefined && claimed >= input.maxTasks)

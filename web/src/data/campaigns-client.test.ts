@@ -144,7 +144,7 @@ describe("launchCampaignRange", () => {
     expect(join).not.toHaveProperty("run_immediately");
   });
 
-  it("converts a round on the start piece, posting the round's own run unchanged", /** Only the start names the round; the run goes up as the plan built it. */ async () => {
+  it("converts a round in its start piece alone, posting the round's own run unchanged", /** A join claims by ordinal, outside the round, so a convert sends no join. */ async () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
     const wire = { agents: ["codex"], gateway: "litellm", credential_id: "cred-1", max_concurrency: 4 };
@@ -159,15 +159,14 @@ describe("launchCampaignRange", () => {
       round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 1 },
     });
 
-    const [start, join] = bodies(fetcher);
-    expect(start).toMatchObject({
+    const sent = bodies(fetcher);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
       dataset_id: DATASET,
       max_tasks: 600,
       run: wire,
       round: { kind: "dataset", config_digest: "sha256:abc", incomplete_offset: 1 },
     });
-    expect(join).toMatchObject({ run: wire, max_tasks: 100 });
-    expect(join).not.toHaveProperty("round");
   });
 
   it("names a Standard row's round by its row, group and partition", /** The identity the round panel sends for a Community row. */ async () => {
