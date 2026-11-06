@@ -66,16 +66,24 @@ it("lets an admin publish a private benchmark to Community", async () => {
 
 it("freezes a published benchmark's fields and members for its owner", async () => {
   serveBenchmark({ ...PUBLISHED, canEdit: true, canShare: true });
+
+  renderDetail();
+  expect(await screen.findByText("Only an admin changes its fields or tasks now.")).toBeInTheDocument();
+  // Share was this owner's last action, so the menu goes with it.
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeInTheDocument();
+});
+
+it("offers an admin no Share on a published benchmark", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true });
   const user = userEvent.setup();
 
   renderDetail();
-  expect(await screen.findByText(/Only an admin changes its fields or tasks now/)).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
   const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
-  expect(items).toContain("Share…");
-  expect(items).not.toContain("Edit");
-  expect(items.some((item) => item?.startsWith("Archive"))).toBe(false);
-  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeInTheDocument();
+  expect(items).toContain("Unpublish from Community");
+  expect(items).not.toContain("Share…");
 });
 
 it("lets a signed-in reader run a Community benchmark without editing it", async () => {
@@ -86,6 +94,7 @@ it("lets a signed-in reader run a Community benchmark without editing it", async
   expect(await screen.findByRole("link", { name: "community benchmark / detail" })).toHaveAttribute("href", "/benchmarks/custom");
   expect(screen.getByText("community")).toBeInTheDocument();
   expect(screen.getByText("by Dev Contributor")).toBeInTheDocument();
+  expect(screen.queryByText(/anyone signed in/)).toBeNull();
   expect(await screen.findByRole("checkbox", { name: "Select every task" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Benchmark actions" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();

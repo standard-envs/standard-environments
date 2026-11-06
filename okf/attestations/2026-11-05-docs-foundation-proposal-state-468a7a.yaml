@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-proposal-state"
+  at: "2026-11-05T22:00:47Z"
+  kind: reread
+  status: pass
+  method: "Read the complete persistence architecture against docs models, unreleased creation migration, foundation regressions, and the backup source accept_proposal/reject_proposal transactions. Verified accepted-result equivalence, owned-result foreign keys, new-page null page/base semantics, and required nonblank rejection reasons. Added direct invalid insert/update regressions with valid pending, accepted, rejected, and new-page controls; no API or decider-audit fields added."
