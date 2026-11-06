@@ -761,6 +761,7 @@ def _pidfd_exited(descriptor: int) -> bool:
 
 
 def _terminate_status(status_path: Path) -> None:
+    """Stop helper-owned processes using the recorded identity fences."""
     try:
         status = json.loads(status_path.read_text(encoding="utf-8"))
     except FileNotFoundError:

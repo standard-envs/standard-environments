@@ -61,6 +61,7 @@ def _tools(count: int) -> list[dict[str, Any]]:
 
 
 def main() -> int:
+    """Serve the configured MCP fixture over standard input and output."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--protocol-version", default="2025-11-25")
     parser.add_argument("--order-file")
