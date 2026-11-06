@@ -40,11 +40,12 @@ it("traps keyboard focus and restores the trigger after Escape on narrow screens
   fireEvent.click(trigger);
   const dialog = screen.getByRole("dialog", { name: "Documentation" });
   const close = screen.getByRole("button", { name: "Close documentation" });
-  close.focus();
-  fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+  const follow = screen.getByRole("checkbox", { name: "Scroll to selection" });
+  follow.focus();
+  fireEvent.keyDown(follow, { key: "Tab", shiftKey: true });
   expect(close).toHaveFocus();
   fireEvent.keyDown(close, { key: "Tab" });
-  expect(close).toHaveFocus();
+  expect(follow).toHaveFocus();
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
