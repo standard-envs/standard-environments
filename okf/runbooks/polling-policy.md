@@ -30,6 +30,7 @@ F-string interpolations use placeholders; their runtime values are not reconstru
 Python AST traversal recognizes named schedules, loop sleeps and timed waits.
 Function, lambda and comprehension bindings shadow timing imports; defaults and
 outer iterables execute in the enclosing scope. One-shot callback deadlines are
-excluded; callback timers inside loops and direct self-rescheduling remain candidates. Dynamic aliases and
+excluded; callback timers inside loops and direct self-rescheduling remain
+candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
 not proof that an implementation avoids polling.

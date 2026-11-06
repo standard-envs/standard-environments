@@ -77,6 +77,21 @@ def test_inventory_reads_new_runtime_files_without_grandfathering_them(
     assert policy.violations(policy.inventory(tmp_path), {})
 
 
+def test_cli_example_runtime_is_scanned_but_tests_are_excluded(tmp_path):
+    """An indexed example server is runtime code; its tests are not."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name in (
+        "cli/example/demo/environment/server.py",
+        "cli/example/demo/tests/test_server.py",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("while True:\n time.sleep(1)\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    sites = policy.inventory(tmp_path)
+    assert {site.path for site in sites} == {"cli/example/demo/environment/server.py"}
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

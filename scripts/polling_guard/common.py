@@ -36,6 +36,7 @@ def runtime_source(path: str, *, root: Path | None = None) -> bool:
             "services/",
             "packages/",
             "cli/src/",
+            "cli/example/",
             "scripts/",
             "infra/",
             "images/",

@@ -95,6 +95,29 @@ def test_later_module_import_does_not_apply_to_function_defaults():
     assert not policy.scan_source("services/api/src/example.py", source)
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        "if enabled:\n from time import sleep as pause\n",
+        "try:\n from time import sleep as pause\nexcept ImportError:\n pass\n",
+    ],
+)
+def test_deferred_functions_resolve_module_imports_inside_blocks(block):
+    """Module imports in control-flow blocks are available when a function runs."""
+    source = "def poll():\n while True:\n  pause(1)\n" + block
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_reassignment_replaces_a_module_timing_alias():
+    """A later module assignment changes a deferred function lookup."""
+    source = (
+        "from time import sleep as pause\n"
+        "def poll():\n while True:\n  pause(1)\n"
+        "pause = print\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
 def test_python_docstrings_are_not_embedded_commands():
     """Usage text in module, class and function docstrings is not shell execution."""
     source = (
@@ -284,6 +307,44 @@ def test_configuration_keywords_are_inventory_candidates():
     sites = policy.scan_source("scripts/example.py", source)
     assert sum(sites.values()) == 2
     assert all(site.kind == "polling-config" for site in sites)
+
+
+@pytest.mark.parametrize("value", ["False", "0", '"no"'])
+def test_watchfiles_false_values_do_not_enable_polling(value):
+    """The environment flag is disabled by false, zero and no."""
+    assert not policy.scan_source(
+        "scripts/example.py", f"WATCHFILES_FORCE_POLLING = {value}\n"
+    )
+
+
+def test_zero_auth_interval_is_due_now():
+    """Zero is a valid immediate Zero interval rather than a disabled flag."""
+    sites = policy.scan_source(
+        "scripts/example.py", "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS = 0\n"
+    )
+    assert sum(sites.values()) == 1
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        (
+            "async def poll():\n await asyncio.sleep(5)\n"
+            " asyncio.create_task(poll())\n",
+            1,
+        ),
+        (
+            "async def poll():\n await asyncio.sleep(5)\n"
+            " asyncio.create_task(other())\n",
+            0,
+        ),
+        ("class Watch:\n def tick(self):\n  loop.call_later(5, self.tick)\n", 1),
+        ("class Watch:\n def tick(self):\n  loop.call_later(5, other.tick)\n", 0),
+    ],
+)
+def test_direct_rescheduling_matches_the_current_owner(source, count):
+    """Only direct self-scheduling makes a one-shot timer recurrent."""
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
 
 
 def test_embedded_fstring_keeps_its_static_shell_shape_and_visits_expression():
