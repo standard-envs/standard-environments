@@ -456,7 +456,7 @@ def _suites_naming(path: str) -> list[str]:
     names = {path, " / ".join(f'"{part}"' for part in parts)}
     if len(parts) == 1:
         names.add(f'"{path}"')
-    if path.startswith("scripts/"):
+    if len(parts) == 2 and parts[0] == "scripts":
         names.add(Path(path).stem)
     parents = (
         {str(Path(path).parent), " / ".join(f'"{part}"' for part in parts[:-1])}
@@ -477,18 +477,25 @@ def _suites_naming(path: str) -> list[str]:
 
 
 def _dotted_names(path: str) -> list[str]:
-    """The names *path* is imported by: its dotted name under `src/`, and a `scripts/`
-    file also by its bare name; none for a file that is neither."""
+    """Resolve src modules and scripts packages; only direct scripts have bare names."""
     parts = Path(path).with_suffix("").parts
-    script = len(parts) >= 2 and parts[-2] == "scripts"
-    if "src" in parts[:-1]:
+    script = len(parts) >= 2 and parts[0] == "scripts"
+    direct_script = (
+        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
+    )
+    if script:
+        dotted = parts
+    elif "src" in parts[:-1]:
         dotted = parts[parts.index("src") + 1 :]
-    elif script:
+    elif direct_script:
         dotted = parts[-2:]
     else:
         return []
     dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-    return [*([parts[-1]] if script else []), *([".".join(dotted)] if dotted else [])]
+    return [
+        *([parts[-1]] if direct_script else []),
+        *([".".join(dotted)] if dotted else []),
+    ]
 
 
 @functools.cache
@@ -503,8 +510,7 @@ def _tracked_python_files(tree: str) -> tuple[str, ...]:
 
 @functools.cache
 def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
-    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
-    name; a name two files share (a script and its eval snapshot) maps to both."""
+    """Map tracked dotted modules and direct scripts' bare aliases to their files."""
     modules: dict[str, list[str]] = {}
     for path in _tracked_python_files(tree):
         for name in _dotted_names(path):
@@ -802,6 +808,9 @@ def _importers(tree: str) -> dict[str, frozenset[str]]:
         if "/tests/" in path
     }
     importers: dict[str, set[str]] = {}
+    plugin_importers = _pytest_plugin_importers(tree)
+    for target, paths in plugin_importers.items():
+        importers.setdefault(target, set()).update(paths)
     for path, imported in imports.items():
         for name in imported:
             parts = name.split(".")
@@ -815,6 +824,89 @@ def _importers(tree: str) -> dict[str, frozenset[str]]:
             for target in targets - {path}:
                 importers.setdefault(target, set()).add(path)
     return {path: frozenset(found) for path, found in importers.items()}
+
+
+def _pytest_plugins(text: str) -> set[str]:
+    """Read literal pytest plugin declarations and -p arguments."""
+    if "-p" not in text and "pytest_plugins" not in text:
+        return set()
+    try:
+        module = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    plugins = {
+        value.value
+        for node in ast.walk(module)
+        if isinstance(node, (ast.List, ast.Tuple))
+        for flag, value in zip(node.elts, node.elts[1:], strict=False)
+        if isinstance(flag, ast.Constant)
+        and flag.value == "-p"
+        and isinstance(value, ast.Constant)
+        and isinstance(value.value, str)
+    }
+    for node in ast.walk(module):
+        declaration: ast.expr | None
+        if isinstance(node, ast.Assign):
+            targets, declaration = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, declaration = [node.target], node.value
+        else:
+            continue
+        if (
+            not any(
+                isinstance(target, ast.Name) and target.id == "pytest_plugins"
+                for target in targets
+            )
+            or declaration is None
+        ):
+            continue
+        values = (
+            declaration.elts
+            if isinstance(declaration, (ast.List, ast.Tuple))
+            else [declaration]
+        )
+        plugins.update(
+            item.value
+            for item in values
+            if isinstance(item, ast.Constant) and isinstance(item.value, str)
+        )
+    return plugins
+
+
+@functools.cache
+def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
+    """Link explicit pytest plugin names to candidate script modules."""
+    plugins: dict[str, list[str]] = {}
+    for candidate in _tracked_python_files(tree):
+        if candidate.startswith("scripts/"):
+            plugins.setdefault(Path(candidate).stem, []).append(candidate)
+            for name in _dotted_names(candidate):
+                if "." in name:
+                    plugins.setdefault(name, []).append(candidate)
+    importers: dict[str, set[str]] = {}
+    for path in _import_names(tree):
+        for plugin in _pytest_plugins(_read(tree, path)):
+            for target in plugins.get(plugin, ()):
+                if target != path:
+                    importers.setdefault(target, set()).add(path)
+    return {path: frozenset(found) for path, found in importers.items()}
+
+
+def _deleted_pytest_plugin_readers(path: str) -> list[str]:
+    """Retain explicit plugin readers when an indexed script is gone."""
+    tree = str(Path.cwd())
+    names = {Path(path).stem, *_dotted_names(path)}
+    readers: list[str] = []
+    for source in _import_names(tree):
+        if not names.intersection(_pytest_plugins(_read(tree, source))):
+            continue
+        if python_test_role(source) == "runnable":
+            readers.append(source)
+        elif "/tests/" in source:
+            readers.extend(helper_readers(source))
+        else:
+            readers.extend(import_readers(source))
+    return list(dict.fromkeys(readers))
 
 
 def _importers_of_deleted(tree: str, path: str) -> set[str]:
@@ -1121,6 +1213,12 @@ def _touched_surfaces(
             readers = _suites_naming(path)
             if path.endswith(".py"):
                 readers += launchers_reading(path) + confirmed_readers(path)
+                if path in _pytest_plugin_importers(str(Path.cwd())):
+                    readers += import_readers(path)
+                elif path.startswith("scripts/") and not _module_present(
+                    str(Path.cwd()), path
+                ):
+                    readers += _deleted_pytest_plugin_readers(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))

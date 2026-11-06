@@ -42,6 +42,47 @@ VISIBILITY = (
 )
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        'pytest_plugins = "scripts.lanes.rss_budget"',
+        'pytest_plugins = ["scripts.lanes.rss_budget"]',
+        'pytest_plugins = ("scripts.lanes.rss_budget",)',
+        'pytest_plugins: list[str] = ["scripts.lanes.rss_budget"]',
+    ],
+)
+def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declaration: str
+) -> None:
+    """A nested pytest plugin links its conftest's suite even when deleted."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    plugin = "scripts/lanes/rss_budget.py"
+    suite = "services/api/tests/flows"
+    _commit(
+        tmp_path,
+        {
+            plugin: "VALUE = 1\n",
+            f"{suite}/conftest.py": declaration + "\n",
+            f"{suite}/test_flow.py": "def test_flow(): pass\n",
+            "services/worker/tests/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    for deleted in (False, True):
+        if deleted:
+            subprocess.run(["git", "rm", "-q", plugin], check=True)
+            gate._tracked_python_files.cache_clear()
+            gate._module_files.cache_clear()
+            gate._package_map.cache_clear()
+            gate._import_names.cache_clear()
+            gate._importers.cache_clear()
+            gate._pytest_plugin_importers.cache_clear()
+            gate._launcher_reads.cache_clear()
+        roots, _, _ = gate.touched_surfaces([plugin])
+        assert suite in roots
+        assert "services/worker/tests/test_other.py" not in roots
+
+
 def _mapped_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """A clone whose map says only `test_rounds.py` ran `visibility.py`."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
