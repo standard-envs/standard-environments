@@ -7,8 +7,7 @@ requires-python = ">=3.12"
 # root produces an environment that can run all of them.
 dependencies = [
     "ge-cloud-run-identity",
-    # The API's Claude allowance turn. Other members install ge-core without it.
-    "ge-core[anthropic-usage]",
+    "ge-core",
     "ge-criteria[all]",
     "ge-api",
     "ge-worker",

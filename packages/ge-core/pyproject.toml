@@ -88,8 +88,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Only the API process imports this. Worker, orchestrator, and the batch
-# runner install ge-core without it, so they do not get the bundled CLI.
+# The API package requests this extra. A ge-core export, which is what the
+# batch runner installs, does not include the bundled CLI.
 anthropic-usage = ["claude-agent-sdk==0.2.169"]
 
 [build-system]
