@@ -12,6 +12,7 @@ import pytest
 
 from ge_core.adapters.local_runner import _runner_state_event
 from ge_core.filesystem_events import _AsyncTreeChanges, _NativeTreeChanges
+from ge_core.live.vm import _live_source_event
 
 
 def test_native_roots_tolerate_a_stale_exists_result(
@@ -112,6 +113,20 @@ def test_runner_state_watch_filters_logs_and_observes_atomic_receipt(
         changes.close()
 
 
+def test_runner_state_watch_accepts_a_live_named_work_parent(tmp_path: Path) -> None:
+    """A configured work directory named .ge-live still receives receipts."""
+    job = tmp_path / ".ge-live" / "job"
+    job.mkdir(parents=True)
+    changes = _NativeTreeChanges([job], predicate=partial(_runner_state_event, job))
+    try:
+        _native_ready(changes, job / "native-ready")
+        receipt = job / "exit_code"
+        receipt.write_text("0")
+        assert receipt in changes.wait(2)
+    finally:
+        changes.close()
+
+
 def test_native_changes_follow_creation_replacement_and_content(tmp_path: Path) -> None:
     """An absent target remains watched as its parents and source files appear."""
     output = tmp_path / "jobs" / "output"
@@ -150,7 +165,7 @@ def test_native_changes_exclude_generated_live_files(tmp_path: Path) -> None:
     generated.mkdir()
     source = generated / "steps.jsonl"
     source.write_text("")
-    changes = _NativeTreeChanges([tmp_path / "output"])
+    changes = _NativeTreeChanges([tmp_path / "output"], predicate=_live_source_event)
     try:
         changes.wait(0.05)
         source.write_text("generated preview")

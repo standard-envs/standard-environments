@@ -445,7 +445,8 @@ authorization and durable evidence rules.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
    before its initial Harbor snapshot, drains each changed transcript and takes a final
    snapshot at completion. Successful publication waits for an event; only failure arms
-   retry backoff. The AGY mailbox boundary below remains separate.
+   retry backoff. Its preview exclusion is local to publication, so runner state watches
+   also work under a configured `.ge-live` parent. The AGY boundary below remains separate.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
    Linux Cloud Run gVisor probe showed that host writes do

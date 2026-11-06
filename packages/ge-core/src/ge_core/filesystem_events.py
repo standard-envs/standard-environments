@@ -66,7 +66,7 @@ class _NativeTreeChanges:
             old.close()
 
     def wait(self, timeout: float | None = None) -> set[Path]:
-        """Wait for native changes, excluding the publisher's generated previews."""
+        """Wait for native changes admitted by the caller's predicate."""
         events = self._notify.watch(
             25,
             10,
@@ -80,8 +80,7 @@ class _NativeTreeChanges:
         return {
             Path(path)
             for _, path in events
-            if ".ge-live" not in Path(path).parts
-            and (self.predicate is None or self.predicate(Path(path)))
+            if (self.predicate is None or self.predicate(Path(path)))
             and any(
                 Path(path) == target
                 or Path(path) in target.parents

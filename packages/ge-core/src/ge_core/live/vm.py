@@ -20,6 +20,11 @@ Scrub = Callable[[str], str]
 _EVENT_BATCH_SECONDS = 1.0
 
 
+def _live_source_event(path: Path) -> bool:
+    """Exclude generated previews from the live publisher's source events."""
+    return ".ge-live" not in path.parts
+
+
 class VmLivePublication:
     """Fold and relay changed phase output without scanning idle directories."""
 
@@ -70,7 +75,9 @@ class VmLivePublication:
     async def run(self, stop: asyncio.Event) -> None:
         """Publish at startup and on native changes, retrying only failed attempts."""
         try:
-            changes = _AsyncTreeChanges([self._output_dir, self._harbor_log])
+            changes = _AsyncTreeChanges(
+                [self._output_dir, self._harbor_log], predicate=_live_source_event
+            )
         except Exception:  # noqa: BLE001 -- the final snapshot still owns completion
             logger.warning("native live publication unavailable", exc_info=True)
             return
