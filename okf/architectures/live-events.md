@@ -14,6 +14,9 @@ sources:
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
+  - resource: "packages/ge-core/src/ge_core/ports/identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
@@ -36,6 +39,10 @@ covers:
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
   - "services/api/tests/test_live_changes.py"
+  - "packages/ge-core/src/ge_core/ports/identity.py"
+  - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
+  - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
@@ -219,7 +226,8 @@ down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation i
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
 subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
 come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
-headers through `services.identity.authenticate` before ready and each changed batch or resync.
+headers before ready and each changed batch or resync. One credential check runs at a time;
+additional private wakes coalesce and are checked again before delivery.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
 local dev-header simulation still uses its effective fixture role. A revoked or expired
@@ -233,6 +241,13 @@ cached JWKS (five-minute lifetime and bounded discovery), and normal account res
 update signed email or recover missing WorkOS profile fields under its five-minute claim
 cooldown. Streams do not refresh browser credentials or ask WorkOS whether a session was
 logged out; fresh-request authentication does not introspect remote session state either.
+An unavailable signing-key discovery fails ordinary authentication closed. On an already
+admitted stream it remains distinct from an invalid credential: private notices wait while
+one check retries after failure-only backoff (30 seconds, doubling to at most 120 seconds).
+The heartbeat and admitted public notices continue independently of that check. Public
+notices on a stream admitted with privileged subjects first check that its account is active;
+they do not wait for credential discovery. If initial privileged verification is slow,
+the stream can first announce only the public subjects, then announce the verified full set.
 Revoked subjects and queued changes leave `LiveWakes` together. Each stream snapshots
 changed subjects, resync and shared-timer heartbeat intent separately. A private notice
 queued during account lookup may leave a stale wake after revocation, but only explicit
@@ -240,8 +255,9 @@ heartbeat intent emits a heartbeat; pending public changes, resync and timer int
 Ordinary public-only streams and heartbeats perform no principal lookup after admission.
 A route regression disables authentication after admission and verifies public ready,
 change and resync frames still arrive. A stream that loses
-all subjects stays open for opaque heartbeats. After a frame it holds
-`BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
+all subjects stays open for opaque heartbeats. After a data frame it holds
+`BATCH_SECONDS` before the next data frame so a burst of writes is one re-read; heartbeats
+remain independent of that one-shot batch wait. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
 runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the

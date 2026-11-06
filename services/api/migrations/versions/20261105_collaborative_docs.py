@@ -35,7 +35,13 @@ def upgrade() -> None:
     created_by TEXT NOT NULL, 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
     CONSTRAINT pk_doc_revisions PRIMARY KEY (id), 
-    CONSTRAINT uq_doc_revisions_page_id_id UNIQUE (page_id, id), 
+    CONSTRAINT uq_doc_revisions_page_id_id UNIQUE (page_id, id),
+    CONSTRAINT ck_doc_revisions_blocks_array CHECK (
+        jsonb_typeof(CAST(blocks AS jsonb)) = 'array'),
+    CONSTRAINT ck_doc_revisions_targets_array CHECK (
+        jsonb_typeof(CAST(targets AS jsonb)) = 'array'),
+    CONSTRAINT ck_doc_revisions_source_refs_array CHECK (
+        jsonb_typeof(CAST(source_refs AS jsonb)) = 'array'),
     CONSTRAINT fk_doc_revisions_page_id FOREIGN KEY(page_id) REFERENCES
 doc_pages (id),
     CONSTRAINT fk_doc_revisions_parent_id FOREIGN KEY(parent_id) REFERENCES
@@ -109,6 +115,8 @@ public, parent_id) REFERENCES doc_comments (page_id, revision_id, public, id),
     accepted_revision_id UUID, 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
     CONSTRAINT pk_doc_proposals PRIMARY KEY (id), 
+    CONSTRAINT ck_doc_proposals_blocks_array CHECK (
+        jsonb_typeof(CAST(blocks AS jsonb)) = 'array'),
     CONSTRAINT ck_doc_proposals_status CHECK (status IN ('pending', 'accepted',
 'rejected')),
     CONSTRAINT ck_doc_proposals_accepted_result CHECK (

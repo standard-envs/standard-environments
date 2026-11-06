@@ -25,6 +25,8 @@ API, reader, editor, seed import or published guides.
 `doc_pages` keeps separate draft and published revision pointers. Composite foreign keys
 require each pointer to name a revision of that same page. `doc_revisions` stores complete
 snapshots, including blocks, navigation metadata, search text and source references.
+The snapshot arrays and proposal blocks remain serialized text; database checks reject
+malformed JSON and non-array roots. Typed block validation belongs to the later API.
 Database triggers refuse updates and deletes of revisions and publication records.
 `doc_publications` records who published a revision and when, separately from its content.
 The published pointer also requires that record at commit. Its foreign key is deferred
@@ -69,6 +71,9 @@ Focused database tests cover this round trip, model/schema parity, immutable rec
 page and contribution revision ownership, publication autoflush, nested threads,
 proposal base kinds, accepted result/status coupling, rejection reasons and notification
 audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
+SQLAlchemy 2.0.52 recognizes a phantom `spac` token in the rejection regex during text
+construction, but PostgreSQL compilation has no bound parameters and fresh migrations
+execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Documentation API authorization and browser behavior belong to later rollout steps.
