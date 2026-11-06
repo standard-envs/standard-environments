@@ -1426,3 +1426,51 @@ async def test_committed_cancel_wins_listener_loss_on_last_attempt(
     streams = list_live_streams(Path(job.output_dir), job.job_id)
     assert len(streams) == 1
     assert streams[0].state is LiveStreamState.CANCELLED
+
+
+@pytest.mark.parametrize("replacement", ["owner", "status"])
+async def test_listener_loss_cannot_ack_a_stale_image_build(
+    session, users, tmp_path, monkeypatch, replacement
+) -> None:
+    """Listener loss leaves a replacement run or changed job state untouched."""
+    from ge_api.services.worker_wakes import WorkerWakesUnavailable
+
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    await session.commit()
+    claimed = await claim(session, kinds=[IMAGE_BUILD_KIND])
+    assert claimed is not None
+    await session.commit()
+    original_run = claimed.workflow_run_id
+    assert original_run is not None
+
+    async def compose(_spec, *, progress=None, wait_cancelled=None):
+        """Replace ownership or status before the listener-loss path refreshes."""
+        changes = (
+            {"workflow_run_id": "replacement-run"}
+            if replacement == "owner"
+            else {"status": RunStatus.PENDING}
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .values(**changes)
+        )
+        await session.commit()
+        raise WorkerWakesUnavailable("listener disconnected")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose)
+    service, _ = _service(session, tmp_path, max_attempts=1)
+    with pytest.raises(store.StaleRun):
+        await service.claim_and_launch(session, claimed_job=claimed)
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.workflow_run_id == (
+        "replacement-run" if replacement == "owner" else original_run
+    )
+    assert job.status is (
+        RunStatus.RUNNING if replacement == "owner" else RunStatus.PENDING
+    )
+    assert job.attempts == 1
+    assert job.last_error is None
+    assert row.status is ImageBuildStatus.PENDING
+    assert row.build_error is None
