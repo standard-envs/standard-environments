@@ -256,6 +256,8 @@ async def add_comment(
             raise HTTPException(422, "reply must belong to a root thread on this page")
         if not principal.is_admin and not parent.public:
             raise HTTPException(404, "documentation thread not found")
+        if view is not None and parent.public != (view == "published"):
+            raise HTTPException(409, "reply view must match its thread's audience")
         current = await thread_revision(session, page, current, parent.public)
         revision = await session.get(DocRevision, parent.revision_id)
         if revision is None:

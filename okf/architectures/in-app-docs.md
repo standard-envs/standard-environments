@@ -179,7 +179,8 @@ This is not a production or operating-system cold-cache measurement. In an earli
 A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. An
 operator can explicitly create a private root with `?view=draft`, even when draft and
 published revisions match; an omitted view keeps the existing revision-based audience.
-Readers cannot select the draft view. Explicit views require the matching current revision.
+Readers cannot select the draft view. Explicit views require the matching current revision;
+a reply with an explicitly mismatched thread audience is rejected rather than relabelled.
 Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
 audience. Reply and resolution responses preserve the thread's original revision while comparing anchors

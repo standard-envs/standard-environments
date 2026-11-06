@@ -19,7 +19,7 @@ async def test_explicit_draft_comment_is_private_when_pointers_match(client, use
     assert response.status_code == 200 and response.json()["public"] is False
     root = response.json()
     reply = await client.post(
-        path + "?view=published",
+        path + "?view=draft",
         headers=ADMIN,
         json={
             "revision_id": root["revision_id"],
@@ -33,7 +33,7 @@ async def test_explicit_draft_comment_is_private_when_pointers_match(client, use
     )
     assert public.status_code == 200 and public.json()["public"] is True
     public_reply = await client.post(
-        path + "?view=draft",
+        path + "?view=published",
         headers=ADMIN,
         json={
             "revision_id": public.json()["revision_id"],
@@ -162,3 +162,42 @@ async def test_document_collections_accept_postgres_bigint_offsets(
         assert response.json()["items"] == []
     overflow = await client.get(f"/docs/comments?offset={2**63}", headers=ADMIN)
     assert overflow.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("root_view", "reply_view"), [("draft", "published"), ("published", "draft")]
+)
+async def test_reply_rejects_explicit_audience_mismatch(
+    client, users, root_view, reply_view
+):
+    """An explicit reply view cannot silently change its inherited audience."""
+    page = await create(client)
+    await publish(client, page)
+    path = f"/docs/pages/{page['id']}/comments"
+    root = await client.post(
+        f"{path}?view={root_view}",
+        headers=ADMIN,
+        json={"revision_id": page["revision_id"], "body": "Root"},
+    )
+    assert root.status_code == 200
+    body = {
+        "revision_id": root.json()["revision_id"],
+        "parent_id": root.json()["id"],
+        "body": "Mismatched",
+    }
+    denied = await client.post(f"{path}?view={reply_view}", headers=ADMIN, json=body)
+    assert denied.status_code == 409
+    queue = (await client.get("/docs/comments", headers=ADMIN)).json()
+    assert [item["body"] for item in queue["items"]] == ["Root"]
+    matched = await client.post(
+        f"{path}?view={root_view}", headers=ADMIN, json={**body, "body": "Matched"}
+    )
+    assert matched.status_code == 200 and matched.json()["public"] is (
+        root_view == "published"
+    )
+    inherited = await client.post(
+        path, headers=ADMIN, json={**body, "body": "Inherited"}
+    )
+    assert inherited.status_code == 200 and inherited.json()["public"] is (
+        root_view == "published"
+    )
