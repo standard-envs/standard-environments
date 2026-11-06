@@ -111,6 +111,15 @@ async def readable_subjects(
     return frozenset(allowed)
 
 
+def privileged_subjects(subjects: Iterable[str]) -> frozenset[str]:
+    """Select owner and operator subjects from the shared registry."""
+    return frozenset(
+        subject
+        for subject in subjects
+        if LIVE_KINDS.get(subject.partition(":")[0]) in {"operator", "owner"}
+    )
+
+
 async def refresh_privileged_subjects(
     session: AsyncSession,
     principal: Principal,
@@ -118,11 +127,7 @@ async def refresh_privileged_subjects(
     resolve: Callable[[str], Awaitable[Principal | None]],
 ) -> frozenset[str] | None:
     """Revalidate privileged subjects on events; None revokes all subscriptions."""
-    privileged = frozenset(
-        subject
-        for subject in subjects
-        if LIVE_KINDS.get(subject.partition(":")[0]) in {"operator", "owner"}
-    )
+    privileged = privileged_subjects(subjects)
     if not privileged:
         return subjects
     current = await resolve(principal.user_id)

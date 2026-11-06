@@ -25,6 +25,10 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 
+class IdentityUnavailable(Exception):
+    """Identity verification cannot decide while a dependency is unavailable."""
+
+
 class Role(StrEnum):
     """The SPEC 6.2 identities, plus `dev`: a friend the owner lets operate GE.
 

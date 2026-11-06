@@ -21,7 +21,8 @@ it("follows declared targets only when opted in without cancelling their action"
   expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
   fireEvent.click(screen.getByText("Follow"));
   fireEvent.click(screen.getByText("Settings action"));
-  expect(screen.getByRole("status")).toHaveTextContent("credentials");
+  expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("settings");
   expect(push).toHaveBeenCalledWith("normal-action");
 });
 
@@ -41,7 +42,7 @@ it("uses a safe list destination when a context-dependent control is not mounted
   render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Docs"));
   fireEvent.click(screen.getByText("Show setup"));
-  expect(push).toHaveBeenCalledWith("/benchmarks");
+  expect(push).toHaveBeenCalledWith("/tasks");
   expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
 });
 
@@ -51,7 +52,7 @@ it("reveals the app when following a target from the narrow modal reader", /** R
   fireEvent.click(screen.getByText("Docs"));
   expect(screen.getByRole("status")).toHaveTextContent("benchmarks");
   fireEvent.click(screen.getByText("Show setup"));
-  expect(push).toHaveBeenCalledWith("/benchmarks");
+  expect(push).toHaveBeenCalledWith("/tasks");
   expect(screen.getByRole("status")).toHaveTextContent("closed");
 });
 
@@ -106,7 +107,8 @@ it("preserves a reader-selected passage during reveal focus and still follows la
   expect(screen.getByRole("status")).toHaveTextContent("results");
   expect(screen.getByTestId("passage")).toHaveTextContent("score");
   fireEvent.focusIn(screen.getByText("Settings action"));
-  expect(screen.getByRole("status")).toHaveTextContent("credentials");
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("settings");
 });
 
 it("keeps a contextual QA reveal pending until the actual conversation control mounts", /** Keeps a contextual QA reveal pending until the actual conversation control mounts. */ async () => {
@@ -167,7 +169,7 @@ it("prefers a mounted QA conversation over its generic task route on a fresh ope
 });
 
 it("uses the last focused run control when opening Docs from run setup", /** Uses the last focused run control when opening Docs from run setup. */ () => {
-  navigation.pathname = "/benchmarks/example"; window.history.replaceState(null, "", "/benchmarks/example");
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example");
   const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
   render(<DocsProvider><Workspace runOpen /></DocsProvider>);
   fireEvent.focusIn(screen.getByText("Judge setting"));
@@ -197,4 +199,62 @@ it("ignores a hidden contextual control and preserves an explicit guide", /** Ig
   fireEvent.click(screen.getByText("Docs"));
   expect(screen.getByTestId("context-target")).toHaveTextContent("tasks");
   rects.mockRestore();
+});
+
+it("does not follow incidental clicks on the workspace route wrapper", /** Preserve a chosen guide when an ordinary workspace control is used. */ () => {
+  render(<DocsProvider><div data-docs-workspace data-docs-target="benchmarks"><Workspace /><button>Unrelated action</button></div></DocsProvider>);
+  fireEvent.click(screen.getByText("Read score"));
+  fireEvent.click(screen.getByText("Follow"));
+  fireEvent.click(screen.getByText("Unrelated action"));
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("passage")).toHaveTextContent("score");
+});
+
+it("retains a followed control until the reader resolves its published binding", /** Retain a target selected before the lazy reader mounts. */ () => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example");
+  render(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  fireEvent.click(screen.getByText("Read score"));
+  fireEvent.click(screen.getByText("Follow"));
+  fireEvent.focusIn(screen.getByText("Judge setting"));
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("run-grading");
+});
+
+it("recognizes a visible QA conversation on its benchmark host", /** Resolve mounted context independently of its fallback route. */ () => {
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", navigation.pathname);
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("task-qa");
+  rects.mockRestore();
+});
+
+it("keeps a hidden QA reveal pending until its tab becomes visible", /** Do not consume a request on an invisible mounted conversation. */ async () => {
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", navigation.pathname);
+  const view = render(<DocsProvider><Workspace /><div hidden><div data-docs-target="task-qa" tabIndex={-1}>Hidden QA</div></div></DocsProvider>);
+  fireEvent.click(screen.getByText("Show QA"));
+  expect(screen.getByText("Hidden QA")).not.toHaveFocus();
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task");
+  view.rerender(<DocsProvider><Workspace /><div><div data-docs-target="task-qa" tabIndex={-1}>Hidden QA</div></div></DocsProvider>);
+  await waitFor(/** Wait until the visible conversation receives focus. */ () => expect(screen.getByText("Hidden QA")).toHaveFocus());
+});
+
+it("routes an unavailable run setup to the task workbench entry", /** Use a destination whose detail pages can contain the control. */ () => {
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(push).toHaveBeenCalledWith("/tasks");
+});
+
+it("reveals a mounted control under the temporarily inert mobile workspace", /** Ignore the modal's temporary workspace inertness when locating its target. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Provide the narrow-screen breakpoint. */ () => ({ matches: true })));
+  /** Mirror the dock's temporary inert workspace while the modal is open. */
+  function MobileWorkspace() {
+    const docs = useDocs();
+    return <><button onClick={/** Open the documentation modal. */ () => docs.setOpen(true)}>Open</button><button onClick={/** Reveal the mounted settings control. */ () => docs.showInApp("settings")}>Reveal</button><div data-docs-workspace inert={docs.open ? true : undefined}><button data-docs-target="settings">Settings target</button></div></>;
+  }
+  render(<DocsProvider><MobileWorkspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Open"));
+  fireEvent.click(screen.getByText("Reveal"));
+  expect(push).not.toHaveBeenCalled();
+  await waitFor(/** Wait for focus after the workspace leaves inert mode. */ () => expect(screen.getByText("Settings target")).toHaveFocus());
 });

@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-write-perf"
+  at: "2026-11-06T01:10:59Z"
+  kind: reread
+  status: pass
+  method: "Measured before and candidate comment creation on a 239,893-byte 100-block revision using six warm HTTP writes per shape; reverted the candidate below the 30 percent target."
+  details: "Retained the existing creation path after measuring 10.1 percent page-level and 1.5 percent anchored median improvements locally."

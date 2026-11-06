@@ -7,13 +7,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { docsKeys, docsPageSummarySchema, docsRequest, fetchDocsPage, fetchDocsPages, type DocsBlock, type DocsInline, type DocsPageSummary, type DocsView } from "@/data/docs-client";
+import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
-import { DOCS_TARGETS } from "@/lib/docs-targets";
+import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
-import { DocsBlocks } from "./docs-blocks";
-import { z } from "zod";
+import { DocsBlocks, docsInlineText } from "./docs-blocks";
 import styles from "./docs-reader.module.css";
 
 /** Fetch the complete hierarchy through bounded pages rather than truncating the tree. */
@@ -28,14 +27,14 @@ export async function fetchDocsTree(view: DocsView, signal?: AbortSignal): Promi
   }
 }
 
-/** Read nested inline text for section names and quote offsets. */
-function inlineText(content: DocsInline[]): string {
-  return content.map(/** Read each inline span and its nested text. */ (item) => item.text ?? inlineText(item.content ?? [])).join("");
+/** Flatten the block hierarchy once for section navigation. */
+function docsOutline(blocks: DocsBlock[]): DocsBlock[] {
+  return blocks.flatMap(/** Include each block and its descendants. */ (block) => [block, ...docsOutline(block.children ?? [])]);
 }
 
-/** Flatten the block hierarchy once for section navigation. */
-export function docsOutline(blocks: DocsBlock[]): DocsBlock[] {
-  return blocks.flatMap(/** Include each block and its descendants. */ (block) => [block, ...docsOutline(block.children ?? [])]);
+/** Preserve browser behavior for modified or non-primary link clicks. */
+function ordinaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+  return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
 /** Render hierarchical documentation links within the reader. */
@@ -48,7 +47,7 @@ function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; sel
         .sort(/** Order sibling pages by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => <li key={page.id}>
           <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={selected === page.slug ? "page" : undefined}
             className={`block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
-            onClick={/** Select this page without leaving the app. */ (event) => { event.preventDefault(); onSelect(page.slug); }}>{page.title}</Link>
+            onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); onSelect(page.slug); } }}>{page.title}</Link>
           {pages.some(/** Detect whether this page has children. */ (item) => item.parent_id === page.id) && subtree(page.id, new Set([...ancestors, page.id]))}
         </li>)}
     </ul>;
@@ -57,7 +56,7 @@ function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; sel
 }
 
 /** Read published guides with direct section links. */
-export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
+export function DocsReader({ slug }: { slug?: string }) {
   const docs = useDocs();
   const pathname = usePathname();
   const { identity, capabilities } = useIdentity();
@@ -67,7 +66,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
-  const pendingTarget = useRef<{ key: string; source: string; arrived: boolean } | undefined>(undefined);
+  const scrolledSlug = useRef<string | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
   useLiveSubjects(["docs"], treeKey);
@@ -81,47 +80,58 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const searchKey = ["docs", "search", search, identity.userId];
   const results = useQuery({
     queryKey: searchKey, enabled: Boolean(search),
-    queryFn: /** Read matching documentation search results. */ async ({ signal }) => z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(search)}&limit=100`, { signal })),
+    queryFn: /** Read matching documentation search results. */ async ({ signal }) => searchDocs(search, signal),
   });
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
-    pendingTarget.current = undefined;
+    if (nextSlug === docs.slug && blockId && blockId === docs.blockId) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     if (docs.follow) {
       const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
       const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
       const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
-      if (target) docs.showInApp(target.key);
+      const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
+      if (registered) docs.showInApp(registered.key);
     }
   }
-  /** Resolve a followed control after published bindings load. */
+  /** Resolve followed and opening contexts only from published bindings. */
   useEffect(/** Follow the latest app target after bindings load. */ () => {
-    /** Select the guide bound to the most recently followed control. */
-    function resolveTarget() {
-      const pending = pendingTarget.current;
-      const binding = pending && DOCS_TARGETS.find(/** Find the registered documentation target. */ (target) => target.key === pending.key);
-      if (pending && binding) {
-        const inDestination = pathname === binding.href || pathname.startsWith(`${binding.href}/`);
-        if (!inDestination && (pending.arrived || pathname !== pending.source)) pendingTarget.current = undefined;
-        else if (inDestination) pending.arrived = true;
-      }
-      const key = pendingTarget.current?.key ?? docs.contextTarget;
-      if (!key) return;
-      const targetPage = tree.data?.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
-      const target = targetPage?.targets.find(/** Find this page’s binding for the target. */ (item) => item.key === key);
-      if (!targetPage || !target) return;
-      pendingTarget.current = undefined;
-      docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
-    }
-    const listener = /** Record the newly followed documentation target. */ (event: Event) => { pendingTarget.current = { key: (event as CustomEvent<string>).detail, source: window.location.pathname, arrived: false }; resolveTarget(); };
-    resolveTarget(); window.addEventListener("ge:docs-target", listener);
-    return /** Remove the registered event listener. */ () => window.removeEventListener("ge:docs-target", listener);
+    const pending = docs.followedTarget;
+    if (pending && !docsTargetHostsPath(pending.key, pathname) && (pending.arrived || pathname !== pending.source)) return;
+    const key = pending?.key ?? docs.contextTarget;
+    if (!key || !tree.data) return;
+    const targetPage = tree.data.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
+    const target = targetPage?.targets.find(/** Find this page's binding for the target. */ (item) => item.key === key);
+    if (pending) docs.clearFollowedTarget();
+    if (targetPage && target) docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
   }, [docs, pathname, tree.data]);
-  /** Scroll only the documentation passage, leaving the app pane in place. */
-  useEffect(/** Scroll the selected documentation passage into view. */ () => {
+  /** Reveal a passage in the documentation pane. */
+  function scrollToBlock(id: string) {
+    Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  /** Handle ordinary links to published guides without remounting the workspace. */
+  function followArticleLink(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!anchor || !article.current?.contains(anchor) || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
+    const url = new URL(anchor.href, window.location.href);
+    const match = url.pathname.match(/^\/docs\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/);
+    if (url.origin !== window.location.origin || !match) return;
+    let blockId = url.searchParams.get("docsBlock") || undefined;
+    try { if (url.hash) blockId = decodeURIComponent(url.hash.slice(1)); } catch { return; }
+    event.preventDefault();
+    select(match[1]!, blockId);
+  }
+  useEffect(/** Reveal the selected passage or reset a newly selected guide. */ () => {
+    if (!page.data) return;
     const id = docs.slug === selectedSlug ? docs.blockId : undefined;
-    if (id) Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (id) scrollToBlock(id);
+    else if (scrolledSlug.current !== selectedSlug) {
+      const container = article.current?.closest<HTMLElement>("[data-docs-scroll]");
+      if (container) container.scrollTop = 0;
+    }
+    scrolledSlug.current = selectedSlug;
   }, [docs.blockId, docs.slug, page.data, selectedSlug]);
   const headings = docsOutline(page.data?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
   return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
@@ -147,8 +157,8 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
         <div className={styles.tree}>
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
-        {tree.data && <DocsTree pages={tree.data} selected={selectedSlug} onSelect={select} />}
-        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={/** Select this guide without leaving the app. */ (event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
+        {tree.data && <DocsTree pages={tree.data} selected={page.data?.slug ?? selectedSlug} onSelect={select} />}
+        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(page.data!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
         {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
           <Link className="block text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>
           <button type="button" aria-expanded={showDrafts} className="mt-3 text-muted hover:text-accent" onClick={/** Toggle the private draft list. */ () => setShowDrafts(!showDrafts)}>Drafts</button>
@@ -171,10 +181,10 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
             {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(page.data.id)}/edit`}>Edit draft</Link>}
           </div></header>
-          <div ref={article}><DocsBlocks blocks={page.data.blocks} /></div>
+          <div ref={article} onClick={followArticleLink}><DocsBlocks blocks={page.data.blocks} /></div>
           {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map(/** Offer a button to reveal this app target. */ (target) => {
             const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
-            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(target.key)}>Show {registered.label} in app</Button>;
+            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
           })}</div>}
         </div>}
     </div></section>

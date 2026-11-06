@@ -132,4 +132,44 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     render(<DocsBlocks blocks={[{ id: "links", type: "paragraph", content: valid.map(/** Make one safe link per destination. */ (href, index) => ({ type: "link", href, content: [{ type: "text", text: `valid-${index}` }] })) }]} />);
     valid.forEach(/** Compare each rendered link to its destination. */ (href, index) => expect(screen.getByRole("link", { name: `valid-${index}` })).toHaveAttribute("href", href));
   });
+  it("preserves line breaks in headings, lists, quotes and tables", /** Check common text blocks inherit preserved whitespace. */ () => {
+    const text = [{ type: "text", text: "First line\nSecond line" }];
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "heading", type: "heading", content: text }, { id: "list", type: "bulletListItem", content: text },
+      { id: "quote", type: "quote", content: text }, { id: "table", type: "table", content: { type: "tableContent", rows: [{ cells: [text] }] } },
+    ]} />);
+    expect(container.querySelector(".docs-blocks")).toHaveClass("whitespace-pre-wrap");
+    for (const id of ["heading", "list", "quote", "table"]) expect(container.querySelector(`#${id}`)?.textContent).toContain("First line\nSecond line");
+  });
+  it("exposes consecutive numbered and bullet blocks as accessible lists", /** Check list grouping and ordered values remain meaningful. */ () => {
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "one", type: "numberedListItem", props: { start: 5 }, content: [{ type: "text", text: "First" }] },
+      { id: "two", type: "numberedListItem", content: [{ type: "text", text: "Second" }] },
+      { id: "stop", type: "paragraph", content: [{ type: "text", text: "Break" }] },
+      { id: "bullet", type: "bulletListItem", content: [{ type: "text", text: "Bullet" }] },
+    ]} />);
+    const lists = screen.getAllByRole("list");
+    expect(lists).toHaveLength(2);
+    expect(lists[0].tagName).toBe("OL"); expect(lists[1].tagName).toBe("UL");
+    expect(within(lists[0]).getAllByRole("listitem")).toHaveLength(2);
+    expect(container.querySelector("#one")?.closest("li")).toHaveAttribute("value", "5");
+    expect(container.querySelector("#two")?.closest("li")).toHaveAttribute("value", "6");
+    expect(within(lists[0]).getByText("5.")).not.toHaveAttribute("aria-hidden", "true");
+  });
+  it("renders an authenticated link instead of downloading a disabled preview", /** Check image link-only mode retains its caption. */ () => {
+    const hash = "a".repeat(64);
+    render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${hash}`, name: "Diagram image", caption: "A diagram", showPreview: false } }]} />);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Diagram image" })).toHaveAttribute("href", `/api/ge/docs/images/${hash}`);
+    expect(screen.getByText("A diagram")).toBeVisible();
+  });
+  it("retains the longer rowspan after an overlapping local-preview span", /** Check an invalid overlap cannot free a still-occupied header column early. */ () => {
+    render(<DocsBlocks blocks={[{ id: "table", type: "table", content: { type: "tableContent", headerCols: 2, rows: [
+      { cells: [[{ type: "text", text: "First" }], { type: "tableCell", props: { rowspan: 3 }, content: [{ type: "text", text: "Long span" }] }] },
+      { cells: [{ type: "tableCell", props: { colspan: 2 }, content: [{ type: "text", text: "Overlap" }] }] },
+      { cells: [[{ type: "text", text: "Next header" }], [{ type: "text", text: "Next data" }]] },
+    ] } }]} />);
+    expect(screen.getByRole("rowheader", { name: "Next header" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Next data" })).toBeInTheDocument();
+  });
 });
