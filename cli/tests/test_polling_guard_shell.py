@@ -433,3 +433,45 @@ def test_docker_heredoc_data_is_not_a_run_script():
     """A RUN command feeding cat keeps its heredoc body as data."""
     source = "FROM base\nRUN cat <<EOF\nRUN while :; do sleep 1; done\nEOF\n"
     assert not docker_shell_sites("images/example.Dockerfile", source)
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("(( flags << shift ))\nwhile :; do sleep 1; done\n", 1),
+        ("for ((i=1; i<(1<<n); i++)); do :; done\nwhile :; do sleep 1; done\n", 1),
+        ("while ready && sleep 1; do :; done", 1),
+        ("while true; sleep 1; do :; done", 1),
+        ("while sleep 1; \\\n do :; done", 1),
+        ("while :; do ! sleep 1; done", 1),
+        ("while :; do 'sleep' 1; done", 1),
+        ('while :; do "/bin/sleep" 1; done', 1),
+        ("while :; do echo 'sleep'; done", 0),
+        ("pause() { sleep 1; }; while ready; do pause; done", 1),
+        ("while read x; do function later { sleep 1; }; done", 0),
+        ("bash <<'EOF'\nwhile :; do sleep 1; done\nEOF\n", 1),
+    ],
+)
+def test_reviewed_shell_literal_forms(source, count):
+    """Recognize executable literal forms without treating arguments as commands."""
+    assert sum(shell_sites("infra/example.sh", source).values()) == count
+
+
+def test_docker_continued_comments_preserve_instruction():
+    """Docker removes standalone comments before joining continued instructions."""
+    source = "RUN while :; do \\\n# comment\n sleep 1; done\n"
+    assert sum(docker_shell_sites("images/Dockerfile", source).values()) == 1
+
+
+def test_docker_run_options_before_executable_heredoc():
+    """BuildKit options do not turn a bare RUN heredoc into command input."""
+    source = (
+        "RUN --mount=type=cache,target=/tmp <<EOF\nwhile :; do sleep 1; done\nEOF\n"
+    )
+    assert sum(docker_shell_sites("images/Dockerfile", source).values()) == 1
+
+
+def test_jsx_text_is_not_an_embedded_shell_template():
+    """Rendered JSX text does not execute as a JavaScript template."""
+    source = "<p>`while :; do sleep 1; done`</p>"
+    assert not scan_shell("web/example.tsx", source)

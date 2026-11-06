@@ -291,7 +291,6 @@ def test_python_inventory_cli_check_exit_status(tmp_path):
         "scripts/polling_guard/common.py",
         "scripts/polling_guard/javascript.py",
         "scripts/polling_guard/python.py",
-        "scripts/polling_guard/javascript.py",
         "scripts/polling_guard/shell.py",
     ):
         target = tmp_path / name

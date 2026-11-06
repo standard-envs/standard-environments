@@ -24,9 +24,6 @@ candidates, or choose `--language javascript` for JavaScript, TypeScript and Ast
 Omit `--inventory` to compare the selected language with the ledger. The explicit
 language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
-Equal-count wait changes within an owner require implementation review; the
-counter does not distinguish individual occurrences.
-
 The ledger compares aggregate counts by path, recognized owner and kind. A
 same-owner, same-count replacement or interval-value edit still needs code review.
 
@@ -77,8 +74,10 @@ literals with an embedded-shell owner, excluding comments and Astro HTML text.
 Python/JavaScript language selections keep their own syntax candidates separate.
 Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
 command substitutions retain their executable loops. Here-document bodies with
-literal identifier delimiters are data, except `$()` expansions in unquoted bodies.
-Backtick expansions and other delimiter forms require manual review.
+literal identifier delimiters are data, except `$()` expansions in unquoted bodies
+and bodies directly passed to literal `sh` or `bash` commands. Direct local helper
+calls from loops include their waits under the helper owner; indirect call chains,
+dynamic command names, backtick expansions and other delimiters require manual review.
 Shell commands fed to another program through a Docker heredoc remain data.
-The Docker instruction is removed before its shell prefix is scanned.
+Docker instruction options and continued comment lines follow the instruction parser.
 Decoded TOML/YAML commands and deployment schedules arrive with the configuration stage.
