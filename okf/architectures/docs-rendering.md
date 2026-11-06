@@ -38,7 +38,8 @@ invalid diagrams retain their source as a readable fallback.
 
 The app header opens a resizable documentation pane beside the mounted app.
 Narrow screens use a modal reader, make the app header and workspace inert,
-and suspend the command palette. Focus wraps among visible modal controls.
+and suspend the command palette. Focus wraps among visible modal controls,
+including disclosure summaries.
 Navigation starts open and its manual collapse state is saved locally. Search,
 hierarchy, section links and ordinary inline guide links remain in the pane;
 modified link clicks retain browser behavior and section links preserve the current
@@ -48,10 +49,12 @@ current guide in the tree. Switching guides returns the reader
 to the title unless a passage is selected; selecting a nested passage opens its
 parent disclosures. Explicit missing guides show an
 error and an unspecified entry selects an available guide, retaining it through
-hierarchy reordering while it remains published. Search accepts 2 to
+hierarchy reordering while it remains published. Definitive access errors hide
+stale cached content. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments; choosing a different
-guide clears an inherited fragment. The reader uses its
+guide clears an inherited fragment; app navigation retains a selected guide in
+the URL. The reader uses its
 own paper palette and receives published live updates.
 
 ## Following app context
@@ -63,10 +66,12 @@ Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. Incidental clicks on the workspace
 wrapper do not select a target. A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
-setup falls back to Tasks; Task QA falls back to the benchmark library and
+setup falls back to Tasks, including from the benchmark builder; Task QA falls
+back to the benchmark library and
 appears on custom benchmark details. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens the reader closes before showing the app, and
 any pending reveal guidance remains visible above the workspace. Manual selections
-add browser history entries; automatic following replaces them.
+add browser history entries; automatic following replaces them. Disabling Follow
+cancels its pending reveals but keeps explicitly requested reveals.

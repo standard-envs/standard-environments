@@ -11,9 +11,9 @@ export const DOCS_TARGETS = [
   { key: "review", label: "Human review", href: "/review", slug: "results" },
   { key: "registry", label: "Registry", href: "/registry", slug: "getting-started" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "task-qa", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
-  { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
-  { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
-  { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
 
 export type DocsTargetKey = (typeof DOCS_TARGETS)[number]["key"];
@@ -27,6 +27,8 @@ export function docsRouteTarget(pathname: string) {
 export function docsTargetHostsPath(key: string, pathname: string): boolean {
   const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
   if (!target) return false;
+  const excluded: readonly string[] = "excludedPaths" in target ? target.excludedPaths : [];
+  if (excluded.some(/** Reject paths outside this target’s host family. */ (path) => pathname === path || pathname.startsWith(`${path}/`))) return false;
   const paths: readonly string[] = "hostPaths" in target ? target.hostPaths : [target.href];
   return paths.some(/** Match a host route and its detail pages. */ (path) => pathname === path || pathname.startsWith(`${path}/`));
 }

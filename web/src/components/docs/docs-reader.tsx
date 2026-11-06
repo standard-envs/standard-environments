@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
 import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
@@ -84,6 +85,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);
+  const pageData = page.error instanceof ApiRequestError && [401, 403, 404].includes(page.error.status) ? undefined : page.data;
   const searchKey = ["docs", "search", search, identity.userId];
   const results = useQuery({
     queryKey: searchKey, enabled: Boolean(search),
@@ -92,14 +94,14 @@ export function DocsReader({ slug }: { slug?: string }) {
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
-    if (blockId && (nextSlug === selectedSlug || nextSlug === page.data?.slug)) scrollToBlock(blockId);
+    if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     if (docs.follow) {
-      const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
+      const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (pageData?.slug === nextSlug ? pageData : undefined);
       const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
       const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
       const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-      if (registered) docs.showInApp(registered.key);
+      if (registered) docs.showInApp(registered.key, "automatic");
     }
   }
   /** Resolve followed and opening contexts only from published bindings. */
@@ -135,7 +137,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     select(match[1]!, blockId);
   }
   useEffect(/** Reveal the selected passage or reset a newly selected guide. */ () => {
-    if (!page.data) return;
+    if (!pageData) return;
     const id = docs.slug === selectedSlug ? docs.blockId : undefined;
     if (id) scrollToBlock(id);
     else if (scrolledSlug.current !== selectedSlug) {
@@ -143,14 +145,14 @@ export function DocsReader({ slug }: { slug?: string }) {
       if (container) container.scrollTop = 0;
     }
     scrolledSlug.current = selectedSlug;
-  }, [docs.blockId, docs.slug, page.data, selectedSlug]);
+  }, [docs.blockId, docs.slug, pageData, selectedSlug]);
   /** Preserve the current app view in a shareable section link. */
   function sectionHref(pageSlug: string, blockId: string) {
     const params = new URLSearchParams(appSearch.toString());
     params.set("docs", pageSlug); params.set("docsBlock", blockId);
     return `?${params}`;
   }
-  const headings = docsOutline(page.data?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
+  const headings = docsOutline(pageData?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
   return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
     <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
       <button type="button" className={`${styles.collapseButton} rounded p-1.5 hover:bg-elev`} aria-label={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} title={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} aria-expanded={!navigationCollapsed} aria-controls="docs-guide-navigation" onClick={/** Toggle and remember the navigation state. */ () => { const next = !navigationCollapsed; setNavigationCollapsed(next); try { localStorage.setItem("ge.docs.navigationCollapsed", String(next)); } catch { /* Navigation still works without storage. */ } }}>
@@ -174,8 +176,8 @@ export function DocsReader({ slug }: { slug?: string }) {
         <div className={styles.tree}>
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
-        {tree.data && <DocsTree pages={tree.data} selected={page.data?.slug ?? selectedSlug} onSelect={select} />}
-        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(page.data!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(page.data!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
+        {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} onSelect={select} />}
+        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(pageData!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(pageData!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
         {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
           <Link className="block text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>
           <button type="button" aria-expanded={showDrafts} className="mt-3 text-muted hover:text-accent" onClick={/** Toggle the private draft list. */ () => setShowDrafts(!showDrafts)}>Drafts</button>
@@ -194,12 +196,12 @@ export function DocsReader({ slug }: { slug?: string }) {
         {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
         {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
         {!selectedSlug && tree.isSuccess && <p className="text-sm text-muted">No documentation has been published yet.</p>}
-        {page.data && <div key={page.data.id} className="space-y-4">
-          <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
-            {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(page.data.id)}/edit`}>Edit draft</Link>}
+        {pageData && <div key={pageData.id} className="space-y-4">
+          <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{pageData.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(pageData.updated_at).toLocaleDateString()}</p>
+            {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(pageData.id)}/edit`}>Edit draft</Link>}
           </div></header>
-          <div ref={article} onClick={followArticleLink}><DocsBlocks blocks={page.data.blocks} /></div>
-          {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map(/** Offer a button to reveal this app target. */ (target) => {
+          <div ref={article} onClick={followArticleLink}><DocsBlocks blocks={pageData.blocks} /></div>
+          {pageData.targets.length > 0 && <div className="flex flex-wrap gap-2">{pageData.targets.map(/** Offer a button to reveal this app target. */ (target) => {
             const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
             return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
           })}</div>}
