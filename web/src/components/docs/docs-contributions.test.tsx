@@ -264,6 +264,22 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(screen.getByLabelText("Comment on this page")).toHaveValue("Newer comment");
   });
 
+  it("requires review before rebasing an unfinished suggestion", /** Keep the revision the contributor actually edited. */ async () => {
+    const { client, rerender } = mount(<DocsProposalForm page={page()} blockId="section" />);
+    fireEvent.click(screen.getByText("Suggest a change or new page"));
+    fireEvent.change(screen.getByLabelText("Suggestion type"), { target: { value: "replace" } });
+    fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "My proposed replacement" } });
+    rerender(<QueryClientProvider client={client}><DocsProposalForm page={page("revision-newer")} blockId="section" /></QueryClientProvider>);
+    expect(await screen.findByText(/guide changed since you started/i)).toBeVisible();
+    expect(screen.getByLabelText("Suggested text")).toHaveValue("My proposed replacement");
+    expect(screen.getByRole("button", { name: "Submit suggestion" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Use current revision" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit suggestion" }));
+    await waitFor(/** Wait for the reviewed suggestion to be sent. */ () => expect(state.request).toHaveBeenCalledWith("/proposals", expect.objectContaining({ method: "POST" })));
+    const posted = state.request.mock.calls.find(/** Find the suggestion write. */ (call) => call[1]?.method === "POST");
+    expect(JSON.parse(posted![1].body).base_revision_id).toBe("revision-newer");
+  });
+
   it("keeps newer suggestion text when an earlier submission finishes", /** Preserve a draft entered while a suggestion is posting. */ async () => {
     let finish: (value: unknown) => void = /** Hold the pending suggestion response. */ () => {};
     state.request.mockImplementation(/** Hold only suggestion writes open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
