@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from ge_core.credentials.usage import (
+    _MAX_CURRENCY,
     _MAX_LIMIT_NAME,
     _MAX_NAMED_LIMITS,
     _MAX_USAGE_BODY_BYTES,
@@ -944,6 +945,16 @@ def test_a_huge_balance_is_not_formatted() -> None:
         }
     )
     assert read.balance is None
+
+
+def test_a_long_provider_currency_is_not_copied() -> None:
+    """A currency string past a short code is not copied into the response."""
+    read = parse_cheaperinference_balance(
+        {"available_usd": "1.25", "currency": "U" * (_MAX_CURRENCY + 1)}
+    )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.balance is None
+    assert "U" * (_MAX_CURRENCY + 1) not in str(read)
 
 
 def test_a_scaled_zero_balance_is_zero() -> None:

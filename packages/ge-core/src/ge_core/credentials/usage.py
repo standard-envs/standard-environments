@@ -212,12 +212,28 @@ def _plain_amount(value: object) -> Decimal | None:
     return _displayable(amount)
 
 
-def _money_balance(value: object, currency: object, label: str) -> UsageBalance | None:
-    """One money chip, dropped when the amount is not a number."""
-    amount = _plain_amount(value)
-    if amount is None:
+#: A currency chip is a short code. A longer provider string is not copied.
+_MAX_CURRENCY = 8
+
+
+def _currency(value: object, *, default: str | None = "USD") -> str | None:
+    """A short currency code, or None when the provider string is not one."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if not isinstance(value, str):
         return None
-    code = currency if isinstance(currency, str) and currency else "USD"
+    code = value.strip()
+    if len(code) > _MAX_CURRENCY or not code.isascii() or not code.isalnum():
+        return None
+    return code
+
+
+def _money_balance(value: object, currency: object, label: str) -> UsageBalance | None:
+    """One money chip, dropped when the amount or the currency is not usable."""
+    amount = _plain_amount(value)
+    code = _currency(currency)
+    if amount is None or code is None:
+        return None
     return UsageBalance(_money(amount), code, label)
 
 
@@ -338,9 +354,9 @@ def parse_deepseek_balance(body: object) -> UsageRead:
     if not isinstance(infos, list) or not infos or not isinstance(infos[0], Mapping):
         return _unavailable("unexpected usage response")
     info = infos[0]
-    currency = info.get("currency")
+    code = _currency(info.get("currency"), default=None)
     total = info.get("total_balance")
-    if not isinstance(currency, str) or not currency or not isinstance(total, str):
+    if code is None or not isinstance(total, str):
         return _unavailable("unexpected usage response")
     try:
         amount = Decimal(total)
@@ -357,7 +373,7 @@ def parse_deepseek_balance(body: object) -> UsageRead:
     return UsageRead(
         UsageStatus.OK,
         detail,
-        balance=UsageBalance(_money(shown), currency, "balance"),
+        balance=UsageBalance(_money(shown), code, "balance"),
     )
 
 
