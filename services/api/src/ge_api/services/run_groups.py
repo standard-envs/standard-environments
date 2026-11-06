@@ -2160,6 +2160,11 @@ async def _run_group_reads(
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
         .outerjoin(trial_summaries, trial_summaries.c.job_id == lineage_jobs.c.job_id)
         .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
+        # Lists built from these rows are digested into the stored row, so their order
+        # cannot follow the query plan.
+        .order_by(
+            lineage_jobs.c.group_id, lineage_jobs.c.task_id, lineage_jobs.c.job_id
+        )
     )
     # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
     # Materialization computes it once before the outcome count consumes it.
@@ -2215,7 +2220,14 @@ async def _run_group_reads(
                     trial_outcomes.c.no_answer.is_(True),
                 )
             ),
-        ).group_by(
+        )
+        .group_by(
+            trial_outcomes.c.group_id,
+            trial_outcomes.c.task_id,
+            trial_outcomes.c.job_id,
+        )
+        # A child's void trials join across its jobs in this order (see retained_jobs).
+        .order_by(
             trial_outcomes.c.group_id,
             trial_outcomes.c.task_id,
             trial_outcomes.c.job_id,
