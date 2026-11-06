@@ -345,3 +345,94 @@
   status: unknown
   method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
   details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:39:44Z"
+  kind: reread
+  status: pass
+  method: "Read the listing route paragraph and the refresh paragraph against custom-benchmark-detail.tsx (the listed menu items), benchmark_publishing.set_listed, public_benchmarks.refresh_listed (with_for_update key_share) and cli._refresh_asked_listings; the rest of the note was not re-read."
+  details: "Review round 10: a listed benchmark's menu offers Refresh public page, which re-lists to ask another refresh; the pass lock is FOR NO KEY UPDATE so the status trigger's first status insert does not wait on it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:19Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild pass paragraph ending at line 838 against analyze_rebuild.py and public_benchmarks.refresh_listed; it points to the listing paragraph for the refresh, which this round updated. The rest of the note was not re-read."
+  details: "Review round 10: refresh_listed's lock is FOR NO KEY UPDATE; the pass order this paragraph states is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."

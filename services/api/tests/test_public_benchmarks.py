@@ -333,6 +333,50 @@ async def test_two_passes_of_one_listing_commit_in_read_order(
     assert [task["title"] for task in stored] == ["First change", "Second change"]
 
 
+async def test_a_held_pass_leaves_the_status_trigger_free(isolated_engine, monkeypatch):
+    """Greptile, PR 1529: a pass's listing lock leaves the part's key check free, so the
+    status trigger inserting the first status part never waits on the pass."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, benchmark, *_ = await _listed(seed)
+        await seed.commit()
+    flip = sa.text(
+        "UPDATE analyze_model_stats SET scores_updating = :flag"
+        " WHERE settings_id = :settings"
+    )
+    gone = sa.text(
+        "DELETE FROM public_benchmark_parts"
+        " WHERE listing_id = :listing AND part = 'status'"
+    )
+    async with factory() as reset:
+        await reset.execute(flip, {"flag": False, "settings": listing.settings_id})
+        await reset.execute(gone, {"listing": listing.listing_id})
+        await reset.commit()
+    held, release = asyncio.Event(), asyncio.Event()
+    refresh = public_benchmarks.refresh_listing
+
+    async def waits(session, mine):
+        """The pass, held once it holds the listing lock."""
+        held.set()
+        await release.wait()
+        return await refresh(session, mine)
+
+    monkeypatch.setattr(public_benchmarks, "refresh_listing", waits)
+    passing = asyncio.create_task(refresh_listed(factory, benchmark.benchmark_id))
+    await held.wait()
+    try:
+        async with factory() as flipper:
+            await flipper.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            await flipper.execute(flip, {"flag": True, "settings": listing.settings_id})
+            await flipper.commit()
+    finally:
+        release.set()
+        await passing
+    async with factory() as reader:
+        assert (await _parts(reader, listing))["status"] == {"updating": True}
+
+
 def _expire(session, kind) -> None:
     """Drop the cached rows of *kind* a raw statement changed, as a fresh pass reads."""
     for row in list(session.identity_map.values()):

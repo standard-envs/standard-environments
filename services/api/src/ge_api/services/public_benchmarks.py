@@ -563,12 +563,12 @@ async def refresh_listed(
     """Refresh a benchmark's listing, if it has one, in its own transaction; a failure
     raises for the pass's retry and leaves `refreshed_at` stale for the admin to see."""
     async with sessions() as session, session.begin():
-        # Locked before any read, so two passes of one listing (the worker's and a CLI
-        # command's) run in turn and the later one builds on what the first committed.
+        # Locked before any read, so two passes of one listing run in turn; NO KEY keeps
+        # the key check free for the status trigger's insert of the first status part.
         listing = await session.scalar(
             sa.select(PublicBenchmark)
             .where(PublicBenchmark.benchmark_id == benchmark_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         if listing is not None:
             await refresh_listing(session, listing)

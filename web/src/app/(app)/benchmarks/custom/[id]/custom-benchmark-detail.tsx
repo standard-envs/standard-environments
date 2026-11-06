@@ -306,9 +306,13 @@ function CustomBenchmarkDetailView({
                         : { label: "Publish to Community", disabled: archived, onSelect: () => void publish(true) }]
                     : []),
                   ...(mayPublish && published
-                    ? [listed
-                        ? { label: "Remove from public site", onSelect: () => void list(false) }
-                        : { label: "List on public site", disabled: archived, onSelect: () => void list(true) }]
+                    ? listed
+                      ? [
+                          // Listing again asks for another refresh: the retry for one that never ran.
+                          { label: "Refresh public page", onSelect: () => void list(true) },
+                          { label: "Remove from public site", onSelect: () => void list(false) },
+                        ]
+                      : [{ label: "List on public site", disabled: archived, onSelect: () => void list(true) }]
                     : []),
                   ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
                   ...(editable

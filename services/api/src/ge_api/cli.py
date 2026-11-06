@@ -5265,7 +5265,8 @@ async def _refresh_asked_listings() -> None:
             # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:
             # this recovers as every lost ask does (set_listed); the warning says how.
             logging.getLogger(__name__).warning(
-                "listing refresh for benchmark %s failed (press List to retry): %s",
+                "listing refresh for benchmark %s failed"
+                " (Refresh public page retries): %s",
                 owner,
                 exc,
             )

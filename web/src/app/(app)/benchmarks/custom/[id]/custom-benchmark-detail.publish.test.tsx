@@ -106,6 +106,21 @@ it("shows a listed benchmark's last refresh, so a stuck one is visible", async (
   await waitFor(() => expect(list).toHaveBeenCalledWith(BENCHMARK_ID, false));
 });
 
+it("lets an admin ask a listed benchmark's page for another refresh", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true,
+    listedAt: "2026-11-06T12:00:00Z", listingRefreshedAt: null });
+  const list = vi.spyOn(customBenchmarksApi, "setBenchmarkListed")
+    .mockResolvedValue(customBenchmark({ ...PUBLISHED, locked: false, listedAt: "2026-11-06T12:00:00Z" }));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Refresh public page" }));
+
+  await waitFor(() => expect(list).toHaveBeenCalledWith(BENCHMARK_ID, true));
+});
+
 it("says a new listing's first refresh is still to come", async () => {
   identityStore.setIdentity(identityStore.PRESETS.admin);
   serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true,
