@@ -138,6 +138,8 @@ async def command_snapshot(
     await runtime_allowed(db, row, principal)
     contexts: list[dict[str, Any]] = []
     await session_for(db, principal, session_id, contexts=contexts)
+    # /next owns claims and full turn payloads; this snapshot only signals work.
+    # Stop makes a queued turn terminal, so active interrupt flags denote running turns.
     turn = await db.scalar(
         sa.select(TaskQaTurn)
         .where(TaskQaTurn.session_id == session_id, TaskQaTurn.status.in_(ACTIVE_TURNS))
