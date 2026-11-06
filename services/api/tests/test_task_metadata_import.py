@@ -57,9 +57,10 @@ async def _published_tasks(
     source_task_ids: tuple[str, ...],
     catalog_name: str | None = None,
     reuse: list[tuple[Task, str]] | None = None,
+    retired_root: str | None = None,
 ) -> list[tuple[Task, str]]:
     """Benchmark tasks in one current publication, as the publisher writes them, each
-    with the hash of its stored instruction; *reuse* publishes existing versions."""
+    with its instruction hash; *reuse* republishes, *retired_root* adds a dead root."""
     marker = uuid4().hex
     dataset = Dataset(
         name=catalog_name or f"example/{root}",
@@ -75,7 +76,8 @@ async def _published_tasks(
             tmp_path / f"{marker}-{source_task_id}",
             name=f"example/{source_task_id}-{marker}",
         )
-        instruction = (bundle / "instruction.md").read_text(encoding="utf-8")
+        # The plugin hashes task-index text, which keeps CRLF, so hash the raw bytes.
+        instruction = (bundle / "instruction.md").read_bytes().decode("utf-8")
         stored = await bundle_storage.put_dir_layered(bundle)
         task = Task(
             org="example",
@@ -131,26 +133,29 @@ async def _published_tasks(
                 app_identities=[],
             )
         )
-    session.add(
-        DatasetPipelineDefinition(
-            definition_id=uuid4(),
-            catalog_dataset_id=dataset.name,
-            dataset_root=root,
-            tasks_path=f"{root}/tasks",
-            manifest_path=f"{root}/tasks/dataset.toml",
-            task_index_path=f"{root}/task-index.json",
-            source_id="example/source",
-            source_revision="release-1",
-            family="example",
-            readiness="runnable",
-            task_count=len(source_task_ids),
-            adapter_name="test",
-            adapter_version="1",
-            mapping_digest=_digest(f"mapping-{marker}"),
-            catalog_digest=_digest(f"catalog-{marker}"),
-            blocked_reasons=[],
+    roots = [(root, True), *([(retired_root, False)] if retired_root else [])]
+    for folder, active in roots:
+        session.add(
+            DatasetPipelineDefinition(
+                definition_id=uuid4(),
+                catalog_dataset_id=dataset.name,
+                dataset_root=folder,
+                tasks_path=f"{folder}/tasks",
+                manifest_path=f"{folder}/tasks/dataset.toml",
+                task_index_path=f"{folder}/task-index.json",
+                source_id="example/source",
+                source_revision="release-1",
+                family="example",
+                readiness="runnable",
+                task_count=len(source_task_ids),
+                adapter_name="test",
+                adapter_version="1",
+                mapping_digest=_digest(f"mapping-{folder}-{marker}"),
+                catalog_digest=_digest(f"catalog-{folder}-{marker}"),
+                blocked_reasons=[],
+                active=active,
+            )
         )
-    )
     await session.flush()
     return made
 
@@ -343,6 +348,27 @@ async def test_a_repeated_line_is_invalid_and_a_nul_is_refused_alone(
     counts = (await _run(session, bundle_storage, path, apply=True)).as_json()
 
     assert (counts["written"], counts["invalid"]) == (1, 2), counts
+
+
+async def test_a_retired_definition_is_not_an_alias(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A folder whose definition was retired resolves to nothing, not the live one."""
+    ((task, sha),) = await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-live",
+        source_task_ids=("t1",),
+        retired_root="bench-old",
+    )
+    task_id = task.task_id
+    path = _write(tmp_path / "m.jsonl", _record("bench-old", "t1", sha))
+
+    counts = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (counts["unknown_dataset"], counts["written"]) == (1, 0), counts
+    assert await session.get(TaskMetadataDocument, task_id) is None
 
 
 async def test_unknown_dataset_and_unknown_task_are_reported(

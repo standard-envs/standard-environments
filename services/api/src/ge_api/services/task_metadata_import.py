@@ -160,6 +160,7 @@ async def _resolve(
     folder task backs (one folder can feed several catalog datasets)."""
     roots = text_array({record.dataset for record in records})
     current = sa.and_(
+        DatasetPipelineDefinition.active.is_(True),  # a retired root is no alias
         CanonicalDatasetPublication.name
         == DatasetPipelineDefinition.catalog_dataset_id,
         CanonicalDatasetPublication.dataset_id.in_(current_publication_ids()),
@@ -212,6 +213,9 @@ async def _instruction_sha256(storage: ObjectStorage, archive_digest: str) -> st
         if found is None:
             raise FileNotFoundError("no regular instruction.md")
         raw = found.read_bytes()
+    # Raw bytes, no newline translation (a review asked to normalize): the plugin hashes
+    # task-index text, which keeps CRLF; on all 13 CRLF instructions in harbor-datasets
+    # (agentworldbench) the index equals the raw file, so normalizing would mismatch.
     return hashlib.sha256(raw.decode("utf-8").encode("utf-8")).hexdigest()
 
 

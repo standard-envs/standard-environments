@@ -49,8 +49,9 @@ Each line is resolved in this order:
 
 1. `dataset` is matched to `dataset_pipeline_definitions.dataset_root`, then to
    the current publication (`current_publication_ids()`) by `catalog_dataset_id`.
-   One folder can feed several catalog datasets (`healthbench` feeds
-   `healthbench` and `healthbench-professional`).
+   Only active definitions count, so a retired root is no alias for a current
+   dataset. One folder can feed several catalog datasets (`enterpriseops` has
+   four active definitions: the base set and three `plus` sets).
 2. Each such publication's `canonical_dataset_tasks` row with
    `bundle_path = tasks/<task>` gives a task version, and every one of them gets
    the document.
