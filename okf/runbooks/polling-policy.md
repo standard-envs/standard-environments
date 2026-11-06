@@ -25,7 +25,9 @@ candidates with the reviewed rows in `scripts/polling_policy.json`. Run
 candidates, or choose `--language javascript` for JavaScript, TypeScript and Astro.
 Omit `--inventory` to compare the selected language with the ledger. The explicit
 language is required. Git HEAD never supplies an allowance; new, increased and
-removed sites require a reviewed ledger change.
+removed sites require a reviewed ledger change. Comparison aggregates by path,
+symbol, kind and count: changing a Python wait or configuration setting's delay
+without changing that identity is not detected and requires manual review.
 
 Automatic whole-runtime pre-push enforcement remains pending. The shell scanner
 checks Python string literals under their owner; docstrings are excluded.
@@ -65,19 +67,21 @@ Backtick expansions and other delimiter forms require manual review. Shell comma
 fed to another program through a Docker heredoc remain data. Decoded TOML/YAML
 commands and deployment schedules belong to the configuration selection.
 
-`--language config` selects non-Python environment settings, decoded TOML task and
-YAML run/Compose commands, Terraform scheduler resources, repeating systemd timers
-and Compose health probes. Quoted Compose environment-list assignments and scalar
-`sh -c` commands are decoded; quoted descriptions do not enable settings. Actual
-quoted keys, literal JavaScript environment assignments and executable command
-substitutions remain visible. YAML shell commands are scanned separately from
-metadata and each other. Compose flow healthchecks are counted; disabled probes
-are excluded. Each schedule/probe identity retains its cadence so changing
-it requires review. These are syntax candidates: state-checking timers remain
-outstanding debt, while resource sampling and isolated proof controls retain
-source-specific reasons. Configuration rows do not remove production Zero guards.
+`--language config` selects non-Python settings, decoded TOML tasks and YAML
+workflow/Compose commands, Terraform scheduler resources, systemd timers, and
+Compose and Docker health probes. YAML is composed as nodes without constructing
+objects; recursive aliases stop at a cycle, and unparseable YAML stops the check.
+Literal workflow Python runs use the Python scanner, and shell commands are
+isolated from YAML metadata; workflow expressions are masked, not evaluated. Make exported
+conditional settings and literal environment values are included.
 
-YAML folded or multiline quoted commands and escapes outside the JSON string
-subset require manual review, as do dynamic setting construction and Terraform
-schedule values computed elsewhere. The inventory records syntax candidates and
-cannot establish the absence of polling through generated code or dependencies.
+Schedule and health-probe identities include their recorded cadence and probe.
+Settings such as `pollInterval` and Zero authorization intervals use aggregate
+site and count identities: changing their value without changing that identity is
+not detected and requires manual review. A matching row does not authorize an
+outstanding implementation. Configuration rows do not remove Zero guards.
+
+Dynamic expressions, custom workflow shells, and Terraform schedule values
+computed elsewhere require manual review. A GitHub cron trigger alone does not
+establish polling: review the scheduled job's actual state reads. The inventory
+cannot establish absence of polling through generated code or dependencies.

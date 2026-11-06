@@ -64,6 +64,8 @@ def site_language(site: Site) -> str:
         return "shell" if suffix in LANGUAGE_SUFFIXES["shell"] else "config"
     if suffix == ".py":
         return "python"
+    if suffix in {".yaml", ".yml"}:
+        return "config"
     if site.kind in {"polling-config", "schedule", "healthcheck"}:
         return "config"
     return "javascript"

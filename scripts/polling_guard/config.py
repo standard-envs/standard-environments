@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
-import json
 import re
 import shlex
-import textwrap
 import tomllib
 from collections import Counter
 from pathlib import Path
+
+import yaml
 
 from scripts.polling_guard.common import CONFIG_NAMES, Site, closing, config_enabled
 from scripts.polling_guard.javascript import (
@@ -18,6 +17,7 @@ from scripts.polling_guard.javascript import (
     mask_javascript,
     mask_types,
 )
+from scripts.polling_guard.python import scan_python
 from scripts.polling_guard.shell import mask_heredocs, mask_shell, shell_sites
 
 
@@ -42,167 +42,201 @@ def toml_commands(source: str) -> list[str]:
     ]
 
 
-def yaml_run_commands(source: str) -> str:
-    """Decode workflow run values and Compose shell command arrays."""
-    lines = []
-    for line in source.splitlines(keepends=True):
-        command = re.fullmatch(
-            r"\s*command:\s*\[\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*,\s*"
-            r"['\"]?-c['\"]?\s*,\s*('(?:''|[^'])*'|\"(?:\\.|[^\"\\])*\")\s*\]\s*\n?",
-            line,
-        )
-        if command:
-            value = command[1]
-            if value.startswith("'"):
-                lines.append(value[1:-1].replace("''", "'") + "\n")
-            else:
-                with contextlib.suppress(json.JSONDecodeError):
-                    lines.append(json.loads(value) + "\n")
+def yaml_mapping(
+    node: yaml.Node, parents: frozenset[int] = frozenset()
+) -> dict[str, yaml.Node]:
+    """Resolve literal YAML merge keys without constructing objects or cycles."""
+    if not isinstance(node, yaml.MappingNode) or id(node) in parents:
+        return {}
+    parents = parents | {id(node)}
+    merged: dict[str, yaml.Node] = {}
+    explicit: dict[str, yaml.Node] = {}
+    for key, value in node.value:
+        if not isinstance(key, yaml.ScalarNode):
             continue
-        scalar = re.fullmatch(r"\s*command:\s*([^\n]+?)\s*\n?", line)
-        if scalar and not scalar[1].startswith("["):
-            value = scalar[1]
-            if value.startswith('"'):
-                with contextlib.suppress(json.JSONDecodeError):
-                    value = json.JSONDecoder().raw_decode(value)[0]
-            elif value.startswith("'") and value.endswith("'"):
-                value = value[1:-1].replace("''", "'")
-            with contextlib.suppress(ValueError):
-                args = shlex.split(value, comments=True)
-                if (
-                    len(args) >= 3
-                    and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
-                    and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", args[1])
-                ):
-                    lines.append(args[2] + "\n")
-                    continue
-        match = re.fullmatch(r"\s*(?:-\s*)?run:\s*(.+?)\s*\n?", line)
-        if match and not match[1].startswith(("|", ">")):
-            value = match[1].strip()
-            double = re.match(r'"(?:\\.|[^"\\])*"', value)
-            single = re.match(r"'(?:''|[^'])*'", value)
-            if double:
-                with contextlib.suppress(json.JSONDecodeError):
-                    value = json.loads(double[0])
-            elif single:
-                value = single[0][1:-1].replace("''", "'")
-            else:
-                value = re.split(r"\s+#", value, maxsplit=1)[0]
-            lines.append(value + "\n")
+        if key.value == "<<":
+            sources = value.value if isinstance(value, yaml.SequenceNode) else [value]
+            for source in sources:
+                for name, child in yaml_mapping(source, parents).items():
+                    merged.setdefault(name, child)
         else:
-            lines.append(line)
-    return "".join(lines)
+            explicit[key.value] = value
+    return merged | explicit
 
 
-def yaml_shell_commands(source: str) -> list[str]:
-    """Separate executable YAML command values from metadata before shell parsing."""
-    lines = source.splitlines(keepends=True)
-    commands = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        block = re.fullmatch(r"(\s*)(?:-\s*)?run:\s*[|>][+-]?\s*(?:#.*)?\n?", line)
-        if block:
-            indent = len(block[1])
-            body = []
-            index += 1
-            while index < len(lines):
-                current = lines[index]
-                if current.strip() and len(current) - len(current.lstrip()) <= indent:
-                    break
-                body.append(current)
-                index += 1
-            commands.append(textwrap.dedent("".join(body)))
-            continue
-        field = re.fullmatch(r"(\s*)command:\s*\n?", line)
-        if field:
-            indent = len(field[1])
-            start = index - 1
-            while start >= 0:
-                previous = lines[start]
-                if (
-                    previous.strip()
-                    and not previous.lstrip().startswith("#")
-                    and len(previous) - len(previous.lstrip()) < indent
-                ):
-                    break
-                start -= 1
-            end = index + 1
-            while end < len(lines):
-                following = lines[end]
-                if (
-                    following.strip()
-                    and not following.lstrip().startswith("#")
-                    and len(following) - len(following.lstrip()) < indent
-                ):
-                    break
-                end += 1
-            service = "".join(lines[start + 1 : end])
-            shell_entry = re.search(
-                r"(?m)^\s*entrypoint:\s*\[\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*,\s*['\"]?-c['\"]?\s*\]",
-                service,
+def yaml_scalar(node: yaml.Node | None) -> str | None:
+    """Read a YAML scalar as source text without resolving application expressions."""
+    return node.value if isinstance(node, yaml.ScalarNode) else None
+
+
+def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | None:
+    """Return a literal Compose shell script from scalar or sequence syntax."""
+    if isinstance(node, yaml.ScalarNode):
+        try:
+            args = shlex.split(node.value, comments=True)
+        except ValueError:
+            return None
+    elif isinstance(node, yaml.SequenceNode):
+        args = []
+        for item in node.value:
+            value = yaml_scalar(item)
+            if value is None:
+                return None
+            args.append(value)
+    else:
+        return None
+    entry = (
+        [yaml_scalar(item) for item in entrypoint.value]
+        if isinstance(entrypoint, yaml.SequenceNode)
+        else []
+    )
+    if (
+        len(entry) >= 2
+        and entry[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
+        and entry[1] == "-c"
+    ):
+        return args[0] if args else None
+    if (
+        len(args) >= 3
+        and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
+        and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", args[1] or "")
+    ):
+        return args[2]
+    return None
+
+
+def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
+    """Record a Compose healthcheck using parsed fields and original probe text."""
+    fields = yaml_mapping(node)
+    probe = fields.get("test")
+    if probe is None or (yaml_scalar(fields.get("disable")) or "").lower() == "true":
+        return Counter()
+    if isinstance(probe, yaml.SequenceNode):
+        values = [yaml_scalar(item) for item in probe.value]
+        if values == ["NONE"]:
+            return Counter()
+        if probe.flow_style:
+            test = source[probe.start_mark.index : probe.end_mark.index]
+        else:
+            test = (
+                "["
+                + ", ".join(
+                    source[item.start_mark.index : item.end_mark.index]
+                    for item in probe.value
+                )
+                + "]"
             )
-            body_end = index + 1
-            while body_end < end:
-                item = lines[body_end]
-                if item.strip() and len(item) - len(item.lstrip()) <= indent:
-                    break
-                body_end += 1
-            body = lines[index + 1 : body_end]
-            script_index = 0 if shell_entry else 2
-            shell_command = (
-                len(body) > 2
-                and re.fullmatch(r"\s*-\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*", body[0])
-                and re.fullmatch(r"\s*-\s*['\"]?-c['\"]?\s*", body[1])
+    elif isinstance(probe, yaml.ScalarNode):
+        test = source[probe.start_mark.index : probe.end_mark.index]
+    else:
+        return Counter()
+    interval = yaml_scalar(fields.get("interval")) or "30s"
+    return Counter({Site(path, f"healthcheck[{interval};{test}]", "healthcheck"): 1})
+
+
+def yaml_sites(path: str, source: str) -> Counter[Site]:
+    """Scan safely composed YAML nodes and stop recursive aliases at their path."""
+    sites: Counter[Site] = Counter()
+    compose = bool(re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path))
+
+    def script(value: str, shell: str) -> None:
+        """Scan a literal workflow or Compose script using its selected language."""
+        value = re.sub(r"\$\{\{.*?\}\}", "__GE_DYNAMIC__", value, flags=re.S)
+        if shell in {"python", "python3"}:
+            try:
+                sites.update(scan_python(path, value).sites)
+            except SyntaxError:
+                return
+        elif shell in {"", "sh", "bash"}:
+            sites.update(shell_sites(path, value))
+            code = mask_shell(value)
+            for name in CONFIG_NAMES:
+                literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
+                for match in re.finditer(
+                    rf"\b{re.escape(name)}\s*=(?!=)\s*" + literal, value
+                ):
+                    setting = next(
+                        group for group in match.groups() if group is not None
+                    )
+                    if code[
+                        match.start() : match.start() + len(name)
+                    ] == name and config_enabled(name, setting):
+                        sites[Site(path, name, "polling-config")] += 1
+
+    def walk(
+        node: yaml.Node,
+        parents: frozenset[int],
+        inherited_shell: str = "",
+        in_env: bool = False,
+    ) -> None:
+        """Visit every occurrence while refusing a cycle through the current path."""
+        if id(node) in parents:
+            return
+        parents = parents | {id(node)}
+        if isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                if in_env and isinstance(item, yaml.ScalarNode) and "=" in item.value:
+                    name, value = item.value.split("=", 1)
+                    if name in CONFIG_NAMES and config_enabled(name, value):
+                        sites[Site(path, name, "polling-config")] += 1
+                else:
+                    walk(item, parents, inherited_shell, in_env)
+            return
+        fields = yaml_mapping(node)
+        if not fields:
+            return
+        defaults = (
+            yaml_mapping(fields.get("defaults")) if fields.get("defaults") else {}
+        )
+        run_defaults = yaml_mapping(defaults.get("run")) if defaults.get("run") else {}
+        shell = (
+            yaml_scalar(fields.get("shell"))
+            or yaml_scalar(run_defaults.get("shell"))
+            or inherited_shell
+        )
+        if in_env:
+            name, value = (
+                yaml_scalar(fields.get("name")),
+                yaml_scalar(fields.get("value")),
             )
             if (
-                (shell_entry or shell_command)
-                and len(body) > script_index
-                and re.fullmatch(r"\s*-\s*[|>][+-]?\s*\n?", body[script_index])
+                name in CONFIG_NAMES
+                and value is not None
+                and config_enabled(name, value)
             ):
-                commands.append(textwrap.dedent("".join(body[script_index + 1 :])))
-            index = body_end
-            continue
-        if re.match(r"\s*(?:(?:-\s*)?run|command):", line):
-            decoded = yaml_run_commands(line)
-            if decoded != line:
-                commands.append(decoded)
-        index += 1
-    return commands
-
-
-def compose_environment_sites(path: str, source: str) -> Counter[Site]:
-    """Count quoted list assignments in Compose environment blocks."""
-    sites: Counter[Site] = Counter()
-    indent = None
-    for line in source.splitlines():
-        field = re.fullmatch(r"(\s*)environment:\s*(.*?)\s*", line)
-        if field:
-            indent = len(field[1]) if not field[2] else None
-            entries = (
-                field[2][1:-1]
-                if field[2].startswith("[") and field[2].endswith("]")
-                else ""
-            )
-        elif indent is not None and (not line.strip() or line.lstrip().startswith("#")):
-            continue
-        elif indent is not None and len(line) - len(line.lstrip()) > indent:
-            entry = re.fullmatch(r"\s*-\s*(.*?)\s*(?:#.*)?", line)
-            entries = entry[1] if entry else ""
-        else:
-            indent = None
-            continue
-        for match in re.finditer(
-            r"(?:^|,)\s*(['\"])([A-Za-z_][A-Za-z_0-9]*)=([^'\"]*)\1\s*(?=,|$)", entries
-        ):
-            name, value = match[2], match[3]
-            if name in CONFIG_NAMES and config_enabled(name, value):
                 sites[Site(path, name, "polling-config")] += 1
+        for name in CONFIG_NAMES:
+            value = yaml_scalar(fields.get(name))
+            if value is not None and config_enabled(name, value):
+                sites[Site(path, name, "polling-config")] += 1
+        run = yaml_scalar(fields.get("run"))
+        if run is not None:
+            script(run, shell)
+        if compose:
+            command = yaml_command(fields.get("command"), fields.get("entrypoint"))
+            if command is not None:
+                script(command, "")
+            if fields.get("healthcheck") is not None:
+                sites.update(yaml_healthcheck(path, source, fields["healthcheck"]))
+        for key, child in fields.items():
+            if key not in {"run", "command", "healthcheck"}:
+                walk(child, parents, shell, key in {"env", "environment"})
+
+    for document in yaml.compose_all(source, Loader=yaml.SafeLoader):
+        if document is None:
+            continue
+        root = yaml_mapping(document)
+        services = root.get("services") if compose else None
+        if isinstance(services, yaml.MappingNode):
+            for service in yaml_mapping(services).values():
+                walk(service, frozenset({id(document), id(services)}))
+        else:
+            walk(document, frozenset())
     return sites
 
 
 def deployment_sites(path: str, source: str) -> Counter[Site]:
-    """Record systemd repeating timers and Compose health probes with their cadence."""
+    """Record systemd repeating timers with their declared cadence."""
     sites: Counter[Site] = Counter()
     if path.endswith(".timer"):
         in_timer = False
@@ -216,55 +250,6 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
             if in_timer and match:
                 sites[Site(path, f"{match[1]}[{match[2]}]", "schedule")] += 1
         return sites
-    if not re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path):
-        return sites
-    lines = source.splitlines()
-    for index, line in enumerate(lines):
-        flow = re.fullmatch(r"\s*healthcheck:\s*\{(.*)\}\s*(?:#.*)?", line)
-        if flow:
-            fields = dict(
-                re.findall(r"\b(test|interval|disable):\s*(\[[^]]*\]|[^,}]+)", flow[1])
-            )
-            test = fields.get("test", "").strip()
-            disabled = fields.get("disable", "").strip().lower() == "true"
-            none = re.fullmatch(r"\[\s*(['\"]?)NONE\1\s*\]", test, re.I)
-            if test and not disabled and not none:
-                symbol = f"healthcheck[{fields.get('interval', '30s').strip()};{test}]"
-                sites[Site(path, symbol, "healthcheck")] += 1
-            continue
-        match = re.fullmatch(r"(\s*)healthcheck:\s*(?:#.*)?", line)
-        if not match:
-            continue
-        indent = len(match[1])
-        body = []
-        for item in lines[index + 1 :]:
-            if item.strip() and len(item) - len(item.lstrip()) <= indent:
-                break
-            body.append(item)
-        fields = {}
-        for offset, item in enumerate(body):
-            field = re.fullmatch(r"\s*(test|interval|disable):\s*(.*?)\s*", item)
-            if field:
-                fields[field[1]] = field[2]
-                if field[1] == "test" and not field[2]:
-                    entries = []
-                    field_indent = len(item) - len(item.lstrip())
-                    for following in body[offset + 1 :]:
-                        entry = re.fullmatch(r"\s*-\s+(.+?)\s*", following)
-                        if (
-                            not entry
-                            or len(following) - len(following.lstrip()) < field_indent
-                        ):
-                            break
-                        entries.append(entry[1])
-                    if entries:
-                        fields["test"] = "[" + ", ".join(entries) + "]"
-        test = fields.get("test", "")
-        disabled = re.fullmatch(r"true(?:\s*#.*)?", fields.get("disable", ""), re.I)
-        none = re.fullmatch(r"\[\s*(['\"]?)NONE\1\s*\](?:\s*#.*)?", test, re.I)
-        if test and not disabled and not none:
-            symbol = f"healthcheck[{fields.get('interval', '30s')};{test}]"
-            sites[Site(path, symbol, "healthcheck")] += 1
     return sites
 
 
@@ -348,11 +333,7 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
         for command in toml_commands(source):
             sites.update(shell_sites(path, command))
     elif suffix in {".yaml", ".yml"}:
-        for command in yaml_shell_commands(source):
-            sites.update(shell_sites(path, command))
-        sites.update(deployment_sites(path, source))
-        if re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path):
-            sites.update(compose_environment_sites(path, source))
+        return yaml_sites(path, source)
     elif suffix == ".tf":
         sites.update(terraform_sites(path, source))
         sites.update(shell_sites(path, source))
@@ -361,22 +342,43 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     elif Path(path).name == "Dockerfile" or Path(path).name.endswith(".Dockerfile"):
         source = re.sub(r"\\\s*\n", " ", source)
     javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
-    config_source = yaml_run_commands(source) if suffix in {".yaml", ".yml"} else source
+    config_source = source
     if suffix == ".toml":
         commands = toml_commands(source)
         if commands != [source]:
             config_source += "\n" + "\n".join(commands)
     config = configuration_source(config_source, javascript=javascript, suffix=suffix)
+    if Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
+        config = mask_heredocs(config)
     code = mask_javascript(source) if javascript else config
     if suffix in {".yaml", ".yml", ".toml", ".tf"}:
         code = mask_configuration_strings(config)
-    elif Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
-        code = mask_shell(mask_heredocs(config))
-    elif suffix == ".sh" or not suffix:
+    elif Path(path).name == "Dockerfile" or suffix in {".Dockerfile", ".sh", ""}:
         code = mask_shell(config)
     if javascript:
         config = mask_types(config, code)
         code = mask_types(code, code)
+    if Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
+        for match in re.finditer(r"(?im)^[ \t]*HEALTHCHECK[ \t]+([^\n]+)", config):
+            if code[match.start() :].lstrip().startswith("HEALTHCHECK"):
+                probe = match[1].strip()
+                if probe.upper() != "NONE":
+                    cadence = re.search(r"(?:^|\s)--interval=([^\s]+)", probe)
+                    sites[
+                        Site(
+                            path,
+                            f"healthcheck[{cadence[1] if cadence else '30s'};{probe}]",
+                            "healthcheck",
+                        )
+                    ] += 1
+    if Path(path).name == "Makefile":
+        for name in CONFIG_NAMES:
+            for match in re.finditer(
+                rf"(?m)^[ \t]*export[ \t]+{re.escape(name)}[ \t]*\?=[ \t]*([^\s#]+)",
+                config,
+            ):
+                if config_enabled(name, match[1]):
+                    sites[Site(path, name, "polling-config")] += 1
     literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
     for name in CONFIG_NAMES:
         for match in re.finditer(

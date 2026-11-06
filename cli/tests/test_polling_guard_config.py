@@ -463,6 +463,18 @@ def test_compose_candidates_fail_real_cli_without_ledger_rows(tmp_path):
     assert result.returncode == 1
     for candidate in ("WATCHFILES_FORCE_POLLING", "healthcheck", "shell-loop-sleep"):
         assert candidate in result.stdout
+    compose.write_text("services: {web: {command: [echo, ready]}}\n")
+    workflow = tmp_path / ".github/workflows/example.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        "jobs:\n  check:\n    steps:\n      - shell: python\n        run: |\n"
+        "          import time\n          while True: time.sleep(1)\n"
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert ".github/workflows/example.yml" in result.stdout
+    assert "loop-sleep" in result.stdout
 
 
 def test_workflow_metadata_cannot_change_heredoc_shell_parsing():
@@ -581,3 +593,181 @@ def test_dockerfile_heredoc_environment_example_is_data():
     """Dockerfile heredoc body text is not an ENV instruction."""
     source = "RUN cat <<EOF\nENV WATCHFILES_FORCE_POLLING true\nEOF\n"
     assert not configuration_sites("images/demo/dev.Dockerfile", source)
+
+
+def test_docker_environment_after_heredoc_retains_offsets():
+    """A data heredoc cannot hide the following actual ENV instruction."""
+    source = "RUN cat <<EOF\nhello\nEOF\nENV WATCHFILES_FORCE_POLLING true\n"
+    assert configuration_sites("images/demo/Dockerfile", source) == Counter(
+        {
+            Site(
+                "images/demo/Dockerfile", "WATCHFILES_FORCE_POLLING", "polling-config"
+            ): 1
+        }
+    )
+
+
+def test_compose_flow_healthcheck_keeps_quoted_delimiters():
+    """Quoted command text cannot set disable or truncate the probe identity."""
+    path = "infra/compose.yaml"
+    source = (
+        "services:\n  web:\n    healthcheck: {test: [CMD-SHELL, "
+        "\"test -f /tmp/ready && echo '], disable: true, ok'\"]}\n"
+    )
+    sites = configuration_sites(path, source)
+    assert sum(sites.values()) == 1
+    assert sites != configuration_sites(path, source.replace("ok", "changed"))
+
+
+def test_compose_unquoted_disabled_environment_is_not_counted():
+    """The flow sequence terminator is not part of the environment value."""
+    assert not configuration_sites(
+        "infra/compose.yaml",
+        "services:\n  web:\n    environment: [WATCHFILES_FORCE_POLLING=false]\n",
+    )
+
+
+@pytest.mark.parametrize(
+    "item", ["'while :; do sleep 1; done'", "while :; do sleep 1; done"]
+)
+def test_compose_block_list_scalar_shell_script(item):
+    """A block-list shell command executes its plain or quoted script argument."""
+    source = (
+        f"services:\n  web:\n    command:\n      - sh\n      - -c\n      - {item}\n"
+    )
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == 1
+
+
+def test_exported_make_conditional_setting():
+    """Make exports its conditional literal assignment to recipe processes."""
+    assert (
+        sum(
+            configuration_sites(
+                "Makefile", "export WATCHFILES_FORCE_POLLING ?= true\n"
+            ).values()
+        )
+        == 1
+    )
+    assert not configuration_sites(
+        "Makefile", "export WATCHFILES_FORCE_POLLING ?= false\n"
+    )
+
+
+def test_flow_kubernetes_environment_mapping():
+    """A flow env entry retains its name and literal value in either key order."""
+    source = 'env: [{value: "true", name: WATCHFILES_FORCE_POLLING}]\n'
+    assert sum(configuration_sites("infra/deployment.yaml", source).values()) == 1
+    assert not configuration_sites(
+        "infra/deployment.yaml", source.replace("true", "false")
+    )
+
+
+def test_docker_healthcheck_instructions():
+    """Docker HEALTHCHECK keeps its cadence and command and excludes NONE."""
+    path = "images/demo/Dockerfile"
+    source = "FROM scratch\nHEALTHCHECK --interval=5s CMD curl -f /ready\n"
+    assert sum(configuration_sites(path, source).values()) == 1
+    assert configuration_sites(path, source) != configuration_sites(
+        path, source.replace("5s", "10s")
+    )
+    assert not configuration_sites(path, "FROM scratch\nHEALTHCHECK NONE\n")
+
+
+def test_python_workflow_step_and_inherited_shell():
+    """Python workflow runs use the Python scanner and Config ledger scope."""
+    path = ".github/workflows/example.yml"
+    source = (
+        "defaults:\n  run:\n    shell: python\njobs:\n  check:\n    steps:\n"
+        "      - run: |\n          import time\n          while True: time.sleep(1)\n"
+    )
+    sites = configuration_sites(path, source)
+    assert sites == Counter({Site(path, "<module>", "loop-sleep"): 1})
+    assert policy.site_language(next(iter(sites))) == "config"
+    assert not configuration_sites(
+        path, source.replace("while True: time.sleep(1)", "time.sleep(1)")
+    )
+
+
+def test_yaml_anchors_reuse_and_cycles_are_bounded():
+    """Repeated aliases count each occurrence and self-reference terminates."""
+    source = (
+        'defaults: &item {name: WATCHFILES_FORCE_POLLING, value: "true"}\n'
+        "env: [*item, *item]\ncycle: &cycle [*cycle]\n"
+    )
+    assert sum(configuration_sites("infra/job.yaml", source).values()) == 2
+
+
+def test_workflow_shell_override_and_empty_setting():
+    """Step shell overrides defaults; shell assignments preserve empty values."""
+    path = ".github/workflows/example.yml"
+    source = (
+        "defaults:\n  run:\n    shell: bash\njobs:\n  x:\n    steps:\n"
+        "      - shell: python\n        run: |\n"
+        "          import time\n          while True: time.sleep(1)\n"
+        "      - run: 'export WATCHFILES_FORCE_POLLING=\"\"'\n"
+    )
+    assert configuration_sites(path, source) == Counter(
+        {
+            Site(path, "<module>", "loop-sleep"): 1,
+            Site(path, "WATCHFILES_FORCE_POLLING", "polling-config"): 1,
+        }
+    )
+
+
+def test_workflow_schedule_alone_is_not_a_polling_site():
+    """A cron trigger alone does not establish a repeated state read."""
+    source = (
+        "on: {schedule: [{cron: '*/5 * * * *'}]}\n"
+        "jobs: {job: {steps: [{run: 'echo done'}]}}\n"
+    )
+    assert not configuration_sites(".github/workflows/example.yml", source)
+
+
+def test_yaml_custom_tags_are_composed_without_object_construction():
+    """Node composition reads tags without invoking YAML constructors."""
+    source = "item: !!python/object/apply:os.system ['false']\n"
+    assert not configuration_sites("infra/job.yaml", source)
+
+
+@pytest.mark.parametrize(
+    "shell,body,kind",
+    [
+        ("bash", "while :; do sleep ${{ vars.INTERVAL }}; done", "shell-loop-sleep"),
+        (
+            "python",
+            "import time\nwhile True: time.sleep(${{ vars.INTERVAL }})",
+            "loop-sleep",
+        ),
+    ],
+)
+def test_workflow_expressions_are_not_evaluated(shell, body, kind):
+    """Mask expression values while retaining visible recurring control flow."""
+    path = ".github/workflows/example.yml"
+    body = body.replace("\n", "\n          ")
+    source = (
+        f"jobs:\n  check:\n    steps:\n      - shell: {shell}\n"
+        f"        run: |\n          {body}\n"
+    )
+    assert sum(site.kind == kind for site in configuration_sites(path, source)) == 1
+
+
+def test_compose_merged_entrypoint_and_override():
+    """Resolve a service's literal merged entrypoint without scanning the template."""
+    source = (
+        "x-shell: &shell {entrypoint: [sh, -c]}\nservices:\n  worker:\n"
+        "    <<: *shell\n    command: ['while :; do sleep 1; done']\n"
+    )
+    path = "infra/compose.yaml"
+    assert sum(configuration_sites(path, source).values()) == 1
+    assert not configuration_sites(
+        path, source.replace("    command:", "    entrypoint: [echo]\n    command:")
+    )
+
+
+def test_configuration_interval_edits_need_manual_review():
+    """Equal site/count identities do not detect changes to setting values."""
+    path = "infra/temporal/config.yaml"
+    before = configuration_sites(path, "pollInterval: 60s\n")
+    after = configuration_sites(path, "pollInterval: 1ms\n")
+    assert before == after == Counter({Site(path, "pollInterval", "polling-config"): 1})
+    assert not policy.violations(after, dict(before))

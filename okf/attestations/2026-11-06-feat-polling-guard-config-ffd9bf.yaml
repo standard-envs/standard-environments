@@ -40,3 +40,17 @@
   status: pass
   method: "Read the Config Dockerfile setting scan and shell heredoc mask against executable ENV and heredoc-only examples; checked the Config ledger and focused suite."
   details: "Exclude Dockerfile heredoc data from environment instruction detection."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T13:53:08Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook against safe YAML node extraction, cycle controls, Config and shared CLI tests, Docker Compose normalized examples, Make exported conditional behavior and before/after inventory deltas after main844."
+  details: "Replace YAML lexical extraction with safe node composition; include literal Python workflow runs and Docker probes, and document aggregate identity and dynamic limits."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T13:56:16Z"
+  kind: reread
+  status: pass
+  method: "Read node composition and merged Compose entrypoints against Docker Compose output; checked cycle handling, literal workflow and environment tests, comparator limitations, and all four actual inventories after main844."
+  details: "Document safe YAML scope, aggregate identity limits, dynamic expressions and manual review for scheduled workflow state reads."
