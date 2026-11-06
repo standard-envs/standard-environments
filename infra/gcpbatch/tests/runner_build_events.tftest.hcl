@@ -125,3 +125,50 @@ run "each_existing_host_has_a_durable_subscription_and_narrow_iam" {
     error_message = "Cloud Build publishes state; the existing worker publishes only recovery hints."
   }
 }
+
+run "custom_prefix_routes_each_host_and_recovery_subscription" {
+  command = plan
+  variables {
+    runner_build_events_subscription_prefix = "custom-runner-events"
+    runner_build_event_instances = {
+      signer-one = {
+        controller_service_account = "one@test.iam.gserviceaccount.com"
+        build_service_account      = "one-build@test.iam.gserviceaccount.com"
+        deployment                 = "prod"
+      }
+      signer-two = {
+        controller_service_account = "two@test.iam.gserviceaccount.com"
+        build_service_account      = "two-build@test.iam.gserviceaccount.com"
+        deployment                 = "staging"
+      }
+    }
+  }
+  override_resource {
+    target          = google_pubsub_topic.runner_build_events["signer-one"]
+    override_during = plan
+    values          = { id = "projects/general-envs-poc-20260824/topics/custom-runner-events-signer-one" }
+  }
+  override_resource {
+    target          = google_pubsub_topic.runner_build_events["signer-two"]
+    override_during = plan
+    values          = { id = "projects/general-envs-poc-20260824/topics/custom-runner-events-signer-two" }
+  }
+  override_resource {
+    target          = google_pubsub_topic.runner_build_recovery[0]
+    override_during = plan
+    values          = { id = "projects/general-envs-poc-20260824/topics/ge-runner-build-recovery" }
+  }
+  assert {
+    condition = (
+      alltrue([for host, topic in google_pubsub_topic.runner_build_events :
+        topic.name == "custom-runner-events-${host}"
+        && google_pubsub_subscription.runner_build_events[host].name == "custom-runner-events-${host}"
+        && google_pubsub_subscription.runner_build_events[host].topic == topic.id
+        && google_pubsub_subscription.runner_build_recovery[host].name == "custom-runner-events-${host}-recovery"
+        && google_pubsub_subscription.runner_build_recovery[host].topic == google_pubsub_topic.runner_build_recovery[0].id
+      ])
+      && google_pubsub_topic.runner_build_recovery[0].name == "ge-runner-build-recovery"
+    )
+    error_message = "The configured prefix names each isolated host topic and both subscriptions."
+  }
+}
