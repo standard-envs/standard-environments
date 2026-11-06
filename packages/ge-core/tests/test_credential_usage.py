@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from ge_core.credentials.usage import (
+    _MAX_NAMED_LIMITS,
     _MAX_USAGE_BODY_BYTES,
     CODEX_USAGE_URL,
     GROK_BILLING_URL,
@@ -848,6 +849,31 @@ def test_a_blocked_codex_plan_says_so_beside_its_windows() -> None:
     )
     assert read.detail == "This plan's limit was hit."
     assert read.windows[0].remaining_percent == 89
+
+
+def test_too_many_named_codex_limits_are_not_expanded() -> None:
+    """A capped body packed with named limits is not turned into windows."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {"allowed": True},
+            "additional_rate_limits": [
+                {
+                    "limit_name": f"model-{index}",
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 1,
+                            "limit_window_seconds": 18000,
+                            "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                        }
+                    },
+                }
+                for index in range(_MAX_NAMED_LIMITS + 1)
+            ],
+        }
+    )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.windows == ()
+    assert read.detail == "The provider did not answer."
 
 
 def test_a_nested_codex_reached_type_says_the_limit_was_hit() -> None:

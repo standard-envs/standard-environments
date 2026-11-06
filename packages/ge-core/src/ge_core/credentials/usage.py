@@ -425,10 +425,17 @@ def _codex_credits(value: object) -> UsageBalance | None:
     return UsageBalance(_money(parsed), "credits", "credits left")
 
 
+#: A plan has a handful of named limits. More than this is not a usage document.
+_MAX_NAMED_LIMITS = 32
+
+
 def parse_codex_usage(body: object) -> UsageRead:
     """Codex `/wham/usage`. Windows are percent used, and the chips are left."""
     if not isinstance(body, Mapping):
         return _unavailable("unexpected usage response")
+    extras = body.get("additional_rate_limits")
+    if isinstance(extras, list) and len(extras) > _MAX_NAMED_LIMITS:
+        return _unavailable("The provider did not answer.")
     windows: list[UsageWindow] = []
     rate = body.get("rate_limit")
     if isinstance(rate, Mapping):
