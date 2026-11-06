@@ -32,12 +32,12 @@ const stored = (settingsId: string) => ({ settingsId, page, pageId: SETUP, pageO
 function mount({ replica = pageReplica(() => stored(SETUP)), opening = { audience: "custom", settings_ids: { custom: SETUP } } as object, saved = summary as object, ownerKind = "custom" as "custom" | "dataset" } = {}) {
   synced.zero = replica;
   localStorage.setItem(`ge.leaderboard-grouping:owner:${ownerKind}:${ID}`, "models");
-  const answers = { saved };
+  const answers = { saved, choicesStatus: 200 };
   const fetch = vi.fn(async (url: string) => {
     const path = String(url);
     const body = path.endsWith("/default") ? opening : path.includes("/summary") ? answers.saved
       : path.includes("/settings") ? { ...summary, ...choices } : page;
-    return new Response(JSON.stringify(body));
+    return new Response(JSON.stringify(body), { status: path.includes("/settings") ? answers.choicesStatus : 200 });
   });
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -70,6 +70,22 @@ it("reads the editor's choices once, when the editor opens", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Loading model group choices");
   expect(await screen.findByRole("heading", { name: /model group/i })).toBeInTheDocument();
   expect(reads("/settings")).toHaveLength(1);
+});
+
+it("leaves the editor from a choices read that is still running or failed, which the disabled panel toggle cannot", async () => {
+  const { answers } = mount();
+  answers.choicesStatus = 500;
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(screen.queryByText("Loading model group choices…")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Manage model groups/ })).toBeEnabled();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  await screen.findByText(/Could not load model group choices/);
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(screen.queryByText(/Could not load model group choices/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Manage model groups/ })).toBeEnabled();
 });
 
 it("makes neither a page read nor a subscription when no setup is saved, until a first save names one", async () => {

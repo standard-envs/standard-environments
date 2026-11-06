@@ -197,6 +197,11 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     if (ownerKind === "custom") await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
   }
 
+  /** Discard the open draft; the panel toggle stays disabled until this runs. */
+  function closeEditor() {
+    setEditing(undefined);
+  }
+
   /** Replace a draft only after reloading the current token and allowed-value choices. */
   async function reloadEditor() {
     const response = await settingsQuery.refetch();
@@ -222,9 +227,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         onEditTasks={/** Edit membership shared by every model group. */ () => openDraft({})}
         onEditGroup={/** Edit this saved group using the current setup token. */ (group) => openDraft({ groupId: group.group_id })}
         onDuplicate={/** Copy the exact saved rules with a new independent identity. */ (group) => openDraft({ groupId: group.group_id, copyId: crypto.randomUUID() })}>
-        {editing && settingsQuery.isError && <p role="alert">Could not load model group choices: {settingsQuery.error.message} <button type="button" onClick={/** Retry the editor's choices. */ () => void settingsQuery.refetch()}>Retry model group choices</button></p>}
-        {editing && !choices && !settingsQuery.isError && <p role="status" className="text-sm text-muted">Loading model group choices…</p>}
-        {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={draftGroup ?? (editing.create ? newModelGroup(choices) : undefined)} missingGroup={missingGroup} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+        {editing && settingsQuery.isError && <p role="alert">Could not load model group choices: {settingsQuery.error.message} <button type="button" onClick={/** Retry the editor's choices. */ () => void settingsQuery.refetch()}>Retry model group choices</button> {!choices && <button type="button" onClick={closeEditor}>Close editor</button>}</p>}
+        {editing && !choices && !settingsQuery.isError && <p role="status" className="text-sm text-muted">Loading model group choices… <button type="button" onClick={closeEditor}>Close editor</button></p>}
+        {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={draftGroup ?? (editing.create ? newModelGroup(choices) : undefined)} missingGroup={missingGroup} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={closeEditor} onReload={reloadEditor} />}
       </ModelGroupManager>
     </>}
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>

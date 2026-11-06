@@ -79,7 +79,9 @@ it. With no setup there is no page read and no subscription, and the REST page s
 the setup is known, because a disabled Zero read reports `fallbackReady`. A saved setup holding no
 groups reads no page either and keeps its subscription, so a row it still has announces another
 editor's first group. `/settings`, the only one of these that reads the evidence, runs
-once when the editor opens, and the editor mounts on an answer newer than the click. As Standard's
+once when the editor opens, and the editor mounts on an answer newer than the click; while that
+read runs or after it fails the panel offers Close, because the panel toggle is disabled while a
+draft is open. As Standard's
 editor does, an edit or a duplicate takes its group from that answer by `group_id`, because the answer
 carries the save token. A group the answer no longer holds is reported as removed and `/summary` is
 read again, while an open draft keeps its group and token until its save reports the conflict. Each later

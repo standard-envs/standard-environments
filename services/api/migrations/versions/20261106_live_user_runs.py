@@ -10,6 +10,10 @@ depends_on = None
 #: Columns a run list shows that no job's progress moves: a settled group has no
 #: `run_group:` subscription. Only harbor runs count; other job kinds are skipped.
 USER_RUN_TABLES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    # Review note: `status` stays out, as every pending to running move would fire.
+    # A finished run's status changes alone only in hand-run backfills
+    # (`_promote_graded_jobs`); the worker promotes before its terminal ack. A list
+    # open during one catches up on its next read.
     ("job_submissions", ("finished_at", "purged_at")),
     (
         "run_groups",

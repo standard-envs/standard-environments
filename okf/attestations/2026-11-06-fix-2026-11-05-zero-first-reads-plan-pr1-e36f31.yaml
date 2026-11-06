@@ -166,3 +166,10 @@
   status: pass
   method: "read against the code changed in review round 3"
   details: "Read leaderboard-model-groups.tsx (noPage, settingsId, restQuery enabled), leaderboard_groups.py visible_benchmark_group_tasks and benchmark_evidence, leaderboard_model_groups.py model_group_context, runs-hooks.ts runListSubject and live-events.tsx gate, reread and oneAtATime against the edited paragraphs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:49:49Z"
+  kind: reread
+  status: pass
+  method: "read against the editor's waiting and failed states"
+  details: "Read leaderboard-model-groups.tsx closeEditor and the two choices states, and leaderboard-model-group-manager.tsx disabled={editorOpen}, against the edited sentence."
