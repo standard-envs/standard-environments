@@ -25,6 +25,7 @@ from typing import Any
 try:
     from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
     from import_cache import ImportCache, cached_imports
+    from lanes.bounded_suite import test_files
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.coverage_map import (
@@ -35,6 +36,7 @@ except ModuleNotFoundError:
         test_roots,
     )
     from scripts.import_cache import ImportCache, cached_imports
+    from scripts.lanes.bounded_suite import test_files
     from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
@@ -53,6 +55,8 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
+TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
+TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
     # A new revision is named by no test, and the head constant is written by hand.
@@ -381,9 +385,7 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
     if not production:
         return "", "touched tests"
     targets = contract_targets(production)
-    shared = any(
-        path in {"Makefile", "scripts/run_touched_tests.py"} for path in production
-    )
+    shared = "Makefile" in production
     # Ruff/mypy check Python; lint-web checks web/, neither shell nor workflows.
     # Shared tooling keeps its reader tests without selecting unrelated linters.
     python = shared or any(
@@ -975,13 +977,16 @@ def mapped_readers(
     return list(dict.fromkeys([*readers, *newer]))
 
 
-def _run_shared_contracts() -> None:
-    # An older pushed tree's Makefile lacks checks the shared hook's Makefile runs.
+def _run_shared_contracts(completion: Path | None = None) -> None:
+    """Supplement older Makefiles, sharing only this invocation's guard completion."""
     local = Path("Makefile")
     if SHARED_MAKEFILE.is_file() and (
         not local.is_file() or local.read_bytes() != SHARED_MAKEFILE.read_bytes()
     ):
-        run(["make", "-f", str(SHARED_MAKEFILE), "contracts"])
+        run(
+            ["make", "-f", str(SHARED_MAKEFILE), "contracts"]
+            + ([f"{TEMP_GUARD_DONE}={completion}"] if completion is not None else [])
+        )
 
 
 def _shared_guard_readers(path: str) -> list[str]:
@@ -1077,7 +1082,7 @@ def _touched_surfaces(
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.
-            python_roots.append("cli/tests/test_temp_folder_guard.py")
+            python_roots.append(TEMP_GUARD)
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
             if path.startswith("packages/plugins/"):
@@ -1091,12 +1096,12 @@ def _touched_surfaces(
             web = True
             if not path.startswith("web/src/"):
                 # Web tooling outside the app's source is read by the temp-folder guard.
-                python_roots.append("cli/tests/test_temp_folder_guard.py")
+                python_roots.append(TEMP_GUARD)
             python_roots.extend(_suites_naming(path))
         elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
-            python_roots.append("cli/tests/test_temp_folder_guard.py")
+            python_roots.append(TEMP_GUARD)
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
             readers = _suites_naming(path)
@@ -1285,7 +1290,9 @@ def execute(
     full_web: bool = False,
     lint_python: bool = True,
     lint_web: bool = True,
+    excluded_python: list[str] | None = None,
 ) -> None:
+    """Run selected tests, omitting only checks completed earlier in this gate."""
     python_roots = python_roots or []
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
@@ -1319,6 +1326,16 @@ def execute(
             path != root and Path(path).is_relative_to(root) for root in candidates
         )
     ]
+    if excluded_python:
+        excluded = {Path(path).resolve() for path in excluded_python}
+        pytest_targets = list(
+            dict.fromkeys(
+                file
+                for target in pytest_targets
+                for file in test_files(target)
+                if Path(file).resolve() not in excluded
+            )
+        )
     if pytest_targets:
         # The hook's own runner and lock, so an older pushed tree gets the same bounds.
         run(
@@ -1384,6 +1401,7 @@ def execute_gate(
             "pre-push: older Makefile lacks scoped contracts; retaining full contracts",
             flush=True,
         )
+    completed_python: list[str] = []
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
         # `tsc` reads Zero's sources; a lint-web that makes no link gets the hook's.
@@ -1392,9 +1410,15 @@ def execute_gate(
         )
         if {"lint", "lint-web"}.intersection(targets.split()) and not owns_link:
             link_zero_packages()
-        run(["make", *targets.split()])
-        if any(target.startswith("contracts") for target in targets.split()):
-            _run_shared_contracts()
+        with tempfile.TemporaryDirectory(
+            prefix="ge-prepush-contracts-", dir=make_gate_temp_dir()
+        ) as scratch:
+            completion = Path(scratch) / "temp-guard-passed"
+            run(["make", *targets.split(), f"{TEMP_GUARD_DONE}={completion}"])
+            if any(target.startswith("contracts") for target in targets.split()):
+                _run_shared_contracts(completion)
+            if completion.is_file():
+                completed_python.append(TEMP_GUARD)
     if unknown:
         print(f"pre-push: no test surface for {unknown!r}", flush=True)
     if roots or web:
@@ -1416,6 +1440,7 @@ def execute_gate(
         full_web=web,
         lint_python=not {"lint", "lint-py"}.intersection(static_targets),
         lint_web=not {"lint", "lint-web"}.intersection(static_targets),
+        excluded_python=completed_python,
     )
     run_node_packages(paths)
 

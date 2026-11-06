@@ -7,6 +7,8 @@ tags: [runbook, review, tooling]
 timestamp: "2026-11-05T16:59:17+00:00"
 status: stable
 sources:
+  - "Makefile"
+  - "cli/tests/test_gate_check_reuse.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
   - "scripts/import_cache.py"
@@ -166,6 +168,18 @@ intact, preserving broader-scan reuse without accumulating source history. Concu
 writers can lose reuse but cannot expose a partial file. Selections that need no
 imports do no cache I/O.
 This cache records no test results and does not refresh or replace the coverage map.
+
+The selector retains all shared contracts and Python static checks when it changes;
+web checks run only for web inputs or Makefile changes. Makefile changes still
+retain every contract and both languages.
+
+Each gate invocation gives local and shared Make stages a fresh private completion
+path. `contracts-temp` writes it only after its pytest command succeeds. Later
+Make stages that support the signal reuse that completion, and selected Python targets omit
+that same guard after directory expansion. The path is removed before behavioral
+execution; no later push or pushed SHA reuses it. Missing completion keeps the
+guard selected, and a failed static stage stops the gate. Older Makefiles without that signal may conservatively repeat the guard. Ordinary Make and direct test
+execution retain their behavior.
 
 ## Recording the coverage map
 
