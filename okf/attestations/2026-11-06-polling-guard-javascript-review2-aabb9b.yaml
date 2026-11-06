@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-javascript-review2"
+  at: "2026-11-06T11:51:28Z"
+  kind: reread
+  status: pass
+  method: "Read JavaScript polling runbook scope and execution boundaries against scanner and regression cases; other runbook sections were not reread."
+  details: "Document listener recursion boundary and retained deferred retry candidates."

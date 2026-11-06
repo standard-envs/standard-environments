@@ -50,3 +50,7 @@ recursion, dynamic bindings and complex JSX require manual review. Shorthand que
 intervals are candidates unless an adjacent constant is visibly disabled. Embedded shell literals
 and environment settings remain outside this stage, including production Zero
 authorization configuration.
+
+Explicit `addEventListener` callbacks do not inherit an enclosing owner's direct
+recursion. Other deferred callbacks can contain retry cycles, so their relationship
+to an enclosing owner remains a candidate for manual review.

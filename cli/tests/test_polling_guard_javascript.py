@@ -586,3 +586,88 @@ def test_tag_shaped_string_does_not_consume_a_later_jsx_element():
     """A tag-shaped string cannot prevent masking the later displayed example."""
     source = 'const prefix = "<p>"; const help = <p>setInterval(read, 1)</p>;'
     assert not javascript.scan_javascript("web/src/example.tsx", source)
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        (
+            "while (pending()) { [1].forEach(function () { setTimeout(read, 1); }); }",
+            {("<module>", "loop-timeout"): 1},
+        ),
+        (
+            "while (pending()) { items.forEach(function () "
+            "{ setTimeout(read, 1); }); }",
+            {},
+        ),
+        ("const poll = (poll) => { setTimeout(poll, 1); };", {}),
+        (
+            "const poll = (other) => { setTimeout(poll, 1); };",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        (
+            "function poll() { { const poll = other; } setTimeout(poll, 1); }",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        ("function poll() { { const poll = other; setTimeout(poll, 1); } }", {}),
+        ("function poll() { { var poll = other; } setTimeout(poll, 1); }", {}),
+        (
+            "while (pending()) (() => setTimeout(read, 1))();",
+            {("<module>", "loop-timeout"): 1},
+        ),
+        ("while (pending()) defer(() => setTimeout(read, 1));", {}),
+        (
+            "const poll = () => enabled\n ? setTimeout(poll, 1) : undefined;",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        (
+            "const poll = () => enabled &&\n setTimeout(poll, 1);",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        (
+            "const other = () => 1\nconst poll = () => setTimeout(poll, 1);",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        (
+            'function start() { button.addEventListener("click", '
+            "() => setTimeout(start, 1)); }",
+            {},
+        ),
+        (
+            "function poll() { setTimeout(() => poll(), 1); }",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        (
+            'const x = <div>{flag ? "}" : setInterval(read, 1)}</div>;',
+            {("<module>", "interval"): 1},
+        ),
+        ('const x = <div>{flag ? "setInterval(read, 1)" : value}</div>;', {}),
+    ],
+)
+def test_second_review_javascript_scopes(source, expected):
+    """Distinguish immediate and deferred execution, lexical binding and JSX code."""
+    path = "web/src/example.tsx"
+    assert javascript.scan_javascript(path, source) == Counter(
+        {Site(path, symbol, kind): count for (symbol, kind), count in expected.items()}
+    )
+
+
+@pytest.mark.parametrize("callback", ["(poll) => poll()", "function(poll) { poll(); }"])
+def test_timer_callback_parameters_shadow_outer_owner(callback):
+    """A callback parameter does not invoke the similarly named outer owner."""
+    source = f"function poll() {{ setTimeout({callback}, 1); }}"
+    assert not javascript.scan_javascript("web/src/example.ts", source)
+
+
+def test_jsx_template_brace_does_not_hide_following_timer():
+    """Template literal text inside JSX does not close the expression early."""
+    source = "const x = <p>{flag ? `}` : setInterval(read, 1)}</p>;"
+    assert javascript.scan_javascript("web/src/example.tsx", source) == Counter(
+        {Site("web/src/example.tsx", "<module>", "interval"): 1}
+    )
+
+
+def test_returned_callee_callback_is_not_direct_arrow_iife():
+    """An invoked return value does not imply its callback argument ran inline."""
+    source = "while (pending()) factory()(() => setTimeout(read, 1))();"
+    assert not javascript.scan_javascript("web/src/example.ts", source)

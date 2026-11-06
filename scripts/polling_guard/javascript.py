@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 from scripts.polling_guard.common import CONFIG_NAMES, Site, closing
 
@@ -22,7 +23,13 @@ JAVASCRIPT_MASK_PATTERN = (
 )
 
 
-type JavaScriptOwner = tuple[int, int, str, tuple[str, ...]]
+class JavaScriptOwner(NamedTuple):
+    """Describe an owner span and its direct recursive names."""
+
+    start: int
+    end: int
+    symbol: str
+    names: tuple[str, ...]
 
 
 def mask_template_text(source: str) -> str:
@@ -113,11 +120,17 @@ def mask_jsx_text(source: str) -> str:
         (match.start(), match.end())
         for match in re.finditer(JAVASCRIPT_MASK_PATTERN, source)
     ]
+    token = re.compile(JAVASCRIPT_MASK_PATTERN + r"|`(?:\\.|[^`\\])*`")
     for match in re.finditer(pattern, source):
         if any(start <= match.start() < end for start, end in literals):
             continue
         depth = 0
-        for offset in range(match.start(3), match.end(3)):
+        offset = match.start(3)
+        while offset < match.end(3):
+            literal = token.match(source, offset) if depth else None
+            if literal:
+                offset = literal.end()
+                continue
             char = source[offset]
             if char == "{":
                 depth += 1
@@ -125,6 +138,7 @@ def mask_jsx_text(source: str) -> str:
                 depth -= 1
             elif not depth and char != "\n":
                 chars[offset] = " "
+            offset += 1
     return "".join(chars)
 
 
@@ -177,7 +191,10 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
             start = match.end() - 1
             names = tuple(name for name in match.groups() if name)
             spans.setdefault(
-                start, (start, closing(source, start, "{", "}"), match[1], names)
+                start,
+                JavaScriptOwner(
+                    start, closing(source, start, "{", "}"), match[1], names
+                ),
             )
     for match in re.finditer(
         r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:<[^{};]*>\s*)?(?:"
@@ -187,7 +204,7 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
     ):
         spans.setdefault(
             match.start(),
-            (
+            JavaScriptOwner(
                 match.start(),
                 javascript_expression_end(source, match.end()),
                 match[1],
@@ -207,25 +224,50 @@ def javascript_expression_end(source: str, start: int) -> int:
             stack.append(pairs[char])
         elif char in ")]}" and stack and char == stack[-1]:
             stack.pop()
-        elif not stack and char in ",;\n)]}":
+        elif not stack and char == "\n":
+            before = source[start:offset].rstrip()
+            after = source[offset + 1 :].lstrip()
+            if before.endswith(("?", ":", "&&", "||", "??")) or after.startswith(
+                ("?", ":", "&&", "||", "??")
+            ):
+                continue
+            return offset
+        elif not stack and char in ",;)]}":
             return offset
     return len(source)
 
 
 def shadowed_name(source: str, span: JavaScriptOwner, name: str, end: int) -> bool:
     """Recognize simple parameter and local declarations shadowing an owner."""
-    header = source[: span[0]]
+    header = (
+        source[: span.start]
+        if source[span.start : span.start + 1] == "{"
+        else source[span.start : source.find("=>", span.start, end) + 2]
+    )
     declaration = re.search(
         r"\bfunction\s+" + re.escape(name) + r"\s*\(([^()]*)\)\s*$", header
     )
-    return bool(
-        declaration
-        and re.search(rf"\b{re.escape(name)}\b", declaration[1])
-        or source[span[0] : span[0] + 1] == "{"
-        and re.search(
-            rf"\b(?:const|let|var)\s+{re.escape(name)}\b", source[span[0] : end]
-        )
-    )
+    arrow = re.search(r"(?:\(([^()]*)\)|([\w$]+))\s*=>\s*\{?\s*$", header)
+    if declaration and re.search(rf"\b{re.escape(name)}\b", declaration[1]):
+        return True
+    if arrow and re.search(rf"\b{re.escape(name)}\b", arrow[1] or arrow[2] or ""):
+        return True
+    if source[span.start : span.start + 1] != "{":
+        return False
+    scopes = [False]
+    variable = False
+    pattern = rf"\b(var|let|const)\s+{re.escape(name)}\b|[{{}}]"
+    for match in re.finditer(pattern, source[span.start + 1 : end]):
+        if match[0] == "{":
+            scopes.append(False)
+        elif match[0] == "}":
+            if len(scopes) > 1:
+                scopes.pop()
+        elif match[1] == "var":
+            variable = True
+        else:
+            scopes[-1] = True
+    return variable or any(scopes)
 
 
 def repeated_for_start(header: str) -> int | None:
@@ -242,13 +284,50 @@ def repeated_for_start(header: str) -> int | None:
     return semicolons[0] if len(semicolons) == 2 else None
 
 
-def javascript_sites(path: str, source: str) -> Counter[Site]:
-    """Find repeated timers and direct recursive timeouts in supported source."""
-    code = mask_javascript(source)
-    masked = mask_types(code, code)
-    owners = javascript_owners(masked)
+def synchronous_array_callback(prefix: str) -> bool:
+    """Recognize built-in callback methods on an array literal receiver."""
+    return bool(
+        re.search(
+            r"\[[^\[\]]*\]\s*\.\s*(?:forEach|map|filter|some|every|find|findIndex|reduce)\s*\(\s*$",
+            prefix,
+        )
+    )
+
+
+def arrow_iife_prefix(prefix: str) -> bool:
+    """Recognize grouped arrow expressions at expression and loop-body starts."""
+    grouping = re.search(r"\(\s*(?:async\s+)?$", prefix)
+    if not grouping:
+        return False
+    before = prefix[: grouping.start()].rstrip()
+    if not before or before[-1] in "=({[,:;!" or re.search(r"\bdo$", before):
+        return True
+    for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", before):
+        if closing(before, match.end() - 1, "(", ")") == len(before) - 1:
+            return True
+    return False
+
+
+def callback_shadows(callback: str, name: str) -> bool:
+    """Recognize simple callback parameters that shadow a recursive owner."""
+    parameters = re.match(
+        r"(?:async\s+)?(?:function(?:\s+\w+)?\s*)?(?:\(([^()]*)\)|([\w$]+))\s*(?:=>|\{)",
+        callback,
+    )
+    return bool(
+        parameters
+        and re.search(rf"\b{re.escape(name)}\b", parameters[1] or parameters[2] or "")
+    )
+
+
+def javascript_timers(
+    path: str, masked: str, owners: list[JavaScriptOwner]
+) -> Counter[Site]:
+    """Count repeated timers and direct recursive timeouts."""
     sites: Counter[Site] = Counter()
     callbacks = []
+    event_callbacks = []
+    immediate_functions = set()
     for match in re.finditer(
         r"(?:" + JAVASCRIPT_PARAMETERS + r"|[\w$]+)\s*=>\s*", masked
     ):
@@ -260,9 +339,7 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
             else javascript_expression_end(masked, start)
         )
         prefix = masked[: match.start()]
-        immediate = re.search(
-            r"(?:^|[=({\[,:;!])\s*\(\s*(?:async\s+)?$", prefix
-        ) and re.match(r"\s*\)\s*\(", masked[end:])
+        immediate = arrow_iife_prefix(prefix) and re.match(r"\s*\)\s*\(", masked[end:])
         # Literal array callbacks are synchronous; an arbitrary receiver may override
         # these methods, so unknown receiver semantics require manual review.
         if (
@@ -270,22 +347,34 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
             and not re.search(
                 r"\bnew\s+Promise\s*(?:<[^()]*>)?\s*\(\s*(?:async\s+)?$", prefix
             )
-            and not re.search(
-                r"\[[^\[\]]*\]\s*\.\s*(?:forEach|map|filter|some|every|find|findIndex|reduce)\s*\(\s*$",
-                prefix,
+            and not synchronous_array_callback(prefix)
+            and not any(
+                span.start == start or span.start <= match.start() and span.end == end
+                for span in owners
             )
         ):
             callbacks.append((match.start(), end))
+            if re.search(r"\.addEventListener\s*\([^,]*,\s*$", prefix):
+                event_callbacks.append((match.start(), end))
     for match in re.finditer(
         r"\bfunction\s*(?:[\w$]+\s*)?" + JAVASCRIPT_PARAMETERS + r"\s*\{", masked
     ):
         start = match.end() - 1
         end = closing(masked, start, "{", "}")
-        if not re.match(r"\s*\)?\s*\(", masked[end + 1 :]) and not re.search(
-            r"\bnew\s+Promise\s*(?:<[^()]*>)?\s*\(\s*(?:async\s+)?$",
-            masked[: match.start()],
-        ):
+        prefix = masked[: match.start()]
+        immediate = (
+            re.match(r"\s*\)?\s*\(", masked[end + 1 :])
+            or re.search(
+                r"\bnew\s+Promise\s*(?:<[^()]*>)?\s*\(\s*(?:async\s+)?$", prefix
+            )
+            or synchronous_array_callback(prefix)
+        )
+        if immediate:
+            immediate_functions.add(start)
+        else:
             callbacks.append((start, end))
+            if re.search(r"\.addEventListener\s*\([^,]*,\s*$", prefix):
+                event_callbacks.append((start, end))
     loops = []
     for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", masked):
         end = closing(masked, match.end() - 1, "(", ")")
@@ -314,27 +403,37 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
         if re.match(r"\s*(?::[^{};=]+)?\s*\{", masked[call_end + 1 :]):
             continue
         enclosing = sorted(
-            (span for span in owners if span[0] < match.start() < span[1]), reverse=True
+            (span for span in owners if span.start < match.start() < span.end),
+            reverse=True,
         )
-        symbol = ".".join(span[2] for span in reversed(enclosing)) or "<module>"
+        symbol = ".".join(span.symbol for span in reversed(enclosing)) or "<module>"
         body = masked[match.end() : closing(masked, match.end() - 1, "(", ")")]
         callback = first_javascript_argument(body)
+        # Failure callbacks can re-enter retry cycles; listener registration alone
+        # does not execute the timer again without another external event.
+        boundary = max(
+            (start for start, end in event_callbacks if start < match.start() < end),
+            default=-1,
+        )
         recursive = any(
             callback == f"this.{name}"
             or re.search(rf"(?<![\w$.])this\.{re.escape(name)}\s*\(", callback)
             or not shadowed_name(masked, span, name, match.start())
+            and not callback_shadows(callback, name)
             and (
                 callback == name
                 or re.search(rf"(?<![\w$.]){re.escape(name)}\s*\(", callback)
             )
             for span in enclosing
-            for name in span[3]
+            for name in span.names
+            if span.start >= boundary
         )
         owner_start = max(
             [
-                span[0]
+                span.start
                 for span in enclosing
-                if not re.match(r"\s*\)?\s*\(", masked[span[1] + 1 :])
+                if span.start not in immediate_functions
+                and not re.match(r"\s*\)?\s*\(", masked[span.end + 1 :])
             ]
             + [start for start, end in callbacks if start < match.start() < end],
             default=-1,
@@ -352,6 +451,14 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
                 else "loop-timeout"
             )
             sites[Site(path, symbol, kind)] += 1
+    return sites
+
+
+def javascript_queries(
+    path: str, masked: str, owners: list[JavaScriptOwner]
+) -> Counter[Site]:
+    """Count enabled query refetch intervals under their enclosing owners."""
+    sites: Counter[Site] = Counter()
     for match in re.finditer(
         r"\brefetchInterval\s*(?::\s*([^,}\n]+)|(?=[,}]))", masked
     ):
@@ -368,12 +475,22 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
             value = binding[1] if binding else "unknown"
         if value.strip() not in {"false", "false as const", "0", "undefined"}:
             enclosing = sorted(
-                (span for span in owners if span[0] < match.start() < span[1]),
+                (span for span in owners if span.start < match.start() < span.end),
                 reverse=True,
             )
-            symbol = ".".join(span[2] for span in reversed(enclosing)) or "<module>"
+            symbol = ".".join(span.symbol for span in reversed(enclosing)) or "<module>"
             sites[Site(path, symbol, "refetch-interval")] += 1
     return sites
+
+
+def javascript_sites(path: str, source: str) -> Counter[Site]:
+    """Scan supported source for timer and query candidates."""
+    code = mask_javascript(source)
+    masked = mask_types(code, code)
+    owners = javascript_owners(masked)
+    return javascript_timers(path, masked, owners) + javascript_queries(
+        path, masked, owners
+    )
 
 
 def first_javascript_argument(source: str) -> str:
