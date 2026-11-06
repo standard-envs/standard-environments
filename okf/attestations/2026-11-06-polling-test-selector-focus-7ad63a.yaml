@@ -1,0 +1,54 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T16:09:14Z"
+  kind: reread
+  status: pass
+  method: "Read affected test selection and Python tooling paragraphs against nested script imports, pytest plugin readers and regression tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T16:21:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read Python tooling and initializer paragraphs against package plugin readers and deletion tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T16:43:34Z"
+  kind: reread
+  status: pass
+  method: "Read plugin admission, root conftest and Python reader scope against the changed selector and focused tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:04:50Z"
+  kind: reread
+  status: pass
+  method: "Read plugin declaration scope against installed pytest string and sequence handling and selector tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:18:35Z"
+  kind: reread
+  status: pass
+  method: "Read root conftest and plugin reader statements against the clarified docstrings and complete-root test; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:32:40Z"
+  kind: reread
+  status: pass
+  method: "Read script import and launcher selection plus plugin reader scope against the changed selectors and regressions; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:43:04Z"
+  kind: reread
+  status: pass
+  method: "Read script initializer and launched plugin-helper reader scope against the selector and regression fixtures; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T18:04:12Z"
+  kind: reread
+  status: pass
+  method: "Read rename admission and root pytest addopts reader scope against the selector, actual pytest behavior and focused tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T18:32:59Z"
+  kind: reread
+  status: pass
+  method: "Read child Python and pytest entry-point scope against the selector, tracked package manifests and focused tests; other sections were not re-read."
