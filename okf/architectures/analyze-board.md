@@ -132,15 +132,16 @@ the commit (see "Marks and the rebuild"). The writers:
   campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
   failed one is repaired by the sweep, and a job in no comparison pays one read. A board reads
-  only trials, so a queue row marks when it is family-wide (a task's visibility or state),
-  its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
-  agent retry or a cancel before any trial landed holds none and marks nothing. No stored
-  row is compared: a corrected judge score, which no stored outcome holds, marks like any
-  other, and a job with a trial but no real change costs one mark. A
-  family-wide row a task's change or delete queued (an insert's row, `queued_by_insert`,
-  removes nothing) or a gone or purged job also asks for the rebuild right after the commit
-  (`_removes`), so nobody reads a removed trial on a stale board, and such a change
-  projects in its commit. `drain_queued` (the score drain) and `project_queued` (its
+  only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
+  deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
+  launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
+  No stored row is compared: a corrected judge score, which no stored outcome holds, marks
+  like any other, and a job with a trial but no real change costs one mark. A family-wide
+  row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
+  it projects in its commit and asks for the rebuild right after it, so nobody reads a
+  removed trial on a stale board. A task insert's row (`queued_by_insert`) removes nothing,
+  so across several families it waits for the drain, which marks its boards there; until
+  2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass) project queued families and mark the same way.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;

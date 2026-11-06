@@ -24,47 +24,54 @@
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
 - note: "okf/architectures/capacity-model.md"
   by: "claude/publish-score-drain-defers"
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
 - note: "okf/architectures/in-app-docs.md"
   by: "claude/publish-score-drain-defers"
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
 - note: "okf/architectures/run-submission.md"
   by: "claude/publish-score-drain-defers"
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/publish-score-drain-defers"
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
 - note: "okf/architectures/task-qa.md"
   by: "claude/publish-score-drain-defers"
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
 - note: "okf/runbooks/workos-identity-lifecycle.md"
   by: "claude/publish-score-drain-defers"
   at: "2026-11-06T11:18:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter only, no passage states what changed. Bodies not re-read otherwise."
+  method: "Dependency-only: Named only because a dependency changed (analyze-board.md, temporal-orchestration.md, or schema_revision.py moving ALEMBIC_HEAD to 9c4e7b2a6d18). Searched each body for score_refresh_queue, _removes, family-wide, queued_by_insert, score drain, drain starter, orchestrator and ALEMBIC_HEAD: matches are earlier attestation frontmatter, plus one body passage in run-submission.md (the sweep keeping a finished job's task claimed while score_refresh_queue holds that job), which concerns job rows this change leaves as they were; no passage states what changed. Bodies not re-read otherwise."
   details: "Attestation only: score queue rows record whether an insert queued them, and ALEMBIC_HEAD moves to 9c4e7b2a6d18; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/publish-score-drain-defers"
+  at: "2026-11-06T12:01:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A run is scored' bullet against score_projection.drain (marks_family: a removal or any family-wide row marks), _removes (an insert's row is not a removal) and project_pending; test_a_new_version_of_a_family_on_a_board_marks_it failed before the drain fix and passes after. Other sections not re-read."
+  details: "An insert's family-wide row still marks its boards, in the drain rather than the commit; only task changes, deletes and gone or purged jobs are removals that project in their commit."
