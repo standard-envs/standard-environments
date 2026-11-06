@@ -9,7 +9,7 @@ vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ use
 /** Expose the context and an ordinary stateful app action. */
 function Workspace({ qaOpen = false, runOpen = false }: { qaOpen?: boolean; runOpen?: boolean }) {
   const docs = useDocs();
-  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={/** Toggle the documentation dock. */ () => docs.setOpen(!docs.open)}>Docs</button><button onClick={/** Update the follow setting. */ () => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={/** Record the ordinary app action. */ () => push("normal-action")}>Settings action</button><button onClick={/** Select this documentation passage. */ () => docs.select("results", "score")}>Read score</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("run-agent")}>Show setup</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("settings")}>Reveal settings</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}{runOpen && <><fieldset data-docs-target="run-agent" tabIndex={-1}><legend>Agent</legend></fieldset><fieldset data-docs-target="run-grading" tabIndex={-1}><legend>Grading</legend><button>Judge setting</button></fieldset></>}</>;
+  return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={/** Toggle the documentation dock. */ () => docs.setOpen(!docs.open)}>Docs</button><button onClick={/** Update the follow setting. */ () => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={/** Record the ordinary app action. */ () => push("normal-action")}>Settings action</button><button onClick={/** Select this documentation passage. */ () => docs.select("results", "score")}>Read score</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("run-agent")}>Show setup</button><button onClick={/** Follow a guide target automatically. */ () => docs.showInApp("run-agent", "automatic")}>Auto setup</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("settings")}>Reveal settings</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}{runOpen && <><fieldset data-docs-target="run-agent" tabIndex={-1}><legend>Agent</legend></fieldset><fieldset data-docs-target="run-grading" tabIndex={-1}><legend>Grading</legend><button>Judge setting</button></fieldset></>}</>;
 }
 
 beforeEach(/** Reset context fixtures before each test. */ () => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
@@ -308,4 +308,27 @@ it("keeps a pending reveal when Back only changes app filters", /** Preserve rev
   window.history.replaceState(null, "", "/tasks?docs=results&docsBlock=score&view=two"); fireEvent.popState(window);
   view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
   await waitFor(/** Wait for the still-requested control. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
+});
+
+
+it("routes run setup from the benchmark builder to the task list", /** Exclude the builder plugin from run-setup hosts. */ () => {
+  navigation.pathname = "/tasks/build"; window.history.replaceState(null, "", "/tasks/build");
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(push).toHaveBeenCalledWith("/tasks");
+});
+
+it("cancels only automatic reveals when Follow is disabled", /** Respect follow-off while preserving explicit reveal intent. */ async () => {
+  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks"); localStorage.setItem("ge.docs.follow", "true");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Auto setup"));
+  fireEvent.click(screen.getByText("Follow"));
+  view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  await act(/** Flush any abandoned reveal. */ async () => { await Promise.resolve(); });
+  expect(screen.getByText("Agent").parentElement).not.toHaveFocus();
+  expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  await waitFor(/** Wait for the explicitly requested target. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
 });

@@ -63,10 +63,12 @@ Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. Incidental clicks on the workspace
 wrapper do not select a target. A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
-setup falls back to Tasks; Task QA falls back to the benchmark library and
+setup falls back to Tasks, including from the benchmark builder; Task QA falls
+back to the benchmark library and
 appears on custom benchmark details. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens the reader closes before showing the app, and
 any pending reveal guidance remains visible above the workspace. Manual selections
-add browser history entries; automatic following replaces them.
+add browser history entries; automatic following replaces them. Disabling Follow
+cancels its pending reveals but keeps explicitly requested reveals.

@@ -11,7 +11,7 @@ type DocsState = {
   open: boolean; setOpen: (value: boolean) => void;
   slug: string; selectedSlug: string | undefined; blockId: string | undefined; select: (slug: string, blockId?: string, historyMode?: DocsHistoryMode) => void;
   follow: boolean; setFollow: (value: boolean) => void;
-  showInApp: (key: DocsTargetKey) => void; appNotice: string | undefined;
+  showInApp: (key: DocsTargetKey, origin?: "manual" | "automatic") => void; appNotice: string | undefined;
 };
 const DocsContext = createContext<DocsState | null>(null);
 export const DOCS_MODAL_QUERY = "(max-width: 1023px)";
@@ -37,12 +37,12 @@ function isVisible(node: HTMLElement, ignoreWorkspaceInert = false): boolean {
 }
 
 /** Choose a visible, contextual control on the current route when opening Docs. */
-function openingContext(pathname: string, last: HTMLElement | null): DocsTargetKey | undefined {
+function openingContext(pathname: string, last: DocsTargetKey | undefined): DocsTargetKey | undefined {
   const candidates = Array.from(document.querySelectorAll<HTMLElement>("[data-docs-target]")).filter(/** Keep visible contextual controls in the current route family. */ (node) => {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node.dataset.docsTarget);
     return target && "contextNotice" in target && docsTargetHostsPath(target.key, pathname) && isVisible(node) && node.getClientRects().length > 0;
   });
-  const key = (last && candidates.includes(last) ? last : candidates[0])?.dataset.docsTarget;
+  const key = candidates.find(/** Prefer the most recently used contextual target. */ (node) => node.dataset.docsTarget === last)?.dataset.docsTarget ?? candidates[0]?.dataset.docsTarget;
   return DOCS_TARGETS.find(/** Match a registered contextual key. */ (target) => target.key === key)?.key;
 }
 
@@ -54,11 +54,11 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const [follow, updateFollow] = useState(false);
   const initialized = useRef(false);
   const revealingFocus = useRef(false);
-  const lastContext = useRef<HTMLElement | null>(null);
+  const lastContext = useRef<DocsTargetKey | undefined>(undefined);
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
-  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
+  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean; origin: "manual" | "automatic" }>();
   const [appNotice, setAppNotice] = useState<string>();
   const [followedTarget, setFollowedTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
   const clearFollowedTarget = useCallback(/** Clear a followed target after it is resolved. */ () => setFollowedTarget(undefined), []);
@@ -77,9 +77,12 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   }, [open]);
   const setFollow = useCallback(/** Update the follow preference. */ (value: boolean) => {
     updateFollow(value);
-    if (!value) setFollowedTarget(undefined);
+    if (!value) {
+      setFollowedTarget(undefined);
+      if (pendingTarget?.origin === "automatic") { setPendingTarget(undefined); setAppNotice(undefined); }
+    }
     try { localStorage.setItem("ge.docs.follow", String(value)); } catch { /* Layout still works without storage. */ }
-  }, []);
+  }, [pendingTarget]);
   const select = useCallback(/** Select a guide and update its URL. */ (pageSlug: string, blockId?: string, historyMode: DocsHistoryMode = "push") => {
     if (historyMode === "push") { setPendingTarget(undefined); setFollowedTarget(undefined); setAppNotice(undefined); }
     setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
@@ -133,7 +136,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     function remember(event: Event) {
       const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node?.dataset.docsTarget);
-      if (node && target && "contextNotice" in target) lastContext.current = node;
+      if (node && target && "contextNotice" in target) lastContext.current = target.key;
     }
     document.addEventListener("focusin", remember);
     document.addEventListener("click", remember);
@@ -180,7 +183,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     observer.observe(document.querySelector("[data-docs-workspace]") ?? document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "aria-hidden", "class", "style"] });
     return /** Disconnect the observer. */ () => observer.disconnect();
   }, [pendingTarget, pathname, open]);
-  const showInApp = useCallback(/** Reveal a registered target in the app. */ (key: DocsTargetKey) => {
+  const showInApp = useCallback(/** Reveal a registered target in the app. */ (key: DocsTargetKey, origin: "manual" | "automatic" = "manual") => {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
     if (!target) return;
     const narrow = window.matchMedia?.(DOCS_MODAL_QUERY).matches ?? false;
@@ -190,7 +193,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       setOpen(false);
       setSelection(/** Preserve the selected documentation passage. */ (previous) => ({ ...previous, pathname: mounted ? window.location.pathname : target.href }));
     }
-    const pending = { key, source: window.location.pathname, arrived: docsTargetHostsPath(key, window.location.pathname) };
+    const pending = { key, origin, source: window.location.pathname, arrived: docsTargetHostsPath(key, window.location.pathname) };
     if (mounted) { setAppNotice(undefined); setPendingTarget(pending); }
     else {
       setAppNotice("contextNotice" in target ? target.contextNotice : undefined);

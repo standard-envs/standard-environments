@@ -95,7 +95,7 @@ export function DocsReader({ slug }: { slug?: string }) {
       const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
       const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
       const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-      if (registered) docs.showInApp(registered.key);
+      if (registered) docs.showInApp(registered.key, "automatic");
     }
   }
   /** Resolve followed and opening contexts only from published bindings. */
