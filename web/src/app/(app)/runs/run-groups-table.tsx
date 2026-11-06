@@ -850,6 +850,14 @@ function GroupRow({
               )
             ) : null}
           </div>
+          {listed.summaryFacts && !detail.data ? (
+            // A replica row's jobs come from the detail read: say so while it pends or fails.
+            detail.error ? (
+              <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
+            ) : (
+              <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
+            )
+          ) : (
           <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">
           <ul className="grid gap-1">
             {group.children.map((child) => (
@@ -892,6 +900,7 @@ function GroupRow({
               </li>
             ))}
           </ul></FourRowScroll></div>
+          )}
           <div className="mt-3 border-t border-border-soft pt-2">
             <span className="section-label">execution lineage</span>
             {lineage.error ? (
