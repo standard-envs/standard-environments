@@ -328,10 +328,12 @@ client reads it before offering a change.
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
-Library and above the Community list. The detail page shows a `community` chip, the owner, and a band
-saying anyone signed in can read, run and fork it; an admin's menu holds Publish to Community or Unpublish
-from Community. A locked owner keeps Share and loses Edit, Archive and the member table's reorder and
-remove, and the fork and Add to benchmark pickers leave a locked benchmark out. A reader without Edit can
+Library and above the Community list. The detail page shows a `community` chip and the owner; an admin's
+menu holds Publish to Community or Unpublish from Community. Neither the card nor the detail menu offers
+Share on a published benchmark, because every signed-in account already reads it; grants made before
+publishing stay, and Unpublish brings Share back. A locked owner sees a band saying only an admin changes
+its fields or tasks now, loses Edit, Archive and the member table's reorder and remove, and the fork and
+Add to benchmark pickers leave a locked benchmark out. A reader without Edit can
 still select members and launch runs, because `can_launch` is true; it counts an Edit grant only where the
 grant takes effect (a writing role), so a lab account's Edit grant offers no launcher, as before publishing. An open Community list re-reads when
 any published benchmark changes or is unpublished: migration `cbcb6d8445ff` adds triggers on

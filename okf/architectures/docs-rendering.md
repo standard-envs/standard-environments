@@ -13,27 +13,36 @@ covers:
 
 # Documentation rendering
 
-The typed client validates page and hierarchy responses before use. The shared
-block renderer preserves block anchors, formatted text, table headers, widths and
-merged cells. Read-only checklist controls expose their checked state. Invalid
-preview spans are limited before table layout, and invalid numbered-list starts
-continue the current sequence. Links with backslashes or ASCII control characters
-are rejected and render as text; image URLs must name the authenticated
-documentation image route.
+The typed client validates page, hierarchy and search responses before use. The shared
+block renderer preserves block anchors, line breaks, table headers, widths and
+merged cells. Empty table cells default to empty content. Consecutive bullet and
+numbered items use accessible lists; read-only checklist controls expose their
+checked state. Invalid preview spans are limited before table layout, and invalid
+numbered-list starts continue the current sequence. An overlapping preview span
+does not release a longer occupied rowspan early. Links with backslashes or ASCII control characters
+are rejected and render as text; image URLs must name
+the authenticated documentation image route. An image with its preview disabled is a link and is
+not fetched until opened.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
 remain supported. An attribute mixing local and external URLs is removed whole;
-local-only markers remain. Invalid diagrams retain their source as a readable fallback.
+local-only markers remain. A failed runtime load can be retried by a later diagram;
+invalid diagrams retain their source as a readable fallback.
 
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
-Narrow screens use a modal reader and make the app header and workspace inert.
+Narrow screens use a modal reader, make the app header and workspace inert,
+and suspend the command palette. Focus wraps among visible modal controls.
 Navigation starts open and its manual collapse state is saved locally. Search,
-hierarchy and section links remain in the pane; explicit missing guides show an
+hierarchy, section links and ordinary inline guide links remain in the pane;
+modified link clicks retain browser behavior. Historical guide URLs highlight the
+current guide in the tree. Switching guides returns the reader
+to the title unless a passage is selected. Explicit missing guides show an
 error and an unspecified entry selects an available guide. Search accepts 2 to
-200 characters, and Back restores the selection in its URL. The reader uses its
+200 characters, and Back restores the selection in its URL. Shared guide URLs
+retain passage query parameters and inherited fragments. The reader uses its
 own paper palette and receives published live updates.
 
 ## Following app context

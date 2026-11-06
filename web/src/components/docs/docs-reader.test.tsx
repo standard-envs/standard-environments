@@ -1,22 +1,22 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), select: vi.fn(), pathname: "/benchmarks", follow: false, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: vi.fn() }) }));
-vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request }));
+vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: vi.fn() }) }));
+vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
 const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(/** Reset reader fixtures before each test. */ () => {
-  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks");
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
-  state.request.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
+  state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
 });
 it("loads the complete hierarchy in sequential bounded pages", /** Loads the complete hierarchy in sequential bounded pages. */ async () => {
   state.pages.mockResolvedValueOnce({ items: [summary], total: 2 }).mockResolvedValueOnce({ items: [{ ...summary, id: "child" }], total: 2 });
@@ -38,6 +38,7 @@ it("searches and selects a metadata-only match", /** Searches and selects a meta
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   fireEvent.click(await screen.findByRole("button", { name: "Guide Matching content" }));
   expect(state.select).toHaveBeenCalledWith("guide", undefined);
+  expect(state.search).toHaveBeenCalledWith("matching", expect.any(AbortSignal));
 });
 
 it("resolves a followed target after its page metadata arrives", /** Resolves a followed target after its page metadata arrives. */ async () => {
@@ -67,5 +68,77 @@ it.each(["a", "x".repeat(201)])("rejects out-of-range search input without makin
   fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: query } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Enter 2 to 200 characters");
-  expect(state.request).not.toHaveBeenCalled();
+  expect(state.search).not.toHaveBeenCalled();
+});
+
+it("opens inline guide links inside the reader without navigating the workspace", /** Check ordinary guide links select the dock guide. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/other#part", content: [{ type: "text", text: "Other guide" }] }] }] });
+  mount();
+  const link = await screen.findByRole("link", { name: "Other guide" });
+  const click = createEvent.click(link, { button: 0 }); fireEvent(link, click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(state.select).toHaveBeenCalledWith("other", "part");
+});
+
+it("keeps modified clicks on guide links available to the browser", /** Check new-tab intent is not intercepted. */ async () => {
+  mount();
+  const link = await screen.findByRole("link", { name: "Guide" });
+  const click = createEvent.click(link, { button: 0, ctrlKey: true }); fireEvent(link, click);
+  expect(click.defaultPrevented).toBe(false);
+  expect(state.select).not.toHaveBeenCalled();
+});
+
+it("scrolls to the same section when its outline link is clicked again", /** Check repeat selections still reveal the passage. */ async () => {
+  const view = mount();
+  const link = await screen.findByRole("link", { name: "First section" });
+  fireEvent.click(link);
+  state.blockId = "section";
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  vi.mocked(Element.prototype.scrollIntoView).mockClear();
+  fireEvent.click(link);
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+it("gives an empty heading a named outline link", /** Check empty saved headings remain accessible. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "empty", type: "heading", content: [] }] });
+  mount();
+  expect(await screen.findByRole("link", { name: "Section" })).toBeVisible();
+});
+
+it("resets the reader scroll when switching guides without a passage", /** Check a new guide opens at its title. */ async () => {
+  state.page.mockImplementation(/** Return a distinct guide for each slug. */ async (slug: string) => ({ ...summary, id: slug, slug, title: slug === "guide" ? "Guide" : "Other", blocks: [] }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="guide" /></div></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Guide" });
+  const scroll = view.container.querySelector<HTMLElement>("[data-docs-scroll]")!; scroll.scrollTop = 240;
+  view.rerender(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="other" /></div></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Other" });
+  await waitFor(/** Wait until the new guide resets its scroll. */ () => expect(scroll.scrollTop).toBe(0));
+});
+
+it("renders and selects a nested guide", /** Check children remain reachable in the hierarchy. */ async () => {
+  state.pages.mockResolvedValue({ items: [summary, { ...summary, id: "child", slug: "child", title: "Child", parent_id: "page" }], total: 2, offset: 0, limit: 100 });
+  mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Child" }));
+  expect(state.select).toHaveBeenCalledWith("child", undefined);
+});
+
+it("marks the canonical tree entry when a historical slug resolves", /** Keep the active navigation marker on the returned page. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  state.page.mockResolvedValue({ ...summary, blocks: [] });
+  render(<QueryClientProvider client={client}><DocsReader slug="old-guide" /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Guide" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("aria-current", "page");
+});
+
+it("resets the reader scroll when a historical slug resolves to a current guide", /** Reveal the title even when the API canonicalizes an old slug. */ async () => {
+  let finish!: (page: unknown) => void;
+  state.page.mockImplementation(/** Hold the response until the reader is scrolled. */ () => new Promise(/** Capture the response resolver. */ (resolve) => { finish = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="old-guide" /></div></QueryClientProvider>);
+  const scroll = view.container.querySelector<HTMLElement>("[data-docs-scroll]")!; scroll.scrollTop = 240;
+  await waitFor(/** Wait for the page request to start. */ () => expect(state.page).toHaveBeenCalled());
+  finish({ ...summary, blocks: [] });
+  await screen.findByRole("heading", { name: "Guide" });
+  await waitFor(/** Wait for the canonical guide to reset its scroll. */ () => expect(scroll.scrollTop).toBe(0));
 });

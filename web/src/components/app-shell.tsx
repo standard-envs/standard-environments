@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
-import { DocsDock, useDocsNarrow } from "@/components/docs/docs-dock";
+import { DocsDock, isDocsEditorRoute, useDocsNarrow } from "@/components/docs/docs-dock";
 import { sendPageView } from "@/data/page-views-client";
 import { SITE_NAME } from "@/lib/site";
 
@@ -30,7 +30,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const docs = useDocs();
   const pathname = usePathname();
   const narrow = useDocsNarrow();
-  const docsModal = docs.open && narrow && !(pathname.startsWith("/docs/") && pathname.endsWith("/edit"));
+  const docsModal = docs.open && narrow && !isDocsEditorRoute(pathname);
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
   const nav = visibleNav(identity, capabilities);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
@@ -106,7 +106,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         {/* No name here: a person's name shows on the runs and tasks they own. */}
         {isDevelopment === false && <form action={async () => { await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
-        <Button type="button" variant="ghost" size="icon" data-docs-trigger aria-label="Open documentation" aria-expanded={docs.open} onClick={/** Toggle documentation visibility. */ () => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
+        <Button type="button" variant="ghost" size="icon" data-docs-trigger aria-label={docs.open ? "Close documentation" : "Open documentation"} aria-expanded={docs.open} onClick={/** Toggle documentation visibility. */ () => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
         <Button
           variant="ghost"
           size="icon"
@@ -122,7 +122,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       </header>
 
       <main className="min-h-0 min-w-0 max-w-full overflow-hidden"><DocsDock>{children}</DocsDock></main>
-      <CommandPalette />
+      {!docsModal && <CommandPalette />}
     </div>
   );
 }

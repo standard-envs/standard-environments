@@ -13653,6 +13653,123 @@
         "title": "HintRung",
         "type": "string"
       },
+      "HistoryCollection": {
+        "description": "A bounded window of immutable revisions.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryRevision"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "HistoryCollection",
+        "type": "object"
+      },
+      "HistoryRevision": {
+        "description": "An immutable, operator-visible historical snapshot.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "page_id": {
+            "format": "uuid",
+            "title": "Page Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "page_id",
+          "slug",
+          "title",
+          "parent_id",
+          "position",
+          "blocks",
+          "targets",
+          "source_refs",
+          "created_by",
+          "created_at"
+        ],
+        "title": "HistoryRevision",
+        "type": "object"
+      },
       "HumanPreferenceRead": {
         "description": "What a run's launch declared its machine result to be, and how saved human\nreview decisions treated its output.",
         "properties": {
@@ -17646,6 +17763,38 @@
         "title": "OwnedTaskReference",
         "type": "object"
       },
+      "PageCollection": {
+        "description": "A bounded page or search-result window.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PageSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "PageCollection",
+        "type": "object"
+      },
       "PageEdit": {
         "additionalProperties": false,
         "description": "A complete replacement snapshot guarded by the previous draft revision.",
@@ -17826,6 +17975,182 @@
           "benchmarkId"
         ],
         "title": "PageSelection",
+        "type": "object"
+      },
+      "PageSnapshot": {
+        "description": "The selected complete snapshot, with private references only in draft view.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "published_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Revision Id"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "parent_id",
+          "position",
+          "revision_id",
+          "published_revision_id",
+          "targets",
+          "updated_at",
+          "blocks"
+        ],
+        "title": "PageSnapshot",
+        "type": "object"
+      },
+      "PageSummary": {
+        "description": "The audience-selected navigation metadata for one page.",
+        "properties": {
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "published_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Revision Id"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "parent_id",
+          "position",
+          "revision_id",
+          "published_revision_id",
+          "targets",
+          "updated_at"
+        ],
+        "title": "PageSummary",
         "type": "object"
       },
       "Page_CampaignRead_": {
@@ -42241,9 +42566,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Listpages",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageCollection"
                 }
               }
             },
@@ -42283,9 +42606,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Createpage",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageSnapshot"
                 }
               }
             },
@@ -42343,9 +42664,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Getpagebyid",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageSnapshot"
                 }
               }
             },
@@ -42399,9 +42718,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Editpage",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageSnapshot"
                 }
               }
             },
@@ -42623,9 +42940,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Pagehistory",
-                  "type": "object"
+                  "$ref": "#/components/schemas/HistoryCollection"
                 }
               }
             },
@@ -42679,9 +42994,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Publishpage",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageSnapshot"
                 }
               }
             },
@@ -42735,9 +43048,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Restorepage",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageSnapshot"
                 }
               }
             },
@@ -42794,9 +43105,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Getpage",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageSnapshot"
                 }
               }
             },
@@ -42951,6 +43260,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "At most 20 pending proposals and 10 submissions per rolling 24 hours are allowed per author."
           }
         },
         "summary": "Add Proposal",
@@ -43131,9 +43443,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Search",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PageCollection"
                 }
               }
             },

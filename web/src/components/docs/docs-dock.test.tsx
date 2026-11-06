@@ -32,3 +32,21 @@ it("keeps the app visible beside the reader through repeated open and close clic
   expect(screen.getByRole("textbox", { name: "Task filter" })).toBe(input);
   expect(input).toHaveValue("unsaved selection");
 });
+
+it("traps keyboard focus and restores the trigger after Escape on narrow screens", /** Exercise the modal's keyboard dismissal and focus boundary. */ () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Provide the narrow-screen breakpoint. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  const trigger = screen.getByText("Docs");
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Documentation" });
+  const close = screen.getByRole("button", { name: "Close documentation" });
+  close.focus();
+  fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+  expect(close).toHaveFocus();
+  fireEvent.keyDown(close, { key: "Tab" });
+  expect(close).toHaveFocus();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  vi.unstubAllGlobals();
+});

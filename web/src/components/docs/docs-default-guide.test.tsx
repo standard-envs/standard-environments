@@ -238,3 +238,27 @@ it("replaces history when following a published target", /** Verify automatic fo
   await waitFor(/** Wait for the bound passage to be selected. */ () => expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("intro"));
   expect(window.history.length).toBe(length);
 });
+
+
+it("restores passage selections through browser history", /** Check Back restores the previous URL and passage. */ async () => {
+  requests.page.mockResolvedValue({ ...guide, blocks: [
+    { id: "first", type: "heading", content: [{ type: "text", text: "First passage" }] },
+    { id: "second", type: "heading", content: [{ type: "text", text: "Second passage" }] },
+  ] });
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "First passage" }));
+  fireEvent.click(screen.getByRole("link", { name: "Second passage" }));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("second");
+  window.history.back();
+  await waitFor(/** Wait for the previous passage to be restored. */ () => expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:first"));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("first");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+it("restores a shared guide fragment as its selected passage", /** Keep the inherited browser fragment after a guide redirect. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide#intro");
+  openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:intro");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});

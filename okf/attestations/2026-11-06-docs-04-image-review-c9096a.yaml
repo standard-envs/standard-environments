@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-image-review"
+  at: "2026-11-06T01:03:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read comment anchor and revision batching paths; reproduced replaced-image anchor failure, ran focused discussion tests, Ruff, mypy and a before-after local endpoint comparison."
+  details: "Image identity now follows the immutable original URL; the listing fetches distinct needed revisions and retains private thread boundaries."
