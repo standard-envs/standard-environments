@@ -623,7 +623,10 @@ def test_embedded_shell_literals_are_collected_but_not_scanned():
 )
 def test_direct_recursive_method_waits(method, call, count):
     """Count direct method recursion while ignoring another instance's call."""
-    source = f"class Watch:\n def poll({method}):\n  time.sleep(1)\n  {call}\n"
+    decorator = " @classmethod\n" if method == "cls" else ""
+    source = (
+        f"class Watch:\n{decorator} def poll({method}):\n  time.sleep(1)\n  {call}\n"
+    )
     assert sum(policy.scan_source("scripts/example.py", source).values()) == count
 
 
