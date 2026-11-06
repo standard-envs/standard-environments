@@ -45,6 +45,8 @@ from .runner_cloud_build import (
 
 HEARTBEAT_SECONDS = 5
 RECONCILE_SECONDS = 60
+FINAL_SNAPSHOT_SECONDS = 10
+CLEANUP_RESERVE_SECONDS = 210
 
 
 def cloud_build_settings() -> RunnerCloudBuildSettings:
@@ -479,7 +481,7 @@ async def remote_build(
             info.scheduled_time.timestamp()
             + info.schedule_to_close_timeout.total_seconds(),
         )
-        - 30
+        - CLEANUP_RESERVE_SECONDS
     )
     template = build_config(
         request, config, pin, int(deadline - time.time()), checkout=checkout
@@ -548,7 +550,6 @@ async def remote_build(
                 "config_digest": digest,
                 "tag": tag,
                 "config": complete,
-                "notification_topic": complete["options"]["pubsubTopic"],
                 "source_name": source_name,
                 "source_generation": generation,
             }
@@ -556,22 +557,22 @@ async def remote_build(
                 client.save_intent(name, data, intent.generation if intent else 0), data
             )
         data = intent.data
-        if "config" in data and (
-            data.get("notification_topic")
-            != data["config"].get("options", {}).get("pubsubTopic")
-            or not isinstance(data.get("notification_topic"), str)
-            or re.fullmatch(
-                re.escape(
-                    f"projects/{config.project}/topics/{config.events_subscription_prefix}-"
+        if "config" in data:
+            topic = data["config"].get("options", {}).get("pubsubTopic")
+            if (
+                not isinstance(topic, str)
+                or re.fullmatch(
+                    re.escape(
+                        f"projects/{config.project}/topics/{config.events_subscription_prefix}-"
+                    )
+                    + r"[A-Za-z0-9._~%+-]+",
+                    topic,
                 )
-                + r"[A-Za-z0-9._~%+-]+",
-                data["notification_topic"],
-            )
-            is None
-        ):
-            raise RunnerPublicationConfigurationError(
-                "runner build intent has invalid notification routing"
-            )
+                is None
+            ):
+                raise RunnerPublicationConfigurationError(
+                    "runner build intent has invalid notification routing"
+                )
         if data["phase"] == "preparation-failed":
             raise RuntimeError("runner source preparation previously failed")
         registered_tag = data["tag"]
@@ -638,7 +639,9 @@ async def remote_build(
                 build_events.wait_until(data["tag"], snapshot), data, remaining
             )
         except TimeoutError:
-            if not await snapshot():
+            async with asyncio.timeout(FINAL_SNAPSHOT_SECONDS):
+                ready_at_deadline = await snapshot()
+            if not ready_at_deadline:
                 raise TimeoutError(
                     "runner build exhausted its activity budget"
                 ) from None

@@ -461,11 +461,21 @@ async def test_real_stream_future_reconnects_and_resnapshots_active_owner(
     second, _finish_second = streaming_future()
     client = subscriber_client(config)
     recovery_stream, _finish_recovery = streaming_future()
-    client.subscribe.side_effect = (
+    streams = iter(
         [recovery_stream, first, second]
         if recovery
         else [first, recovery_stream, second]
     )
+    resubscribed = asyncio.Event()
+
+    def subscribe(*args, **kwargs):
+        """Signal after the supervisor has installed the replacement stream."""
+        stream = next(streams)
+        if stream is second:
+            asyncio.get_running_loop().call_soon(resubscribed.set)
+        return stream
+
+    client.subscribe.side_effect = subscribe
     monkeypatch.setattr("google.cloud.pubsub_v1.SubscriberClient", lambda **_: client)
     monkeypatch.setattr(module, "controller_credentials", lambda _: None)
     disconnected, resume, observed = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -501,6 +511,18 @@ async def test_real_stream_future_reconnects_and_resnapshots_active_owner(
             assert events.available is recovery and reads == 1
             ready = True
             resume.set()
+            await asyncio.wait_for(resubscribed.wait(), 1)
+            if recovery:
+                assert reads == 1 and not owner.done()
+                hint = SimpleNamespace(
+                    attributes={
+                        "type": "ge.runner-build.reconcile",
+                        "project": config.project,
+                        "deployment": "prod",
+                    },
+                    ack=MagicMock(),
+                )
+                events.handle_recovery(hint, config)
             await asyncio.wait_for(owner, 1)
             assert events.available and reads == 2
             assert client.subscribe.call_count == 3

@@ -72,7 +72,8 @@ Idle recovery creates no timer or reads. With the default worker schedule,
 a missed notice is repaired within 300 seconds plus delivery/provider latency
 when the worker and signer are healthy. A full subscriber outage retains activity
 heartbeats until reconnect or the existing deadline; it does not resubmit builds.
-The deadline makes a final provider read before cancelling unfinished work.
+The final provider read is bounded to ten seconds and begins 210 seconds before
+the activity deadline, leaving time to cancel and clean up unfinished work.
 Cancellation with an uncertain create acknowledgement first checks Cloud Build
 directly, even while the subscriber is down. If the build is still absent, the
 existing uncertainty wait and deadline lookup remain; it never authorizes a

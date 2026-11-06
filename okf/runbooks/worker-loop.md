@@ -936,7 +936,8 @@ different host with the same build settings keeps the original topic and relies 
 snapshot; it does not receive the first host's provider notices. Historical intents
 are not scanned. The 60-second
 uncertain-submit deadline and activity deadline each make one final snapshot
-before refusal or cancellation. No step or log stream is added: runner signing
+before refusal or cancellation. The activity reserves 210 seconds for its bounded
+ten-second final read and cleanup. No step or log stream is added: runner signing
 retains its existing start/completion contract, and failure reads final step facts.
 Cancel cleanup of an uncertain create first reads Cloud Build directly, including
 while its subscriber is unavailable; an absent build keeps the existing uncertainty

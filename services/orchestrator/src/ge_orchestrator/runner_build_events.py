@@ -21,24 +21,13 @@ from ge_core.config import RunnerCloudBuildSettings
 from ge_core.runner_build_events import RECONCILE_TYPE
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
-from .runner_build_identity import BuildNotice, parse_build_tag
+from .runner_build_identity import TERMINAL, BuildNotice, parse_build_tag
 from .runner_cloud_build import controller_credentials
 
 logger = logging.getLogger(__name__)
 RECOVERY_INTERVAL_SECONDS = 300
 PROVIDER_INTERVAL_SECONDS = 300
-BUILD_STATUSES = {
-    "STATUS_UNKNOWN",
-    "PENDING",
-    "QUEUED",
-    "WORKING",
-    "SUCCESS",
-    "FAILURE",
-    "INTERNAL_ERROR",
-    "TIMEOUT",
-    "CANCELLED",
-    "EXPIRED",
-}
+BUILD_STATUSES = TERMINAL | {"STATUS_UNKNOWN", "PENDING", "QUEUED", "WORKING"}
 
 
 def subscription_path(config: RunnerCloudBuildSettings) -> str:
@@ -271,7 +260,7 @@ class BuildEvents:
                 """Hand the library's callback thread to this process's event loop."""
 
                 def schedule() -> None:
-                    """Retain tasks until their durable write and ACK finish."""
+                    """Retain provider callbacks until their acknowledgements finish."""
                     if recovery:
                         self.handle_recovery(message, config)
                         return
@@ -317,7 +306,8 @@ class BuildEvents:
                         streams[recovery] = subscribe(recovery)
                     except Exception:  # noqa: BLE001 -- a failed subscription is retryable
                         continue
-                    self.connection_changed(self.available if recovery else True)
+                    if not recovery:
+                        self.connection_changed(True)
 
             for recovery in (False, True):
                 streams[recovery] = subscribe(recovery)

@@ -207,7 +207,7 @@ async def test_cross_host_retry_keeps_the_original_build_topic(
         await module.remote_build(
             image_request, tmp_path, {}, no_command, client=service
         )
-    original_topic = service.intent.data["notification_topic"]
+    original_topic = service.intent.data["config"]["options"]["pubsubTopic"]
     assert original_topic.endswith("/runner-events-first-host")
     host[0] = "second-host"
     context[0].attempt = 2
@@ -297,7 +297,6 @@ async def test_retry_rejects_an_unowned_or_legacy_topic(
             image_request, tmp_path, {}, no_command, client=service
         )
     saved = service.intent.data
-    saved["notification_topic"] = routing
     if routing is None:
         saved["config"]["options"].pop("pubsubTopic")
     else:
@@ -336,6 +335,42 @@ async def test_deadline_snapshot_preserves_a_completed_build_with_a_lost_notice(
     assert result == image_request.repository + "@sha256:" + "d" * 64
     assert reads == ["WORKING", "SUCCESS"]
     assert not service.cancelled and len(service.builds) == 1
+
+
+async def test_slow_deadline_snapshot_leaves_build_cleanup_time(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A stalled final provider read cannot consume the cancellation reserve."""
+    _expire_after_first_snapshot(monkeypatch)
+    monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 5)
+    assert module.CLEANUP_RESERVE_SECONDS >= (
+        module.FINAL_SNAPSHOT_SECONDS + 3 * 12 * module.HEARTBEAT_SECONDS
+    )
+    monkeypatch.setattr(module, "FINAL_SNAPSHOT_SECONDS", 0.01)
+    service = ManagedService(status="WORKING")
+    get = service.get
+    reads = 0
+    cancelled_read = asyncio.Event()
+
+    async def stalled(build_id):
+        """Block only the final snapshot and expose its cancellation."""
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return await get(build_id)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled_read.set()
+
+    service.get = stalled
+    with pytest.raises(TimeoutError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert reads == 2 and cancelled_read.is_set()
+    assert service.cancelled == ["1"]
+    assert service.deleted == [(service.intent.data["source_name"], "1")]
 
 
 def _expire_after_first_snapshot(monkeypatch):
