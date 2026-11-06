@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-dispatch-events"
+  at: "2026-11-06T01:59:36Z"
+  kind: reread
+  status: pass
+  method: "Read only the CLI queue paragraph and stored CLI lists paragraph against the claim, lease deadline and credential refresh route; the rest of each note was not re-read."
+  details: "The queue allows one active lease per principal across CLI rows and waits for lease expiry or a committed change. The refresh route shares the per-process admission window and returns 429 with Retry-After when full."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/polling-dispatch-events"
+  at: "2026-11-06T01:59:36Z"
+  kind: reread
+  status: pass
+  method: "Read only the CLI queue paragraph and stored CLI lists paragraph against the claim, lease deadline and credential refresh route; the rest of each note was not re-read."
+  details: "The queue allows one active lease per principal across CLI rows and waits for lease expiry or a committed change. The refresh route shares the per-process admission window and returns 429 with Retry-After when full."

@@ -66,11 +66,11 @@ keeps no state on its host and Harbor already installs the picked release per tr
    unversioned list) to each sign-in's entry: models, failure reason, `listed_at`
    and the version the CLI reported. A write replaces the entry in place. Every
    reader (picker, judges, admission, a laptop in Shared mode) reads these rows.
-2. **Only the main VM lists.** The worker's `cli-model-listing` sweep, enabled by
+2. **Only the main VM lists.** The worker's CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
-3. **A reader asks; the sweep answers.** A read with no entry enqueues a request in
+3. **A reader asks; the consumer answers.** A read with no entry enqueues a request in
    its own transaction and returns `listing`. A read of a good list older than six
    hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a
    provider ships appears without Settings' refresh (2026-10-07: a Claude list from
@@ -78,7 +78,13 @@ keeps no state on its host and Harbor already installs the picked release per tr
    since the sweep lists only its baked CLI. A failed or timed-out relisting keeps the
    sign-in's newest good list from any release, so one asked under a new release hides
    nothing, and stamps it `checked_at`, so the next request waits another six hours. The sweep leases requests (`FOR UPDATE
-   SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`).
+   SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). The
+   enabled control worker subscribes before its first read and drains durable
+   requests at startup and reconnect. A SQL trigger on inserts, deletions and
+   `requested` changes wakes `queue:cli-model-listing` on private
+   `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
+   actual earliest expiry, and failed queue operations back off. The 30-second
+   Schedule is removed; stored lists have no periodic TTL scan.
 4. **The baked CLI, newest release; a past pick reads the newest list.** The
    control-plane image bakes each CLI listing row's newest release
    (`ge_core/baked_clis.py`, the [harness release catalog](../architectures/harness-release-catalog.md)'s
@@ -106,7 +112,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
 
 - A launcher card, or a first-time sign-in's pick, waits on `listing` (re-read when the
   main VM stores the listing, a `listings:` live event since 2026-11-03; a stall note after
-  120 s); a dev stack without the sweep shows that state rather than running a CLI.
+  120 s); a dev stack without the consumer shows that state rather than running a CLI.
 - The shared judge picker uses the same live wait and deadline for each
   selected credential, with a retry after the deadline; a pending catalog is not
   reported as a removed model or a rejected credential.

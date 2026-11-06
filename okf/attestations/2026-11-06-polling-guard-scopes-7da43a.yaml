@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-scopes"
+  at: "2026-11-06T09:49:09Z"
+  kind: reread
+  status: pass
+  method: "Reviewed Python class and comprehension scope, config mapping keywords and f-string collection against focused regressions; dynamic interpolation and other languages remain deferred."

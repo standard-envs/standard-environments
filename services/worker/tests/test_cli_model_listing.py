@@ -455,7 +455,10 @@ async def test_a_sweep_leaves_no_cli_home_behind_whether_a_listing_ran_or_failed
         "1.2.14",
     )
 
-    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+    assert await run_listing_sweep(deps, limit=2) == 1
+    assert list((tmp_path / "homes").iterdir()) == []
+    assert await run_listing_sweep(deps, limit=2) == 1
 
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
@@ -496,6 +499,7 @@ async def test_overlapping_sweeps_never_run_one_request_twice(
         run_listing_sweep(deps, limit=2),
         run_listing_sweep(deps, limit=2),
     )
+    counts.append(await run_listing_sweep(deps, limit=2))
 
     assert sum(counts) == 2
     assert len(cli.calls) == 2
@@ -576,14 +580,14 @@ async def test_a_host_whose_image_bakes_no_cli_records_it_unrun(
     assert row.requested == []
 
 
-def test_the_sweep_is_a_housekeeping_schedule_every_thirty_seconds() -> None:
-    """The sweep is a housekeeping schedule every thirty seconds."""
+def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
+    """Committed requests wake the consumer rather than a thirty-second Schedule."""
     from ge_worker.schedules import housekeeping
     from ge_worker.settings import WorkerSettings
 
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    assert rows["cli-model-listing"].every == timedelta(seconds=30)
-    assert rows["cli-model-listing"].method == "list_cli_models"
+    assert "cli-model-listing" not in rows
+    assert all(row.method != "list_cli_models" for row in rows.values())
 
 
 async def test_the_listing_rows_are_unchanged_by_a_sweep_with_nothing_requested(
