@@ -56,6 +56,9 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("run_group_jobs", "SELECT r.group_id", ()),
     ("run_group_attempt_slots", "SELECT r.group_id", ()),
     ("run_group_attempt_initial_jobs", "SELECT r.group_id", ()),
+    # A draft runs in its base task's slot, so its delete (`draft_deletion._remove`)
+    # removes this row long after the launch while the group and its child stay.
+    ("run_group_task_revisions", "SELECT r.group_id", ()),
     (
         "run_group_attempt_executions",
         "SELECT r.group_id",

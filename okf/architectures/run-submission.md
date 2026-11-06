@@ -2977,7 +2977,9 @@ update per row whose read columns moved. `results._ingest_rewards` replaces a tr
 one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
 statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
-production's worst zone reaches 154 groups, and 3 have open work.
+production's worst zone reaches 154 groups, and 3 have open work. `run_group_task_revisions`
+asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
+the group stays, and the stored child drops its draft revision label.
 
 One consumer under the worker's control queue reads asks, recalculates each group in its own
 commit, writes only when the digest moved, and deletes only the asks it read. It leaves one

@@ -90,3 +90,40 @@
   status: pass
   method: "Searched both notes for _ingest_rewards, trial_rewards, executemany and reward-row inserts, and re-read the ingest bullet (dataset-loading-pipeline) and the reward-row status table and errored-kind passage (run-outcome-classification) against results._ingest_rewards: the rows and their values are unchanged, only how many statements carry them. Other sections not re-read."
   details: "Attestation only: _ingest_rewards now sends a reward map as multi-row inserts of up to 4,000 rows instead of one statement per row; no row, status or value these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:14:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the asks paragraph against ASK_TABLES in 20261106_run_group_summaries.py, draft_deletion._remove (deletes run_group_task_revisions after the runs are purged) and run_groups.with_task_drafts (a draft runs in its base task's slot); did not re-read the rest of the note."
+  details: "Review #1531: run_group_task_revisions now asks, so a draft delete moves the stored row of a group that ran it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."

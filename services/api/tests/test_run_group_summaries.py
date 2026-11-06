@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
+from test_custom_benchmark_rounds_api import _slot_revision
 from test_group_void_rerun import _api_trial, _group_with_voids
 
 from ge_api.db.base import Base
@@ -25,9 +26,11 @@ from ge_api.db.tables import (
     RunGroupSummary,
     RunGroupSummaryAsk,
     Task,
+    TaskDraft,
     Trial,
     TrialReward,
 )
+from ge_api.services import draft_deletion
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import _run_group_reads
@@ -46,7 +49,6 @@ WRITTEN_WITH_THE_LAUNCH = {
     "tasks",
     "draft_revisions",
     "run_group_tasks",
-    "run_group_task_revisions",
     "run_group_targets",
     "job_env",
 }
@@ -554,6 +556,32 @@ async def test_the_rows_source_columns_follow_the_group(client, session, users) 
     await drain_group_asks(session)
 
     assert (await _row(session, group_id)).owner_only == group.owner_only
+
+
+async def test_a_draft_delete_moves_the_row_of_a_group_that_ran_it(
+    client, session, users
+) -> None:
+    """A draft runs in its base task's slot, so its delete keeps the group and drops
+    the slot's revision label; that delete asks, and the stored row loses the label."""
+    group_id, _job, task, _trials = await _group_with_voids(
+        client, session, key="draft-delete"
+    )
+    group = await session.get(RunGroup, group_id)
+    await _slot_revision(session, group, task)
+    await drain_group_asks(session)
+    stored = await summaries.read_stored_run_group(session, group_id, PRINCIPAL)
+    assert 1 in {child.draft_revision_sequence for child in stored.children}
+    draft = await session.scalar(
+        sa.select(TaskDraft).where(TaskDraft.base_task_id == task.task_id)
+    )
+
+    await draft_deletion._remove(session, draft, [])
+    await drain_group_asks(session)
+
+    [calculated] = await _run_group_reads(session, (group,))
+    stored = await summaries.read_stored_run_group(session, group_id, PRINCIPAL)
+    assert stored.model_dump(mode="json") == calculated.model_dump(mode="json")
+    assert 1 not in {child.draft_revision_sequence for child in stored.children}
 
 
 async def test_an_ask_for_a_deleted_group_clears(session) -> None:
