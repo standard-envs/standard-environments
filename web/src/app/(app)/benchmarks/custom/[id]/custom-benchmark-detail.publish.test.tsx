@@ -64,6 +64,57 @@ it("lets an admin publish a private benchmark to Community", async () => {
   await waitFor(() => expect(publish).toHaveBeenCalledWith(BENCHMARK_ID, true));
 });
 
+it("lets an admin list a published benchmark on the public site", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true });
+  const list = vi.spyOn(customBenchmarksApi, "setBenchmarkListed")
+    .mockResolvedValue(customBenchmark({ ...PUBLISHED, locked: false, listedAt: "2026-11-06T12:00:00Z" }));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "List on public site" }));
+
+  await waitFor(() => expect(list).toHaveBeenCalledWith(BENCHMARK_ID, true));
+});
+
+it("offers no public listing on a private benchmark", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ canEdit: true, canShare: true, canLaunch: true, canPublish: true });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+
+  expect(screen.getByRole("menuitem", { name: "Publish to Community" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "List on public site" })).toBeNull();
+});
+
+it("shows a listed benchmark's last refresh, so a stuck one is visible", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true,
+    listedAt: "2026-11-06T12:00:00Z", listingRefreshedAt: "2026-11-06T12:05:00Z" });
+  const list = vi.spyOn(customBenchmarksApi, "setBenchmarkListed")
+    .mockResolvedValue(customBenchmark({ ...PUBLISHED, locked: false }));
+  const user = userEvent.setup();
+
+  renderDetail();
+  expect(await screen.findByText(/On the public site · refreshed 2026-11-06/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Remove from public site" }));
+
+  await waitFor(() => expect(list).toHaveBeenCalledWith(BENCHMARK_ID, false));
+});
+
+it("says a new listing's first refresh is still to come", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true,
+    listedAt: "2026-11-06T12:00:00Z", listingRefreshedAt: null });
+
+  renderDetail();
+  expect(await screen.findByText("On the public site · first refresh pending")).toBeInTheDocument();
+});
+
 it("freezes a published benchmark's fields and members for its owner", async () => {
   serveBenchmark({ ...PUBLISHED, canEdit: true, canShare: true });
 

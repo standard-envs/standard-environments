@@ -2370,6 +2370,10 @@ class CustomBenchmarkRead(BaseModel):
     archived_at: datetime | None
     #: When an admin published it; null while private.
     published_at: datetime | None = None
+    #: When an admin listed it on the public site, and when its documents last
+    #: refreshed; shown to admins only, and null when it is not listed.
+    listed_at: datetime | None = None
+    listing_refreshed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

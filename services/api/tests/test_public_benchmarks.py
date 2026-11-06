@@ -15,6 +15,7 @@ from test_custom_benchmark_rounds_api import (
     FINISHED,
     OWNER,
     STRANGER,
+    _benchmark,
     _group,
     _slot_revision,
     _trial,
@@ -33,8 +34,8 @@ from ge_api.db.tables import (
 )
 from ge_api.services import public_benchmarks
 from ge_api.services.benchmark_publishing import set_published
-from ge_api.services.public_benchmarks import refresh_listing
-from ge_api.testing import drain_score_queue
+from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
+from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
 
 #: One model over two tasks: enough for a complete round and a graded run per task.
@@ -366,3 +367,27 @@ async def test_an_unpublished_benchmark_cannot_be_refreshed(session, users):
     )
     with pytest.raises(CustomBenchmarkNotFound):
         await refresh_listing(session, listing)
+
+
+async def test_a_failed_refresh_keeps_its_time_and_raises_nothing(
+    session, users, monkeypatch
+):
+    """The app's board is unaffected, and the admin sees the stale refresh time."""
+    listing, benchmark, *_ = await _listed(session)
+
+    async def broken(*_args, **_kwargs):
+        """Fail as a broken read would."""
+        raise RuntimeError("the read broke")
+
+    monkeypatch.setattr(public_benchmarks, "refresh_listing", broken)
+    await refresh_listed(worker_sessions(session), benchmark.benchmark_id)
+    await session.refresh(listing)
+    assert listing.refreshed_at is None
+
+
+async def test_a_pass_for_another_benchmark_writes_nothing(session, users):
+    """Only the listed benchmark's own pass touches the public documents."""
+    listing, *_ = await _listed(session)
+    other, _ = await _benchmark(session, 1)
+    await refresh_listed(worker_sessions(session), other.benchmark_id)
+    assert await _parts(session, listing) == {}

@@ -15,7 +15,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, RepoBenchmark, Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    PublicBenchmark,
+    RepoBenchmark,
+    Task,
+)
 from ge_api.db.tables.identity import User
 from ge_api.services.benchmark_access import (
     benchmark_access,
@@ -72,6 +78,9 @@ class OwnedBenchmark:
     edit_granted: bool = False
     kept_by_repository: bool = False
     owner_name: str | None = None
+    #: When it was listed on the public site and last refreshed; admins' reads only.
+    listed_at: datetime | None = None
+    listing_refreshed_at: datetime | None = None
 
     @property
     def launch_granted(self) -> bool:
@@ -458,7 +467,18 @@ async def owned_detail(
             ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
     ).one()
-    return OwnedBenchmark(benchmark, count or 0, edit_granted, kept, owner)
+    listing = None
+    if principal.is_admin:
+        listing = (
+            await session.execute(
+                sa.select(
+                    PublicBenchmark.listed_at, PublicBenchmark.refreshed_at
+                ).where(PublicBenchmark.benchmark_id == benchmark_id)
+            )
+        ).one_or_none()
+    return OwnedBenchmark(
+        benchmark, count or 0, edit_granted, kept, owner, *(listing or (None, None))
+    )
 
 
 async def update_custom_benchmark(
@@ -486,6 +506,14 @@ async def update_custom_benchmark(
     return benchmark
 
 
+async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Take a benchmark off the public site with its stored documents; only an admin's
+    new listing brings it back."""
+    await session.execute(
+        sa.delete(PublicBenchmark).where(PublicBenchmark.benchmark_id == benchmark_id)
+    )
+
+
 async def archive_custom_benchmark(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> CustomBenchmark:
@@ -500,6 +528,7 @@ async def archive_custom_benchmark(
     if is_published(benchmark):
         # Archiving closes the publication to every reader, as an unpublish does.
         await invalidate_all_share_authorization(session)
+    await close_listing(session, benchmark_id)
     await session.flush()
     return benchmark
 

@@ -27,6 +27,8 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
         locked=is_published(benchmark) and not principal.is_admin,
         owner_name=row.owner_name,
         published_at=benchmark.published_at,
+        listed_at=row.listed_at,
+        listing_refreshed_at=row.listing_refreshed_at,
         # This read took `benchmark_access`, the check every Prompts read makes. An
         # unapproved generated member stays fenced by `shared_task`: Prompts serves
         # repository files, not that task, and no kept benchmark held one on 2026-11-02.

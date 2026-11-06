@@ -3,6 +3,7 @@ app's own reads, and a document is rewritten only when its content changed."""
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     AnalyzeModelStats,
@@ -65,6 +66,8 @@ from ge_api.services.runs import (
 from ge_api.services.stored_leaderboard import page_orders
 from ge_api.services.task_reads import task_reads
 from ge_core.ports.identity import Principal, Role
+
+logger = logging.getLogger(__name__)
 
 #: A signed-in account with no runs of its own, so the page counts what any other
 #: account sees; owner-only and draft runs fall out with no filter of their own.
@@ -524,3 +527,26 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     listing.refreshed_at = datetime.now(UTC)
     await session.flush()
     return written
+
+
+async def refresh_listed(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> None:
+    """Refresh a benchmark's listing, if it has one, in its own transaction; a failure
+    is logged and keeps `refreshed_at`, and the next pass repairs it."""
+    try:
+        async with sessions() as session, session.begin():
+            listing = await session.scalar(
+                sa.select(PublicBenchmark).where(
+                    PublicBenchmark.benchmark_id == benchmark_id
+                )
+            )
+            if listing is not None:
+                await refresh_listing(session, listing)
+    except Exception as exc:
+        logger.warning(
+            "public benchmark refresh failed benchmark=%s type=%s error=%s",
+            benchmark_id,
+            type(exc).__name__,
+            exc,
+        )

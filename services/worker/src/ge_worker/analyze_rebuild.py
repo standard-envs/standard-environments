@@ -9,6 +9,7 @@ from uuid import UUID
 from temporalio import activity
 
 from ge_api.services.analyze_rebuild import follow_owner_changes, rebuild_owner
+from ge_api.services.public_benchmarks import refresh_listed
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.workflows.analyze_rebuild import AnalyzeFollowInput, AnalyzeRebuildInput
 
@@ -34,6 +35,8 @@ class AnalyzeRebuildActivities:
         owner = UUID(request.owner_id)
         async with heartbeating():
             again = await rebuild_owner(self.sessions, request.kind, owner)
+            if request.kind == "benchmark":
+                await refresh_listed(self.sessions, owner)
             if not again and self.launch_watched is not None:
                 await self.launch_watched(request.kind, owner)
             return again

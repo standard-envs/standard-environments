@@ -293,3 +293,29 @@ async def test_a_follow_pass_that_fails_is_dropped_and_the_next_signal_runs() ->
         handle = await _signal(client, owner, [["o", "a", ["d1"]]])
         await handle.result()
     assert len(passes.calls) == 3
+
+
+@pytest.mark.parametrize(("kind", "refreshes"), [("benchmark", 1), ("dataset", 0)])
+async def test_a_benchmark_pass_refreshes_its_listing_after_its_boards(
+    monkeypatch, kind, refreshes
+) -> None:
+    """The public documents follow the app's boards, and only a benchmark has any."""
+    owner, order, sessions = uuid4(), [], object()
+
+    async def rebuild(*_args) -> bool:
+        """Record the boards' rebuild."""
+        order.append("boards")
+        return False
+
+    async def refresh(given, benchmark_id) -> None:
+        """Record the refresh and what it was given."""
+        assert (given, benchmark_id) == (sessions, owner)
+        order.append("listing")
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(sessions)
+    await ActivityEnvironment().run(
+        activities.rebuild, AnalyzeRebuildInput(kind=kind, owner_id=str(owner))
+    )
+    assert order == ["boards", "listing"][: 1 + refreshes]

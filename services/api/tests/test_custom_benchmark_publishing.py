@@ -2,6 +2,7 @@
 and fork, never edit; the owner's own changes wait for an admin."""
 
 from datetime import UTC, datetime
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -19,11 +20,22 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
+    LeaderboardModelSettings,
+    PublicBenchmark,
+    PublicBenchmarkPart,
     RunGroup,
     Trial,
 )
-from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED, append_forks
-from ge_api.testing import as_user
+from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.benchmark_publishing import set_listed
+from ge_api.services.custom_benchmarks import (
+    PUBLISHED_LOCKED,
+    CustomBenchmarkNotFound,
+    append_forks,
+)
+from ge_api.services.public_benchmarks import refresh_listed
+from ge_api.testing import as_user, worker_sessions
+from ge_core.ports.identity import Principal, Role
 
 ADMIN = "dev-admin"
 LAB = "dev-lab"
@@ -598,3 +610,166 @@ async def test_the_owners_create_response_says_it_may_launch(client, users) -> N
     created = await client.post("/custom-benchmarks", json=BODY, headers=as_user(OWNER))
     assert created.status_code == 201, created.text
     assert created.json()["can_launch"] is True
+
+
+async def _published_setup(session, client) -> str:
+    """A published benchmark with a saved model setup."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+    await _publish(client, benchmark_id)
+    session.add(
+        LeaderboardModelSettings(
+            custom_benchmark_id=benchmark_id,
+            kind="benchmark",
+            created_by=OWNER,
+            definition={"task_ids": [], "task_families": {}},
+        )
+    )
+    await session.flush()
+    return benchmark_id
+
+
+async def _list(client, benchmark_id, *, user=ADMIN, listed=True):
+    """List or unlist over the API and return the response."""
+    action = "list" if listed else "unlist"
+    return await client.post(
+        f"/custom-benchmarks/{benchmark_id}/{action}", headers=as_user(user)
+    )
+
+
+async def _counts(session) -> tuple[int, int]:
+    """How many listings and stored documents exist."""
+    listings = await session.scalar(
+        sa.select(sa.func.count()).select_from(PublicBenchmark)
+    )
+    parts = await session.scalar(
+        sa.select(sa.func.count()).select_from(PublicBenchmarkPart)
+    )
+    return listings, parts
+
+
+async def test_an_admin_lists_a_published_benchmark_and_a_pass_fills_it(
+    client, session, users
+) -> None:
+    """Listing asks a rebuild, so the first documents arrive with nobody viewing."""
+    benchmark_id = await _published_setup(session, client)
+    listed = await _list(client, benchmark_id)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["listed_at"] is not None
+    assert listed.json()["listing_refreshed_at"] is None
+
+    await refresh_listed(worker_sessions(session), UUID(str(benchmark_id)))
+    assert (await _counts(session))[1] >= 3
+    read = await client.get(
+        f"/custom-benchmarks/{benchmark_id}", headers=as_user(ADMIN)
+    )
+    assert read.json()["listing_refreshed_at"] is not None
+
+
+async def test_listing_asks_for_a_rebuild_so_nobody_has_to_view_it(
+    client, session, users
+) -> None:
+    """The first documents arrive from a worker pass, once the listing commits."""
+    benchmark_id = UUID(str(await _published_setup(session, client)))
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await set_listed(
+        session, Principal(user_id=ADMIN, role=Role.ADMIN), benchmark_id, listed=True
+    )
+    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+
+
+async def test_listing_it_again_changes_nothing(client, session, users) -> None:
+    """Asking for the state it already has is not an error."""
+    benchmark_id = await _published_setup(session, client)
+    first = (await _list(client, benchmark_id)).json()
+    second = await _list(client, benchmark_id)
+    assert second.status_code == 200, second.text
+    assert second.json()["listed_at"] == first["listed_at"]
+
+
+async def test_only_an_admin_lists(client, session, users) -> None:
+    """The route refuses a non-admin; the service answers as `set_published` does."""
+    benchmark_id = await _published_setup(session, client)
+    assert (await _list(client, benchmark_id, user=OWNER)).status_code == 403
+    with pytest.raises(CustomBenchmarkNotFound):
+        await set_listed(
+            session,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            UUID(str(benchmark_id)),
+            listed=True,
+        )
+    assert await _counts(session) == (0, 0)
+
+
+async def test_a_private_benchmark_cannot_be_listed(client, session, users) -> None:
+    """Listing follows publishing, never replaces it."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+    refused = await _list(client, benchmark_id)
+    assert refused.status_code == 409, refused.text
+    assert await _counts(session) == (0, 0)
+
+
+async def test_a_benchmark_with_no_saved_setup_cannot_be_listed(
+    client, session, users
+) -> None:
+    """The leaderboard comes from the saved setup, so one must exist."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+    await _publish(client, benchmark_id)
+    refused = await _list(client, benchmark_id)
+    assert refused.status_code == 409, refused.text
+    assert "model group" in refused.json()["detail"]
+
+
+async def test_a_second_listing_is_refused_and_names_the_first(
+    client, session, users
+) -> None:
+    """One benchmark is listed at a time, and the admin learns which."""
+    first = await _published_setup(session, client)
+    benchmark = await session.get(CustomBenchmark, first)
+    benchmark.name = "RandomBench"
+    await session.flush()
+    second = await _published_setup(session, client)
+    await _list(client, first)
+    refused = await _list(client, second)
+    assert refused.status_code == 409, refused.text
+    assert "RandomBench" in refused.json()["detail"]
+
+
+async def test_unlisting_removes_the_listing_and_its_documents(
+    client, session, users
+) -> None:
+    """An open page loses the rows the moment the listing goes."""
+    benchmark_id = await _published_setup(session, client)
+    await _list(client, benchmark_id)
+    await refresh_listed(worker_sessions(session), UUID(str(benchmark_id)))
+    unlisted = await _list(client, benchmark_id, listed=False)
+    assert unlisted.status_code == 200, unlisted.text
+    assert unlisted.json()["listed_at"] is None
+    assert await _counts(session) == (0, 0)
+
+
+async def test_unpublishing_takes_it_off_the_public_site(
+    client, session, users
+) -> None:
+    """Closing the benchmark closes the listing in the same transaction."""
+    benchmark_id = await _published_setup(session, client)
+    await _list(client, benchmark_id)
+    await refresh_listed(worker_sessions(session), UUID(str(benchmark_id)))
+    assert (await _publish(client, benchmark_id, published=False)).status_code == 200
+    assert await _counts(session) == (0, 0)
+    assert (await _publish(client, benchmark_id)).status_code == 200
+    assert await _counts(session) == (0, 0)
+
+
+async def test_archiving_takes_it_off_and_it_cannot_return_archived(
+    client, session, users
+) -> None:
+    """An archived benchmark is closed to every reader, and cannot be listed."""
+    benchmark_id = await _published_setup(session, client)
+    await _list(client, benchmark_id)
+    await refresh_listed(worker_sessions(session), UUID(str(benchmark_id)))
+    archived = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/archive", headers=as_user(ADMIN)
+    )
+    assert archived.status_code == 200, archived.text
+    assert await _counts(session) == (0, 0)
+    assert (await _list(client, benchmark_id)).status_code == 409
