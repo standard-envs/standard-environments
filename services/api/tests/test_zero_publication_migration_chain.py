@@ -65,8 +65,8 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 / "20261106_zero_publication_revision.py"
             ).resolve()
         )
-        assert revision.down_revision == "9c4e7b2a6d18"
-        command.upgrade(config, "9c4e7b2a6d18")
+        assert revision.down_revision == "4143d196bb03"
+        command.upgrade(config, "4143d196bb03")
 
         def snapshot():
             """Read the existing docs columns and named wake triggers."""
@@ -140,16 +140,26 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                         "score_refresh_queue"
                     )
                 }
+                campaign_columns = {
+                    column["name"]: column["nullable"]
+                    for column in sa.inspect(connection).get_columns("campaigns")
+                }
+                campaign_indexes = {
+                    index["name"]
+                    for index in sa.inspect(connection).get_indexes("campaigns")
+                }
+                campaign_checks = {
+                    check["name"]
+                    for check in sa.inspect(connection).get_check_constraints("campaigns")
+                }
+                campaign_foreign_keys = {
+                    key["name"]
+                    for key in sa.inspect(connection).get_foreign_keys("campaigns")
+                }
                 return (
-                    columns,
-                    triggers,
-                    dataset_columns,
-                    indexes,
-                    functions,
-                    summary_columns,
-                    ask_columns,
-                    ask_indexes,
-                    score_columns,
+                    columns, triggers, dataset_columns, indexes, functions,
+                    summary_columns, ask_columns, ask_indexes, score_columns,
+                    campaign_columns, campaign_indexes, campaign_checks, campaign_foreign_keys,
                 )
 
         before = snapshot()
@@ -170,6 +180,10 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         assert {"ask_id", "group_id"} <= before[6]
         assert "ix_run_group_summary_asks_group_id" in before[7]
         assert "queued_by_insert" in before[8]
+        assert before[9]["dataset_id"] and before[9]["custom_benchmark_id"]
+        assert {"ix_campaigns_custom_benchmark_id", "uq_campaigns_open_custom_setup"} <= before[10]
+        assert "ck_campaigns_one_task_source" in before[11]
+        assert "fk_campaigns_custom_benchmark_id" in before[12]
         assert ("run_group_summary_asks", "run_group_summary_asks_wake") in before[1]
         assert ("run_group_summaries", "live_change_write") in before[1]
         assert ("trials", "run_group_ask_insert") in before[1]
@@ -208,7 +222,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                     connection.scalar(
                         sa.text("SELECT version_num FROM alembic_version")
                     )
-                    == "9c4e7b2a6d18"
+                    == "4143d196bb03"
                 )
             return
         command.upgrade(config, "head")
@@ -243,7 +257,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 == 0
             )
-        command.downgrade(config, "9c4e7b2a6d18")
+        command.downgrade(config, "4143d196bb03")
         assert snapshot() == before
         with engine.connect() as connection:
             assert (
@@ -275,7 +289,7 @@ def test_publication_marker_migration_emits_offline_sql(database_url):
     config = _alembic_config(database_url)
     output = StringIO()
     config.output_buffer = output
-    command.upgrade(config, "9c4e7b2a6d18:b32e4c81a709", sql=True)
+    command.upgrade(config, "4143d196bb03:b32e4c81a709", sql=True)
     script = output.getvalue()
     assert "IF EXISTS (SELECT 1 FROM pg_publication" in script
     assert "GRANT SELECT (name, generation)" in script

@@ -1,0 +1,77 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:23:33Z"
+  kind: reread
+  status: pass
+  method: "Read the changed runner publication and worker recovery passages against runner_build_executor, runner_build_events, runner_cloud_build, runner_main, worker publisher/settings/reconcile, the existing estate schedule and opt-in Terraform. Focused executor/consumer/recovery/startup checks passed; shared recovery uses the existing 300-second cadence and final deadlines recheck authoritative state. The rest of these notes was not re-read; live PubSub/IAM/deployment flow is unverified because the topic was absent during read-only discovery."
+  details: "Provider state waits use durable per-host PubSub subscriptions, minimal GCS hints and existing fenced intents; the signer gains no SQL access."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:23:33Z"
+  kind: reread
+  status: pass
+  method: "Read the changed runner publication and worker recovery passages against runner_build_executor, runner_build_events, runner_cloud_build, runner_main, worker publisher/settings/reconcile, the existing estate schedule and opt-in Terraform. Focused executor/consumer/recovery/startup checks passed; shared recovery uses the existing 300-second cadence and final deadlines recheck authoritative state. The rest of these notes was not re-read; live PubSub/IAM/deployment flow is unverified because the topic was absent during read-only discovery."
+  details: "Provider state waits use durable per-host PubSub subscriptions, minimal GCS hints and existing fenced intents; the signer gains no SQL access."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:23:33Z"
+  kind: reread
+  status: pass
+  method: "Read the changed runner publication and worker recovery passages against runner_build_executor, runner_build_events, runner_cloud_build, runner_main, worker publisher/settings/reconcile, the existing estate schedule and opt-in Terraform. Focused executor/consumer/recovery/startup checks passed; shared recovery uses the existing 300-second cadence and final deadlines recheck authoritative state. The rest of these notes was not re-read; live PubSub/IAM/deployment flow is unverified because the topic was absent during read-only discovery."
+  details: "Provider state waits use durable per-host PubSub subscriptions, minimal GCS hints and existing fenced intents; the signer gains no SQL access."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/runbooks/temporal-server.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-05T18:27:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Cloud Build, cloud-builds, runner signing, reconcile, uv.lock, pubsub and env.example in these notes. They are named through environment templates, signer docs, the Temporal note or lockfile metadata; their remaining bodies were not re-read. The lockfile adds the orchestrator dependency on the already pinned google-cloud-pubsub 2.42.0 and changes no resolved version; Task QA, admission, database setup and recorded advisory fixes are unchanged."
+  details: "Dependency-only coverage for the shared event recovery setting, existing signer subscription rollout and lockfile metadata."

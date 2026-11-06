@@ -33,7 +33,8 @@ from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 
 from .runner_build_budget import claim_build_budget, complete_build_budget
-from .runner_build_identity import TERMINAL
+from .runner_build_events import build_events, provider_topic
+from .runner_build_identity import TERMINAL, build_tag
 from .runner_build_identity import matches as _matches
 from .runner_cloud_build import (
     BuildIntent,
@@ -42,8 +43,10 @@ from .runner_cloud_build import (
     GoogleCloudBuild,
 )
 
-POLL_SECONDS = 5
+HEARTBEAT_SECONDS = 5
 RECONCILE_SECONDS = 60
+FINAL_SNAPSHOT_SECONDS = 10
+CLEANUP_RESERVE_SECONDS = 210
 
 
 def cloud_build_settings() -> RunnerCloudBuildSettings:
@@ -298,7 +301,10 @@ def build_config(
         (
             "serviceAccount"
         ): f"projects/{config.project}/serviceAccounts/{config.service_account}",
-        "options": {"logging": "CLOUD_LOGGING_ONLY"},
+        "options": {
+            "logging": "CLOUD_LOGGING_ONLY",
+            "pubsubTopic": provider_topic(config),
+        },
         "timeout": f"{timeout}s",
         "queueTtl": f"{queue}s",
     }
@@ -310,7 +316,7 @@ async def _call(operation: Awaitable[Any], checkpoint: dict[str, Any]) -> Any:
     try:
         for _ in range(12):
             activity.heartbeat(checkpoint)
-            if await asyncio.wait({task}, timeout=POLL_SECONDS) == ({task}, set()):
+            if await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS) == ({task}, set()):
                 return await task
         raise RuntimeError("runner controller transport exceeded its operation bound")
     finally:
@@ -320,10 +326,20 @@ async def _call(operation: Awaitable[Any], checkpoint: dict[str, Any]) -> Any:
 
 
 async def _recover(
-    client: Any, data: dict[str, Any], *, seconds: int = RECONCILE_SECONDS
+    client: Any,
+    data: dict[str, Any],
+    *,
+    seconds: float | None = None,
+    initial_snapshot: bool = False,
 ) -> dict[str, Any]:
     """An uncertain create acknowledgement never authorizes another immediate POST."""
-    for _ in range(max(1, seconds // max(1, POLL_SECONDS))):
+    if seconds is None:
+        seconds = RECONCILE_SECONDS
+    found: dict[str, Any] | None = None
+
+    async def snapshot() -> bool:
+        """Adopt only an exact provider build; an unchanged lookup keeps waiting."""
+        nonlocal found
         builds = await _call(client.find(data["tag"]), data)
         matches = [build for build in builds if _matches(build, data["config"])]
         if len(matches) > 1:
@@ -331,11 +347,41 @@ async def _recover(
                 await _call(client.cancel(build["id"]), data)
             raise RuntimeError("multiple accepted runner builds were found")
         if matches:
-            return matches[0]
-        await asyncio.sleep(POLL_SECONDS)
-    raise RuntimeError(
-        "runner build submission remains uncertain; refusing duplicate POST"
-    )
+            found = matches[0]
+        return found is not None
+
+    if initial_snapshot and await snapshot():
+        assert found is not None
+        return found
+    try:
+        await _wait_for_event(
+            build_events.wait_until(data["tag"], snapshot), data, seconds
+        )
+    except TimeoutError:
+        # A deadline snapshot preserves adoption when a provider notification was lost.
+        if not await snapshot():
+            raise RuntimeError(
+                "runner build submission remains uncertain; refusing duplicate POST"
+            ) from None
+    assert found is not None
+    return found
+
+
+async def _wait_for_event(
+    operation: Awaitable[None], checkpoint: dict[str, Any], seconds: float
+) -> None:
+    """Heartbeat an idle event wait without reading provider or storage state."""
+    task = asyncio.ensure_future(operation)
+    try:
+        async with asyncio.timeout(max(0, seconds)):
+            while not task.done():
+                activity.heartbeat(checkpoint)
+                await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
+            await task
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def _abandon_pre_submission(
@@ -397,6 +443,9 @@ def config_digest(
     full = 4 * (config.timeout_seconds + config.queue_seconds + 60)
     template = build_config(request, config, pin, full, checkout=checkout)
     identity = {k: v for k, v in template.items() if k not in {"timeout", "queueTtl"}}
+    identity["options"] = {
+        k: v for k, v in template["options"].items() if k != "pubsubTopic"
+    }
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -432,7 +481,7 @@ async def remote_build(
             info.scheduled_time.timestamp()
             + info.schedule_to_close_timeout.total_seconds(),
         )
-        - 30
+        - CLEANUP_RESERVE_SECONDS
     )
     template = build_config(
         request, config, pin, int(deadline - time.time()), checkout=checkout
@@ -449,6 +498,7 @@ async def remote_build(
     previous_generation = 0
     owned_submission_generation: int | None = None
     submission_attempted = False
+    registered_tag: str | None = None
     try:
         intent = await _call(client.load_intent(name), {"invocation": invocation})
         if intent is not None and intent.data["config_digest"] != digest:
@@ -479,7 +529,7 @@ async def remote_build(
             generation = await _call(
                 client.upload_source(source_name, archive), {"invocation": invocation}
             )
-            tag = f"ge-runner-{invocation}-{sequence}"
+            tag = build_tag(invocation, sequence)
             complete = {
                 **template,
                 "tags": [tag, "ge-config-" + digest[:32]],
@@ -507,8 +557,26 @@ async def remote_build(
                 client.save_intent(name, data, intent.generation if intent else 0), data
             )
         data = intent.data
+        if "config" in data:
+            topic = data["config"].get("options", {}).get("pubsubTopic")
+            if (
+                not isinstance(topic, str)
+                or re.fullmatch(
+                    re.escape(
+                        f"projects/{config.project}/topics/{config.events_subscription_prefix}-"
+                    )
+                    + r"[A-Za-z0-9._~%+-]+",
+                    topic,
+                )
+                is None
+            ):
+                raise RunnerPublicationConfigurationError(
+                    "runner build intent has invalid notification routing"
+                )
         if data["phase"] == "preparation-failed":
             raise RuntimeError("runner source preparation previously failed")
+        registered_tag = data["tag"]
+        build_events.register(registered_tag)
         permit = f"{invocation}/{data['sequence']}"
         preparation = {
             key: data[key]
@@ -552,50 +620,59 @@ async def remote_build(
             intent = await _call(
                 client.save_intent(name, data, intent.generation), data
             )
-        while time.time() < deadline:
+        build = {}
+
+        async def snapshot() -> bool:
+            """Read provider results after registration, a notice or reconnect."""
+            nonlocal build
             build = await _call(client.get(data["build_id"]), data)
             if not _matches(build, data["config"]):
                 await _call(client.cancel(data["build_id"]), data)
                 raise RuntimeError(
                     "runner build status changed source or configuration"
                 )
-            status = build.get("status")
-            if status in TERMINAL:
-                data = {**data, "terminal": status}
-                intent = await _call(
-                    client.save_intent(name, data, intent.generation), data
+            return build.get("status") in TERMINAL
+
+        remaining = deadline - time.time()
+        try:
+            await _wait_for_event(
+                build_events.wait_until(data["tag"], snapshot), data, remaining
+            )
+        except TimeoutError:
+            async with asyncio.timeout(FINAL_SNAPSHOT_SECONDS):
+                ready_at_deadline = await snapshot()
+            if not ready_at_deadline:
+                raise TimeoutError(
+                    "runner build exhausted its activity budget"
+                ) from None
+        status = build["status"]
+        data = {**data, "terminal": status}
+        intent = await _call(client.save_intent(name, data, intent.generation), data)
+        await _call(complete_build_budget(client, permit), data)
+        await _call(
+            client.delete_source(data["source_name"], data["source_generation"]),
+            data,
+        )
+        if status != "SUCCESS":
+            steps = build.get("steps", [])
+            if (
+                status == "FAILURE"
+                and steps[0].get("status") == "SUCCESS"
+                and steps[1].get("status") == "FAILURE"
+                and str(steps[1].get("exitCode")) == "42"
+            ):
+                raise ApplicationError(
+                    "committed runner toolchain differs from the request",
+                    non_retryable=True,
                 )
-                await _call(complete_build_budget(client, permit), data)
-                await _call(
-                    client.delete_source(
-                        data["source_name"], data["source_generation"]
-                    ),
-                    data,
-                )
-                if status != "SUCCESS":
-                    steps = build.get("steps", [])
-                    if (
-                        status == "FAILURE"
-                        and steps[0].get("status") == "SUCCESS"
-                        and steps[1].get("status") == "FAILURE"
-                        and str(steps[1].get("exitCode")) == "42"
-                    ):
-                        raise ApplicationError(
-                            "committed runner toolchain differs from the request",
-                            non_retryable=True,
-                        )
-                    raise RuntimeError("managed runner image build failed")
-                images = build.get("results", {}).get("images", [])
-                if len(images) != 1 or images[0].get("name") != request.tag:
-                    raise RuntimeError("managed runner build returned a foreign image")
-                image_digest = images[0].get("digest", "")
-                if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest):
-                    raise RuntimeError(
-                        "managed runner build has no immutable image digest"
-                    )
-                return request.repository + "@" + image_digest
-            await asyncio.sleep(POLL_SECONDS)
-        raise TimeoutError("runner build exhausted its activity budget")
+            raise RuntimeError("managed runner image build failed")
+        images = build.get("results", {}).get("images", [])
+        if len(images) != 1 or images[0].get("name") != request.tag:
+            raise RuntimeError("managed runner build returned a foreign image")
+        image_digest = images[0].get("digest", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest):
+            raise RuntimeError("managed runner build has no immutable image digest")
+        return request.repository + "@" + image_digest
     except (asyncio.CancelledError, TimeoutError):
         if (
             not submission_attempted
@@ -617,7 +694,7 @@ async def remote_build(
         if intent is not None:
             data = intent.data
             if data["phase"] == "submitting":
-                build = await _recover(client, data)
+                build = await _recover(client, data, initial_snapshot=True)
                 data = {**data, "phase": "accepted", "build_id": build["id"]}
                 intent = await _call(
                     client.save_intent(name, data, intent.generation), data
@@ -646,5 +723,7 @@ async def remote_build(
             )
         raise
     finally:
+        if registered_tag is not None:
+            build_events.unregister(registered_tag)
         if own_client:
             await client.close()

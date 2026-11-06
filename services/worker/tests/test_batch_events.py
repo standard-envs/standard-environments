@@ -553,12 +553,39 @@ def _service(sessions, jobs, subscription: str | None = RUN_SUBSCRIPTION) -> Any
     *subscription* (prod's shape by default)."""
     service: Any = JobService.__new__(JobService)
     service._sessionmaker = sessions
-    service._settings = SimpleNamespace(
-        reconcile_interval_seconds=300, run_events_subscription=subscription
+    from ge_worker.settings import WorkerSettings
+
+    service._settings = WorkerSettings(
+        _env_file=None,
+        reconcile_interval_seconds=300,
+        run_events_subscription=subscription,
+        build_events_recovery_topic=None,
     )
     service._services = SimpleNamespace(settings=SimpleNamespace(deployment=DEPLOYMENT))
     service.cloud_run_jobs = jobs
     return service
+
+
+async def test_reconcile_fixture_ignores_recovery_topic_from_environment(monkeypatch):
+    """A test reconcile cannot publish to an ambient recovery topic."""
+    from ge_worker import runner_build_events
+
+    monkeypatch.setenv(
+        "GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC",
+        "projects/sentinel-project/topics/ge-runner-build-recovery",
+    )
+    publish = AsyncMock()
+    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", publish)
+    session = AsyncMock()
+    context = AsyncMock()
+    context.__aenter__.return_value = session
+    service = _service(lambda: context, None)
+    service._maybe_reconcile_remote_lanes = AsyncMock()
+    service.mark_batch_looks = AsyncMock()
+    service.mark_cloud_run_looks = AsyncMock()
+    service.collect_refinements = AsyncMock()
+    await service.reconcile_remote_lanes()
+    publish.assert_awaited_once_with(None, service._services.settings)
 
 
 def _view(name: str, state: ExecutionState, ended_ago: float | None) -> ExecutionView:

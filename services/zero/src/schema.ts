@@ -64,7 +64,8 @@ const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts')
 }).primaryKey('boardId', 'part');
 // Named columns only: a board shows no user id, no join key, no group and no setup document.
 const campaigns = table('campaigns').columns({
-  campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id'), status: string(),
+  campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
+  customBenchmarkId: string().from('custom_benchmark_id').optional(), status: string(),
   harness: string(), harnessVersion: string().from('harness_version'), provider: string(), model: string(),
   reasoningEffort: string().from('reasoning_effort').optional(), taskTotal: number().from('task_total'),
   finishedCount: number().from('finished_count'), runningCount: number().from('running_count'),

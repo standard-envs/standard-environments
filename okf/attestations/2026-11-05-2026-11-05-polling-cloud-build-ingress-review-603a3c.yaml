@@ -1,0 +1,30 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T22:20:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and activation paragraphs against the signer consumer, durable sidecar writer, executor create/adoption/cancellation paths, worker publisher/settings, scoped Terraform resources/tests and activation README/example. Recorded separate lower-trust recovery ingress, one received pending batch per 300 seconds without an idle/successor timer, durable-intent filtering that preserves submitting notices before ID persistence, and exact startup/IAM contracts. The 123 focused Python cases and scoped Ruff/mypy passed. Other note sections were not re-read; infrastructure apply, producer activation, live IAM, paid builds, deployment and hosted acceptance remain unperformed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T22:20:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and activation paragraphs against the signer consumer, durable sidecar writer, executor create/adoption/cancellation paths, worker publisher/settings, scoped Terraform resources/tests and activation README/example. Recorded separate lower-trust recovery ingress, one received pending batch per 300 seconds without an idle/successor timer, durable-intent filtering that preserves submitting notices before ID persistence, and exact startup/IAM contracts. The 123 focused Python cases and scoped Ruff/mypy passed. Other note sections were not re-read; infrastructure apply, producer activation, live IAM, paid builds, deployment and hosted acceptance remain unperformed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T22:20:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build event and activation paragraphs against the signer consumer, durable sidecar writer, executor create/adoption/cancellation paths, worker publisher/settings, scoped Terraform resources/tests and activation README/example. Recorded separate lower-trust recovery ingress, one received pending batch per 300 seconds without an idle/successor timer, durable-intent filtering that preserves submitting notices before ID persistence, and exact startup/IAM contracts. The 123 focused Python cases and scoped Ruff/mypy passed. Other note sections were not re-read; infrastructure apply, producer activation, live IAM, paid builds, deployment and hosted acceptance remain unperformed."
+- note: "okf/runbooks/temporal-server.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T22:21:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both note bodies for Cloud Build, cloud-builds, runner_build_event, runner-builder and recovery hint. Read the existing signer-host paragraph in temporal-server only; no matching capacity-model passage was found and the rest of both notes was not read. Host layout, credentials, capacity and build budgets are unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-05T22:21:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both note bodies for Cloud Build, cloud-builds, runner_build_event, runner-builder and recovery hint. Read the existing signer-host paragraph in temporal-server only; no matching capacity-model passage was found and the rest of both notes was not read. Host layout, credentials, capacity and build budgets are unchanged."

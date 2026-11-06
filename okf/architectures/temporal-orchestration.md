@@ -613,7 +613,25 @@ must not overlap the GCP runner repository. Missing keys fail as
 configuration refusals before evaluation launch attempts. The repeatable
 [runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
 step; subsequent contract changes still trigger automatic builds. An explicitly configured controller account must differ from the managed-build
-account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before polling.
+account. Signer boot fetches its two existing Secret Manager halves at explicit matching versions before taking work.
+The existing signer preflights its per-host provider and recovery subscriptions
+before starting the Temporal worker. Each submitted build routes provider events
+to its host's topic; the configured build identity can also publish there, so
+notices wake only registered owners, which read authoritative provider state.
+The worker publishes lower-trust hints on `ge-runner-build-recovery`. Recovery
+hints wake only active owners, never write sidecars and coalesce into one wake
+per 300 seconds per signer. Each ingress has its own flow control; recovery
+permits one outstanding message. An early hint waits on one one-shot deadline;
+idle recovery creates no timer or reads. Provider hints create no sidecars and
+coalesce into one active-owner wake per 300 seconds.
+Generation-fenced GCS intents survive subscriber loss and activity retries; registered owners snapshot after notifications,
+reconnect and the existing estate reconcile's shared recovery hint. This adds no
+signer database access. The [worker runbook](../runbooks/worker-loop.md) records
+the recovery budget, deadlines and producer-first rollout.
+Cancellation of an uncertain create first looks for the exact accepted build
+without depending on subscriber availability, then keeps its existing uncertainty
+wait if still absent. Signer Cloud Build settings, the recovery topic and the event
+stack's `project_id` must name the same project.
 Contract changes fetch reviewed source into build scratch without updating the
 signer application. Rare signer updates use an attended installer with readiness
 and checkout/unit rollback; the earlier application release timer is removed.

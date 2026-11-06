@@ -132,12 +132,17 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
             continue
         model = models.pop()
         try:
-            async with session.begin_nested():
-                group_id = await publish_campaign_group(
-                    session, campaign.dataset_id, model
-                )
-                if group_id is not None:
-                    await mark_dataset_boards(session, campaign.dataset_id, {group_id})
+            # A custom benchmark's leaderboard pools its run groups by membership, so
+            # its campaign saves no group; a dataset's Community group needs one.
+            if campaign.dataset_id is not None:
+                async with session.begin_nested():
+                    group_id = await publish_campaign_group(
+                        session, campaign.dataset_id, model
+                    )
+                    if group_id is not None:
+                        await mark_dataset_boards(
+                            session, campaign.dataset_id, {group_id}
+                        )
         except Exception:
             logger.exception("campaign %s failed to publish", campaign.campaign_id)
             campaign.publish_error = _PUBLISH_FAILED

@@ -37,7 +37,7 @@ import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { ScoresStatus } from "@/components/scores-status";
 
-import { CampaignStart } from "./campaign-start";
+import { CampaignStart, startableBenchmarks } from "./campaign-start";
 
 /** No subscription: the address is read once, when the page opens. */
 const noSubscription = () => () => undefined;
@@ -66,7 +66,7 @@ export function BenchmarksIndex() {
   const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
   const derived = rows?.some((row) => row.derived) ?? false;
-  const startable = useMemo(() => rows?.filter((row) => !row.derived && row.id !== DERIVED_CORPUS_ID) ?? [], [rows]);
+  const startable = useMemo(() => startableBenchmarks(rows), [rows]);
   const linkedStart = useSyncExternalStore(noSubscription, startLinked, () => false);
   const [startFor, setStartFor] = useState<string | null>(null);
   const [startClosed, setStartClosed] = useState(false);
@@ -91,7 +91,8 @@ export function BenchmarksIndex() {
             key={startFor}
             benchmarks={startable}
             devUserId={identity.userId}
-            initialDatasetId={startFor ?? ""}
+            initialSection="library"
+            initialId={startFor ?? ""}
             launching={startLaunching}
             onLaunchingChange={setStartLaunching}
             onClose={() => {

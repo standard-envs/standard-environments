@@ -498,8 +498,11 @@ async def archive_custom_benchmark(
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
     if is_published(benchmark):
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
         # Archiving closes the publication to every reader, as an unpublish does.
         await invalidate_all_share_authorization(session)
+        await end_benchmark_campaigns(session, benchmark_id)
     await session.flush()
     return benchmark
 
