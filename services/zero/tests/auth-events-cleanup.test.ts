@@ -10,7 +10,8 @@ import postgres from 'postgres';
 import {cleanup} from '../proof/auth-events-cleanup.ts';
 import {stopChildren} from '../src/processes.ts';
 
-test('cleanup attempts every resource and retains multiple close failures', async () => {
+/** Verify cleanup continues after resource failures. */
+async function verifyCleanup() {
   const cache = join(homedir(), '.cache/ge-zero-events-proof');
   await mkdir(cache, {recursive: true});
   const directory = await mkdtemp(join(cache, 'cleanup-'));
@@ -53,4 +54,5 @@ test('cleanup attempts every resource and retains multiple close failures', asyn
     ]);
     await rm(directory, {recursive: true, force: true});
   }
-});
+}
+test('cleanup attempts every resource and retains multiple close failures', verifyCleanup);

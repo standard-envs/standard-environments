@@ -24,3 +24,9 @@ export function assertWindow(calls: {user: string; status: number}[], eventDrive
     assert.ok(calls.some(call => call.user === user && call.status === 200), `baseline window missed successful authorization for client ${user}`);
   }
 }
+
+/** Check the denied socket only after an allowed socket receives the write. */
+export async function assertWithheldAfter(control: Promise<void>, received: () => boolean, message: string): Promise<void> {
+  await control;
+  assert.equal(received(), false, message);
+}

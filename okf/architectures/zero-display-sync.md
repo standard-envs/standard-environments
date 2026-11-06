@@ -151,8 +151,10 @@ Two independent raw sockets in one client group also passed: the selected
 background socket expired in its deadline's millisecond while its valid peer
 received a later write without another authorization call. Revocation delivered
 a row deletion and withheld later writes; disabling the user closed that peer.
-The raw clients validate text frames against the pinned downstream schema, decode
-pokes with `PokeHandler`, and never refresh auth or reconnect.
+The proof waits for an allowed user in a separate group to receive each later
+write before checking the denied wire. The raw clients validate text frames
+against the pinned downstream schema, decode pokes with `PokeHandler`, and never
+refresh auth or reconnect.
 
 The busy-lock case pauses both outgoing sends before the deadline check while a
 real ViewSyncer operation holds its lock, queues another WAL write and releases

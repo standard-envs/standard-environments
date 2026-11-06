@@ -17,7 +17,7 @@ import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
-import {assertWindow, decodeDownstream, windowCount} from './auth-events-checks.ts';
+import {assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from './auth-events-checks.ts';
 import {cleanup} from './auth-events-cleanup.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
@@ -248,12 +248,12 @@ async function main(): Promise<void> {
         await transaction`UPDATE proof_rows SET value = 'raw-ready' WHERE id = 'one'`;
       });
       const group = randomUUID();
-      /** Open an independent raw socket in one shared group, without an SDK or auth refresh. */
-      function rawClient(token: string, expiresAt: number): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean} {
-        tokens.set(token, {user: 'a', expiresAt});
+      /** Open a raw socket for the given user and group without an auth refresh. */
+      function rawClient(token: string, expiresAt: number, user = 'a', clientGroup = group): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean} {
+        tokens.set(token, {user, expiresAt});
         const clientID = randomUUID();
         const url = new URL(`ws://127.0.0.1:${port}/sync/v53/connect`);
-        for (const [key, value] of Object.entries({clientID, clientGroupID: group, userID: 'a', baseCookie: '',
+        for (const [key, value] of Object.entries({clientID, clientGroupID: clientGroup, userID: user, baseCookie: '',
           ts: String(Math.floor(performance.now())), lmid: '0', wsid: randomUUID(), profileID: 'independent-raw-proof'})) url.searchParams.set(key, value);
         const protocol = encodeURIComponent(Buffer.from(JSON.stringify({authToken: token, initConnectionMessage: ['initConnection', {
           desiredQueriesPatch: [{op: 'put', hash: 'raw-shared-query', name: 'proof.rows', args: [{}]}],
@@ -348,19 +348,24 @@ async function main(): Promise<void> {
       await changed(signals, () => received(long, 'group-after-short-expiry'), 'replacement background socket stopped receiving data');
       assert.equal(received(short, 'group-after-short-expiry'), false);
       assert.equal(calls.length, callsAfterShortExpiry, 'valid background replacement must not restart polling');
+      const control = rawClient('raw-control', Date.now() + 30_000, 'b', randomUUID());
+      await changed(signals, () => received(control, 'group-after-short-expiry'), 'allowed control did not receive its initial row');
       await sql.begin(async transaction => {
         await transaction`UPDATE proof_access SET allowed = false WHERE user_id = 'a'`;
         await transaction`UPDATE proof_rows SET value = 'group-grant-forbidden' WHERE id = 'one'`;
       });
       await changed(signals, () => long.decoded.some(patches => patches.some(row => row.op === 'del')), 'shared-group denied row was not removed');
       await sql`UPDATE proof_rows SET value = 'group-denied-later' WHERE id = 'one'`;
-      await deadline(200);
+      await assertWithheldAfter(
+        changed(signals, () => received(control, 'group-denied-later'), 'allowed control missed the later WAL write'),
+        () => received(long, 'group-denied-later'), 'revoked socket received the later write');
       assert.equal(received(long, 'group-grant-forbidden'), false);
-      assert.equal(received(long, 'group-denied-later'), false);
       await sql`UPDATE proof_access SET active = false WHERE user_id = 'a'`;
       await changed(signals, () => long.closed, 'disabled shared-group principal stayed connected');
       await sql`UPDATE proof_rows SET value = 'group-disabled-later' WHERE id = 'one'`;
-      assert.equal(received(long, 'group-disabled-later'), false);
+      await assertWithheldAfter(
+        changed(signals, () => received(control, 'group-disabled-later'), 'allowed control missed the post-disable write'),
+        () => received(long, 'group-disabled-later'), 'disabled socket received the later write');
       console.log(JSON.stringify({kind: 'same-group-enforced', shortClosed: short.closed, longClosed: long.closed,
         shortExpiryLateMs,
         expiredSocketReceivedLaterData: received(short, 'group-after-short-expiry'),
