@@ -182,7 +182,10 @@ export default function CredentialVault({
       ) : null}
 
       {usageError ? (
-        <p className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-warn">
+        <p
+          className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-warn"
+          role="alert"
+        >
           {usageError}
         </p>
       ) : null}

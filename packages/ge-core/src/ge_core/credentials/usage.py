@@ -602,14 +602,12 @@ async def _capped_body(response: httpx.Response) -> bytes | None:
         and int(declared) > _MAX_USAGE_BODY_BYTES
     ):
         return None
-    chunks: list[bytes] = []
-    total = 0
+    body = bytearray()
     async for chunk in _usage_stream(response):
-        total += len(chunk)
-        if total > _MAX_USAGE_BODY_BYTES:
+        if len(body) + len(chunk) > _MAX_USAGE_BODY_BYTES:
             return None
-        chunks.append(chunk)
-    return b"".join(chunks)
+        body.extend(chunk)
+    return bytes(body)
 
 
 async def _get_json(

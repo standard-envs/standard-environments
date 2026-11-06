@@ -953,6 +953,23 @@ def test_the_agent_sdk_env_blanks_inherited_routing() -> None:
     assert env["CLAUDE_CODE_USE_FOUNDRY"] == ""
 
 
+async def test_a_fragmented_usage_body_is_one_buffer() -> None:
+    """Many one-byte chunks become one buffer, not one object per chunk."""
+
+    class _Response:
+        """A body split into single bytes."""
+
+        headers: dict[str, str] = {}
+
+        async def aiter_bytes(self) -> object:
+            """Yield the document one byte at a time."""
+            for byte in b'{"ok":true}':
+                yield bytes((byte,))
+
+    raw = await _capped_body(_Response())  # type: ignore[arg-type]
+    assert raw == b'{"ok":true}'
+
+
 async def test_a_usage_stream_stops_at_the_byte_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

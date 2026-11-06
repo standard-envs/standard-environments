@@ -235,7 +235,9 @@ describe("what the vault shows", () => {
     await user.click(screen.getByRole("button", { name: "Check usage" }));
 
     expect(screen.queryByText(/5h 94% left/)).not.toBeInTheDocument();
-    expect(screen.getByText("The provider did not answer.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The provider did not answer.",
+    );
   });
 
   it("drops allowance after the stored fingerprint changes", async () => {
