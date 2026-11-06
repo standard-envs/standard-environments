@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +13,7 @@ import sqlalchemy as sa
 from harbor_dataset_test_support import session_scope_for
 
 from ge_api import cli
+from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -26,6 +28,19 @@ from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
 
 GENERATOR = {"plugin": "0.1.6", "model": "claude-haiku-5-5", "prompt_sha256": "ab12"}
+MIGRATION = Path("services/api/migrations/versions/20261106_task_metadata_documents.py")
+
+
+def test_the_migration_is_the_head_and_cascades_from_tasks() -> None:
+    """The documents migration is the recorded head and ties rows to task versions."""
+    spec = importlib.util.spec_from_file_location("task_metadata_documents", MIGRATION)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    source = MIGRATION.read_text(encoding="utf-8")
+
+    assert module.revision == ALEMBIC_HEAD
+    assert '"task_metadata_documents"' in source and 'ondelete="CASCADE"' in source
 
 
 def _digest(seed: str) -> str:
