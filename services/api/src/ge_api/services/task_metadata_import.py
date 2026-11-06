@@ -105,17 +105,33 @@ class _Target:
     archive_digest: str | None
 
 
+def _refuse_constant(name: str) -> Any:
+    """Refuse NaN and Infinity, which Python's JSON accepts and JSONB does not."""
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _holds_nul(value: Any) -> bool:
+    """Whether any decoded string or key holds a NUL, which JSONB text cannot store."""
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_holds_nul(k) or _holds_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_holds_nul(v) for v in value)
+    return False
+
+
 def parse_record(
     line_no: int, raw: str, default_generator: dict[str, Any] | None
 ) -> _Record | str:
     """A record, or the reason the line cannot be imported."""
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return f"line {line_no}: not JSON ({exc.msg})"
+        data = json.loads(raw, parse_constant=_refuse_constant)
+    except ValueError as exc:
+        return f"line {line_no}: not JSON JSONB can store ({str(exc)[:120]})"
     if not isinstance(data, dict):
         return f"line {line_no}: not a JSON object"
-    if "\\u0000" in json.dumps(data):
+    if _holds_nul(data):
         return f"line {line_no}: holds a NUL character, which JSONB cannot store"
     dataset, task, sha = (
         data.get(key) for key in ("dataset", "task", "instruction_sha256")
@@ -264,13 +280,10 @@ async def import_task_metadata(
                 report.add("unknown_dataset", record.label)
             elif not found:
                 report.add("unknown_task", record.label)
-            for target in found if record.dataset in known else []:
-                # Identical tasks in two benchmarks share a row; the first record wins.
-                if target.task_id in seen:
-                    report.add("shared")
-                else:
-                    seen.add(target.task_id)
-                    matched.append((record, target))
+            matched.extend(
+                (record, target)
+                for target in (found if record.dataset in known else [])
+            )
         shas = await asyncio.gather(*(current_sha(target) for _, target in matched))
         fresh = []
         for (record, target), (sha, why) in zip(matched, shas, strict=True):
@@ -278,7 +291,11 @@ async def import_task_metadata(
                 report.add("unreadable", f"{record.label}: {why}")
             elif sha != record.instruction_sha256:
                 report.add("stale_instruction", record.label)
+            elif target.task_id in seen:
+                # Identical tasks in two benchmarks share a row; first good record wins.
+                report.add("shared")
             else:
+                seen.add(target.task_id)
                 fresh.append((record, target))
         existing = {
             row.task_id: row

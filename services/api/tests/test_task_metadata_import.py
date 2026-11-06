@@ -350,6 +350,59 @@ async def test_a_repeated_line_is_invalid_and_a_nul_is_refused_alone(
     assert (counts["written"], counts["invalid"]) == (1, 2), counts
 
 
+async def test_jsonb_safety_refuses_nul_and_nan_but_keeps_escape_text(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Text quoting a NUL escape is stored; a real NUL or a NaN fails only itself."""
+    made = await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-j",
+        source_task_ids=("a", "b", "c"),
+    )
+    quoted = _record("bench-j", "a", made[0][1])
+    quoted["judgment"] = {"summary": "Fix the \\u0000 escape.", "keywords": ["json"]}
+    nul = _record("bench-j", "b", made[1][1])
+    nul["judgment"] = {"summary": "Fix the \u0000 bug.", "keywords": ["json"]}
+    nan = json.dumps(_record("bench-j", "c", made[2][1])).replace(
+        '"mcp": {}', '"x": NaN'
+    )
+    path = _write(tmp_path / "m.jsonl", quoted, nul, nan)
+
+    counts = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (counts["written"], counts["invalid"]) == (1, 2), counts
+
+
+async def test_a_stale_first_record_does_not_block_a_shared_version(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A version is claimed only by a record that passes its checks."""
+    first = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-v", source_task_ids=("t1",)
+    )
+    await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-w",
+        source_task_ids=("t1",),
+        reuse=first,
+    )
+    stale = _record("bench-v", "t1", "0" * 64)
+    good = _record("bench-w", "t1", first[0][1])
+    path = _write(tmp_path / "m.jsonl", stale, good)
+
+    counts = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (counts["stale_instruction"], counts["written"], counts["shared"]) == (
+        1,
+        1,
+        0,
+    )
+
+
 async def test_a_retired_definition_is_not_an_alias(
     session, users, bundle_storage, tmp_path
 ) -> None:
