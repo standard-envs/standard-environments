@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from ge_core.credentials.usage import (
+    _MAX_LIMIT_NAME,
     _MAX_NAMED_LIMITS,
     _MAX_USAGE_BODY_BYTES,
     CODEX_USAGE_URL,
@@ -849,6 +850,41 @@ def test_a_blocked_codex_plan_says_so_beside_its_windows() -> None:
     )
     assert read.detail == "This plan's limit was hit."
     assert read.windows[0].remaining_percent == 89
+
+
+def test_a_long_codex_limit_name_is_not_copied() -> None:
+    """One oversized limit name is not copied into both window labels."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 11,
+                    "limit_window_seconds": 18000,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                }
+            },
+            "additional_rate_limits": [
+                {
+                    "limit_name": "x" * (_MAX_LIMIT_NAME + 1),
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 40,
+                            "limit_window_seconds": 18000,
+                            "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                        },
+                        "secondary_window": {
+                            "used_percent": 10,
+                            "limit_window_seconds": 604800,
+                            "reset_at": int(_WEEK_RESET.timestamp()),
+                        },
+                    },
+                }
+            ],
+        }
+    )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.windows == ()
+    assert "x" * (_MAX_LIMIT_NAME + 1) not in str(read)
 
 
 def test_too_many_named_codex_limits_are_not_expanded() -> None:

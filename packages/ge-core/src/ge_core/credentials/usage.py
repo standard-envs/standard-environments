@@ -427,6 +427,8 @@ def _codex_credits(value: object) -> UsageBalance | None:
 
 #: A plan has a handful of named limits. More than this is not a usage document.
 _MAX_NAMED_LIMITS = 32
+#: A limit name is a short chip label. A longer one is not copied into the response.
+_MAX_LIMIT_NAME = 64
 
 
 def parse_codex_usage(body: object) -> UsageRead:
@@ -434,7 +436,10 @@ def parse_codex_usage(body: object) -> UsageRead:
     if not isinstance(body, Mapping):
         return _unavailable("unexpected usage response")
     extras = body.get("additional_rate_limits")
-    if isinstance(extras, list) and len(extras) > _MAX_NAMED_LIMITS:
+    names_too_long = isinstance(extras, list) and any(
+        _limit_name_too_long(item) for item in extras
+    )
+    if isinstance(extras, list) and (len(extras) > _MAX_NAMED_LIMITS or names_too_long):
         return _unavailable("The provider did not answer.")
     windows: list[UsageWindow] = []
     rate = body.get("rate_limit")
@@ -494,13 +499,26 @@ def _reached_type(value: object) -> bool:
     return False
 
 
+def _limit_name_too_long(item: object) -> bool:
+    """Whether one named limit's label would be copied into the response at size."""
+    if not isinstance(item, Mapping):
+        return False
+    name = item.get("limit_name")
+    return isinstance(name, str) and len(name) > _MAX_LIMIT_NAME
+
+
 def _named_codex_windows(item: object) -> tuple[UsageWindow, ...]:
     """An extra Codex limit's primary and secondary windows, named as the CLI does."""
     if not isinstance(item, Mapping):
         return ()
     name = item.get("limit_name")
     nested = item.get("rate_limit")
-    if not isinstance(name, str) or not name.strip() or not isinstance(nested, Mapping):
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or len(name) > _MAX_LIMIT_NAME
+        or not isinstance(nested, Mapping)
+    ):
         return ()
     label = name.strip()
     windows: list[UsageWindow] = []
