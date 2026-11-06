@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -57,6 +58,23 @@ def yaml_run_commands(source: str) -> str:
                 with contextlib.suppress(json.JSONDecodeError):
                     lines.append(json.loads(value) + "\n")
             continue
+        scalar = re.fullmatch(r"\s*command:\s*([^\n]+?)\s*\n?", line)
+        if scalar and not scalar[1].startswith("["):
+            value = scalar[1]
+            if value.startswith('"'):
+                with contextlib.suppress(json.JSONDecodeError):
+                    value = json.loads(value)
+            elif value.startswith("'") and value.endswith("'"):
+                value = value[1:-1].replace("''", "'")
+            with contextlib.suppress(ValueError):
+                args = shlex.split(value, comments=True)
+                if (
+                    len(args) >= 3
+                    and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
+                    and args[1] == "-c"
+                ):
+                    lines.append(args[2] + "\n")
+                    continue
         match = re.fullmatch(r"\s*(?:-\s*)?run:\s*(.+?)\s*\n?", line)
         if match and not match[1].startswith(("|", ">")):
             value = match[1].strip()
@@ -73,6 +91,36 @@ def yaml_run_commands(source: str) -> str:
         else:
             lines.append(line)
     return "".join(lines)
+
+
+def compose_environment_sites(path: str, source: str) -> Counter[Site]:
+    """Count quoted list assignments in Compose environment blocks."""
+    sites: Counter[Site] = Counter()
+    indent = None
+    for line in source.splitlines():
+        field = re.fullmatch(r"(\s*)environment:\s*(.*?)\s*", line)
+        if field:
+            indent = len(field[1]) if not field[2] else None
+            entries = (
+                field[2][1:-1]
+                if field[2].startswith("[") and field[2].endswith("]")
+                else ""
+            )
+        elif indent is not None and (not line.strip() or line.lstrip().startswith("#")):
+            continue
+        elif indent is not None and len(line) - len(line.lstrip()) > indent:
+            entry = re.fullmatch(r"\s*-\s*(.*?)\s*(?:#.*)?", line)
+            entries = entry[1] if entry else ""
+        else:
+            indent = None
+            continue
+        for match in re.finditer(
+            r"(?:^|,)\s*(['\"])([A-Za-z_][A-Za-z_0-9]*)=([^'\"]*)\1\s*(?=,|$)", entries
+        ):
+            name, value = match[2], match[3]
+            if name in CONFIG_NAMES and config_enabled(name, value):
+                sites[Site(path, name, "polling-config")] += 1
+    return sites
 
 
 def deployment_sites(path: str, source: str) -> Counter[Site]:
@@ -205,6 +253,8 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     elif suffix in {".yaml", ".yml"}:
         sites.update(shell_sites(path, yaml_run_commands(source)))
         sites.update(deployment_sites(path, source))
+        if re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path):
+            sites.update(compose_environment_sites(path, source))
     elif suffix == ".tf":
         sites.update(terraform_sites(path, source))
         sites.update(shell_sites(path, source))

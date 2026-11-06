@@ -65,8 +65,9 @@ and deployment schedules belong to the configuration selection.
 
 `--language config` selects non-Python environment settings, decoded TOML task and
 YAML run/Compose commands, Terraform scheduler resources, repeating systemd timers
-and Compose health probes. Quoted descriptions and examples do not enable settings;
-actual quoted keys and executable command substitutions remain visible. Disabled
+and Compose health probes. Quoted Compose environment-list assignments and scalar
+`sh -c` commands are decoded; quoted descriptions do not enable settings. Actual
+quoted keys and executable command substitutions remain visible. Disabled
 probes are excluded. Each schedule/probe identity retains its cadence so changing
 it requires review. These are syntax candidates: state-checking timers remain
 outstanding debt, while resource sampling and isolated proof controls retain

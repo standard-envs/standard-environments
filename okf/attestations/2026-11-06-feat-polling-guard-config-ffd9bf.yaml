@@ -5,3 +5,10 @@
   status: pass
   method: "Read the polling runbook and reconciled its Python signal-timer paragraph with the merged shared CLI and configuration, JavaScript and shell scope sections; checked source decoding and four inventory counts after merging the published Python parent."
   details: "Preserve explicit language selection and Python encoding-cookie reads across Python and embedded-shell inventories."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T12:00:02Z"
+  kind: reread
+  status: pass
+  method: "Read the configuration runbook and scanner against Docker Compose config output for quoted environment lists and scalar shell commands, plus the installed watchfiles polling setting logic; checked positive and negative Config tests."
+  details: "Decode quoted Compose environment assignments and scalar sh -c scripts while retaining example and disabled controls."

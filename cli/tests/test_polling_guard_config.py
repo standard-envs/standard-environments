@@ -1,6 +1,7 @@
 """Cover decoded commands, settings, and deployment cadences."""
 
 import json
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -376,3 +377,79 @@ def test_config_check_cli_matches_reviewed_rows():
         check=True,
     )
     assert "candidates match" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "entry,expected",
+    [
+        ('environment: ["WATCHFILES_FORCE_POLLING=true"]', 1),
+        ("environment:\n      - 'WATCHFILES_FORCE_POLLING=0'", 1),
+        ('environment: ["WATCHFILES_FORCE_POLLING=false"]', 0),
+        ('description: "WATCHFILES_FORCE_POLLING=true"', 0),
+    ],
+)
+def test_compose_quoted_environment_entries(entry, expected):
+    """Compose list entries set environment values without their YAML quotes."""
+    source = f"services:\n  web:\n    {entry}\n"
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == expected
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("sh -c 'while true; do read x; sleep 5; done'", 1),
+        ('/bin/sh -c "while true; do sleep 5; done"', 1),
+        ("echo 'while true; do sleep 5; done'", 0),
+        ("sh -c 'echo ready'", 0),
+    ],
+)
+def test_compose_scalar_shell_command(command, expected):
+    """A scalar shell invocation executes its quoted script argument."""
+    source = f"services:\n  web:\n    command: {command}\n"
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == expected
+
+
+def test_compose_candidates_fail_real_cli_without_ledger_rows(tmp_path):
+    """The actual Config check rejects enabled settings and scalar shell loops."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for path in (
+        "scripts/polling_policy.py",
+        *(
+            f"scripts/polling_guard/{name}.py"
+            for name in (
+                "__init__",
+                "common",
+                "config",
+                "javascript",
+                "python",
+                "shell",
+            )
+        ),
+    ):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(policy.ROOT / path, target)
+    (tmp_path / "scripts/polling_policy.json").write_text('{"version": 1, "sites": []}')
+    compose = tmp_path / "infra/compose.yaml"
+    compose.parent.mkdir()
+    compose.write_text(
+        'services:\n  web:\n    environment: ["WATCHFILES_FORCE_POLLING=0"]\n'
+        "    command: sh -c 'while true; do read x; sleep 5; done'\n"
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    command = [
+        sys.executable,
+        str(tmp_path / "scripts/polling_policy.py"),
+        "--language",
+        "config",
+    ]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "WATCHFILES_FORCE_POLLING" in result.stdout
+    assert "shell-loop-sleep" in result.stdout
+    compose.write_text(
+        'services:\n  web:\n    environment: ["WATCHFILES_FORCE_POLLING=false"]\n'
+        "    command: echo 'while true; do sleep 5; done'\n"
+    )
+    clean = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
