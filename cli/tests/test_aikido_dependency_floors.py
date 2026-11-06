@@ -80,6 +80,7 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("landing/pnpm-lock.yaml", "sharp", "0.35.5", True),
         ("web/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("services/zero/package-lock.json", "tinypool", "2.1.2", True),
+        ("landing/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
         ("ramp-up/pnpm-lock.yaml", "dompurify", "3.4.17", True),
     ],
@@ -256,14 +257,21 @@ def test_every_node_pin_follows_nvmrc() -> None:
 
 
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:
-    """Web's Zero client, zero-cache and its base image move together: zero-cache
-    refuses a client whose sync protocol is newer than its own (2026-10-26, #1195)."""
+    """Web's and landing's Zero clients, zero-cache and its base image move together:
+    zero-cache refuses a client whose sync protocol is newer than its own (2026-10-26,
+    #1195)."""
     pins = {
         "web/package.json": _node_manifest_pins(ROOT / "web/package.json", ZERO),
+        "landing/package.json": _node_manifest_pins(
+            ROOT / "landing/package.json", ZERO
+        ),
         "services/zero/package.json": _node_manifest_pins(
             ROOT / "services/zero/package.json", ZERO
         ),
         "web/pnpm-lock.yaml": _node_locked_versions(ROOT / "web/pnpm-lock.yaml", ZERO),
+        "landing/pnpm-lock.yaml": _node_locked_versions(
+            ROOT / "landing/pnpm-lock.yaml", ZERO
+        ),
         "services/zero/package-lock.json": _node_locked_versions(
             ROOT / "services/zero/package-lock.json", ZERO
         ),
@@ -290,10 +298,11 @@ def _zero_dependabot_updates() -> list[dict]:
 
 
 def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
-    """One npm update spans /web and /services/zero and groups Zero, so a Zero bump
-    never reaches the client alone; the base image tag moves by hand in that PR."""
+    """One npm update spans /web, /landing and /services/zero and groups Zero, so a Zero
+    bump never reaches a client alone; the base image tag moves by hand in that PR."""
     (npm,) = _zero_dependabot_updates()
-    assert npm["package-ecosystem"] == "npm" and "/web" in npm["directories"]
+    assert npm["package-ecosystem"] == "npm"
+    assert {"/web", "/landing"} <= set(npm["directories"])
     assert npm["groups"]["zero"] == {"patterns": [ZERO], "group-by": "dependency-name"}
     # No digest check: launcher.ts runs zero-cache from /app/node_modules, installed
     # from this lockfile, so a stale base digest changes only the runtime under it and

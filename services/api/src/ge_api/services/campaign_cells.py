@@ -13,7 +13,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Campaign,
@@ -62,11 +62,11 @@ class _Attempts:
 
 def _pairs_clause(pairs: Sequence[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
     """Executions of these (group, task) pairs, as two array binds of any size."""
-    groups = uuid_array(group for group, _ in pairs)
-    tasks = uuid_array(task for _, task in pairs)
-    return sa.tuple_(
-        RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id
-    ).in_(sa.select(sa.func.unnest(groups), sa.func.unnest(tasks)))
+    return in_arrays(
+        (RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id),
+        uuid_array(group for group, _ in pairs),
+        uuid_array(task for _, task in pairs),
+    )
 
 
 async def _attempts(

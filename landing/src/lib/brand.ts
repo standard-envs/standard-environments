@@ -11,3 +11,6 @@ export const SITE_ORIGIN = vars.SITE_ORIGIN;
 
 /** The developer app's origin, where sign-in lives. */
 export const APP_ORIGIN = vars.APP_ORIGIN;
+
+/** The Zero origin the public Benchmarks page opens its socket to. */
+export const ZERO_ORIGIN = vars.ZERO_ORIGIN;

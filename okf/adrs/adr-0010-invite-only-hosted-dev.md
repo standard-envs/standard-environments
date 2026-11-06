@@ -96,6 +96,11 @@ an operator-level friend must not be able to spend them.
    Benchmarks is also the default after sign-in from the coming-soon page, which
    supplies no return path; explicit task and run links keep their destination.
    The API's `OptionalUser` reads remain, reachable only through that bridge.
+   **One exception (2026-11-06).** The public site's Benchmarks page shows the listed
+   benchmarks to a signed-out visitor. It reads over a Zero socket with no credential,
+   the query server answers that socket from the public query set alone, and the API
+   and the web bridge stay closed to any call without a session
+   (`okf/architectures/zero-display-sync.md`, "Signed-out reads").
    Since 2026-10-14 new and existing OIDC accounts must complete first name, last
    name and LinkedIn before entering the app. API requests enforce the same rule,
    including API keys and authenticated optional-user reads. Identity lookup and

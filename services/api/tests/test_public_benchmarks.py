@@ -1,0 +1,833 @@
+"""The public documents hold what any other account sees on the published benchmark,
+hold nothing else, and are rewritten only when their content changed."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from harbor_dataset_test_support import publisher_factory as publisher_factory
+from harbor_dataset_test_support import valid_storage
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_board import _next_version, _scored
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    FINISHED,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _slot_revision,
+    _trial,
+)
+from test_leaderboard_model_refresh import _settings
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    DraftRevision,
+    DraftRevisionRun,
+    JobSubmission,
+    PublicBenchmark,
+    PublicBenchmarkPart,
+    ScoreRefreshQueue,
+    Task,
+    Trial,
+    User,
+)
+from ge_api.services import public_benchmarks
+from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.benchmark_publishing import set_published
+from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.custom_benchmarks import repoint_members, set_member_order
+from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
+from ge_api.testing import drain_score_queue, worker_sessions
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION
+
+#: One model over two tasks: enough for a complete round and a graded run per task.
+REWARDS = {"model-a": (1.0, 0.5)}
+
+
+async def _listed(session, rewards=REWARDS):
+    """A published, listed benchmark with a saved setup and its scored runs drained."""
+    benchmark, tasks, group = await _scored(session, rewards)
+    await drain_score_queue(session)
+    settings, _ = await _settings(session, benchmark, tasks)
+    await drain_score_queue(session)
+    await set_published(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        benchmark.benchmark_id,
+        published=True,
+    )
+    listing = PublicBenchmark(
+        benchmark_id=benchmark.benchmark_id, settings_id=settings.id, listed_by=ADMIN
+    )
+    session.add(listing)
+    await session.flush()
+    return listing, benchmark, tasks, group
+
+
+async def _users(session) -> None:
+    """The principals the shared fixtures write rows for, in a database of its own."""
+    session.add_all(
+        [
+            User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"),
+            User(user_id=STRANGER, role=Role.CONTRIBUTOR, display_name="Stranger"),
+            User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"),
+        ]
+    )
+    await session.flush()
+
+
+async def _parts(session, listing) -> dict[str, dict]:
+    """Each stored document by part."""
+    rows = await session.execute(
+        sa.select(PublicBenchmarkPart.part, PublicBenchmarkPart.content)
+        .where(PublicBenchmarkPart.listing_id == listing.listing_id)
+        .execution_options(populate_existing=True)
+    )
+    return dict(rows.tuples().all())
+
+
+async def _settle(session) -> None:
+    """Reach the rebuilt state: the stored flag's triggers fire at commit, which a test
+    session never reaches."""
+    await drain_score_queue(session)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+
+
+async def _refresh(session, listing) -> int:
+    """One pass after the scores a test wrote reach the projection."""
+    await _settle(session)
+    return await refresh_listing(session, listing)
+
+
+async def test_a_listing_stores_every_column_the_page_shows(session, users):
+    """A benchmark with two tasks and a ranked row writes all of its parts."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    assert await _refresh(session, listing) > 0
+    parts = await _parts(session, listing)
+    assert set(parts) == {"card", "leaderboard", "status", "tasks:0", "runs:0"}
+    owner = await session.get(User, benchmark.owner_id)
+    assert parts["card"] == {
+        "name": benchmark.name,
+        "owner": owner.display_name,
+        "task_count": 2,
+    }
+    board = parts["leaderboard"]
+    assert (board["name"], board["task_count"]) == (benchmark.name, 2)
+    row = board["rows"][0]
+    assert row["rank"] == 1
+    assert row["model"] == "model-a"
+    assert row["harness"] == "codex / 1.0.0"
+    assert row["reasoning"] == "high"
+    assert row["mean_score"] == pytest.approx(0.75)
+    assert (row["rounds"], row["covered_tasks"], row["task_count"]) == (1, 2, 2)
+    assert row["tokens_per_round"] == pytest.approx(2400)
+    assert row["cost_per_round"] == pytest.approx(0.5)
+    assert row["completion_seconds_per_round"] == pytest.approx(120)
+    assert set(board["orders"]) >= {"rank:asc", "mean_score:desc", "cost:asc"}
+    assert parts["status"] == {"updating": False, "stale": False}
+    assert [task["title"] for task in parts["tasks:0"]["tasks"]] == [
+        task.title for task in tasks
+    ]
+    assert [task["graded_trials"] for task in parts["tasks:0"]["tasks"]] == [1, 1]
+    run = parts["runs:0"]["runs"][0]
+    assert run["model"] == "openai/model-a"
+    assert run["harness"] == "codex 1.0.0"
+    assert run["reasoning"] == "high"
+    assert run["best_grade"] == pytest.approx(1.0)
+    assert (run["trials"], run["version"], run["grouped"]) == (1, 1, False)
+    assert run["tokens"] == "1,200 total"
+    assert run["cost"] == "$0.25"
+
+
+async def _second_run(session, benchmark, tasks, *, by=OWNER, reward=0.9, at=1):
+    """Another full round of model-a, launched by `by`."""
+    group = await _group(session, benchmark, tasks, submitted_by=by)
+    jobs = [
+        await _trial(
+            session,
+            group,
+            task,
+            reward=reward,
+            cost=0.25,
+            tokens=(1000, 400, 200),
+            submitted_by=by,
+            finished_at=FINISHED + timedelta(hours=at),
+        )
+        for task in tasks
+    ]
+    return group, jobs
+
+
+async def test_another_users_run_counts_and_shows_no_name(session, users):
+    """An ordinary run by someone else moves the row and appears in the graded runs."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["leaderboard"]["rows"][0]
+    await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    row = parts["leaderboard"]["rows"][0]
+    assert before["rounds"] == 1
+    assert row["rounds"] == 2
+    runs = parts["runs:0"]["runs"]
+    assert [run["trials"] for run in runs] == [2, 2]
+    assert all(run["grouped"] for run in runs)
+    assert runs[0]["best_grade"] == pytest.approx(1.0)
+    assert runs[0]["pass_at_k"]
+    assert STRANGER not in json.dumps(parts)
+
+
+@pytest.mark.parametrize("launcher", [OWNER, STRANGER])
+async def test_an_owner_only_run_appears_nowhere_and_moves_nothing(
+    session, users, launcher
+):
+    """Hidden from any other account, so hidden here, even when the owner ran it."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    group, jobs = await _second_run(session, benchmark, tasks, by=launcher)
+    group.owner_only = True
+    for job, trial in jobs:
+        job.harbor_job_config = {"owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    await _refresh(session, listing)
+    assert await _parts(session, listing) == before
+
+
+async def test_activity_a_visitor_cannot_see_writes_no_part(session, users):
+    """Zero re-sends a row on any write, so a run that changes no document writes none,
+    and the next pass needs no second read of it."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    group, jobs = await _second_run(session, benchmark, tasks, by=OWNER)
+    group.owner_only = True
+    for job, trial in jobs:
+        job.harbor_job_config = {"owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    await _settle(session)
+    before = await session.execute(
+        sa.text("SELECT xmin::text, part FROM public_benchmark_parts")
+    )
+    rows = sorted(before.tuples().all())
+    assert await _refresh(session, listing) == 0
+    after = await session.execute(
+        sa.text("SELECT xmin::text, part FROM public_benchmark_parts")
+    )
+    assert sorted(after.tuples().all()) == rows
+
+
+async def test_a_page_dropped_and_rebuilt_moves_the_status(session, users):
+    """A model page with no groups drops its row and a later one inserts it again; the
+    page's flag follows both, since a pass no longer writes it."""
+    listing, *_ = await _listed(session)
+    await _refresh(session, listing)
+    where = {"settings": listing.settings_id}
+    await session.execute(
+        sa.text(
+            "CREATE TEMP TABLE kept ON COMMIT DROP AS SELECT * FROM analyze_model_stats"
+            " WHERE settings_id = :settings"
+        ),
+        where,
+    )
+    await session.execute(sa.text("UPDATE kept SET scores_updating = true"))
+    drop = sa.text("DELETE FROM analyze_model_stats WHERE settings_id = :settings")
+    await session.execute(drop, where)
+    await session.execute(sa.text("INSERT INTO analyze_model_stats SELECT * FROM kept"))
+    assert (await _parts(session, listing))["status"] == {
+        "updating": True,
+        "stale": False,
+    }
+    await session.execute(drop, where)
+    assert (await _parts(session, listing))["status"] == {
+        "updating": False,
+        "stale": False,
+    }
+
+
+async def test_a_first_pass_copies_a_stale_page_into_the_status_part(session, users):
+    """Codex, PR 1529: a listing whose stored page already failed its last update starts
+    with the stale warning, as the app shows it."""
+    listing, *_ = await _listed(session)
+    await _refresh(session, listing)
+    where = {"settings": listing.settings_id, "listing": listing.listing_id}
+    await session.execute(
+        sa.text(
+            "UPDATE analyze_model_stats SET scores_stale = true"
+            " WHERE settings_id = :settings"
+        ),
+        where,
+    )
+    await session.execute(
+        sa.text(
+            "DELETE FROM public_benchmark_parts"
+            " WHERE listing_id = :listing AND part = 'status'"
+        ),
+        where,
+    )
+    await _refresh(session, listing)
+    stale = {"updating": False, "stale": True}
+    assert (await _parts(session, listing))["status"] == stale
+
+
+async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine):
+    """A pass read the flag before a flip committed: the flip's value stands, where the
+    pass once wrote its own older read over it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, *_ = await _listed(seed)
+        await _refresh(seed, listing)
+        await seed.commit()
+    flip = sa.text(
+        "UPDATE analyze_model_stats SET scores_updating = :flag"
+        " WHERE settings_id = :settings"
+    )
+    async with factory() as reset:
+        # Committing the seed marks its scores, which sets the flag: clear it first.
+        await reset.execute(flip, {"flag": False, "settings": listing.settings_id})
+        await reset.commit()
+        assert (await _parts(reset, listing))["status"] == {
+            "updating": False,
+            "stale": False,
+        }
+    async with factory() as flipper, factory() as passing, factory() as watcher:
+        await flipper.execute(flip, {"flag": True, "settings": listing.settings_id})
+        pid = await passing.scalar(sa.text("SELECT pg_backend_pid()"))
+        mine = await passing.get(PublicBenchmark, listing.listing_id)
+        racing = asyncio.create_task(public_benchmarks._store_status(passing, mine))
+        while not racing.done() and not await watcher.scalar(
+            sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pid}
+        ):
+            await asyncio.sleep(0.01)
+        await flipper.commit()
+        await racing
+        await passing.commit()
+    async with factory() as reader:
+        assert (await _parts(reader, listing))["status"] == {
+            "updating": True,
+            "stale": False,
+        }
+
+
+async def test_two_passes_of_one_listing_commit_in_read_order(
+    isolated_engine, monkeypatch
+):
+    """Codex, PR 1529: a pass that read the tasks before a change committed, and
+    commits after a newer pass, no longer stores its older read over the newer one."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, benchmark, tasks, _ = await _listed(seed)
+        await _refresh(seed, listing)
+        await seed.commit()
+    retitle = sa.update(Task).values(title=sa.bindparam("title"))
+    async with factory() as writer:
+        where = Task.task_id == tasks[0].task_id
+        await writer.execute(retitle.where(where), {"title": "First change"})
+        await writer.commit()
+    read, release = asyncio.Event(), asyncio.Event()
+    documents = public_benchmarks._task_documents
+
+    async def first_waits(session, chunks):
+        """The first pass's task read, held open until the newer pass has had its go."""
+        built = await documents(session, chunks)
+        if not read.is_set():
+            read.set()
+            await release.wait()
+        return built
+
+    monkeypatch.setattr(public_benchmarks, "_task_documents", first_waits)
+    older = asyncio.create_task(refresh_listed(factory, benchmark.benchmark_id))
+    await read.wait()
+    async with factory() as writer:
+        where = Task.task_id == tasks[1].task_id
+        await writer.execute(retitle.where(where), {"title": "Second change"})
+        await writer.commit()
+    newer = asyncio.create_task(refresh_listed(factory, benchmark.benchmark_id))
+    waiting = sa.text("SELECT count(*) > 0 FROM pg_locks WHERE NOT granted")
+    async with factory() as watcher:
+        while not newer.done() and not await watcher.scalar(waiting):
+            await asyncio.sleep(0.01)
+    release.set()
+    await asyncio.gather(older, newer)
+    async with factory() as reader:
+        stored = (await _parts(reader, listing))["tasks:0"]["tasks"]
+    assert [task["title"] for task in stored] == ["First change", "Second change"]
+
+
+async def test_a_held_pass_leaves_the_status_trigger_free(isolated_engine, monkeypatch):
+    """Greptile, PR 1529: a pass's listing lock leaves the part's key check free, so the
+    status trigger inserting the first status part never waits on the pass."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, benchmark, *_ = await _listed(seed)
+        await seed.commit()
+    flip = sa.text(
+        "UPDATE analyze_model_stats SET scores_updating = :flag"
+        " WHERE settings_id = :settings"
+    )
+    gone = sa.text(
+        "DELETE FROM public_benchmark_parts"
+        " WHERE listing_id = :listing AND part = 'status'"
+    )
+    async with factory() as reset:
+        await reset.execute(flip, {"flag": False, "settings": listing.settings_id})
+        await reset.execute(gone, {"listing": listing.listing_id})
+        await reset.commit()
+    held, release = asyncio.Event(), asyncio.Event()
+    refresh = public_benchmarks.refresh_listing
+
+    async def waits(session, mine):
+        """The pass, held once it holds the listing lock."""
+        held.set()
+        await release.wait()
+        return await refresh(session, mine)
+
+    monkeypatch.setattr(public_benchmarks, "refresh_listing", waits)
+    passing = asyncio.create_task(refresh_listed(factory, benchmark.benchmark_id))
+    await held.wait()
+    try:
+        async with factory() as flipper:
+            await flipper.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            await flipper.execute(flip, {"flag": True, "settings": listing.settings_id})
+            await flipper.commit()
+    finally:
+        release.set()
+        await passing
+    async with factory() as reader:
+        assert (await _parts(reader, listing))["status"] == {
+            "updating": True,
+            "stale": False,
+        }
+
+
+def _expire(session, kind) -> None:
+    """Drop the cached rows of *kind* a raw statement changed, as a fresh pass reads."""
+    for row in list(session.identity_map.values()):
+        if isinstance(row, kind):
+            session.expire(row)
+
+
+async def test_runs_follow_their_tasks_when_a_save_closes_an_ordinal_gap(
+    session, users
+):
+    """A deleted member leaves a gap (`task_deletion` clears its row); a later save
+    closes it without moving a task to another chunk, and the runs move with it."""
+    listing, benchmark, *_ = await _listed(session)
+    where = {"benchmark": benchmark.benchmark_id}
+    await session.execute(
+        sa.text(
+            "UPDATE custom_benchmark_tasks SET ordinal = ordinal + 1"
+            " WHERE benchmark_id = :benchmark AND ordinal >= 1"
+        ),
+        where,
+    )
+    _expire(session, CustomBenchmarkTask)
+    await _refresh(session, listing)
+    ids = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await set_member_order(session, admin, benchmark.benchmark_id, ids, ids)
+    _expire(session, CustomBenchmarkTask)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    shown = {task["ordinal"] for task in parts["tasks:0"]["tasks"]}
+    assert shown == {0, 1}
+    assert {run["ordinal"] for run in parts["runs:0"]["runs"]} == shown
+
+
+async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
+    """The task list copies each member's domain and capability, which a classifier
+    run rewrites in place; a run that leaves them as they were asks nothing."""
+    listing, _benchmark, tasks, _ = await _listed(session)
+    task, before = tasks[0], tasks[0].domain
+    named = f"{task.org}/{task.name}"
+    report = {
+        "format_version": "ge.task-taxonomy-classification/v1",
+        "taxonomy_version": "v1",
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+        "tasks": [
+            {
+                "harbor_name": named,
+                "source_task_id": task.name,
+                "evidence_digest": "sha256:" + "6" * 64,
+                "provider": "openrouter",
+                "requested_model": "typesafe/jev-1.13",
+                "resolved_model": "typesafe/jev-1.13",
+                "fallback_reason": None,
+                "assignments": [
+                    {
+                        "axis": "domain",
+                        "key": "business_operations",
+                        "confidence": 0.98,
+                        "primary": True,
+                    },
+                    {
+                        "axis": "capability",
+                        "key": "workflow_execution",
+                        "confidence": 0.97,
+                        "primary": True,
+                    },
+                ],
+            }
+        ],
+    }
+    for asked in ({("benchmark", listing.benchmark_id)}, None):
+        session.sync_session.info.pop(REBUILD_KEY, None)
+        await persist_controlled_taxonomy(
+            session,
+            tasks=[(named, task)],
+            report=report,
+            report_digest="sha256:" + "7" * 64,
+        )
+        assert task.domain != before
+        assert session.sync_session.info.get(REBUILD_KEY) == asked
+
+
+async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, users):
+    """Codex, PR 1529: another published benchmark's runs reach a listing through the
+    same task, and unpublishing it asks every listing for a pass that drops them."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    # Private, as every published benchmark's member is on production (2026-11-06).
+    for task in tasks:
+        task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["runs:0"]
+    other = CustomBenchmark(
+        owner_id=OWNER,
+        name=f"other-{uuid4().hex[:6]}",
+        domain_keys=list(benchmark.domain_keys),
+        capability_keys=list(benchmark.capability_keys),
+        taxonomy_version=benchmark.taxonomy_version,
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=other.benchmark_id,
+            ordinal=0,
+            task_id=tasks[0].task_id,
+            task_digest=tasks[0].digest,
+        )
+    )
+    await session.flush()
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await set_published(session, admin, other.benchmark_id, published=True)
+    group = await _group(session, other, tasks[:1])
+    finished = FINISHED + timedelta(hours=5)
+    await _trial(session, group, tasks[0], reward=0.3, finished_at=finished)
+    await _refresh(session, listing)
+    assert (await _parts(session, listing))["runs:0"] != before
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await set_published(session, admin, other.benchmark_id, published=False)
+    await _refresh(session, listing)
+    assert (await _parts(session, listing))["runs:0"] == before
+    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+
+
+async def test_a_dataset_publication_asks_every_listing_for_a_pass(
+    session, users, publisher_factory, canonical_import
+):
+    """A publication can become a listed fork's nearest source, which the task list
+    names, so its commit asks each listing for a pass."""
+    listing, *_ = await _listed(session)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    report = await publisher_factory(valid_storage()).publish(canonical_import)
+    assert report.status == "accepted"
+    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+
+
+async def test_a_followed_version_asks_for_a_pass(session, users):
+    """An admin's save moves a published benchmark to the new version, which its task
+    list and runs name, so the repoint marks it and asks for a pass."""
+    listing, _benchmark, tasks, _ = await _listed(session)
+    newer = await _next_version(session, tasks[0])
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await repoint_members(session, admin, tasks[0], newer)
+    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+
+
+async def test_a_draft_revision_run_appears_nowhere_and_moves_nothing(session, users):
+    """A run of a private draft stays off the page, including the owner's own."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    group = await _group(session, benchmark, tasks[:1])
+    digest = await _slot_revision(session, group, tasks[0])
+    job, _ = await _trial(session, group, tasks[0], reward=0.1, digest=digest)
+    revision = await session.scalar(
+        sa.select(DraftRevision.revision_id).where(
+            DraftRevision.harbor_digest == digest
+        )
+    )
+    session.add(
+        DraftRevisionRun(job_id=job.job_id, revision_id=revision, digest=digest)
+    )
+    await session.flush()
+    await _refresh(session, listing)
+    assert await _parts(session, listing) == before
+
+
+async def test_a_task_with_no_graded_run_has_an_entry_and_no_runs(session, users):
+    """A member nobody ran is listed at zero."""
+    listing, *_ = await _listed(session, {"model-a": (1.0, None)})
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert [task["graded_trials"] for task in parts["tasks:0"]["tasks"]] == [1, 0]
+    ordinals = [task["ordinal"] for task in parts["tasks:0"]["tasks"]]
+    assert {run["ordinal"] for run in parts["runs:0"]["runs"]} == {ordinals[0]}
+
+
+async def test_a_rows_trials_add_up_to_its_tasks_graded_trials(session, users):
+    """The two numbers a visitor can compare agree."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    for task in parts["tasks:0"]["tasks"]:
+        rows = [
+            run for run in parts["runs:0"]["runs"] if run["ordinal"] == task["ordinal"]
+        ]
+        assert sum(run["trials"] for run in rows) == task["graded_trials"]
+
+
+async def test_a_second_pass_with_no_change_writes_nothing(session, users):
+    """An unchanged benchmark costs Zero no row."""
+    listing, *_ = await _listed(session)
+    assert await _refresh(session, listing) > 0
+    assert await refresh_listing(session, listing) == 0
+
+
+async def test_a_cost_changed_in_place_rewrites_the_leaderboard(session, users):
+    """A re-projection keeps `page_id`, so the stored page's content decides."""
+    listing, _, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["leaderboard"]["rows"][0]
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.task_id.in_([task.task_id for task in tasks]))
+        .values(cost_usd=1.25)
+    )
+    session.add_all(
+        ScoreRefreshQueue(task_org=task.org, task_name=task.name) for task in tasks
+    )
+    await session.flush()
+    await _refresh(session, listing)
+    row = (await _parts(session, listing))["leaderboard"]["rows"][0]
+    assert row["cost_per_round"] != before["cost_per_round"]
+    assert row["cost_per_round"] == pytest.approx(2.5)
+
+
+async def test_one_new_run_rewrites_only_its_own_chunk(session, users, monkeypatch):
+    """A finished run touches its task's parts and leaves the other chunk's alone."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    assert {"tasks:0", "tasks:1", "runs:0", "runs:1"} <= set(before)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.2,
+        finished_at=FINISHED + timedelta(hours=2),
+    )
+    await drain_score_queue(session)
+    assert await refresh_listing(session, listing) in {2, 3}
+    after = await _parts(session, listing)
+    assert after["runs:0"] != before["runs:0"]
+    assert after["tasks:0"] != before["tasks:0"]
+    assert after["runs:1"] == before["runs:1"]
+    assert after["tasks:1"] == before["tasks:1"]
+
+
+async def test_a_purged_run_leaves_its_chunk(session, users):
+    """An admin's purge reaches the page at the next pass."""
+    listing, _, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    assert len((await _parts(session, listing))["runs:0"]["runs"]) == 2
+    job = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
+    )
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    await _refresh(session, listing)
+    runs = (await _parts(session, listing))["runs:0"]["runs"]
+    assert len(runs) == 1
+
+
+async def test_a_chunk_with_no_members_left_is_deleted(session, users, monkeypatch):
+    """Removing the last member of a chunk removes its parts."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+    await _refresh(session, listing)
+    assert set(await _parts(session, listing)) == {
+        "card",
+        "leaderboard",
+        "status",
+        "tasks:0",
+        "runs:0",
+    }
+
+
+def _clone(member, ordinal: int):
+    """A member as `_members` returns it, of a task family of its own: unsaved, since
+    the pass's reads take only its keys."""
+    keys = [column.key for column in sa.inspect(Task).column_attrs]
+    columns = {key: getattr(member.task, key) for key in keys}
+    task = Task(
+        **columns
+        | {
+            "task_id": uuid4(),
+            "name": f"bulk-{ordinal}",
+            "digest": f"sha256:{ordinal:064x}",
+            "forked_from_digest": f"sha256:{ordinal + 1 << 32:064x}",
+        }
+    )
+    membership = CustomBenchmarkTask(
+        benchmark_id=member.membership.benchmark_id,
+        task_id=task.task_id,
+        ordinal=ordinal,
+    )
+    return dataclasses.replace(member, membership=membership, task=task)
+
+
+async def test_a_listing_past_the_bind_limit_reads_and_fingerprints(session, users):
+    """Codex, PR 1529: a pass reads every member at once, and 32,768 members bound one
+    value each pass asyncpg's 32,767; the lookups go as arrays, still matching runs."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    real = await public_benchmarks._members(session, benchmark.benchmark_id)
+    members = real + [_clone(real[0], len(real) + n) for n in range(32_768)]
+    chunks = public_benchmarks._chunks(members)
+    documents = await public_benchmarks._task_documents(session, chunks)
+    assert len(documents) == len(chunks)
+    before = await public_benchmarks._fingerprints(session, chunks)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(
+        session, group, tasks[0], reward=0.2, finished_at=FINISHED + timedelta(hours=2)
+    )
+    await drain_score_queue(session)
+    after = await public_benchmarks._fingerprints(session, chunks)
+    assert after[0] != before[0]
+    assert all(after[number] == before[number] for number in chunks if number)
+
+
+def _keys(value: Any) -> set[str]:
+    """Every key anywhere in a stored document."""
+    if isinstance(value, dict):
+        return set(value) | {key for item in value.values() for key in _keys(item)}
+    if isinstance(value, list):
+        return {key for item in value for key in _keys(item)}
+    return set()
+
+
+async def test_stored_documents_hold_no_private_identifier(session, users):
+    """Known ids exist in every read the writer uses, and none reach a stored value."""
+    listing, benchmark, tasks, group = await _listed(session)
+    await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    text = json.dumps(parts)
+    jobs = await session.scalars(sa.select(JobSubmission.job_id))
+    trials = await session.scalars(sa.select(Trial.trial_id))
+    private = [
+        str(group.group_id),
+        str(benchmark.benchmark_id),
+        STRANGER,
+        *(str(job) for job in jobs),
+        *(str(trial) for trial in trials),
+        *(str(task.task_id) for task in tasks),
+        *(task.digest for task in tasks),
+    ]
+    assert [value for value in private if value in text] == []
+    assert not _keys(parts) & {
+        "evidence",
+        "configuration",
+        "credential_source",
+        "original_configurations",
+        "model_group_name",
+        "model_group_id",
+    }
+
+
+async def test_the_page_never_names_a_model_group(session, users):
+    """The saved group's name and the words themselves stay out of every part."""
+    listing, *_ = await _listed(session)
+    await _refresh(session, listing)
+    text = json.dumps(await _parts(session, listing)).lower()
+    assert "model group" not in text
+    assert "model a" not in text
+
+
+async def test_an_unpublished_benchmark_cannot_be_refreshed(session, users):
+    """The stranger's own read refuses, and the parts stay until a closer acts."""
+    from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+
+    listing, benchmark, *_ = await _listed(session)
+    await _refresh(session, listing)
+    await set_published(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        benchmark.benchmark_id,
+        published=False,
+    )
+    with pytest.raises(CustomBenchmarkNotFound):
+        await refresh_listing(session, listing)
+
+
+async def test_a_failed_refresh_raises_for_a_retry_and_keeps_its_time(
+    session, users, monkeypatch
+):
+    """The activity's retry repairs it, and meanwhile the admin sees the stale time."""
+    listing, benchmark, *_ = await _listed(session)
+
+    async def broken(*_args, **_kwargs):
+        """Fail as a broken read would."""
+        raise RuntimeError("the read broke")
+
+    monkeypatch.setattr(public_benchmarks, "refresh_listing", broken)
+    with pytest.raises(RuntimeError, match="the read broke"):
+        await refresh_listed(worker_sessions(session), benchmark.benchmark_id)
+    await session.refresh(listing)
+    assert listing.refreshed_at is None
+
+
+async def test_a_pass_for_another_benchmark_writes_nothing(session, users):
+    """Only the listed benchmark's own pass touches the public documents."""
+    listing, *_ = await _listed(session)
+    other, _ = await _benchmark(session, 1)
+    await refresh_listed(worker_sessions(session), other.benchmark_id)
+    assert await _parts(session, listing) == {}

@@ -1,0 +1,606 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:51:59Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against handler.ts, public-schema.ts, public_benchmarks.py, benchmark_publishing.py, analyze_rebuild.py and the recorded probes; the rest of each note was not re-read."
+  details: "Signed-out Zero reads, the listing, its hidden results and the measured numbers."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-lock.yaml and the dependency floor test. Searched the notes for landing's lock rows; the Zero pin adds packages and moved no locked version, and test_aikido_dependency_floors.py passed. The notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for shared files (schemas.py, openapi.json, tables/__init__.py, schema_revision.py, custom_benchmarks router, analyze_rebuild.py). This change adds two admin benchmark fields, two admin routes, two tables and a head bump, none of which these notes describe; searched each for public_benchmark and custom-benchmark list. The notes were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Those edits add the public listing and signed-out reads; searched both notes for public_benchmark and signed-out and found neither. The notes were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T07:52:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md and zero-display-sync.md changed. Those edits add the public listing and signed-out reads; searched both notes for public_benchmark and signed-out and found neither. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in the pre-push review round against public_benchmarks.py, benchmark_publishing.py, ge_worker/analyze_rebuild.py, handler.ts, zero_public_load.mjs, dependabot.yml and the probe record; the rest of each note was not re-read."
+  details: "Build hashes moved to public_benchmarks, the status part converges, a failed refresh raises, the 403 route, the three Zero npm pins, the two tables-check configurations."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T09:27:08Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed for the card list against public_benchmarks.py, benchmark_publishing.py, public-schema.ts, handler.ts, render.ts and client.ts, and walked the page on worktree servers; the rest of each note was not re-read."
+  details: "Any number of listings, the card document, the page opening on cards, and the public queries taking a listing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:24:07Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph and the refresh paragraph against public_benchmarks.py (_store_status), the 20261106 migration's triggers, custom_benchmarks.py (update_custom_benchmark, refresh_listings) and profile.py (save_profile); the rest of the note was not re-read."
+  details: "Review round 3: a pass only creates the status part and the public_benchmark_status triggers write it after (flag change, page row insert or delete); a listed benchmark's rename or its owner's profile name change asks for a refresh."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:40:32Z"
+  kind: reread
+  status: pass
+  method: "Read the listing and refresh paragraphs against controlled_taxonomy.py (persist_controlled_taxonomy, _write_labels), public_benchmarks.py (_fingerprints), custom_benchmarks.py (refresh_listings, set_member_order) and analyze_stats.mark_member_boards; the rest of the note was not re-read."
+  details: "Review round 5: a classifier run that changes a listed member's domain or capability asks for a refresh, member edits already ask through mark_member_boards, and a runs part's fingerprint includes its members' ordinals."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:42:57Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh-order sentences in both notes against services/worker/src/ge_worker/analyze_rebuild.py (AnalyzeRebuildActivities.rebuild) and its tests; the rest of each note was not re-read."
+  details: "Review round 5: the listing refresh runs in a finally after the watched-group check, so a failing launch no longer skips it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:42:57Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh-order sentences in both notes against services/worker/src/ge_worker/analyze_rebuild.py (AnalyzeRebuildActivities.rebuild) and its tests; the rest of each note was not re-read."
+  details: "Review round 5: the listing refresh runs in a finally after the watched-group check, so a failing launch no longer skips it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:58:42Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph against harbor_dataset_publish.py (_publish_locked), cli.py (_main, _ask_after_command, _refresh_asked_listings), db/background.py (drain_beside) and controlled_taxonomy.py; the rest of the note was not re-read."
+  details: "Review round 6: a dataset publication asks every listing for a pass, and a ge-ingest command refreshes the listings its commits asked for before it exits, since a CLI starts no workflow."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T12:15:23Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph against custom_benchmarks.py (repoint_members, _mark_member_boards) and public_benchmarks.py (_fingerprints); the rest of the note was not re-read."
+  details: "Review round 7: a saved version that moves a benchmark marks it through mark_member_boards, which asks for the listing's pass."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T12:39:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Event chain and Board sections against campaign_cells.py (_pairs_clause, _attempts); the rest of the note was not re-read."
+  details: "Review round 8: _pairs_clause now builds its (group, task) match through the shared db.base.in_arrays helper; the same two array binds, so no behavior the note describes changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T12:39:04Z"
+  kind: reread
+  status: pass
+  method: "Read the generated and contributed private admission paragraph against owner_trust.py (author_scoped_tasks) and run_admission.py (run_readiness); the rest of the note was not re-read."
+  details: "Review round 8: author_scoped_tasks matches each (task id, digest) through two array binds instead of one bind per value, so a read of more than 16,383 versions works; the exact-digest admission rule is unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:17:17Z"
+  kind: reread
+  status: pass
+  method: "Read the listing refresh paragraph against public_benchmarks.py (refresh_listed, refresh_listing's leaderboard source), cli.py (_refresh_asked_listings) and benchmark_publishing.py (set_listed); the rest of the note was not re-read."
+  details: "Review round 9: a pass locks its listing row before reading, so overlapping worker and CLI passes commit in read order; a failed CLI refresh logs that pressing List retries it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:22Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild pass paragraph ending at line 836 against analyze_rebuild.py and public_benchmarks.refresh_listed; it points to the listing paragraph for the refresh itself, which this round updated. The rest of the note was not re-read."
+  details: "Review round 9: refresh_listed now locks the listing row first; the pass order this paragraph states is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:39:44Z"
+  kind: reread
+  status: pass
+  method: "Read the listing route paragraph and the refresh paragraph against custom-benchmark-detail.tsx (the listed menu items), benchmark_publishing.set_listed, public_benchmarks.refresh_listed (with_for_update key_share) and cli._refresh_asked_listings; the rest of the note was not re-read."
+  details: "Review round 10: a listed benchmark's menu offers Refresh public page, which re-lists to ask another refresh; the pass lock is FOR NO KEY UPDATE so the status trigger's first status insert does not wait on it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:19Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild pass paragraph ending at line 838 against analyze_rebuild.py and public_benchmarks.refresh_listed; it points to the listing paragraph for the refresh, which this round updated. The rest of the note was not re-read."
+  details: "Review round 10: refresh_listed's lock is FOR NO KEY UPDATE; the pass order this paragraph states is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:40:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
+  details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:49:40Z"
+  kind: reread
+  status: pass
+  method: "Read the status-trigger sentence against migration 20261106_public_benchmarks (public_benchmark_status function and both triggers), public_benchmarks._store_status and render.ts (readParts, renderStatus, STALE); the rest of the note was not re-read."
+  details: "Review round 11: the status part carries scores_stale beside scores_updating, written by the trigger on a change to either and by the first pass, and the page shows the app's stale wording."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:49:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Public Benchmarks page bullet against public_benchmarks._public_run (tokens and cost from the best trial), the stranger reads it builds through (list_graded_runs_by_tasks, task_run_totals) and the plan's rules box row on another account's run; the rest of the note was not re-read."
+  details: "Review round 11: the bullet states that published grades, tokens and cost include another account's ordinary run with no name, an exception to the Confidential usage row the principal chose."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:35:44Z"
+  kind: reread
+  status: pass
+  method: "Read the listing asks paragraph and the fingerprint sentence against custom_benchmarks.publication_changed, its callers in set_published, archive_custom_benchmark and delete_benchmark, public_benchmarks._fingerprints (the lender rows) and benchmark_access.shared_group; the rest of the note was not re-read."
+  details: "Review round 13: a runs chunk's fingerprint includes whether each benchmark running its tasks is published, and a publish, unpublish, or archive or delete of a published benchmark asks every listing for a pass."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: reread
+  status: pass
+  method: "Read the signed-out reads paragraphs (lines 138-140) against services/zero/src/public-schema.ts and landing's byte-identical copy: the page query still reads every part but runs:*; the rest of the note was not re-read."
+  details: "Review round 13: both schema copies gain a note on why the page query loads every task chunk; no query changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
+  details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
+  details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
+  details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:15:51Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-ingest sentence of the listing asks paragraph against cli._refresh_asked_listings (rebuild_owner then refresh_listed) and ge_worker.analyze_rebuild.AnalyzeRebuildActivities.rebuild; the rest of the note was not re-read."
+  details: "Review round 14: the CLI's pass rebuilds the benchmark's marked boards before refreshing its listing, as the worker's pass does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:34Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark-pass paragraph (lines 836-840) against ge_worker.analyze_rebuild.AnalyzeRebuildActivities.rebuild and cli._refresh_asked_listings: a pass still rebuilds the boards and ends with refresh_listed; the rest of the note was not re-read."
+  details: "Review round 14: the CLI's substitute pass now also rebuilds the marked boards before the listing refresh; the worker pass this note describes is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T15:16:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed. Searched each note for _refresh_asked_listings, refresh_listed, rebuild_owner, listing refresh and 'starts no workflow': no matches. The notes were not re-read."
+  details: "Review round 14: only the CLI's end-of-command benchmark pass changed (it rebuilds marked boards before the listing refresh); none of these notes describe it."

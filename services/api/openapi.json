@@ -7558,6 +7558,30 @@
             "title": "Has Prompts",
             "type": "boolean"
           },
+          "listed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed At"
+          },
+          "listing_refreshed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Refreshed At"
+          },
           "locked": {
             "default": false,
             "title": "Locked",
@@ -38453,6 +38477,49 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/list": {
+      "post": {
+        "description": "Shows its card, leaderboard, tasks and graded runs to any visitor.",
+        "operationId": "listBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "List a published benchmark on the public site (admins)",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/prompts": {
       "get": {
         "description": "Skill folders and template files at the imported commit, and each task's\ninstruction, with the workspace's edits marked.",
@@ -39676,6 +39743,49 @@
           }
         },
         "summary": "Append Benchmark Tasks",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/unlist": {
+      "post": {
+        "description": "Removes it and its stored documents from every open page.",
+        "operationId": "unlistBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Take a benchmark off the public site (admins)",
         "tags": [
           "custom-benchmarks"
         ]

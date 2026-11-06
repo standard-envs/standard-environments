@@ -28,3 +28,9 @@ test('model setup pages replicate their page columns, and no setup definition', 
   }
   assert.equal(committed.tables.find(/** The settings table is not published. */ (entry: {table: string}) => entry.table === 'leaderboard_model_settings'), undefined);
 });
+
+test('the public site replicates its stored documents and nothing that links them to a benchmark', /** Publish only what a visitor reads. */ () => {
+  assert.deepEqual(committed.tables.find(/** Locate the public table. */ (entry: {table: string}) => entry.table === 'public_benchmark_parts').columns,
+    ['digest', 'listing_id', 'part', 'value']);
+  assert.equal(committed.tables.find(/** The listing row is not published. */ (entry: {table: string}) => entry.table === 'public_benchmarks'), undefined);
+});

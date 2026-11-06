@@ -54,7 +54,9 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
             created = True
         config = _alembic_config(url)
         scripts = ScriptDirectory.from_config(config)
-        assert ALEMBIC_HEAD == "b32e4c81a709"
+        # The marker sits in the one chain; later revisions (PR 1529's) follow it.
+        chain = {step.revision for step in scripts.walk_revisions("base", ALEMBIC_HEAD)}
+        assert "b32e4c81a709" in chain
         assert scripts.get_heads() == [ALEMBIC_HEAD]
         revision = scripts.get_revision("b32e4c81a709")
         assert (
@@ -223,7 +225,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 connection.exec_driver_sql("CREATE PUBLICATION ge_zero_display")
         if publication == "missing-role":
             with pytest.raises(sa.exc.ProgrammingError, match="does not exist"):
-                command.upgrade(config, "head")
+                command.upgrade(config, "b32e4c81a709")
             with engine.connect() as connection:
                 assert (
                     connection.scalar(
@@ -240,7 +242,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                     == "4143d196bb03"
                 )
             return
-        command.upgrade(config, "head")
+        command.upgrade(config, "b32e4c81a709")
         assert snapshot() == before
         assert "zero_publication_revisions" in Base.metadata.tables
         with engine.connect() as connection:
@@ -281,7 +283,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 is None
             )
-        command.upgrade(config, "head")
+        command.upgrade(config, "b32e4c81a709")
         assert snapshot() == before
         with engine.connect() as connection:
             assert connection.scalar(
