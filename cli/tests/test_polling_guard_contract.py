@@ -1,4 +1,4 @@
-"""Verify reviewed Python inventory and explicit partial scope."""
+"""Verify reviewed inventory contracts and explicit scope."""
 
 import json
 import shutil
@@ -225,11 +225,11 @@ def test_direct_script_uses_the_canonical_site_class(monkeypatch):
         text=True,
         check=True,
     )
-    assert "--language {config,python,javascript,shell}" in result.stdout
+    assert "--language {config,python,javascript,shell,all}" in result.stdout
 
 
 def test_python_inventory_cli_requires_explicit_scope():
-    """The CLI cannot be mistaken for an enabled whole-runtime guard."""
+    """The CLI requires a scope and accepts the complete inventory."""
     result = subprocess.run(
         [sys.executable, str(policy.ROOT / "scripts/polling_policy.py"), "--inventory"],
         cwd=policy.ROOT,
@@ -238,7 +238,7 @@ def test_python_inventory_cli_requires_explicit_scope():
     )
     assert result.returncode != 0
     assert "--language" in result.stderr
-    unsupported = subprocess.run(
+    all_domains = subprocess.run(
         [
             sys.executable,
             str(policy.ROOT / "scripts/polling_policy.py"),
@@ -250,8 +250,10 @@ def test_python_inventory_cli_requires_explicit_scope():
         capture_output=True,
         text=True,
     )
-    assert unsupported.returncode != 0
-    assert "invalid choice" in unsupported.stderr
+    assert all_domains.returncode == 0, all_domains.stderr
+    rows = json.loads(all_domains.stdout)
+    assert rows
+    assert all({"path", "symbol", "kind", "count"} == row.keys() for row in rows)
 
 
 def test_python_inventory_cli_check_exit_status(tmp_path):
