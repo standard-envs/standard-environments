@@ -169,6 +169,44 @@ async def test_search_indexes_nested_table_and_image_caption(client, users):
         assert [item["id"] for item in response.json()["items"]] == [page["id"]]
 
 
+@pytest.mark.parametrize("defect", ["overlap", "unsupported-property"])
+async def test_page_write_rejects_editor_incompatible_snapshots(client, users, defect):
+    """Malformed table geometry and unsupported props fail before page creation."""
+    table = {
+        "id": "table",
+        "type": "table",
+        "props": {},
+        "content": {
+            "type": "tableContent",
+            "rows": [
+                {
+                    "cells": [
+                        [],
+                        {"type": "tableCell", "content": [], "props": {"rowspan": 2}},
+                    ]
+                },
+                {
+                    "cells": [
+                        {"type": "tableCell", "content": [], "props": {"colspan": 2}}
+                    ]
+                },
+            ],
+        },
+    }
+    if defect == "unsupported-property":
+        table["content"]["rows"][1]["cells"][0]["props"]["colspan"] = 1
+        table["props"]["backgroundColor"] = "red"
+    response = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={"slug": "invalid-table", "title": "Guide", "blocks": [table]},
+    )
+    assert response.status_code == 422
+    assert (await client.get("/docs/pages?view=draft", headers=ADMIN)).json()[
+        "total"
+    ] == 0
+
+
 async def test_reader_cannot_edit_publish_or_restore_a_draft(client, users):
     """Denied mutations preserve draft history and the published revision."""
     first = await create(client)

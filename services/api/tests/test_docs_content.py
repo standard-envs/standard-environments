@@ -355,6 +355,67 @@ def test_proposal_kind_requires_its_own_metadata():
             ProposalIn(**values, **base)
 
 
+def test_new_page_proposal_rejects_an_empty_target_block_id():
+    """A new page cannot carry target metadata, including an empty identifier."""
+    from ge_api.services.docs_content import ProposalIn
+
+    with pytest.raises(ValueError):
+        ProposalIn(
+            kind="new_page",
+            title="Guide",
+            slug="guide",
+            blocks=[block()],
+            target_block_id="",
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "value"),
+    [
+        ("divider", "textColor", "red"),
+        ("divider", "backgroundColor", "red"),
+        ("divider", "textAlignment", "center"),
+        ("codeBlock", "textColor", "red"),
+        ("codeBlock", "backgroundColor", "red"),
+        ("codeBlock", "textAlignment", "center"),
+        ("table", "backgroundColor", "red"),
+        ("table", "textAlignment", "center"),
+        ("image", "textColor", "red"),
+        ("quote", "textAlignment", "center"),
+        ("heading", "isToggleable", True),
+    ],
+)
+def test_block_properties_match_the_configured_editor_schema(kind, name, value):
+    """Unsupported properties cannot disappear when the editor reloads a block."""
+    fixture = Path(__file__).parent / "fixtures/docs-editor-blocknote.json"
+    value_block = next(
+        item for item in json.loads(fixture.read_text()) if item["type"] == kind
+    )
+    value_block.setdefault("props", {})[name] = value
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[value_block])
+
+
+def test_table_colspan_cannot_overlap_an_earlier_rowspan():
+    """Merged table cells must not occupy the same logical grid column."""
+    first = {"type": "tableCell", "content": [], "props": {}}
+    spanning = {"type": "tableCell", "content": [], "props": {"rowspan": 2}}
+    overlapping = {"type": "tableCell", "content": [], "props": {"colspan": 2}}
+    table = {
+        "id": "table",
+        "type": "table",
+        "content": {
+            "type": "tableContent",
+            "headerCols": 2,
+            "rows": [{"cells": [first, spanning]}, {"cells": [overlapping]}],
+        },
+    }
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[table])
+    overlapping["props"]["colspan"] = 1
+    assert PageIn(slug="guide", title="Guide", blocks=[table])
+
+
 def test_block_count_and_nesting_limits():
     """One thousand blocks and eight block levels are the admitted boundaries."""
     from ge_api.services.docs_content import validate_blocks
