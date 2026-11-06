@@ -8,6 +8,7 @@ timestamp: "2026-11-05T16:59:17+00:00"
 status: stable
 sources:
   - "Makefile"
+  - "cli/tests/test_ci_gate.py"
   - "cli/tests/test_gate_check_reuse.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"

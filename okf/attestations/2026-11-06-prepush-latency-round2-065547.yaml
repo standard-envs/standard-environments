@@ -39,3 +39,10 @@
   status: pass
   method: "Read the changed bounded runner cleanup and native watcher, current/shared contracts-temp recipe, extracted lock tests, real child-exit regressions and runbook source list against each other; unchanged watcher and recording implementation were not reverified."
   details: "Document unreaped lane ownership, kqueue and Python/libc pidfds, one TERM grace then KILL and native exit waits, the process-group boundary, current/shared locked guard and historical/local static-check limits. Final Mac affected checks passed; Linux native preflight passed but behavioral smoke was blocked by the host lock."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T19:25:36Z"
+  kind: reread
+  status: pass
+  method: "Read the isolated red-then-green CI temp-guard assertion and new runbook source-list row against the unchanged bounded contracts-temp recipe; no other CI behavior or unchanged runbook section was reverified."
+  details: "Retain scratch-directory and mandatory-guard assertions while expecting the bounded locked invocation; normal hook partial results were interrupted and are not a full pass."
