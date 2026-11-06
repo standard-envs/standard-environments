@@ -2987,9 +2987,10 @@ commit, writes only when the digest moved, and deletes only the asks it read. It
 first ask after a quiet spell is served at once. A failed group keeps its asks and backs off
 1 to 30 s, through any new asks; the others still clear. A row's shape is a digest of the read model's schema, without its prose, and
 `CALCULATION_VERSION`, which a change to what the calculator computes bumps. A group's
-retained jobs are read in group, task and job order, so a list built from them (such as
-`harbor_aggregates`) does not follow the query plan; version 2 refilled the rows written in
-plan order. A reader
+retained jobs and outcome counts are read in group, task and job order, so a list built from
+them (`harbor_aggregates`, a child's `void_trials`) does not follow the query plan; version 2
+refilled the rows written in plan order, which moved only `harbor_aggregates` order in 40 of
+383 production groups. A reader
 calculates a row of another shape and logs `reason=shape`, and at worker start one
 statement asks for every group with no row or a row of an older shape; there is no other
 backfill. A row keeps each zone's stockout
