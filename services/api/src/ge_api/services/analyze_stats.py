@@ -18,6 +18,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import undefer
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
@@ -44,7 +45,7 @@ from ge_api.db.tables import (
     TrialGrade,
     TrialOutcome,
 )
-from ge_api.db.tables.analyze_stats import StoredBoard
+from ge_api.db.tables.analyze_stats import StoredBoard, StoredPage
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
@@ -667,6 +668,11 @@ async def _document(
     return [UUID(t) for t in trials], runs, clean(document), inputs
 
 
+def undeferred_page(table: Any) -> list[Any]:
+    """Load options for a stored page row's deferred page columns."""
+    return [undefer(table.page), undefer(table.page_orders)]
+
+
 #: The benchmark columns that define the legacy group: the settings it compares.
 _DEFINITION = (
     "leaderboard_task_ids",
@@ -683,20 +689,58 @@ async def _store_board(
     document: dict[str, Any],
     inputs: BoardInputs | None = None,
 ) -> None:
-    """Store one board row's covered ids and its document as parts; a row kept from the
-    last refresh keeps its `board_id`, so only its changed parts are rewritten. A follow
-    stores nothing here: it hands a built board's inputs to the run that stores them."""
+    """Store a board row's ids and document as parts, moving `computed_at` only when
+    something did; a follow stores nothing, and hands its run the board's inputs."""
     if (follow := FOLLOW.get()) is not None:
         if inputs is not None and row.board_id is not None:
             follow.found.append((type(row), row.board_id, row.computed_at, inputs))
         return
     row.trial_ids, row.run_group_ids = trials, runs
-    row.computed_at = datetime.now(UTC)
     session.add(row)
+    moved = session.is_modified(row)
+    if moved:
+        row.computed_at = datetime.now(UTC)
     await session.flush()
-    await store_parts(session, row.board_id, document)
+    rewritten = await store_parts(session, row.board_id, document)
     if inputs is not None:
         await store_inputs(session, row.board_id, inputs, whole=True)
+    if rewritten and not moved:
+        row.computed_at = datetime.now(UTC)
+        await session.flush()
+
+
+def _carried(
+    trials: Iterable[UUID], rows: Iterable[BenchmarkLeaderboardRow]
+) -> tuple[list[UUID], list[UUID]]:
+    """The trials and runs a stored page covers: *trials* plus every sample its *rows*
+    carry, counted or not."""
+    evidence = [sample for row in rows for sample in row.evidence]
+    covered = {*trials, *(sample.trial_id for sample in evidence)}
+    return sorted(covered), sorted({sample.group_id for sample in evidence})
+
+
+async def _keep_page(
+    session: AsyncSession,
+    row: StoredPage,
+    page: BenchmarkLeaderboardPage,
+    key: tuple[UUID, UUID, str],
+    covered: list[UUID],
+    runs: Sequence[UUID],
+    named: Sequence[UUID],
+    tasks: list[UUID],
+) -> None:
+    """Keep *page* on *row* with what a viewer must see to read it and its score flags;
+    *key* is its owner, group and partition, which with its coverage derive its id."""
+    row.page = json.loads(page.model_dump_json())
+    row.page_trial_ids = covered
+    row.named_run_group_ids = list(named)
+    row.task_ids = tasks
+    row.page_id = page_id_for(*key, covered, runs, named, tasks)
+    row.page_orders = page_orders(page.items)
+    updating, row.scores_stale = await scores_state(session, tasks)
+    # A mark that outlives this rebuild (set while it ran) keeps the page updating.
+    marked = row.board_id and await marks_of(session, [row.board_id])
+    row.scores_updating = updating or bool(marked)
 
 
 async def _refresh_group(
@@ -714,10 +758,16 @@ async def _refresh_group(
             )
         )
     )
+    # The deferred columns come along so a page that did not change is seen as equal.
     kept = {
         row.partition_id: row
         for row in await session.scalars(
-            sa.select(AnalyzeGroupStats).where(
+            sa.select(AnalyzeGroupStats)
+            .options(
+                *undeferred_page(AnalyzeGroupStats),
+                undefer(AnalyzeGroupStats.group_summary),
+            )
+            .where(
                 AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
                 AnalyzeGroupStats.group_id == group.group_id,
             )
@@ -797,15 +847,7 @@ async def _refresh_group(
         )
         # The leaderboard's own first partition, which a read naming none returns.
         document["group"]["default"] = current is pages[0]
-        # The page carries every sample of a row, counted or not: all are covered.
-        covered = sorted(
-            {*trials}
-            | {
-                e.trial_id
-                for row in (*current.items, *current.incomplete)
-                for e in row.evidence
-            }
-        )
+        covered, _ = _carried(trials, (*current.items, *current.incomplete))
         tasks = {*compared, *await _trial_tasks(session, covered)}
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
@@ -823,26 +865,19 @@ async def _refresh_group(
             partition_id=partition,
         )
         stored_row.revision = current.revision
-        stored_row.page_trial_ids = covered
-        stored_row.named_run_group_ids = sorted({*named, *run_ids})
-        stored_row.page = json.loads(current.model_dump_json())
-        stored_row.task_ids = sorted(tasks)
-        stored_row.page_id = page_id_for(
-            benchmark.benchmark_id,
-            group.group_id,
-            partition,
+        await _keep_page(
+            session,
+            stored_row,
+            current,
+            (benchmark.benchmark_id, group.group_id, partition),
             covered,
             run_ids,
             named,
-            tasks,
+            sorted(tasks),
         )
+        stored_row.named_run_group_ids = sorted({*named, *run_ids})
         stored_row.group_position = position
         stored_row.is_default = current is pages[0]
-        stored_row.page_orders = page_orders(current.items)
-        updating, stored_row.scores_stale = await scores_state(session, sorted(tasks))
-        # A mark that outlives this rebuild (set while it ran) keeps the page updating.
-        marked = stored_row.board_id and await marks_of(session, [stored_row.board_id])
-        stored_row.scores_updating = updating or bool(marked)
         stored_row.group_summary = group_entry(summary, group.group_id)
         await _store_board(session, stored_row, trials, run_ids, document, inputs)
     # A partition the group no longer has, or every one of an unavailable group; the
@@ -995,19 +1030,20 @@ async def _renumber_groups(session: AsyncSession, benchmark: CustomBenchmark) ->
             AnalyzeGroupStats.group_id.not_in(order),
         )
     )
-    # One statement, so a save that only reorders or removes still numbers every row.
+    position = sa.case(
+        {group_id: index for index, group_id in enumerate(order)},
+        value=AnalyzeGroupStats.group_id,
+    )
+    # One statement, so a save that only reorders or removes still numbers every row;
+    # a row already in place takes no write.
     await session.execute(
         sa.update(AnalyzeGroupStats)
         .where(
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
             AnalyzeGroupStats.group_id.in_(order),
+            AnalyzeGroupStats.group_position.is_distinct_from(position),
         )
-        .values(
-            group_position=sa.case(
-                {group_id: index for index, group_id in enumerate(order)},
-                value=AnalyzeGroupStats.group_id,
-            )
-        )
+        .values(group_position=position)
     )
 
 
@@ -1107,13 +1143,21 @@ def _compared_families(group: LeaderboardGroup) -> set[Family]:
     }
 
 
+def _compared_dataset_tasks(group: LeaderboardGroup) -> set[UUID]:
+    """The tasks a dataset group compares, as its save recorded them."""
+    return {UUID(task) for task in group.definition.get("task_families") or {}}
+
+
 async def _refresh_dataset_group(
     session: AsyncSession, dataset_id: UUID, group: LeaderboardGroup, revision: str
 ) -> None:
     """Replace one dataset group's board: a public group as no one sees it, over the
     community pool, and a custom one as its creator does, with the creator's runs."""
+    # The deferred columns come along so a page that did not change is seen as equal.
     kept = await session.scalar(
-        sa.select(AnalyzeDatasetStats).where(
+        sa.select(AnalyzeDatasetStats)
+        .options(*undeferred_page(AnalyzeDatasetStats))
+        .where(
             AnalyzeDatasetStats.dataset_id == dataset_id,
             AnalyzeDatasetStats.group_id == group.group_id,
         )
@@ -1134,7 +1178,6 @@ async def _refresh_dataset_group(
                 partition_id=None,
                 limit=ALL_ROWS,
                 offset=0,
-                include_usage=False,
             )
         except BenchmarkRevisionNotFound:
             page = None
@@ -1164,7 +1207,20 @@ async def _refresh_dataset_group(
     )
     # A group has one partition, so the kept row is the one to rewrite.
     row = kept or AnalyzeDatasetStats(dataset_id=dataset_id, group_id=group.group_id)
-    row.partition_id, row.revision = page.partition_id or "", revision
+    partition = page.partition_id or ""
+    row.partition_id, row.revision = partition, revision
+    covered, named = _carried(trials, (*page.items, *page.incomplete))
+    tasks = {*_compared_dataset_tasks(group), *await _trial_tasks(session, covered)}
+    await _keep_page(
+        session,
+        row,
+        page,
+        (dataset_id, group.group_id, partition),
+        covered,
+        runs,
+        named,
+        sorted(tasks),
+    )
     await _store_board(session, row, trials, runs, document, inputs)
 
 
@@ -1183,7 +1239,7 @@ async def store_model_setup(
     owner_id = settings.custom_benchmark_id or settings.dataset_id
     assert owner_id is not None
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
-        table, settings.id
+        table, settings.id, options=undeferred_page(table)
     )
     if page is None:
         if kept is not None:
@@ -1231,21 +1287,13 @@ async def store_model_setup(
         },
         windows,
     )
-    rows = [*page.items]
-    covered = sorted({*trials} | {e.trial_id for row in rows for e in row.evidence})
-    named = sorted({e.group_id for row in rows for e in row.evidence})
+    covered, named = _carried(trials, page.items)
     tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
     row = kept or table(settings_id=settings.id)
     setattr(row, column, owner_id)
-    row.page = json.loads(page.model_dump_json())
-    row.page_trial_ids = covered
-    row.named_run_group_ids = named
-    row.task_ids = tasks
-    row.page_id = page_id_for(owner_id, settings.id, "", covered, runs, named, tasks)
-    row.page_orders = page_orders(page.items)
-    updating, row.scores_stale = await scores_state(session, tasks)
-    marked = row.board_id and await marks_of(session, [row.board_id])
-    row.scores_updating = updating or bool(marked)
+    await _keep_page(
+        session, row, page, (owner_id, settings.id, ""), covered, runs, named, tasks
+    )
     await _store_board(
         session, row, trials, runs if source.runs else [], document, inputs
     )
@@ -1362,43 +1410,39 @@ async def _dataset_holdings(
 
 
 async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each benchmark still holding a built board stored before pages, in its own
+    """Mark each owner still holding a built board stored before pages, in its own
     commit, and ask for its rebuild; a placeholder is not one. Returns how many."""
     built = sa.select(AnalyzeBoardPart.board_id).where(
         AnalyzeBoardPart.part == BOARD_PART
     )
-    old = (
-        AnalyzeGroupStats.page_orders.is_(None),
-        AnalyzeGroupStats.board_id.in_(built),
-    )
-    async with sessions() as session:
-        pending = list(
-            await session.scalars(
-                sa.select(AnalyzeGroupStats.benchmark_id)
-                .where(*old)
-                .distinct()
-                .order_by(AnalyzeGroupStats.benchmark_id)
-            )
-        )
     done = 0
-    for benchmark_id in pending:
-        try:
-            async with sessions() as session, session.begin():
-                boards = await session.scalars(
-                    sa.select(AnalyzeGroupStats.board_id).where(
-                        AnalyzeGroupStats.benchmark_id == benchmark_id, *old
-                    )
+    for owner in BOARD_OWNERS:
+        table = owner.tables[0]
+        column = getattr(table, owner.owner_column)
+        old = (table.page_orders.is_(None), table.board_id.in_(built))
+        async with sessions() as session:
+            pending = list(
+                await session.scalars(
+                    sa.select(column).where(*old).distinct().order_by(column)
                 )
-                await mark_boards(session, boards, DATA)
-                request_rebuilds(session, [("benchmark", benchmark_id)])
-                done += 1
-        except Exception as exc:
-            logger.warning(
-                "stored page backfill failed benchmark=%s type=%s error=%s",
-                benchmark_id,
-                type(exc).__name__,
-                exc,
             )
+        for owner_id in pending:
+            try:
+                async with sessions() as session, session.begin():
+                    boards = await session.scalars(
+                        sa.select(table.board_id).where(column == owner_id, *old)
+                    )
+                    await mark_boards(session, boards, DATA)
+                    request_rebuilds(session, [(owner.kind, owner_id)])
+                    done += 1
+            except Exception as exc:
+                logger.warning(
+                    "stored page backfill failed kind=%s owner=%s type=%s error=%s",
+                    owner.kind,
+                    owner_id,
+                    type(exc).__name__,
+                    exc,
+                )
     return done
 
 
@@ -1431,27 +1475,21 @@ async def _mark_pages(
     model setup's own row for its owner's rebuild; returns how many boards."""
     try:
         async with sessions() as session, session.begin():
-            boards = set(
-                (
-                    await session.execute(
-                        sa.text(find("analyze_group_stats", "board_id", "page"))
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            benchmarks = sorted(
-                set(
+            marked = 0
+            for owner in BOARD_OWNERS:
+                table = owner.tables[0]
+                found = sa.text(find(table.__tablename__, "board_id", "page"))
+                boards = set((await session.execute(found)).scalars().all())
+                holders = set(
                     await session.scalars(
-                        sa.select(AnalyzeGroupStats.benchmark_id).where(
-                            AnalyzeGroupStats.board_id.in_(boards)
+                        sa.select(getattr(table, owner.owner_column)).where(
+                            table.board_id.in_(boards)
                         )
                     )
                 )
-            )
-            await mark_boards(session, boards, DATA)
-            request_rebuilds(session, [("benchmark", b) for b in benchmarks])
-            marked = len(boards)
+                await mark_boards(session, boards, DATA)
+                request_rebuilds(session, [(owner.kind, h) for h in sorted(holders)])
+                marked += len(boards)
             # A model setup's page is stored as a Standard board's is: checked alike.
             for kind, setup in SETUP_KINDS.items():
                 found = sa.text(find(setup.table.__tablename__, "settings_id", "page"))
@@ -2057,6 +2095,7 @@ class BoardOwner:
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
     #: Recalculate the stored inputs of the owner's boards a change touched.
     follow: Callable[[async_sessionmaker[AsyncSession], UUID, Follow], Awaitable[None]]
+    #: The kind's stored tables, the one holding its Standard pages first.
     tables: tuple[Any, ...]
     owner_column: str
     #: The owner's column on `LeaderboardGroup`, which a saved group's watch reads.

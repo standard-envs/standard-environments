@@ -10,11 +10,11 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from ge_worker import analyze_rebuild
 from ge_worker.workflows.analyze_rebuild import (
@@ -39,11 +39,13 @@ class Passes:
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
+        self.arrived = asyncio.Event()
 
     @activity.defn(name="analyze_rebuild_pass")
     async def run(self, request: AnalyzeRebuildInput) -> bool:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls.append(request)
+        self.arrived.set()
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
         if self.failures:
@@ -66,7 +68,7 @@ async def _running(passes: Passes) -> AsyncIterator[Client]:
             yield env.client
 
 
-async def _start(client: Client, owner: str):
+async def _start(client: Client, owner: str, *, run_finished: bool = False):
     """Start (or join) the owner's rebuild exactly as the API's starter does."""
     return await client.start_workflow(
         "AnalyzeBoardRebuildWorkflow",
@@ -75,7 +77,16 @@ async def _start(client: Client, owner: str):
         task_queue=QUEUE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         start_signal="ask",
+        start_signal_args=[True] if run_finished else [],
     )
+
+
+async def _passes_reach(passes: Passes, count: int) -> None:
+    """Wait up to 10 s for *count* passes; no time skips here, so the gap never ends."""
+    async with asyncio.timeout(10):
+        while len(passes.calls) < count:
+            passes.arrived.clear()
+            await passes.arrived.wait()
 
 
 async def test_concurrent_starts_for_one_owner_share_one_run() -> None:
@@ -113,6 +124,106 @@ async def test_an_ask_during_a_pass_runs_one_more_pass() -> None:
         passes.gate.set()
         await handle.result()
     assert len(passes.calls) == 2
+
+
+async def test_forty_job_ends_cost_one_pass_now_and_one_after_the_gap() -> None:
+    """The first ask runs at once; the rest wait out the gap and share one pass."""
+    passes = Passes([])
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        await _passes_reach(passes, 1)
+        for _ in range(39):
+            await _start(client, owner)
+        await handle.describe()
+        await asyncio.sleep(0.2)
+        assert len(passes.calls) == 1
+        await handle.result()
+    assert len(passes.calls) == 2
+
+
+async def test_a_quiet_gap_ends_the_run_with_no_second_pass() -> None:
+    """A lone ask costs one pass: the gap only keeps the run open for later asks."""
+    passes = Passes([])
+    async with _running(passes) as client:
+        await (await _start(client, str(uuid4()))).result()
+    assert len(passes.calls) == 1
+
+
+async def test_a_run_finishing_skips_the_gap() -> None:
+    """The run's last job asks past the gap, so its board does not wait it out."""
+    passes = Passes([])
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        await _passes_reach(passes, 1)
+        await _start(client, owner, run_finished=True)
+        await _passes_reach(passes, 2)
+        await handle.result()
+    assert len(passes.calls) == 2
+
+
+async def test_a_run_finishing_during_a_pass_runs_the_next_at_once() -> None:
+    """The flag outlives the pass it arrived during."""
+    passes = Passes([])
+    passes.gate.clear()
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        await _passes_reach(passes, 1)
+        await _start(client, owner, run_finished=True)
+        await handle.describe()
+        passes.gate.set()
+        await _passes_reach(passes, 2)
+        await handle.result()
+    assert len(passes.calls) == 2
+
+
+@workflow.defn(name="AnalyzeBoardRebuildWorkflow", sandboxed=False)
+class GaplessRebuildWorkflow:
+    """The workflow before the gap, so its history stands for a run in flight."""
+
+    def __init__(self) -> None:
+        """No ask has arrived yet."""
+        self.asked = False
+
+    @workflow.signal
+    def ask(self) -> None:
+        """Run one more pass."""
+        self.asked = True
+
+    @workflow.run
+    async def run(self, request: AnalyzeRebuildInput) -> None:
+        """One pass, and one more for an ask or a mark, with no wait between them."""
+        while True:
+            self.asked = False
+            again = await workflow.execute_activity(
+                "analyze_rebuild_pass",
+                request,
+                start_to_close_timeout=timedelta(minutes=30),
+                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                result_type=bool,
+            )
+            if not (again or self.asked):
+                return
+
+
+async def test_a_run_begun_before_the_gap_replays_without_it() -> None:
+    """A deploy may land mid-run: an older history keeps the path it took."""
+    passes = Passes([True, False])
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[GaplessRebuildWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        handle = await _start(env.client, str(uuid4()))
+        await handle.result()
+        history = await handle.fetch_history()
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
 async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:
