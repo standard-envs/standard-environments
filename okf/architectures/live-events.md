@@ -239,13 +239,15 @@ only, so it needs no per-job subject. The forked draft's gate run keeps `user`: 
 it listens only while its gate is active.
 
 Migration `20261107_live_job_stage` adds `live_job_stage()`, which sends `job_stage:<job_id>` when a
-harbor run's `external_ref` or `wait_reason` moves, the columns its stage chip derives from
-(`sandbox_stage`); a status move sends nothing. `useRuns` and `useActiveRuns` read each listed run's
-status from Zero (`jobs.viewport`, through `useZeroJobs`) once the replica delivers, laying it over
-the REST row and dropping that row's stage until the next read when the status moved. While the
-replica delivers, an active row subscribes to `job_stage:` instead of `job:`, so a status move costs
-no read and a stage move one; with no replica the rows keep `job:`. `external_ref` stays unpublished,
-since `run_read` withholds it from non-owners, so the stage itself stays REST's.
+harbor run moves a column its row reads from REST: `external_ref` or `wait_reason` (its stage chip,
+`sandbox_stage`), `cancel_requested_at` or `last_error`; a status move sends nothing. `useRuns` and
+`useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through `useZeroJobs`),
+laying it over a REST row that is still active and dropping that row's stage until the next read; a
+settled REST row is never moved back by a replica behind the read. While the replica is connected an
+active row subscribes to `job_stage:` instead of `job:`, from before its rows arrive, so the stream
+does not reopen when they land; a run the delivered rows leave out keeps `job:`, and a disconnected
+or absent replica puts every row back on `job:`. `external_ref` and `last_error` stay unpublished,
+since `run_read` withholds them from non-owners, so those fields stay REST's.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete

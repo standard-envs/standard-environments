@@ -190,14 +190,40 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
 }
 
-/** A replica view's rows, undefined until rows arrive (a cold first "complete" can be empty before
- *  the grant replicates), then a revocation marker once a complete read has none. `open` and `pick` must be stable. */
+/** Whether the replica is connected, and how many times it has connected, so a read from an earlier
+ *  connection is never shown as live; an absent client is never connected. */
+function useZeroConnection(zero: Zero<Schema> | undefined): { connected: boolean; epoch: number } {
+  const [seen, setSeen] = useState<{ zero: Zero<Schema>; connected: boolean; epoch: number }>();
+  useEffect(() => {
+    if (!zero) return undefined;
+    /** Record a state, counting each move into "connected" as a new connection. */
+    const apply = (name: string) => setSeen((previous) => {
+      const same = previous?.zero === zero;
+      const connected = name === "connected";
+      const epoch = same ? previous.epoch : 0;
+      return { zero, connected, epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
+    });
+    apply(zero.connection.state.current.name);
+    return zero.connection.state.subscribe((state) => apply(state.name));
+  }, [zero]);
+  return zero && seen?.zero === zero ? seen : { connected: false, epoch: 0 };
+}
+
+/** Whether the shared replica is connected now; a list read while it is not answers from REST. */
+export function useZeroConnected(): boolean {
+  return useZeroConnection(useContext(ZeroReadContext)).connected;
+}
+
+/** A replica view's rows, undefined until rows arrive on a connected replica (a cold first "complete" can be
+ *  empty before the grant replicates) and while it is disconnected, so REST answers; then a revocation marker
+ *  once a complete read has none. `open` and `pick` must be stable. */
 function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean): Row[] | { zeroReadRevokedAt: number } | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; rows?: Row[]; revokedAt?: number }>();
+  const { connected, epoch } = useZeroConnection(zero);
+  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; revokedAt?: number }>();
   useEffect(() => {
-    if (!zero || !enabled || !id) return;
+    if (!zero || !enabled || !id || !connected) return;
     let active = true;
     let seen = false;
     const view = open(zero, id);
@@ -205,14 +231,14 @@ function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id:
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
       if (picked.length) seen = true;
-      if (seen && !picked.length && resultType === "complete") setRead({ zero, id, revokedAt: Date.now() });
-      else setRead({ zero, id, rows: resultType === "complete" && picked.length ? picked : undefined });
+      if (seen && !picked.length && resultType === "complete") setRead({ zero, id, epoch, revokedAt: Date.now() });
+      else setRead({ zero, id, epoch, rows: resultType === "complete" && picked.length ? picked : undefined });
     });
     return () => { active = false; view.destroy(); };
-  }, [zero, enabled, id, open, pick]);
+  }, [zero, enabled, id, open, pick, connected, epoch]);
   if (!enabled || !id) return undefined;
   if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero || read?.zero !== zero || read.id !== id) return undefined;
+  if (!zero || !connected || read?.zero !== zero || read.id !== id || read.epoch !== epoch) return undefined;
   return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.rows;
 }
 
