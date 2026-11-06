@@ -141,13 +141,37 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 
 
 def _function(table: str, groups: str) -> str:
-    """The table's ask function; each commit appends, so no ask waits on another."""
+    """The table's statement ask: one ask per group per insert or delete, however many
+    rows it wrote; each commit appends, so no ask waits on another."""
     return f"""
 CREATE FUNCTION run_group_ask_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO run_group_summary_asks (group_id)
+        SELECT DISTINCT asked.group_id FROM ask_old_rows r
+        CROSS JOIN LATERAL ({groups}) AS asked(group_id)
+        WHERE asked.group_id IS NOT NULL;
+    ELSE
+        INSERT INTO run_group_summary_asks (group_id)
+        SELECT DISTINCT asked.group_id FROM ask_new_rows r
+        CROSS JOIN LATERAL ({groups}) AS asked(group_id)
+        WHERE asked.group_id IS NOT NULL;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+"""
+
+
+def _update_function(table: str, groups: str) -> str:
+    """The table's row ask for an update of a column the calculator reads, which only
+    the rows whose columns moved fire."""
+    return f"""
+CREATE FUNCTION run_group_ask_update_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     r {table}%ROWTYPE;
 BEGIN
-    IF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;
+    r := NEW;
     INSERT INTO run_group_summary_asks (group_id)
     SELECT DISTINCT asked.group_id FROM ({groups}) AS asked(group_id)
     WHERE asked.group_id IS NOT NULL;
@@ -227,16 +251,23 @@ def upgrade() -> None:
     for table, groups, columns in ASK_TABLES:
         op.execute(_function(table, groups))
         op.execute(
-            f"""CREATE TRIGGER run_group_ask_write AFTER INSERT OR DELETE ON {table}
-                FOR EACH ROW EXECUTE FUNCTION run_group_ask_{table}()"""
+            f"""CREATE TRIGGER run_group_ask_insert AFTER INSERT ON {table}
+                REFERENCING NEW TABLE AS ask_new_rows
+                FOR EACH STATEMENT EXECUTE FUNCTION run_group_ask_{table}()"""
+        )
+        op.execute(
+            f"""CREATE TRIGGER run_group_ask_delete AFTER DELETE ON {table}
+                REFERENCING OLD TABLE AS ask_old_rows
+                FOR EACH STATEMENT EXECUTE FUNCTION run_group_ask_{table}()"""
         )
         if columns:
             old = ", ".join(f"OLD.{column}" for column in columns)
             new = ", ".join(f"NEW.{column}" for column in columns)
+            op.execute(_update_function(table, groups))
             op.execute(
                 f"""CREATE TRIGGER run_group_ask_update AFTER UPDATE ON {table}
                     FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
-                    EXECUTE FUNCTION run_group_ask_{table}()"""
+                    EXECUTE FUNCTION run_group_ask_update_{table}()"""
             )
 
 
@@ -245,7 +276,9 @@ def downgrade() -> None:
     for table, _groups, columns in ASK_TABLES:
         if columns:
             op.execute(f"DROP TRIGGER run_group_ask_update ON {table}")
-        op.execute(f"DROP TRIGGER run_group_ask_write ON {table}")
+            op.execute(f"DROP FUNCTION run_group_ask_update_{table}()")
+        op.execute(f"DROP TRIGGER run_group_ask_delete ON {table}")
+        op.execute(f"DROP TRIGGER run_group_ask_insert ON {table}")
         op.execute(f"DROP FUNCTION run_group_ask_{table}()")
     op.execute("DROP TRIGGER run_group_summary_asks_wake ON run_group_summary_asks")
     op.execute("DROP FUNCTION wake_run_group_summaries()")

@@ -237,6 +237,34 @@ async def test_writes_no_page_waits_on_still_move_the_row(
     assert child["outcomes"]["void"] == 3
 
 
+async def test_a_reward_map_in_one_insert_asks_once(client, session, users) -> None:
+    """An author's verifier sets the map's size, and the writer inserts it in one call,
+    so the group is asked once for it, not once per dimension (Codex, #1531)."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="reward-map"
+    )
+    await drain_group_asks(session)
+
+    # The shape `results._store_rewards` inserts: one executemany of every dimension.
+    await session.execute(
+        sa.insert(TrialReward),
+        [
+            {
+                "trial_id": trials[0].trial_id,
+                "dimension": f"criterion-{index}",
+                "value": 0.5,
+                "status": RewardStatus.SCORED.value,
+                "error": None,
+                "attempts": None,
+                "kind": None,
+            }
+            for index in range(200)
+        ],
+    )
+
+    assert await _asked(session, group_id) == 1
+
+
 async def test_a_regrade_outside_the_group_moves_its_row(
     client, session, users
 ) -> None:
