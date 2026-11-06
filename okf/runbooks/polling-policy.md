@@ -40,6 +40,9 @@ JavaScript candidates include intervals, direct recursive timeouts, loop waits a
 enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
-comments. Deferred callbacks do not inherit the loop that registers them; Promise
-executors run immediately. Embedded shell literals and environment settings remain
-outside this stage, including production Zero authorization configuration.
+comments. Simple unbraced loop bodies and generic arrow owners are recognized.
+Deferred callbacks do not inherit the loop that registers them; Promise executors
+and directly invoked arrows run immediately. This lexical scan does not parse
+complex unbraced control statements or indirect recursion. Embedded shell literals
+and environment settings remain outside this stage, including production Zero
+authorization configuration.
