@@ -12,6 +12,7 @@ from alembic import command
 from alembic.script import ScriptDirectory
 from test_migrations import _alembic_config
 
+from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_api.db.tables import Base
 from ge_api.testing import _create_database, _drop
 
@@ -53,7 +54,8 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
             created = True
         config = _alembic_config(url)
         scripts = ScriptDirectory.from_config(config)
-        assert scripts.get_heads() == ["b32e4c81a709"]
+        assert ALEMBIC_HEAD == "b32e4c81a709"
+        assert scripts.get_heads() == [ALEMBIC_HEAD]
         revision = scripts.get_revision("b32e4c81a709")
         assert (
             Path(revision.path).resolve()
@@ -116,28 +118,49 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 summary_columns = {
                     column["name"]
-                    for column in sa.inspect(connection).get_columns("run_group_summaries")
+                    for column in sa.inspect(connection).get_columns(
+                        "run_group_summaries"
+                    )
                 }
                 ask_columns = {
                     column["name"]
-                    for column in sa.inspect(connection).get_columns("run_group_summary_asks")
+                    for column in sa.inspect(connection).get_columns(
+                        "run_group_summary_asks"
+                    )
                 }
                 ask_indexes = {
                     index["name"]
-                    for index in sa.inspect(connection).get_indexes("run_group_summary_asks")
+                    for index in sa.inspect(connection).get_indexes(
+                        "run_group_summary_asks"
+                    )
                 }
                 score_columns = {
                     column["name"]
-                    for column in sa.inspect(connection).get_columns("score_refresh_queue")
+                    for column in sa.inspect(connection).get_columns(
+                        "score_refresh_queue"
+                    )
                 }
-                return (columns, triggers, dataset_columns, indexes, functions,
-                        summary_columns, ask_columns, ask_indexes, score_columns)
+                return (
+                    columns,
+                    triggers,
+                    dataset_columns,
+                    indexes,
+                    functions,
+                    summary_columns,
+                    ask_columns,
+                    ask_indexes,
+                    score_columns,
+                )
 
         before = snapshot()
         assert {"page", "page_id", "scores_updating", "scores_stale"} <= before[2]
         assert "ix_analyze_dataset_stats_page_id" in before[3]
-        assert {"refresh_stored_page_flags", "refresh_stored_page_mark_flag",
-                "queue_score_refresh", "wake_run_group_summaries"} <= set(before[4])
+        assert {
+            "refresh_stored_page_flags",
+            "refresh_stored_page_mark_flag",
+            "queue_score_refresh",
+            "wake_run_group_summaries",
+        } <= set(before[4])
         assert all(
             "analyze_dataset_stats" in before[4][name]
             for name in ("refresh_stored_page_flags", "refresh_stored_page_mark_flag")
@@ -223,15 +246,20 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         command.downgrade(config, "9c4e7b2a6d18")
         assert snapshot() == before
         with engine.connect() as connection:
-            assert connection.scalar(
-                sa.text("SELECT to_regclass('public.zero_publication_revisions')")
-            ) is None
+            assert (
+                connection.scalar(
+                    sa.text("SELECT to_regclass('public.zero_publication_revisions')")
+                )
+                is None
+            )
         command.upgrade(config, "head")
         assert snapshot() == before
         with engine.connect() as connection:
             assert connection.scalar(
-                sa.text("SELECT has_column_privilege(:role, "
-                        "'public.zero_publication_revisions', 'generation', 'SELECT')"),
+                sa.text(
+                    "SELECT has_column_privilege(:role, "
+                    "'public.zero_publication_revisions', 'generation', 'SELECT')"
+                ),
                 {"role": login},
             ) is (publication == "active")
     finally:
