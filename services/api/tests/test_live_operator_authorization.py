@@ -43,7 +43,7 @@ def _signing_key():
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def _oidc_identity(principals):
+def _oidc_identity(principals, *, handler=None, clock=time.monotonic):
     """Configure the real OIDC adapter with local JWKS and a signed operator token."""
     key = _signing_key()
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
@@ -52,10 +52,14 @@ def _oidc_identity(principals):
     async def jwks(request):
         """Serve only the configured JWKS without making an external request."""
         assert str(request.url) == "https://api.workos.com/sso/jwks/client_test"
+        if handler is not None:
+            result = await handler(request)
+            if result is not None:
+                return result
         return httpx.Response(200, json={"keys": [jwk]})
 
     identity = OidcIdentity(
-        _OIDC_SETTINGS, principals, transport=httpx.MockTransport(jwks)
+        _OIDC_SETTINGS, principals, transport=httpx.MockTransport(jwks), clock=clock
     )
     token = jwt.encode(
         {
@@ -99,7 +103,13 @@ async def _revoke(factory, change: str) -> None:
 
 
 async def _stream(
-    isolated_engine, monkeypatch, role: Role, *, subjects=None, identity=None
+    isolated_engine,
+    monkeypatch,
+    role: Role,
+    *,
+    subjects=None,
+    identity=None,
+    identity_headers=None,
 ):
     """Open a real stream with a durable operator and a future registry kind."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -112,7 +122,7 @@ async def _stream(
     if identity is None:
         identity, headers = _oidc_identity(DatabasePrincipalRepository(factory))
     else:
-        headers = {"X-Dev-User": "operator"}
+        headers = identity_headers or {"X-Dev-User": "operator"}
     viewer = await identity.authenticate(headers)
     assert viewer is not None
     wakes = LiveWakes()
@@ -210,6 +220,31 @@ async def test_operator_to_operator_role_change_keeps_private_subjects(
         wakes.notify("docs_drafts")
         wakes.notify("other_operator")
         assert await anext(frames) == 'data: ["docs_drafts", "other_operator"]\n\n'
+    finally:
+        await frames.aclose()
+
+
+async def test_public_only_stream_does_not_reauthenticate(
+    isolated_engine, monkeypatch
+) -> None:
+    """Admitted public streams survive identity outages at ready, change and resync."""
+    _factory, wakes, frames = await _stream(
+        isolated_engine, monkeypatch, Role.CONTRIBUTOR, subjects=["docs"]
+    )
+    authenticate = AsyncMock(side_effect=AssertionError("unexpected reauthentication"))
+    monkeypatch.setattr(OidcIdentity, "authenticate_for_stream", authenticate)
+    principal_for = AsyncMock(side_effect=AssertionError("unexpected principal lookup"))
+    monkeypatch.setattr(OidcIdentity, "principal_for", principal_for)
+    try:
+        assert await anext(frames) == 'event: ready\ndata: ["docs"]\n\n'
+        wakes.notify("docs")
+        assert await anext(frames) == 'data: ["docs"]\n\n'
+        wakes.resync()
+        assert await anext(frames) == "event: resync\ndata: {}\n\n"
+        wakes.wake_all()
+        assert await anext(frames) == "event: heartbeat\ndata: {}\n\n"
+        authenticate.assert_not_awaited()
+        principal_for.assert_not_awaited()
     finally:
         await frames.aclose()
 
@@ -355,7 +390,7 @@ async def test_revocation_during_a_lookup_keeps_only_authorized_wake_intent(
     await anext(frames)
     await _revoke(factory, change)
     entered, release = asyncio.Event(), asyncio.Event()
-    original = OidcIdentity.authenticate
+    original = OidcIdentity._authenticate
 
     async def blocked(identity, headers):
         """Pause real configured authentication after the first notice was taken."""
@@ -363,7 +398,7 @@ async def test_revocation_during_a_lookup_keeps_only_authorized_wake_intent(
         await release.wait()
         return await original(identity, headers)
 
-    monkeypatch.setattr(OidcIdentity, "authenticate", blocked)
+    monkeypatch.setattr(OidcIdentity, "_authenticate", blocked)
     pending = asyncio.create_task(anext(frames))
     started = asyncio.get_running_loop().time()
     try:
@@ -631,6 +666,263 @@ async def test_owner_only_stream_reauthenticates_revoked_credentials(
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
         assert "activity" not in wakes._by_subject
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()
+
+
+async def test_slow_jwks_refresh_does_not_delay_heartbeat_or_public_notice(
+    isolated_engine, monkeypatch
+) -> None:
+    """A private lookup cannot delay the scheduled heartbeat or public changes."""
+    entered, release = asyncio.Event(), asyncio.Event()
+    slow = False
+
+    async def jwks(_request):
+        """Hold the real configured JWKS refresh until the heartbeat was sent."""
+        if slow:
+            entered.set()
+            await release.wait()
+        return None
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    identity, headers = _oidc_identity(
+        DatabasePrincipalRepository(factory), handler=jwks
+    )
+    _, wakes, frames = await _stream(
+        isolated_engine,
+        monkeypatch,
+        Role.DEV,
+        identity=identity,
+        identity_headers=headers,
+    )
+    assert (
+        await anext(frames)
+        == 'event: ready\ndata: ["docs", "docs_drafts", "other_operator"]\n\n'
+    )
+    monkeypatch.setattr(live_router, "BATCH_SECONDS", 1)
+    identity._expires_at = identity._refresh_after = 0
+    slow = True
+    pending = asyncio.create_task(anext(frames))
+    try:
+        wakes.notify("docs_drafts")
+        await asyncio.wait_for(entered.wait(), 5)
+        wakes.wake_all()
+        assert (
+            await asyncio.wait_for(asyncio.shield(pending), 0.5)
+            == "event: heartbeat\ndata: {}\n\n"
+        )
+        pending = asyncio.create_task(anext(frames))
+        wakes.notify("docs")
+        assert (
+            await asyncio.wait_for(asyncio.shield(pending), 0.5) == 'data: ["docs"]\n\n'
+        )
+        pending = asyncio.create_task(anext(frames))
+        wakes.wake_all()
+        assert (
+            await asyncio.wait_for(asyncio.shield(pending), 0.5)
+            == "event: heartbeat\ndata: {}\n\n"
+        )
+        pending = asyncio.create_task(anext(frames))
+        release.set()
+        assert await asyncio.wait_for(pending, 5) == 'data: ["docs_drafts"]\n\n'
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()
+
+
+async def test_simultaneous_account_loss_discards_verified_private_wake(
+    isolated_engine, monkeypatch
+) -> None:
+    """An account loss wins even when a credential check completes together."""
+    _, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
+    await anext(frames)
+    auth_entered, account_entered, release = (asyncio.Event() for _ in range(3))
+    original = OidcIdentity.authenticate_for_stream
+
+    async def held_authenticate(identity, headers):
+        """Return the previous valid credential result after both lookups start."""
+        result = await original(identity, headers)
+        auth_entered.set()
+        await release.wait()
+        return result
+
+    async def lost_account(_identity, _user_id):
+        """Return the account loss at the same time as credential verification."""
+        account_entered.set()
+        await release.wait()
+        return None
+
+    monkeypatch.setattr(OidcIdentity, "authenticate_for_stream", held_authenticate)
+    monkeypatch.setattr(OidcIdentity, "principal_for", lost_account)
+    pending = asyncio.create_task(anext(frames))
+    try:
+        wakes.notify("docs")
+        wakes.notify("docs_drafts")
+        await asyncio.wait_for(auth_entered.wait(), 5)
+        await asyncio.wait_for(account_entered.wait(), 5)
+        release.set()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(pending), 0.1)
+        wakes.wake_all()
+        assert await asyncio.wait_for(pending, 2) == "event: heartbeat\ndata: {}\n\n"
+        assert wakes._by_subject == {}
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()
+
+
+async def test_private_notice_is_rechecked_after_public_batch(
+    isolated_engine, monkeypatch
+) -> None:
+    """Demotion during a batch cannot reuse an earlier credential check."""
+    factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
+    await anext(frames)
+    monkeypatch.setattr(live_router, "BATCH_SECONDS", 0.4)
+    entered, release, verified = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = OidcIdentity.authenticate_for_stream
+    calls = 0
+
+    async def held_authenticate(identity, headers):
+        """Delay the first verification and record subsequent rechecks."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            await release.wait()
+        result = await original(identity, headers)
+        if calls == 1:
+            verified.set()
+        return result
+
+    monkeypatch.setattr(OidcIdentity, "authenticate_for_stream", held_authenticate)
+    pending = asyncio.create_task(anext(frames))
+    try:
+        wakes.notify("docs_drafts")
+        await asyncio.wait_for(entered.wait(), 5)
+        wakes.notify("docs")
+        assert await asyncio.wait_for(pending, 2) == 'data: ["docs"]\n\n'
+        pending = asyncio.create_task(anext(frames))
+        release.set()
+        await asyncio.wait_for(verified.wait(), 5)
+        await _revoke(factory, "demoted")
+        await asyncio.sleep(0.6)
+        wakes.wake_all()
+        assert await asyncio.wait_for(pending, 2) == "event: heartbeat\ndata: {}\n\n"
+        assert calls >= 2
+        assert "docs_drafts" not in wakes._by_subject
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()
+
+
+async def test_slow_initial_verification_admits_only_public_until_confirmed(
+    isolated_engine, monkeypatch
+) -> None:
+    """Initial credential verification cannot stall public readiness or heartbeats."""
+    entered, release = asyncio.Event(), asyncio.Event()
+    slow = False
+
+    async def jwks(_request):
+        """Hold discovery after the request's initial authentication."""
+        if slow:
+            entered.set()
+            await release.wait()
+        return None
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    identity, headers = _oidc_identity(
+        DatabasePrincipalRepository(factory), handler=jwks
+    )
+    _, wakes, frames = await _stream(
+        isolated_engine,
+        monkeypatch,
+        Role.DEV,
+        identity=identity,
+        identity_headers=headers,
+    )
+    identity._expires_at = identity._refresh_after = 0
+    slow = True
+    pending = asyncio.create_task(anext(frames))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        wakes.wake_all()
+        assert (
+            await asyncio.wait_for(pending, 0.5) == 'event: ready\ndata: ["docs"]\n\n'
+        )
+        assert (
+            await asyncio.wait_for(anext(frames), 0.5)
+            == "event: heartbeat\ndata: {}\n\n"
+        )
+        release.set()
+        assert await asyncio.wait_for(anext(frames), 5) == (
+            'event: ready\ndata: ["docs", "docs_drafts", "other_operator"]\n\n'
+        )
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await frames.aclose()
+
+
+async def test_transient_jwks_outage_recovers_private_and_preserves_public(
+    isolated_engine, monkeypatch
+) -> None:
+    """A JWKS outage withholds private frames but keeps public delivery and retries."""
+    failed = asyncio.Event()
+    outage = False
+    now = [100.0]
+
+    async def jwks(_request):
+        """Make a real configured key discovery fail until the service recovers."""
+        if outage:
+            failed.set()
+            return httpx.Response(503)
+        return None
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    oidc, headers = _oidc_identity(
+        DatabasePrincipalRepository(factory), handler=jwks, clock=lambda: now[0]
+    )
+    identity = ApiKeyIdentity(oidc, AsyncMock(), "ge-sk-")
+    monkeypatch.setattr(live_router, "_AUTH_RETRY_SECONDS", 0.05, raising=False)
+    _, wakes, frames = await _stream(
+        isolated_engine,
+        monkeypatch,
+        Role.DEV,
+        identity=identity,
+        identity_headers=headers,
+    )
+    assert (
+        await anext(frames)
+        == 'event: ready\ndata: ["docs", "docs_drafts", "other_operator"]\n\n'
+    )
+    oidc._expires_at = oidc._refresh_after = 0
+    outage = True
+    pending = asyncio.create_task(anext(frames))
+    try:
+        wakes.notify("docs_drafts")
+        await asyncio.wait_for(failed.wait(), 5)
+        wakes.notify("docs")
+        assert (
+            await asyncio.wait_for(asyncio.shield(pending), 0.5) == 'data: ["docs"]\n\n'
+        )
+        pending = asyncio.create_task(anext(frames))
+        outage = False
+        now[0] += 31
+        assert await asyncio.wait_for(pending, 1) == 'data: ["docs_drafts"]\n\n'
     finally:
         if not pending.done():
             pending.cancel()

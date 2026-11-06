@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +31,36 @@ from ge_api.services.docs_pages import (
     write_lock,
 )
 from ge_core.ports.identity import Principal
+
+MAX_PENDING_PER_AUTHOR = 20
+MAX_DAILY_PER_AUTHOR = 10
+
+
+async def admit_proposal(session: AsyncSession, principal: Principal) -> None:
+    """Bound one contributor's pending backlog and rolling 24-hour write rate."""
+    for condition, maximum, detail in (
+        (
+            DocProposal.status == "pending",
+            MAX_PENDING_PER_AUTHOR,
+            "You have too many pending documentation suggestions; wait for review.",
+        ),
+        (
+            DocProposal.created_at >= sa.func.now() - timedelta(days=1),
+            MAX_DAILY_PER_AUTHOR,
+            "Too many documentation suggestions; try again later.",
+        ),
+    ):
+        bounded = (
+            sa.select(DocProposal.id)
+            .where(DocProposal.author_id == principal.user_id, condition)
+            .limit(maximum)
+            .subquery()
+        )
+        count = (
+            await session.scalar(sa.select(sa.func.count()).select_from(bounded)) or 0
+        )
+        if count >= maximum:
+            raise HTTPException(429, detail)
 
 
 def proposal_out(proposal: DocProposal) -> dict[str, Any]:
@@ -101,6 +131,7 @@ async def add_proposal(
 ) -> dict[str, Any]:
     """Store a suggestion with its base, without editing or publishing any page."""
     await write_lock(session)
+    await admit_proposal(session, principal)
     if body.page_id and body.base_revision_id:
         _, revision = await revision_for_collaboration(
             session, principal, body.page_id, body.base_revision_id

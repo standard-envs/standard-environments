@@ -63,6 +63,14 @@ beforeEach(/** Reset contributions fixtures before each test. */ () => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
+it("keeps discussion controls on semantic list items", /** Preserve block discussion while rendering real list markup. */ () => {
+  const select = vi.fn();
+  render(<DocsBlocks blocks={[{ id: "bullet", type: "bulletListItem", content: [{ type: "text", text: "Item" }] }]} onBlockClick={select} />);
+  expect(screen.getByRole("list")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Discuss this bulletListItem block" }));
+  expect(select).toHaveBeenCalledWith("bullet");
+});
+
 describe("passage selection", /** Group passage selection checks. */ () => {
   it("anchors selected Unicode text without counting Discuss controls", /** Anchors selected Unicode text without counting Discuss controls. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "p", type: "paragraph", content: [{ type: "text", text: "🙂 Repeat repeat" }] }]} onBlockClick={vi.fn()} />);
@@ -134,14 +142,14 @@ describe("documentation contributions", /** Group documentation contributions ch
       if (view === "draft") throw new Error("Draft list unavailable");
       return { items: [summary()], total: 1, offset: 0, limit: 100 };
     });
-    mount(<DocsReader slug="guide" compact />);
+    mount(<DocsReader slug="guide" />);
     fireEvent.click(await screen.findByRole("button", { name: "Feedback queue" }));
     expect(await screen.findByText("Draft list unavailable")).toBeVisible();
     expect(screen.queryByText("No draft pages yet.")).not.toBeInTheDocument();
   });
 
   it("does not fetch or render suggestions while discussion is collapsed", /** Defer untrusted proposal rendering until the reader opens discussion. */ async () => {
-    mount(<DocsReader slug="guide" compact />);
+    mount(<DocsReader slug="guide" />);
     await screen.findByRole("heading", { name: "Guide" });
     expect(state.request.mock.calls.filter(/** Find suggestion-list requests. */ (call) => call[0].startsWith("/proposals"))).toHaveLength(0);
     expect(screen.queryByText("Suggested section")).not.toBeInTheDocument();
@@ -150,7 +158,7 @@ describe("documentation contributions", /** Group documentation contributions ch
   });
 
   it("captures selection changes when keyboard events do not target the article", /** Track caret-browsing selections emitted at the document level. */ async () => {
-    mount(<DocsReader slug="guide" compact />);
+    mount(<DocsReader slug="guide" />);
     const text = await screen.findByRole("heading", { name: "First section" });
     const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT).nextNode()!;
     const range = document.createRange(); range.setStart(node, 0); range.setEnd(node, 5);
@@ -165,7 +173,7 @@ describe("documentation contributions", /** Group documentation contributions ch
       { id: "one", type: "paragraph", content: [{ type: "text", text: "First" }] },
       { id: "two", type: "paragraph", content: [{ type: "text", text: "Second" }] },
     ] });
-    const { container } = mount(<DocsReader slug="guide" compact />);
+    const { container } = mount(<DocsReader slug="guide" />);
     await screen.findByText("First");
     const content = container.querySelectorAll("[data-doc-block-content]");
     const selection = window.getSelection()!;
@@ -216,7 +224,7 @@ describe("documentation contributions", /** Group documentation contributions ch
   });
 
   it("opens the comment composer only after its section icon is activated", /** Opens the comment composer only after its section icon is activated. */ async () => {
-    mount(<DocsReader slug="guide" compact />);
+    mount(<DocsReader slug="guide" />);
     expect(await screen.findByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("textbox", { name: "Comment on this page" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));

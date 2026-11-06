@@ -6,7 +6,14 @@ const FOCUSABLE =
 /** Keeps Tab and Shift+Tab inside `container`, wrapping at either end. */
 export function trapTab(event: KeyboardEvent<HTMLElement>, container: HTMLElement | null): void {
   if (event.key !== "Tab" || !container) return;
-  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE));
+  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(/** Exclude controls hidden by themselves or an ancestor. */ (node) => {
+    for (let current: HTMLElement | null = node; current && current !== container; current = current.parentElement) {
+      if (current.hidden || current.inert || current.getAttribute("aria-hidden") === "true") return false;
+      const style = getComputedStyle(current);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+    }
+    return true;
+  });
   const first = focusable[0];
   const last = focusable.at(-1);
   if (!first || !last) return;

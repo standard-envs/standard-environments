@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-review"
+  at: "2026-11-06T01:36:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read editor recovery and publishing, ran 31 focused editor and reader tests, and checked changed-file ESLint and web TypeScript."
+  details: "Preserved local draft identity through concurrent saves, distinguished validation errors, and made private drafts discoverable."

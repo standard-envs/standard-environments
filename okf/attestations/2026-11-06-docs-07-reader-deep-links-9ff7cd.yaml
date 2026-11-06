@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T01:36:01Z"
+  kind: reread
+  status: pass
+  method: "Read shared guide routing, fragment restore and canonical-slug scroll against implementation. Three regressions failed before fixes; nine entry/integration tests and thirteen reader tests pass. Live browser destination proof remains outstanding."

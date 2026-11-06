@@ -11,3 +11,7 @@ it("opens documentation beside the actual app instead of replacing it", /** Open
 it("keeps a shared guide selection while restoring the app background", /** Keeps a shared guide selection while restoring the app background. */ async () => {
   await expect(GuidePage({ params: Promise.resolve({ slug: "credentials" }) })).rejects.toThrow("redirect:/benchmarks?docs=credentials");
 });
+
+it("preserves a passage query on a shared guide URL", /** Keep passage selection in the application redirect. */ async () => {
+  await expect(GuidePage({ params: Promise.resolve({ slug: "credentials" }), searchParams: Promise.resolve({ docsBlock: "section one" }) })).rejects.toThrow("redirect:/benchmarks?docs=credentials&docsBlock=section+one");
+});

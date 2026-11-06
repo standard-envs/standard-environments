@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-pages-review"
+  at: "2026-11-06T01:10:35Z"
+  kind: reread
+  status: pass
+  method: "Read page and image routes, shared content contracts, OpenAPI shapes and focused API tests against this note; browser and production behavior were not assessed."
+  details: "Bound write bodies and image admission, release database connections before bounded CAS reads, and declare page response shapes."
