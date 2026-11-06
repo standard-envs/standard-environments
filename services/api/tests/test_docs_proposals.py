@@ -14,7 +14,7 @@ from test_docs_pages import ADMIN, READER, block, create, edit, image_block, pub
 from test_docs_pages import authenticated_requests_only as authenticated_requests_only
 
 from ge_api.db.tables import User
-from ge_api.db.tables.docs import DocProposal, DocRevision
+from ge_api.db.tables.docs import DocPage, DocProposal, DocRevision
 from ge_api.services import docs_pages as pages
 from ge_api.services import docs_proposals as docs
 from ge_api.services.docs_content import (
@@ -396,6 +396,10 @@ async def test_proposal_images_require_existing_metadata(client, users, kind, up
         )
         assert image.status_code == 200, image.text
         sha = image.json()["sha256"]
+        source = await create(
+            client, slug="published-image-source", blocks=[block(), image_block(sha)]
+        )
+        await publish(client, source)
     body = {"kind": kind, "blocks": [image_block(sha)]}
     if kind == "insert":
         page = await create(client)
@@ -766,3 +770,85 @@ async def test_concurrent_proposals_cannot_exceed_daily_limit(isolated_engine):
     results = await asyncio.gather(submit(), submit())
     assert sum(isinstance(result, dict) for result in results) == 1
     assert 429 in results
+
+
+async def test_new_page_suggestions_reject_published_slug_aliases(client, users):
+    """A published slug stays reserved after a page is renamed."""
+    page = await create(client, slug="old-guide")
+    await publish(client, page)
+    renamed = await edit(client, page, slug="new-guide")
+    await publish(client, renamed)
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "title": "Other",
+            "slug": "old-guide",
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "title": "Other",
+            "slug": "available",
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_public_proposal_images_require_published_reference(
+    client, users, session
+):
+    """Keep unpublished uploads private when a public proposal guesses their hash."""
+    content = io.BytesIO()
+    Image.new("RGB", (2, 2), "purple").save(content, "PNG")
+    upload = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("private.png", content.getvalue(), "image/png")},
+    )
+    assert upload.status_code == 200, upload.text
+    sha = upload.json()["sha256"]
+    idea = {
+        "kind": "new_page",
+        "title": "Idea",
+        "slug": "image-idea",
+        "blocks": [image_block(sha)],
+    }
+    for headers in (READER, ADMIN):
+        denied = await client.post("/docs/proposals", headers=headers, json=idea)
+        assert denied.status_code == 422, denied.text
+    assert (await client.get(f"/docs/images/{sha}", headers=READER)).status_code == 404
+    draft = await create(client, slug="image-source")
+    private = await client.post(
+        "/docs/proposals",
+        headers=ADMIN,
+        json={
+            "kind": "insert",
+            "page_id": draft["id"],
+            "base_revision_id": draft["revision_id"],
+            "target_block_id": "intro",
+            "blocks": [image_block(sha)],
+        },
+    )
+    assert private.status_code == 200, private.text
+    assert (await client.get("/docs/proposals", headers=READER)).json()["total"] == 0
+    with_image = await edit(client, draft, blocks=[block(), image_block(sha)])
+    await publish(client, with_image)
+    public = await client.post("/docs/proposals", headers=READER, json=idea)
+    assert public.status_code == 200, public.text
+    assert (await client.get(f"/docs/images/{sha}", headers=READER)).status_code == 200
+    await session.execute(
+        sa.update(DocPage)
+        .where(DocPage.id == UUID(draft["id"]))
+        .values(published_revision_id=None)
+    )
+    await session.flush()
+    assert (await client.get(f"/docs/images/{sha}", headers=READER)).status_code == 404

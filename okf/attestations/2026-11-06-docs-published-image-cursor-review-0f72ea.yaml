@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-03-pages-assets"
+  at: "2026-11-06T02:59:30Z"
+  kind: reread
+  status: pass
+  method: "Read the current page and image router, bounded published-reference cursor, cancellation and API tests, and recorded local ASGI/PostgreSQL before-and-after allocation measurements; no production or browser claim."
+  details: "Bound published-image candidate buffering and retain cleanup and authorization behavior."

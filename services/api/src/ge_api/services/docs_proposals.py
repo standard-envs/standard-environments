@@ -27,7 +27,9 @@ from ge_api.services.docs_pages import (
     operator,
     page_out,
     page_revision,
+    published_image_digests,
     validate_images,
+    walk_blocks,
     write_lock,
 )
 from ge_core.ports.identity import Principal
@@ -132,6 +134,15 @@ async def add_proposal(
     """Store a suggestion with its base, without editing or publishing any page."""
     await write_lock(session)
     await admit_proposal(session, principal)
+    if body.kind == "new_page":
+        published_slug = await session.scalar(
+            sa.select(DocRevision.id)
+            .join(DocPublication, DocPublication.revision_id == DocRevision.id)
+            .where(DocRevision.slug == body.slug)
+            .limit(1)
+        )
+        if published_slug is not None:
+            raise HTTPException(409, "this documentation slug is already in use")
     if body.page_id and body.base_revision_id:
         _, revision = await revision_for_collaboration(
             session, principal, body.page_id, body.base_revision_id
@@ -164,6 +175,14 @@ async def add_proposal(
     if body.kind == "new_page" and principal.is_admin:
         parent = await session.get(DocPage, body.parent_id) if body.parent_id else None
         public = parent is None or parent.published_revision_id is not None
+    if public:
+        images = {
+            block["props"]["url"].rsplit("/", 1)[-1]
+            for block in walk_blocks(body.blocks)
+            if block["type"] == "image"
+        }
+        if images - await published_image_digests(session, images):
+            raise HTTPException(422, "public suggestions may use only published images")
     row = DocProposal(
         **values,
         public=public,
