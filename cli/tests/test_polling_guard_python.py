@@ -234,6 +234,71 @@ def test_python_class_evaluation_inherits_loop_scope():
     assert all(site.kind == "loop-sleep" for site in sites)
 
 
+def test_class_import_does_not_override_enclosing_timing_alias():
+    """Class-local imports do not change later module or function lookups."""
+    source = (
+        "from time import sleep as pause\n"
+        "class Local:\n from builtins import print as pause\n"
+        " def method(self):\n  while True:\n   pause(1)\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 2
+
+
+@pytest.mark.parametrize(
+    "expression,count",
+    [
+        ("[pause(x) for pause in callbacks]", 0),
+        ("[pause(x) for x in callbacks]", 1),
+        ("[pause(x) for x in callbacks for pause in x]", 0),
+        ("[x for x in callbacks for pause in pause(1)]", 1),
+    ],
+)
+def test_comprehension_targets_shadow_aliases_after_their_iterable(expression, count):
+    """Each target takes effect after its iterable and only inside the comprehension."""
+    source = (
+        "from time import sleep as pause\n"
+        f"{expression}\n"
+        "for item in items:\n pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count + 1
+
+
+def test_comprehension_can_shadow_an_unaliased_sleep():
+    """A callback named sleep is local to the comprehension."""
+    source = (
+        "from time import sleep\n"
+        "[sleep(x) for sleep in callbacks]\n"
+        "for item in items:\n sleep(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_configuration_keywords_are_inventory_candidates():
+    """Keyword-based environment mappings count enabled settings only."""
+    source = (
+        'dict(WATCHFILES_FORCE_POLLING="true")\n'
+        'dict(WATCHFILES_FORCE_POLLING="false")\n'
+        'dict(ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS="5")\n'
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 2
+    assert all(site.kind == "polling-config" for site in sites)
+
+
+def test_embedded_fstring_keeps_its_static_shell_shape_and_visits_expression():
+    """Collect one command shape while scanning executed interpolation expressions."""
+    source = (
+        "for item in items:\n command = f'while true; do sleep {time.sleep(1)}; done'\n"
+    )
+    scan = scan_python("scripts/example.py", source)
+    assert scan.shell_literals == (
+        ("<module>", "while true; do sleep __GE_DYNAMIC__; done"),
+    )
+    assert sum(scan.sites.values()) == 1
+    assert next(iter(scan.sites)).kind == "loop-sleep"
+
+
 def test_python_display_strings_do_not_enable_settings():
     """Display text is inert while assignments and environment mappings count."""
     source = (
