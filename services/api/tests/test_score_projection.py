@@ -1267,3 +1267,77 @@ async def test_a_lineage_whose_unknown_receipt_marked_it_partial_is_repaired(
     repaired = await _outcome(session, graded)
     assert repaired.retained_missing_trajectory_inventory == original
     assert await queue_lineage_retained(sessions) == 0
+
+
+def _count_projections(monkeypatch):
+    """Record each family `project_changes` is asked to project."""
+    asked: list[tuple[str, str, object]] = []
+    working = score_projection.project_changes
+
+    async def counting(session, changes):
+        """Note the changes, then project them as usual."""
+        asked.extend(changes)
+        return await working(session, changes)
+
+    monkeypatch.setattr(score_projection, "project_changes", counting)
+    return asked
+
+
+async def test_a_family_with_stored_rows_but_no_trials_still_projects(session, users):
+    """A family whose last trial went keeps its stored job rows until a projection
+    clears them, so the no-data skip must still project it."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    stored = select_job_outcomes(task)
+    assert await session.scalar(stored) == 1
+    await session.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.text("UPDATE tasks SET version = version + 1 WHERE task_id = :id"),
+        {"id": task.task_id},
+    )
+    await _commit(session)
+    assert await _queued(session, task) == []
+    assert await session.scalar(stored) == 0
+
+
+def select_job_outcomes(task):
+    """The summed trial counts of the stored job rows of `task`'s family."""
+    return (
+        sa.select(sa.func.coalesce(sa.func.sum(JobOutcome.trial_count), 0))
+        .select_from(JobOutcome)
+        .where(JobOutcome.task_org == task.org, JobOutcome.task_name == task.name)
+    )
+
+
+async def test_a_task_commit_projects_only_the_family_holding_a_trial(
+    session, users, monkeypatch
+):
+    """Three families change in one commit and one holds a trial: only it projects,
+    and the other two leave no queue row."""
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(session, group, tasks[0], reward=0.5)
+    asked = _count_projections(monkeypatch)
+    await _commit(session)
+    assert {(org, name) for org, name, _job in asked} == {(tasks[0].org, tasks[0].name)}
+    for task in tasks:
+        assert await _queued(session, task) == []
+
+
+async def test_a_bulk_publish_of_families_without_trials_projects_nothing(
+    session, users, monkeypatch
+):
+    """Fifty new task families, none holding a trial, are never projected and leave
+    no queue rows."""
+    _benchmark_row, tasks = await _benchmark(session, 50)
+    asked = _count_projections(monkeypatch)
+    await _commit(session)
+    assert asked == []
+    left = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(ScoreRefreshQueue.task_name.in_([task.name for task in tasks]))
+    )
+    assert left == 0

@@ -671,6 +671,62 @@ async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
     )
 
 
+async def unscored_families(
+    session: AsyncSession, queued: Sequence[Any]
+) -> set[tuple[str, str]]:
+    """The families whose queue rows all change a task and nothing else (no job) and
+    that hold no trial and no stored outcome or job row: nothing to score or clear."""
+    families = {(row.task_org, row.task_name) for row in queued}
+    families -= {(row.task_org, row.task_name) for row in queued if row.job_id}
+    if not families:
+        return set()
+    ordered = sorted(families)
+    candidates = (
+        sa.func.unnest(
+            sa.literal([org for org, _ in ordered], sa.ARRAY(sa.Text)),
+            sa.literal([name for _, name in ordered], sa.ARRAY(sa.Text)),
+        )
+        .table_valued("org", "name")
+        .render_derived()
+    )
+    scored = sa.union(
+        sa.select(Task.org, Task.name)
+        .join(Trial, Trial.task_id == Task.task_id)
+        .join(
+            candidates,
+            sa.and_(candidates.c.org == Task.org, candidates.c.name == Task.name),
+        ),
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name).join(
+            candidates,
+            sa.and_(
+                candidates.c.org == TrialOutcome.task_org,
+                candidates.c.name == TrialOutcome.task_name,
+            ),
+        ),
+        sa.select(JobOutcome.task_org, JobOutcome.task_name).join(
+            candidates,
+            sa.and_(
+                candidates.c.org == JobOutcome.task_org,
+                candidates.c.name == JobOutcome.task_name,
+            ),
+        ),
+    )
+    return families - {(org, name) for org, name in await session.execute(scored)}
+
+
+async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
+    """*queued* without the rows of families that have nothing to score, which are
+    dequeued unprojected; a trial landing later queues its own row in its own commit."""
+    skipped = await unscored_families(session, queued)
+    if not skipped:
+        return list(queued)
+    await _dequeue(
+        session,
+        [row.queue_id for row in queued if (row.task_org, row.task_name) in skipped],
+    )
+    return [row for row in queued if (row.task_org, row.task_name) not in skipped]
+
+
 def _is_bulk(queued: Sequence[Any]) -> bool:
     """Whether these rows span several families, which the drain projects later."""
     return len({(row.task_org, row.task_name) for row in queued}) > 1
@@ -696,6 +752,7 @@ async def project_pending(session: AsyncSession) -> None:
             )
         )
     ).all()
+    queued = await skip_unscored(session, queued)
     if not queued:
         return
     if can_drain() and _is_bulk(queued) and not await _removes(session, queued):
@@ -727,6 +784,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         run_finished,
     )
 
+    queued = await skip_unscored(session, queued)
     failed = 0
     projected: set[UUID] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
