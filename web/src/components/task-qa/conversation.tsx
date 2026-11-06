@@ -513,7 +513,7 @@ export function Conversation({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       {headerSlot ? createPortal(bar, headerSlot) : bar}
-      <div ref={frame} data-task-qa-layout className={styles.workspaceFrame}>
+      <div ref={frame} data-docs-target={(row?.plugin ? row.plugin === "task-qa" : !plugin) ? "task-qa" : undefined} tabIndex={-1} data-task-qa-layout className={styles.workspaceFrame}>
       <ThreadPrimitive.Root className={styles.workspace} data-compact={compact}>
         {evidence ? <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} style={{ flexBasis: selectorWidth }} aria-label="Task QA controls">
           <div className={styles.selectorsHeader}>

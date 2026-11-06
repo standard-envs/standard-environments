@@ -21,6 +21,46 @@ export function assertWindow(calls: {user: string; status: number}[], eventDrive
     return;
   }
   for (const user of ['a', 'b']) {
-    assert.ok(calls.some(call => call.user === user && call.status === 200), `baseline window missed successful authorization for client ${user}`);
+    assert.ok(calls.some(/** Match successful authorization for this user. */ call => call.user === user && call.status === 200), `baseline window missed successful authorization for client ${user}`);
   }
+}
+
+/** Check the denied socket only after an allowed socket receives the write. */
+export async function assertWithheldAfter(control: Promise<void>, received: () => boolean, message: string): Promise<void> {
+  await control;
+  assert.equal(received(), false, message);
+}
+
+/** Check a denied wire after the allowed send and denied socket both finish. */
+export async function assertWithheldAfterBoth(control: Promise<void>, closed: Promise<void>, received: () => boolean, message: string): Promise<void> {
+  await Promise.all([control, closed]);
+  assert.equal(received(), false, message);
+}
+
+/** Require the observed disablement to precede the token deadline. */
+export function assertBeforeDeadline(deadline: number, now: number): void {
+  assert.ok(now < deadline, 'disablement witness reached its expiry deadline');
+}
+
+/** Require an open, unexpired socket before disabling its identity. */
+export function assertOpenBeforeDeadline(closed: boolean, deadline: number, now: number): void {
+  assert.equal(closed, false, 'disablement witness was already closed');
+  assertBeforeDeadline(deadline, now);
+}
+
+/** Require the socket close event within one second after expiry. */
+export function assertExpiryCloseTiming(expiresAt: number, closedAt: number): number {
+  const lateMs = closedAt - expiresAt;
+  assert.ok(lateMs >= 0 && lateMs < 1000, `shared-group close arrived ${lateMs}ms late`);
+  return lateMs;
+}
+
+/** Check both expired clients after an allowed client receives the same write. */
+export async function assertExpiryWithheldAfter(control: Promise<void>, received: (() => boolean)[]): Promise<void> {
+  /** Check each expired client's retained updates. */
+  const anyReceived = (): boolean => {
+    for (const check of received) if (check()) return true;
+    return false;
+  };
+  await assertWithheldAfter(control, anyReceived, 'expired client received the write');
 }

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T03:20:04Z"
+  kind: reread
+  status: pass
+  method: "Read context refresh, alias follow, QA capability and pending guidance against implementation. Four focused regressions failed before fixes; 76 focused tests pass. No browser acceptance is attested."

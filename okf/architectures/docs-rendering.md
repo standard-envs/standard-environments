@@ -1,0 +1,109 @@
+---
+type: architecture
+title: "Documentation rendering"
+description: "Typed documentation reads and safe rendering of persisted blocks."
+resource: "web/src/data/docs-client.ts"
+status: draft
+tags: [architecture, web, documentation]
+related:
+  - "okf/architectures/in-app-docs.md"
+covers:
+  - "web/src/data/docs-client.ts"
+  - "web/src/components/docs/docs-blocks.tsx"
+  - "web/src/components/docs/docs-diagram.tsx"
+  - "web/src/components/docs/docs-editor-image.ts"
+  - "web/src/components/account-scoped-shell.tsx"
+---
+
+# Documentation rendering
+
+The typed client validates page, hierarchy and search responses before use. It
+preserves cancellation while reading response bodies and reports validation
+details through the shared API error policy. The block renderer preserves anchors, line breaks,
+table headers, widths and merged cells; each block’s styles stay separate from
+its nested children. Optional block-level discussion controls also reach nested, list and
+toggle children; selected blocks remain identifiable by their persisted IDs. Empty table
+cells default to empty content. Consecutive
+bullet and numbered items use accessible lists, legacy toggleable headings provide
+disclosures, and read-only checklist controls expose their checked state. Invalid preview spans are limited before table layout, and invalid
+numbered-list starts continue the current sequence. An overlapping preview span
+does not release a longer occupied rowspan early. Links with backslashes or ASCII
+control characters are rejected and render as text; image URLs must name the
+authenticated documentation image route. An image with its preview disabled has
+a reveal button and is not fetched until opened. Both revealed and preview images
+share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion. Native editor image previews use the same admission and retry policy and release their slot when removed.
+
+Mermaid diagrams render locally into sanitized SVG images. Configuration
+directives, embedded resources and unsafe CSS are rejected; ordinary color rules
+remain supported. Plain diagram labels, including round and diamond nodes, and
+descriptions, sequence messages and notes, and supported state and pie labels may
+contain web addresses and words such as data or file; resource
+directives remain rejected before rendering. An attribute mixing local and external
+URLs is removed whole; local-only markers remain. A failed runtime load can be
+retried by a later diagram;
+invalid diagrams retain their source as a readable fallback.
+
+## Reader
+
+The app header opens a resizable documentation pane beside the mounted app.
+Initial benchmark-cache setup keeps the shell and documentation mounted while
+routed app content waits. A cross-tab account change removes the private reader,
+editor, recovery state and command palette, leaving role-neutral navigation and Reload.
+It also unmounts Zero and live-event providers so their old-account connections close.
+Narrow screens use a modal reader, make the app header and workspace inert,
+and suspend the command palette. Focus wraps among visible modal controls,
+including disclosure summaries.
+Navigation starts open and its manual collapse state is saved locally. Search,
+hierarchy, section links and ordinary inline guide links remain in the pane;
+modified link clicks retain browser behavior and section links preserve the current
+workspace query. Fragment-only article links select their passage without overwriting
+an app-owned fragment. A hierarchy error is shown as an error, not an empty catalog.
+Historical guide URLs highlight the
+current guide in the tree. Switching guides returns the reader
+to the title unless a passage is selected; selecting a nested passage opens its
+parent disclosures. Explicit missing guides show an
+error and an unspecified entry selects an available guide, retaining it through
+hierarchy reordering while it remains published. Definitive access errors hide
+stale cached content. A passage link becomes a comment anchor only after its
+block is found in the loaded guide revision; a missing block leaves a page-level
+selection. Existing text selections still require the revision the reader saw.
+Search accepts 2 to
+200 characters, and Back restores the selection in its URL. Shared guide URLs
+retain passage query parameters and inherited fragments; choosing a different
+guide clears an inherited documentation fragment while preserving an app-owned
+fragment; closing the reader clears a legacy documentation fragment too. A URL with
+`docs` and a fragment but no `docsBlock` treats the fragment as a documentation
+passage. Generated selections always carry `docsBlock`; an empty value means
+a whole guide. Direct whole-guide URLs without a fragment gain that empty marker
+before a later workspace fragment is written, so closing Docs preserves output links. App navigation retains a selected guide in the URL,
+including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
+own paper palette and receives published live updates.
+
+## Following app context
+
+Scroll to selection is opt-in. Registered targets connect controls and guide
+passages in both directions. On opening, a visible contextual control takes precedence
+over its generic route, using the last focused or clicked control when available.
+With Follow enabled, reopening after focusing a different contextual control selects
+its bound guide. Follow disabled preserves the selected guide; explicit guide links
+and manual selections take precedence over captured context. Programmatic reveal
+focus does not count as a new user context when the dock is reopened.
+Followed controls are retained until the reader resolves a published binding; an
+unbound control leaves the selected guide alone. A renamed guide can resolve
+its target after the page loads, and Task QA reveals are offered only to admins.
+Incidental clicks on the workspace
+wrapper do not select a target. A reveal may open a safe list route and wait
+for its visible control; hidden controls remain pending until they become visible. Run
+setup falls back to Tasks, including from the benchmark builder; Task QA falls
+back to the benchmark library, remains pending through the Community list, and
+appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
+Choosing another guide through selection or browser history, or leaving the
+destination route family, cancels the pending reveal. The initial route transition
+and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
+following keeps it open. Pending guidance remains visible when the dock is closed,
+including after the viewport widens. Manual selections
+add browser history entries; automatic following replaces them. Disabling Follow
+cancels its pending reveals but keeps explicitly requested reveals.
+
+The operator client validates the private starter-guide import response, including
+created pages and existing page IDs for the editor handoff.

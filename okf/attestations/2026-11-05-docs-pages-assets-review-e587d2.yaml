@@ -1,0 +1,49 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:10:21Z"
+  kind: reread
+  status: pass
+  method: "Read the page and image section against the router, stream limit and image response metadata; other sections were not reverified."
+  details: "Bound multipart requests before parsing and describe image download types."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:12:41Z"
+  kind: reread
+  status: pass
+  method: "Compared the API Pillow dependency and lock diff with the page and image section; other sections were not reverified."
+  details: "Recorded the direct pinned image validator dependency."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:12:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock: compared its diff to the preceding stack part and found only the API direct dependency on the already locked Pillow 13.0.0; these notes were not read."
+  details: "The resolved Pillow package did not change."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:12:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock: compared its diff to the preceding stack part and found only the API direct dependency on the already locked Pillow 13.0.0; these notes were not read."
+  details: "The resolved Pillow package did not change."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:12:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock: compared its diff to the preceding stack part and found only the API direct dependency on the already locked Pillow 13.0.0; these notes were not read."
+  details: "The resolved Pillow package did not change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:12:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock: compared its diff to the preceding stack part and found only the API direct dependency on the already locked Pillow 13.0.0; these notes were not read."
+  details: "The resolved Pillow package did not change."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/docs-pages-assets-review"
+  at: "2026-11-05T23:12:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock: compared its diff to the preceding stack part and found only the API direct dependency on the already locked Pillow 13.0.0; these notes were not read."
+  details: "The resolved Pillow package did not change."

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/qa-terminal-completion"
+  at: "2026-11-05T22:15:47Z"
+  kind: reread
+  status: pass
+  method: "Read only the runtime command authorization, Stop readiness and native harness paragraphs against command_snapshot, runtime_allowed, session_for, authorize_context, task_sources, visible_to, load_owned and the Claude, Antigravity and Codex readers/interrupt methods. Other QA behavior and remaining note passages were not re-verified."
+  details: "Claude and Antigravity retire matching native completion before queue dispatch; Antigravity does so before trace persistence. Eight hermetic adapter cases passed after six original-source failures and two Codex controls; 52 affected adapter/readiness cases, scoped Ruff and mypy on two source files passed. The requested share deletion to unavailable case is invalid because admitted runtimes require admins and task visibility ignores shares for admins. No provider, browser, database, deployment or full gate verification was performed."

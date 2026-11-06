@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-rowspan-boundary"
+  at: "2026-11-06T02:30:50Z"
+  kind: reread
+  status: pass
+  method: "Read the table-geometry statement against the shared validator and focused boundary tests; downstream APIs were not rechecked here."
+  details: "Reject rowspans extending beyond the final row while accepting spans ending at the boundary."

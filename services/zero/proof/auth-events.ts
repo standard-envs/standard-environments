@@ -17,7 +17,7 @@ import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
-import {assertWindow, decodeDownstream, windowCount} from './auth-events-checks.ts';
+import {assertBeforeDeadline, assertExpiryCloseTiming, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from './auth-events-checks.ts';
 import {cleanup} from './auth-events-cleanup.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
@@ -25,7 +25,7 @@ const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: f
 const zql = createBuilder(schema);
 type ProofContext = {allowed?: string[]};
 const defineProofQuery = defineQueryWithType<typeof schema, ProofContext>();
-const queries = defineQueriesWithType<typeof schema>()({proof: {rows: defineProofQuery(z.object({}), ({ctx}) =>
+const queries = defineQueriesWithType<typeof schema>()({proof: {rows: defineProofQuery(z.object({}), /** Filter to the rows permitted by the validated context. */ ({ctx}) =>
   zql.rows.where('id', 'IN', ctx?.allowed ?? ['one']))}});
 type Call = {at: number; user: string; queries: number; status: number};
 type ClientState = {rows: {id: string; value: string}[]; connection: string; updates: {at: number; rows: unknown[]}[]};
@@ -33,13 +33,13 @@ type Signals = Set<() => void> & {failure?: Error};
 
 /** Wait for a measurement boundary without rereading application state. */
 function deadline(ms: number): Promise<void> {
-  return new Promise(done => setTimeout(done, ms));
+  return new Promise(/** Resolve when the measurement deadline expires. */ done => setTimeout(done, ms));
 }
 
 /** Await a client event that satisfies the assertion, bounded by one deadline. */
 function changed(signals: Signals, predicate: () => boolean, message: string, ms = 10_000): Promise<void> {
-  return new Promise((done, fail) => {
-    const timer = setTimeout(() => {signals.delete(notify); fail(new Error(message));}, ms);
+  return new Promise(/** Register the event listener and its deadline. */ (done, fail) => {
+    const timer = setTimeout(/** Remove the listener and reject at the deadline. */ () => {signals.delete(notify); fail(new Error(message));}, ms);
     /** Resolve from state notifications without repeatedly reading it. */
     function notify(): void {
       if (signals.failure) {
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   const replicaDirectory = resolve(process.env.GE_ZERO_PROOF_REPLICA_DIR ?? join(homedir(), '.cache/ge-zero-events-proof', eventDriven ? 'candidate' : 'baseline'));
   await mkdir(directory, {recursive: true});
   await mkdir(replicaDirectory, {recursive: true});
-  const sql = postgres(databaseURL.href, {onnotice: () => {}});
+  const sql = postgres(databaseURL.href, {onnotice: /** Ignore fixture database notices. */ () => {}});
   const clients: {close(): Promise<void>}[] = [];
   const calls: Call[] = [];
   const states: ClientState[] = [];
@@ -84,7 +84,8 @@ async function main(): Promise<void> {
   /** Read a monotonic timestamp for the isolated probe. */
   const now = (): number => performance.now();
   const started = now();
-  const tokens = new Map(['a', 'b'].map(user => [`fixed-${user}`, {user, expiresAt: Date.now() + 300_000}]));
+  const tokens = new Map(['a', 'b'].map(/** Create each fixed fixture token. */ user => [`fixed-${user}`, {user, expiresAt: Date.now() + 300_000}]));
+  const invalidExpiries = new Map<string, number | undefined>();
   const signals: Signals = new Set<() => void>();
   let unavailable = false;
   let wrongIdentity = false;
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
         if (sendBarrierArmed) {
           sendBarrierEntries++;
           for (const signal of signals) signal();
-          await new Promise<void>(done => sendBarrierWaiters.add(done));
+          await new Promise<void>(/** Hold the send until the barrier is released. */ done => sendBarrierWaiters.add(done));
         }
         response.writeHead(204).end();
         return;
@@ -106,15 +107,18 @@ async function main(): Promise<void> {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString()) as ['transform', {id: string; name: string; args: [Record<string, never>]}[]];
-      const token = tokens.get((request.headers.authorization ?? '').replace('Bearer ', ''));
+      const bearer = (request.headers.authorization ?? '').replace('Bearer ', '');
+      const token = tokens.get(bearer);
       const user = token?.user;
       const [access] = user ? await sql`SELECT active, allowed FROM proof_access WHERE user_id = ${user}` : [];
       const status = unavailable ? 503 : access?.active && Date.now() < token!.expiresAt ? 200 : 401;
       calls.push({at: now() - started, user: user ?? 'unknown', queries: body[1].length, status});
       if (status !== 200) {response.writeHead(status).end('{}'); return;}
       const result = await handleQueryRequest({schema, userID: wrongIdentity ? 'wrong-verified-user' : user!, body, query: new URL(request.url!, 'http://localhost').searchParams,
+        /** Apply the fixture's current row authorization to the requested query. */
         handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {allowed: access.allowed ? ['one'] : []}})});
-      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(eventDriven ? {...result, authorizationExpiresAt: token!.expiresAt} : result));
+      const authorizationExpiresAt = invalidExpiries.has(bearer) ? invalidExpiries.get(bearer) : token!.expiresAt;
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(eventDriven ? {...result, authorizationExpiresAt} : result));
     } catch (error) {
       console.error(error);
       response.writeHead(500).end('{}');
@@ -170,13 +174,13 @@ async function main(): Promise<void> {
       clients.push(client);
       const state: ClientState = {rows: [], connection: 'initializing', updates: []};
       states.push(state);
-      client.connection.state.subscribe(connection => {state.connection = connection.name; for (const signal of signals) signal();});
-      client.materialize(queries.proof.rows({})).addListener(found => {
+      client.connection.state.subscribe(/** Record connection changes and wake assertions. */ connection => {state.connection = connection.name; for (const signal of signals) signal();});
+      client.materialize(queries.proof.rows({})).addListener(/** Record each materialized row update and wake assertions. */ found => {
         state.rows = JSON.parse(JSON.stringify(found));
         state.updates.push({at: now() - started, rows: state.rows});
         for (const signal of signals) signal();
       });
-      await changed(signals, () => !!state.rows.length, `client ${user} did not receive its first row`, 40_000);
+      await changed(signals, /** Check whether the client has its first row. */ () => !!state.rows.length, `client ${user} did not receive its first row`, 40_000);
       return state;
     }
     for (const user of ['a', 'b']) {
@@ -188,9 +192,9 @@ async function main(): Promise<void> {
       const began = now();
       await deadline(16_000);
       const measured = calls.slice(first);
-      assert.deepEqual(states.map(state => state.rows), [[{id: 'one', value: 'initial'}], [{id: 'one', value: 'initial'}]]);
+      assert.deepEqual(states.map(/** Read each client’s current rows. */ state => state.rows), [[{id: 'one', value: 'initial'}], [{id: 'one', value: 'initial'}]]);
       const result = {repetition, durationMs: now() - began, authorizeCalls: measured.length,
-        validations: measured.filter(call => !call.queries).length, transforms: measured.filter(call => call.queries).length, calls: measured};
+        validations: measured.filter(/** Select validation calls. */ call => !call.queries).length, transforms: measured.filter(/** Select transform calls. */ call => call.queries).length, calls: measured};
       windows.push(result);
       assertWindow(measured, eventDriven);
       console.log(JSON.stringify({kind: eventDriven ? 'candidate-window' : 'baseline-window', ...result}));
@@ -199,61 +203,61 @@ async function main(): Promise<void> {
       const [a, b] = states;
       const unchangedCalls = calls.length;
       await sql`UPDATE proof_rows SET value = 'ordinary' WHERE id = 'one'`;
-      await changed(signals, () => a.rows[0]?.value === 'ordinary' && b.rows[0]?.value === 'ordinary', 'ordinary WAL update missing');
+      await changed(signals, /** Check that both clients received the ordinary write. */ () => a.rows[0]?.value === 'ordinary' && b.rows[0]?.value === 'ordinary', 'ordinary WAL update missing');
       assert.equal(calls.length, unchangedCalls, 'ordinary data writes must not reauthorize');
-      await sql.begin(async transaction => {
+      await sql.begin(/** Commit grant removal with a forbidden row update. */ async transaction => {
         await transaction`UPDATE proof_access SET allowed = false WHERE user_id = 'b'`;
         await transaction`UPDATE proof_rows SET value = 'grant-forbidden' WHERE id = 'one'`;
       });
-      await changed(signals, () => !b.rows.length && a.rows[0]?.value === 'grant-forbidden', 'committed grant removal not enforced');
-      assert.ok(!b.updates.some(update => JSON.stringify(update.rows).includes('grant-forbidden')));
+      await changed(signals, /** Check the revoked rows and allowed client’s write. */ () => !b.rows.length && a.rows[0]?.value === 'grant-forbidden', 'committed grant removal not enforced');
+      assert.ok(!b.updates.some(/** Find a forbidden grant-removal update. */ update => JSON.stringify(update.rows).includes('grant-forbidden')));
       const callsAfterRevocation = calls.length;
       await sql`UPDATE proof_rows SET value = 'grant-later-forbidden' WHERE id = 'one'`;
-      await changed(signals, () => a.rows[0]?.value === 'grant-later-forbidden', 'later WAL write did not reach the allowed viewer');
+      await changed(signals, /** Check that the allowed client received the later write. */ () => a.rows[0]?.value === 'grant-later-forbidden', 'later WAL write did not reach the allowed viewer');
       assert.deepEqual(b.rows, []);
-      assert.ok(!b.updates.some(update => JSON.stringify(update.rows).includes('grant-later-forbidden')));
+      assert.ok(!b.updates.some(/** Find a forbidden later grant update. */ update => JSON.stringify(update.rows).includes('grant-later-forbidden')));
       assert.equal(calls.length, callsAfterRevocation, 'later ordinary data should retain the denied filter');
       console.log(JSON.stringify({kind: 'grant-revoked', a: a.rows, b: b.rows}));
       await sql`UPDATE proof_access SET allowed = true WHERE user_id = 'b'`;
-      await changed(signals, () => b.rows[0]?.value === 'grant-later-forbidden', 'grant restoration not delivered');
-      await sql.begin(async transaction => {
+      await changed(signals, /** Check that the restored grant delivered the row. */ () => b.rows[0]?.value === 'grant-later-forbidden', 'grant restoration not delivered');
+      await sql.begin(/** Commit identity disablement with a forbidden row update. */ async transaction => {
         await transaction`UPDATE proof_access SET active = false WHERE user_id = 'b'`;
         await transaction`UPDATE proof_rows SET value = 'disabled-forbidden' WHERE id = 'one'`;
       });
-      await changed(signals, () => b.connection === 'needs-auth' && a.rows[0]?.value === 'disabled-forbidden', 'disabled identity remained connected');
-      assert.ok(!b.updates.some(update => JSON.stringify(update.rows).includes('disabled-forbidden')));
+      await changed(signals, /** Check that the disabled client disconnected and the peer received the write. */ () => b.connection === 'needs-auth' && a.rows[0]?.value === 'disabled-forbidden', 'disabled identity remained connected');
+      assert.ok(!b.updates.some(/** Find a forbidden disabled-user update. */ update => JSON.stringify(update.rows).includes('disabled-forbidden')));
       await sql`UPDATE proof_rows SET value = 'disabled-later-forbidden' WHERE id = 'one'`;
-      await changed(signals, () => a.rows[0]?.value === 'disabled-later-forbidden', 'later WAL write missing after user disable');
-      assert.ok(!b.updates.some(update => JSON.stringify(update.rows).includes('disabled-later-forbidden')));
+      await changed(signals, /** Check that the allowed peer received the later write. */ () => a.rows[0]?.value === 'disabled-later-forbidden', 'later WAL write missing after user disable');
+      assert.ok(!b.updates.some(/** Find a forbidden later disabled-user update. */ update => JSON.stringify(update.rows).includes('disabled-later-forbidden')));
       console.log(JSON.stringify({kind: 'user-disabled', state: b.connection, cached: b.rows}));
       unavailable = true;
       const cached = structuredClone(a.rows);
-      await sql.begin(async transaction => {
+      await sql.begin(/** Commit grant removal while the authorization endpoint is down. */ async transaction => {
         await transaction`UPDATE proof_access SET allowed = false WHERE user_id = 'a'`;
         await transaction`UPDATE proof_rows SET value = 'outage-forbidden' WHERE id = 'one'`;
       });
       await deadline(1500);
       assert.deepEqual(a.rows, cached, 'transient outage must preserve cached data');
       unavailable = false;
-      await changed(signals, () => !a.rows.length, 'authorization failure retry did not remove denied rows');
-      assert.ok(!a.updates.some(update => JSON.stringify(update.rows).includes('outage-forbidden')));
-      console.log(JSON.stringify({kind: 'outage-recovered', failedCalls: calls.filter(call => call.status === 503).length, rows: a.rows}));
+      await changed(signals, /** Check that outage recovery removed the denied rows. */ () => !a.rows.length, 'authorization failure retry did not remove denied rows');
+      assert.ok(!a.updates.some(/** Find a forbidden outage update. */ update => JSON.stringify(update.rows).includes('outage-forbidden')));
+      console.log(JSON.stringify({kind: 'outage-recovered', failedCalls: calls.filter(/** Count authorization endpoint failures. */ call => call.status === 503).length, rows: a.rows}));
       wrongIdentity = true;
       await sql`UPDATE proof_access SET allowed = true WHERE user_id = 'a'`;
-      await changed(signals, () => a.connection === 'needs-auth', 'verified principal mismatch was accepted');
+      await changed(signals, /** Check that the principal mismatch requires authentication. */ () => a.connection === 'needs-auth', 'verified principal mismatch was accepted');
       wrongIdentity = false;
-      await Promise.all(clients.map(client => client.close()));
-      await sql.begin(async transaction => {
+      await Promise.all(clients.map(/** Close each materialized client. */ client => client.close()));
+      await sql.begin(/** Restore fixture access and set the raw clients' initial row. */ async transaction => {
         await transaction`UPDATE proof_access SET active = true, allowed = true`;
         await transaction`UPDATE proof_rows SET value = 'raw-ready' WHERE id = 'one'`;
       });
       const group = randomUUID();
-      /** Open an independent raw socket in one shared group, without an SDK or auth refresh. */
-      function rawClient(token: string, expiresAt: number): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean} {
-        tokens.set(token, {user: 'a', expiresAt});
+      /** Open a raw socket for the given user and group without an auth refresh. */
+      function rawClient(token: string, expiresAt: number, user = 'a', clientGroup = group): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean; closedAt: number | null} {
+        tokens.set(token, {user, expiresAt});
         const clientID = randomUUID();
         const url = new URL(`ws://127.0.0.1:${port}/sync/v53/connect`);
-        for (const [key, value] of Object.entries({clientID, clientGroupID: group, userID: 'a', baseCookie: '',
+        for (const [key, value] of Object.entries({clientID, clientGroupID: clientGroup, userID: user, baseCookie: '',
           ts: String(Math.floor(performance.now())), lmid: '0', wsid: randomUUID(), profileID: 'independent-raw-proof'})) url.searchParams.set(key, value);
         const protocol = encodeURIComponent(Buffer.from(JSON.stringify({authToken: token, initConnectionMessage: ['initConnection', {
           desiredQueriesPatch: [{op: 'put', hash: 'raw-shared-query', name: 'proof.rows', args: [{}]}],
@@ -263,20 +267,20 @@ async function main(): Promise<void> {
         socket.binaryType = 'arraybuffer';
         rawSockets.push(socket);
         const state = {messages: [] as {at: number; body: Downstream}[], decoded: [] as PatchOperationInternal[][],
-          wireChunks: [] as Uint8Array[], wireTexts: [] as string[], closed: false};
+          wireChunks: [] as Uint8Array[], wireTexts: [] as string[], closed: false, closedAt: null as number | null};
         /** Reject the active proof wait so its finally block still closes every process. */
         function failed(error: unknown): void {
           signals.failure = error instanceof Error ? error : new Error(String(error));
           for (const signal of signals) signal();
         }
-        const pokeHandler = new PokeHandler(async poke => {
+        const pokeHandler = new PokeHandler(/** Record decoded row patches or reject the proof wait. */ async poke => {
           if ('error' in poke.pullResponse) {failed(poke.pullResponse.error); return;}
-          const patches = poke.pullResponse.patch.filter(patch => 'key' in patch && patch.key.startsWith('e/rows/'));
+          const patches = poke.pullResponse.patch.filter(/** Select decoded row patches. */ patch => 'key' in patch && patch.key.startsWith('e/rows/'));
           state.decoded.push(patches);
           for (const signal of signals) signal();
         }, failed, clientID, schema, new LogContext('error'),
-        new MutationTracker(new LogContext('error'), () => {}, failed));
-        socket.addEventListener('message', event => {
+        new MutationTracker(new LogContext('error'), /** Ignore mutation-tracker notifications. */ () => {}, failed));
+        socket.addEventListener('message', /** Record wire data and dispatch validated protocol messages. */ event => {
           try {
             if (event.data instanceof ArrayBuffer) {
               const bytes = new Uint8Array(event.data);
@@ -295,28 +299,41 @@ async function main(): Promise<void> {
             for (const signal of signals) signal();
           } catch (error) {failed(error);}
         });
-        socket.addEventListener('close', () => {pokeHandler.handleDisconnect(); state.closed = true; for (const signal of signals) signal();});
-        socket.addEventListener('error', () => failed(new Error('Raw proof WebSocket failed')));
+        socket.addEventListener('close', /** Record disconnect and wake pending assertions. */ () => {state.closedAt = Date.now(); pokeHandler.handleDisconnect(); state.closed = true; for (const signal of signals) signal();});
+        socket.addEventListener('error', /** Fail pending assertions on socket error. */ () => failed(new Error('Raw proof WebSocket failed')));
         return state;
       }
       /** Include raw bytes because disconnect can discard already-delivered PokeHandler buffers. */
       function received(state: ReturnType<typeof rawClient>, value: string): boolean {
         return Buffer.concat(state.wireChunks).includes(Buffer.from(JSON.stringify(value))) ||
-          state.wireTexts.some(text => text.includes(JSON.stringify(value))) ||
-          state.decoded.some(patches => patches.some(row => row.op === 'put' && row.value !== null &&
+          state.wireTexts.some(/** Find the value in a text frame. */ text => text.includes(JSON.stringify(value))) ||
+          state.decoded.some(/** Search decoded patch groups for the value. */ patches => patches.some(/** Match a decoded row with the requested value. */ row => row.op === 'put' && row.value !== null &&
             typeof row.value === 'object' && 'value' in row.value && row.value.value === value));
+      }
+      for (const [label, invalid] of [['missing', undefined], ['unsafe', Number.MAX_SAFE_INTEGER + 1], ['past', Date.now() - 1000]] as const) {
+        const token = `invalid-expiry-${label}`;
+        invalidExpiries.set(token, invalid);
+        const before = calls.length;
+        const rejected = rawClient(token, Date.now() + 30_000, 'a', randomUUID());
+        await changed(signals, /** Check whether the invalid-expiry socket closed. */ () => rejected.closed, `${label} expiry connection stayed open`);
+        assert.ok(calls.slice(before).some(/** Find a successful validation for the fixture user. */ call => call.user === 'a' && call.status === 200), `${label} did not reach server validation`);
+        assert.ok(rejected.messages.some(/** Find the deadline guard rejection. */ message => JSON.stringify(message.body).includes('A verified future authorization deadline is required.')),
+          `${label} expiry was not rejected by the deadline guard`);
+        assert.equal(received(rejected, 'raw-ready'), false, `${label} expiry received a row`);
+        console.log(JSON.stringify({kind: 'invalid-expiry-rejected', label, closed: rejected.closed}));
       }
       // Warm loopback setup must finish before this fixed token expires.
       // The barrier assertion rejects late setup rather than weakening expiry.
       const shortExpiresAt = Date.now() + 6000;
       const short = rawClient('raw-short', shortExpiresAt);
-      await changed(signals, () => received(short, 'raw-ready'), 'first same-group socket did not receive its row');
-      const long = rawClient('raw-long', Date.now() + 30_000);
-      await changed(signals, () => received(long, 'raw-ready'), 'second same-group socket did not receive its row');
+      await changed(signals, /** Check that the short-lived socket received the initial row. */ () => received(short, 'raw-ready'), 'first same-group socket did not receive its row');
+      const longExpiresAt = Date.now() + 120_000;
+      const long = rawClient('raw-long', longExpiresAt);
+      await changed(signals, /** Check that the long-lived socket received the initial row. */ () => received(long, 'raw-ready'), 'second same-group socket did not receive its row');
       sendBarrierArmed = true;
       const callsBeforeBusyExpiry = calls.length;
       await sql`UPDATE proof_rows SET value = 'group-busy-first' WHERE id = 'one'`;
-      await changed(signals, () => sendBarrierEntries === 2, 'both real send paths did not reach the locked barrier');
+      await changed(signals, /** Check that both sends entered the barrier. */ () => sendBarrierEntries === 2, 'both real send paths did not reach the locked barrier');
       assert.ok(Date.now() < shortExpiresAt, 'send barrier must hold the operation before expiry');
       await sql`UPDATE proof_rows SET value = 'group-busy-queued' WHERE id = 'one'`;
       await deadline(shortExpiresAt - Date.now() + 100);
@@ -325,9 +342,13 @@ async function main(): Promise<void> {
       sendBarrierArmed = false;
       for (const release of sendBarrierWaiters) release();
       sendBarrierWaiters.clear();
-      await changed(signals, () => long.decoded.some(patches => patches.some(row => row.op === 'put' && row.value !== null &&
-        typeof row.value === 'object' && 'value' in row.value && row.value.value === 'group-busy-queued')),
-        'valid peer did not decode the queued WAL update after lock release');
+      await assertWithheldAfterBoth(
+        changed(signals, /** Check that the valid peer decoded the queued write. */ () => long.decoded.some(/** Search decoded patch groups for the queued write. */ patches => patches.some(/** Match the queued row update. */ row => row.op === 'put' && row.value !== null &&
+          typeof row.value === 'object' && 'value' in row.value && row.value.value === 'group-busy-queued')),
+          'valid peer did not decode the queued WAL update after lock release'),
+        changed(signals, /** Check that the expired socket closed. */ () => short.closed, 'expired background socket stayed open'),
+        /** Check both values on the expired socket. */ () => received(short, 'group-busy-first') || received(short, 'group-busy-queued'),
+        'expired socket received a held or queued write');
       const validWire = Buffer.concat(long.wireChunks);
       assert.ok(validWire.includes(Buffer.from('"group-busy-first"')), 'positive control missed the held value on the valid wire');
       assert.ok(validWire.includes(Buffer.from('"group-busy-queued"')), 'positive control missed the queued value on the valid wire');
@@ -338,29 +359,35 @@ async function main(): Promise<void> {
       console.log(JSON.stringify({kind: 'busy-lock-expiry', barrierEntries: sendBarrierEntries,
         expiredReceivedHeldRow: received(short, 'group-busy-first'), expiredReceivedQueuedRow: received(short, 'group-busy-queued'),
         validReceivedHeldRow: received(long, 'group-busy-first'), validReceivedQueuedRow: received(long, 'group-busy-queued')}));
-      await changed(signals, () => short.closed, 'expired background socket stayed open');
-      assert.ok(short.messages.some(message => message.body[0] === 'error'));
-      const shortExpiryLateMs = short.messages.find(message => message.body[0] === 'error')!.at - shortExpiresAt;
-      assert.ok(shortExpiryLateMs >= 0 && shortExpiryLateMs < 1000, `shared-group expiry arrived ${shortExpiryLateMs}ms late`);
+      assert.ok(short.messages.some(/** Find an error frame. */ message => message.body[0] === 'error'));
+      assert.notEqual(short.closedAt, null, 'expired socket must record its close event');
+      const shortExpiryLateMs = assertExpiryCloseTiming(shortExpiresAt, short.closedAt!);
       assert.equal(long.closed, false, 'a valid peer must survive another socket expiry');
       const callsAfterShortExpiry = calls.length;
       await sql`UPDATE proof_rows SET value = 'group-after-short-expiry' WHERE id = 'one'`;
-      await changed(signals, () => received(long, 'group-after-short-expiry'), 'replacement background socket stopped receiving data');
+      await changed(signals, /** Check that the valid peer received the post-expiry write. */ () => received(long, 'group-after-short-expiry'), 'replacement background socket stopped receiving data');
       assert.equal(received(short, 'group-after-short-expiry'), false);
       assert.equal(calls.length, callsAfterShortExpiry, 'valid background replacement must not restart polling');
-      await sql.begin(async transaction => {
+      const control = rawClient('raw-control', Date.now() + 30_000, 'b', randomUUID());
+      await changed(signals, /** Check that the allowed control received its initial row. */ () => received(control, 'group-after-short-expiry'), 'allowed control did not receive its initial row');
+      await sql.begin(/** Revoke the shared group's grant with a forbidden write. */ async transaction => {
         await transaction`UPDATE proof_access SET allowed = false WHERE user_id = 'a'`;
         await transaction`UPDATE proof_rows SET value = 'group-grant-forbidden' WHERE id = 'one'`;
       });
-      await changed(signals, () => long.decoded.some(patches => patches.some(row => row.op === 'del')), 'shared-group denied row was not removed');
+      await changed(signals, /** Check that the revoked row was deleted. */ () => long.decoded.some(/** Search decoded patch groups for a deletion. */ patches => patches.some(/** Match a row deletion. */ row => row.op === 'del')), 'shared-group denied row was not removed');
       await sql`UPDATE proof_rows SET value = 'group-denied-later' WHERE id = 'one'`;
-      await deadline(200);
+      await assertWithheldAfter(
+        changed(signals, /** Check that the control received the post-revocation write. */ () => received(control, 'group-denied-later'), 'allowed control missed the later WAL write'),
+        /** Check whether the revoked socket received the write. */ () => received(long, 'group-denied-later'), 'revoked socket received the later write');
       assert.equal(received(long, 'group-grant-forbidden'), false);
-      assert.equal(received(long, 'group-denied-later'), false);
+      assertOpenBeforeDeadline(long.closed, longExpiresAt, Date.now());
       await sql`UPDATE proof_access SET active = false WHERE user_id = 'a'`;
-      await changed(signals, () => long.closed, 'disabled shared-group principal stayed connected');
+      await changed(signals, /** Check that the disabled socket closed. */ () => long.closed, 'disabled shared-group principal stayed connected');
+      assertBeforeDeadline(longExpiresAt, Date.now());
       await sql`UPDATE proof_rows SET value = 'group-disabled-later' WHERE id = 'one'`;
-      assert.equal(received(long, 'group-disabled-later'), false);
+      await assertWithheldAfter(
+        changed(signals, /** Check that the control received the post-disable write. */ () => received(control, 'group-disabled-later'), 'allowed control missed the post-disable write'),
+        /** Check whether the disabled socket received the write. */ () => received(long, 'group-disabled-later'), 'disabled socket received the later write');
       console.log(JSON.stringify({kind: 'same-group-enforced', shortClosed: short.closed, longClosed: long.closed,
         shortExpiryLateMs,
         expiredSocketReceivedLaterData: received(short, 'group-after-short-expiry'),
@@ -375,24 +402,27 @@ async function main(): Promise<void> {
       const expiryA = await attach('a', 'expiry-a');
       const expiryB = await attach('b', 'expiry-b');
       await stopChildren(children);
-      await sql.begin(async transaction => {
+      await sql.begin(/** Change the grant and row while the cache is stopped. */ async transaction => {
         await transaction`UPDATE proof_access SET allowed = false WHERE user_id = 'b'`;
         await transaction`UPDATE proof_rows SET value = 'reconnect-forbidden' WHERE id = 'one'`;
       });
       startCache();
-      await changed(signals, () => !expiryB.rows.length && expiryA.rows[0]?.value === 'reconnect-forbidden', 'reconnect did not resync current grants', 35_000);
-      assert.ok(!expiryB.updates.some(update => JSON.stringify(update.rows).includes('reconnect-forbidden')));
+      await changed(signals, /** Check that reconnect restored the current grants. */ () => !expiryB.rows.length && expiryA.rows[0]?.value === 'reconnect-forbidden', 'reconnect did not resync current grants', 35_000);
+      assert.ok(!expiryB.updates.some(/** Find a forbidden reconnect update. */ update => JSON.stringify(update.rows).includes('reconnect-forbidden')));
       console.log(JSON.stringify({kind: 'reconnect-resynced', a: expiryA.rows, b: expiryB.rows}));
+      const expiryControl = rawClient('expiry-control', Date.now() + 120_000, 'a', randomUUID());
+      await changed(signals, /** Check that the expiry control received its initial row. */ () => received(expiryControl, 'reconnect-forbidden'), 'expiry control did not receive its initial row');
       const callsBeforeExpiry = calls.length;
       unavailable = true;
-      await changed(signals, () => expiryA.connection === 'needs-auth' && expiryB.connection === 'needs-auth', 'quiet token expiry required client cooperation', 50_000);
+      await changed(signals, /** Check that both expired clients require authentication. */ () => expiryA.connection === 'needs-auth' && expiryB.connection === 'needs-auth', 'quiet token expiry required client cooperation', 50_000);
       const expiredAt = Date.now();
       assert.ok(expiredAt >= expiresAt);
       assert.ok(expiredAt - expiresAt < 1000, `expiry arrived ${expiredAt - expiresAt}ms late`);
       assert.equal(calls.length, callsBeforeExpiry, 'verified expiry must need no further endpoint reads');
       await sql`UPDATE proof_rows SET value = 'expired-forbidden' WHERE id = 'one'`;
-      await deadline(500);
-      assert.ok(![expiryA, expiryB].some(state => state.updates.some(update => JSON.stringify(update.rows).includes('expired-forbidden'))));
+      await assertExpiryWithheldAfter(
+        changed(signals, /** Check that the control received the post-expiry write. */ () => received(expiryControl, 'expired-forbidden'), 'expiry control missed the later WAL write'),
+        [expiryA, expiryB].map(/** Create a retained-update check for each expired client. */ state => /** Check retained updates for the forbidden write. */ () => state.updates.some(/** Find a forbidden post-expiry update. */ update => JSON.stringify(update.rows).includes('expired-forbidden'))));
       console.log(JSON.stringify({kind: 'quiet-expiry', lateMs: expiredAt - expiresAt, a: expiryA.connection, b: expiryB.connection}));
     }
     console.log(JSON.stringify({kind: eventDriven ? 'candidate-complete' : 'baseline-complete', node: process.version, zero: zeroPackage.version, database: databaseURL.pathname,
@@ -403,14 +433,14 @@ async function main(): Promise<void> {
     throw error;
   } finally {
     try {await cleanup([
-      ...Array.from(sendBarrierWaiters, release => () => release()),
-      ...rawSockets.map(socket => () => socket.close()),
-      ...clients.map(client => () => client.close()),
-      () => stopChildren(children),
-      () => server.closeAllConnections(),
-      () => new Promise<void>(done => server.close(() => done())),
-      () => sql.end({timeout: 5}),
-      () => cacheLog.close(),
+      ...Array.from(sendBarrierWaiters, /** Wrap each barrier release for cleanup. */ release => /** Release the held send. */ () => release()),
+      ...rawSockets.map(/** Wrap each raw socket close for cleanup. */ socket => /** Close the raw socket. */ () => socket.close()),
+      ...clients.map(/** Wrap each client close for cleanup. */ client => /** Close the client. */ () => client.close()),
+      /** Stop all owned cache children. */ () => stopChildren(children),
+      /** Close active fixture server connections. */ () => server.closeAllConnections(),
+      /** Wait for the fixture server to close. */ () => new Promise<void>(/** Resolve when the fixture server closes. */ done => server.close(/** Complete the server-close wait. */ () => done())),
+      /** Close the fixture database connections. */ () => sql.end({timeout: 5}),
+      /** Close the cache log. */ () => cacheLog.close(),
     ]);} catch (error) {
       if (proofFailed) throw new AggregateError([proofError, error], 'Proof and cleanup failed');
       throw error;
@@ -418,4 +448,4 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(error => {console.error(error); process.exitCode = 1;});
+main().catch(/** Report a failed proof to the calling process. */ error => {console.error(error); process.exitCode = 1;});

@@ -24,14 +24,18 @@ export const modelGroupSchema = identitySchema.extend({
   group_id: z.string().uuid(), name: z.string(), task_version_from: z.number(), task_version_to: z.number(),
   harness_versions: z.record(z.string(), z.array(z.string())),
 });
-export const modelGroupSettingsSchema = z.object({
+/** The saved setup as the panel shows it, read with no evidence behind it. */
+export const modelGroupSummarySchema = z.object({
   settings_id: z.string().uuid().nullable().optional(),
   version: z.string(), task_ids: z.array(z.string().uuid()), groups: z.array(modelGroupSchema),
-  archived: z.boolean(), editable: z.boolean(), unavailable: z.boolean(),
+  archived: z.boolean(), editable: z.boolean(), unavailable: z.boolean(), task_count: z.number(),
+});
+export const modelGroupSettingsSchema = modelGroupSummarySchema.extend({
   tasks: z.array(z.object({ task_id: z.string().uuid(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
   task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())), models: z.array(identitySchema),
 });
 export type ModelGroup = z.infer<typeof modelGroupSchema>;
+export type ModelGroupSummary = z.infer<typeof modelGroupSummarySchema>;
 export type ModelGroupSettings = z.infer<typeof modelGroupSettingsSchema>;
 export type ModelGroupWrite = Pick<ModelGroupSettings, "version" | "task_ids" | "groups">;
 /** The audiences a model-group setup is saved under; the type and every parser read it. */
@@ -64,11 +68,19 @@ export async function fetchModelGroupSettings(ownerKind: GroupOwnerKind, ownerId
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { signal }));
 }
 
-const modelGroupDefaultSchema = z.object({ audience: modelGroupAudienceSchema.nullable() });
+/** Read the saved groups the panel lists, without the editor's choices or any evidence. */
+export async function fetchModelGroupSummary(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, signal?: AbortSignal) {
+  return modelGroupSummarySchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/summary"), { signal }));
+}
 
-/** Read which audience's saved model groups a leaderboard opens on; null opens Standard. */
+const modelGroupDefaultSchema = z.object({
+  audience: modelGroupAudienceSchema.nullable(),
+  settings_ids: z.partialRecord(modelGroupAudienceSchema, z.string().uuid()),
+});
+
+/** Read which audience's saved model groups a leaderboard opens on, null opening Standard, and each audience's saved setup. */
 export async function fetchModelGroupDefault(ownerKind: GroupOwnerKind, ownerId: string, signal?: AbortSignal) {
-  return modelGroupDefaultSchema.parse(await fetchCustomBenchmarkJson(`${GROUP_OWNERS[ownerKind].modelGroupsPath(ownerId)}/default`, { signal })).audience;
+  return modelGroupDefaultSchema.parse(await fetchCustomBenchmarkJson(`${GROUP_OWNERS[ownerKind].modelGroupsPath(ownerId)}/default`, { signal }));
 }
 
 /** Replace this setup using its optimistic version token. */

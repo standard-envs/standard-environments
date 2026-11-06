@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-review"
+  at: "2026-11-06T01:36:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read discussion, suggestion and reader state and ran 21 focused contribution and live-feedback tests plus scoped ESLint and web TypeScript."
+  details: "Preserved in-progress contribution text, corrected selection and draft-list states, and deferred hidden proposal rendering."

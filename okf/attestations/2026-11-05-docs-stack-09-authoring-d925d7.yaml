@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/docs-stack-09-authoring"
+  at: "2026-11-05T22:45:13Z"
+  kind: reread
+  status: pass
+  method: "Read the editor, recovery, client mutations, shell and reader links against this note. Forty focused web tests passed on the combined base; project tsc and changed-file eslint passed. Browser and provider flows remain unverified."

@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-contributions"
+  at: "2026-11-06T05:50:11Z"
+  kind: reread
+  status: pass
+  method: "Traced completion callbacks against passage and target changes; tested controlled pending submissions."
+  details: "A completion retains a draft retargeted while its earlier request is pending."

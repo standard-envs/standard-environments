@@ -14,8 +14,8 @@
   details: "Require durable generation and notification for external publication DDL."
 - note: "okf/runbooks/approved-database-migrations.md"
   by: "codex/polling-zero-publication"
-  at: "2026-11-06T03:31:44Z"
+  at: "2026-11-06T09:48:50Z"
   kind: reread
   status: pass
-  method: "Read only the Zero publication migration-hook and out-of-band SQL paragraphs against env.py, zero_publication.py, bootstrap.py and the generation migration. Other runbook sections were not reread."
+  method: "Read only the Zero publication migration-hook and out-of-band SQL paragraphs against env.py, zero_publication.py, bootstrap.py and the generation migration. A fresh test database upgraded through CLI revision a6d8f2c19e43 to the one publication head while preserving Docs columns and Worker, QA and CLI triggers. Other runbook sections were not reread."
   details: "Record transactional publication generations and the out-of-band DDL contract."

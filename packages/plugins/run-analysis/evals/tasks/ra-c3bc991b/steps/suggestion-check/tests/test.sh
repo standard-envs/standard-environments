@@ -25,9 +25,9 @@ fi
 [ -f "$CODEX_HOME/config.toml" ] \
   || printf 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' > "$CODEX_HOME/config.toml"
 
-# Judges run only for a report that passed the plugin's own check (finish.py scores any other 0.0
-# without a call). The evidence judge opens run files, so the run must pick an agent backend.
-if python3 -c 'import json, sys; sys.exit(0 if json.load(open("/logs/artifacts/check.json")).get("passed") else 1)' 2>/dev/null; then
+# Judges run only when there is a report (finish.py scores a trial without one 0.0, with no call).
+# The evidence judge opens run files, so the run must pick an agent backend.
+if [ -f /logs/artifacts/report/SUMMARY.md ]; then
   . /tests/judge_prelude.sh
   case "$REWARDKIT_JUDGE" in
     claude-code|codex|agy|fx) ;;

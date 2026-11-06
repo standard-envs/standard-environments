@@ -44,6 +44,9 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/src/ge_api/services/worker_wakes.py"
+  - "services/api/migrations/versions/20261105_worker_user_wakes.py"
+  - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
   - "web/src/lib/api-transport.ts"
@@ -189,15 +192,18 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
-migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
-(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
+columns gets only the insert-and-delete trigger. The standalone migration `cbcb6d8445ff`
+sends `community` from `custom_benchmarks` only for a row that is or was public
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
+migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
+worker's `users` function and update trigger described below.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
+| `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
 | `docs` | none | any signed-in viewer: publication and public contributions |
@@ -205,6 +211,19 @@ migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a r
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
+`user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
+`job_submissions`, for harbor runs only, and `run_groups`, on an update of `finished_at` or `purged_at` in the first, and
+on the second's five `LIVE_TABLES` columns: a settled group has no `run_group:` subscription, and
+a task deletion shrinks a group in a commit after its runs have gone. Run lists subscribe to it,
+and keep `job:` or `run_group:` subjects for rows still moving, so a list re-reads at most once
+per finished run plus once per move of a row it shows. A list filtered to an active status or
+sorted by status stays on `user`: a run starting adds a row to the first and reorders the second,
+which `user_runs` leaves out and a listed job cannot announce for a row off the page. `finished_at` is the last write of a run's
+end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
+only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
+it listens only while its gate is active.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
@@ -263,11 +282,52 @@ runs one heartbeat timer per process while any stream is open. A quiet stream se
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
 tab retries any subscription whose last read failed.
 
+## Worker cancellation
+
+Each worker process that serves job activities adds `ge_live_changes` to its own
+`TaskShareAuthorizationListener` after schema admission. Startup cleanup closes a
+created listener and releases the instance lock. `WorkerWakes` routes subjects without
+the SSE heartbeat. Image composition subscribes to the job and its owner's subjects before
+reading cancellation and `User.is_active`, then closes the read session before waiting.
+A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration
+`20261105_worker_user_wakes` sends `user:<id>` when `users.is_active` changes.
+
+Each Docker subprocess races completion, that cancellation wait and its deadline.
+Cancellation stops the process group during base checks, builds and certification.
+Before composition, a listener availability check defers an unstarted build without
+charging its launch attempt. Listener loss or worker shutdown during a Docker wait
+stops and reaps the subprocess. The worker locks the job and checks committed cancellation
+and owner suspension; either cancels the job and leaves the shared spec pending.
+Otherwise the charged attempt uses its normal retry budget. An exhausted attempt fails
+both the job and its build spec; the original start time is retained. Reconnection
+subscribes every channel before enabling retries to read fresh state, including changes
+committed while the listener was disconnected.
+There is no idle state timer or new reconcile in this path. Other worker waits remain
+for later work; Zero's authorization timers remain unchanged.
+
+The same worker listener also subscribes to private `ge_worker_queues` notices.
+The CLI listing consumer registers `queue:cli-model-listing` before reading its
+durable JSON requests and drains again after reconnect. Its SQL trigger notifies
+inserts, deletions and changes to `requested`, including lease claims and results.
+The browser listener does not subscribe to this channel. Only an enabled control
+worker runs listings; its original writer still checks the credential and secret
+before saving. Each batch leases at most one request per principal and waits for
+that principal's active leases to end before claiming another. Claimers lock the
+principal before taking a fresh eligibility snapshot. Empty queues wait
+for a notice, reconnect or shutdown; blocked requests wait for their principal's
+latest active lease expiry, and failed database operations back off.
+The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
+ready request into bounded failure recovery. A plain read would repeatedly schedule
+zero delay; skipping the row would wait indefinitely after an unchanged unlock,
+which emits no notice.
+
 ## Browser: one EventSource, many queries
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
-invalidates that key when one changes; falsy subjects subscribe to nothing, which is how a
+re-reads that key when one changes, through one gate per key, held only while a re-read runs or
+waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
+heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
@@ -340,27 +400,28 @@ authorization and durable evidence rules.
 
 ### Original conversion groups
 
-1. `services/api/src/ge_api/services/image_compose.py` checks its `cancelled` callback
-   every 100 ms while a build child runs. The callback in `services/worker/src/ge_worker/service.py`
-   queries `cancel_requested_at` and owner suspension on each call. A wake must still
-   check both conditions before it signals the child.
+1. `services/api/src/ge_api/services/image_compose.py` races each build child against
+   `wait_cancelled` and its deadline. The worker subscribes to job and owner subjects
+   before a short-session read of cancellation and suspension, then waits for events.
 2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
    `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
    channel-failure cancellation paths.
-3. `packages/ge-core/src/ge_core/plugin_session.py` posts `/next` every 2 s while a
-   Task QA turn runs and while it waits idle. `services/api/src/ge_api/routers/task_qa.py`
-   returns `idle` immediately when no turn is queued. The browser event stream does
-   not carry runtime commands. An authenticated command stream must wake idle work
-   and running Stop requests; `/next` stays a short claim/replay after an actionable
-   event, preserving generation, credential, lifetime and usage fences.
+3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
+   Stop requests through the authenticated runtime command stream; `/next` is a short
+   claim/replay after an actionable event. Generation, credential, lifetime and usage
+   fences apply across Claude, Codex and Antigravity. Command wire keepalives read no
+   database state. Already-running older runtimes retain their two-second calls until
+   their current execution ends; browser stream reads remain a separate owner below.
 4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
    database every 2 s until endpoint use ends or its 900 s deadline expires.
-5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
-   every request and waits 5 s when it finds no work or a database error. Queue inserts
-   and the shared recovery pass must wake the consumer without a timer per request.
+5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
+   on startup and reconnect, then waits for committed queue changes or the earliest
+   retry or lease deadline. Database failures use bounded backoff.
 6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
    image and image-publication state remains pending; job status and cancellation reads
-   are also repeated by worker activities. CLI model listing has its own 30 s schedule.
+   are also repeated by other worker activities. Image-build cancellation now waits on
+   subject events. CLI model listing drains on committed queue notices and reconnect,
+   with actual lease deadlines and failure backoff in place of its former schedule.
    Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
    through the durable awaiter; the remaining waiters still need conversion.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
@@ -513,4 +574,4 @@ or public contribution commits. Private draft writes notify `docs_drafts`, admit
 only for Admin and Dev operators, with event-driven revalidation for open subscriptions.
 Comment events follow their stored, immutable
 audience, so publication does not expose a draft-created thread. Both subjects reuse
-the tab's existing SSE stream; this foundation adds no docs reader or API.
+the tab's existing SSE stream. The page API is now available; the reader is a later layer.

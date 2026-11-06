@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-integration"
+  at: "2026-11-06T00:02:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged discussions, image handling, content models and their focused tests; verified 36 content and comment tests, Ruff, mypy and OpenAPI check."
+  details: "Preserved both architecture notes and aligned the comment validator return annotation with its renamed model."

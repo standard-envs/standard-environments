@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
 import { StateChip } from "@/components/state-chip";
@@ -84,9 +84,9 @@ export function TaskRowActions({
 }) {
   return (
     <span className="flex gap-1.5">
-      <Link href={taskPageHref(task.id)}>
+      <RowLink href={taskPageHref(task.id)}>
         <Button size="sm">Open</Button>
-      </Link>
+      </RowLink>
       {canFork ? (
         <Button
           size="sm"
@@ -200,7 +200,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         onChange={() => selection.onToggle(task.id)}
                       />
                     ) : null}
-                    <Link href={taskPageHref(task.id)} className="block">
+                    <RowLink href={taskPageHref(task.id)} className="block">
                       <span className="font-mono text-[12px] text-faint">{task.org}/</span>
                       <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
                       <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>
@@ -213,7 +213,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                           </Chip>
                         ) : null}
                       </div>
-                    </Link>
+                    </RowLink>
                   </div>
                 </td>
                 {columns.map((column) => (

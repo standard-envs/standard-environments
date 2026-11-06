@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-api-followup"
+  at: "2026-11-06T05:16:47Z"
+  kind: reread
+  status: pass
+  method: "Read the reply audience guard, parent inheritance and focused red/green API cases; no browser or production claim."
+  details: "Reject explicitly mismatched reply audiences without persisting replies."

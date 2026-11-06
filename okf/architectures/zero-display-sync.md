@@ -73,10 +73,27 @@ row but cannot cut it (two sort keys, a column with no stored order), `useRestFo
 re-reads the REST page each time that row changes. On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
 named revision's page is not re-read,
-since the row is the current revision's. Each later change of the shown page (a new Zero row, a REST
+since the row is the current revision's. Model groups opens with no settings read: `/default`
+names each audience's saved setup (`settings_ids`), so the page subscribes at once, and
+`/summary` carries the saved groups, the visible task count and `settings_id`, which names a first
+save `/default` predates. Analyze reads the same `/summary`, which loads no run or slot rows:
+`visible_benchmark_group_tasks` names the tasks that ran with a subquery, on every path that calls
+it. With no setup there is no page read and no subscription, and the REST page stays off until
+the setup is known, because a disabled Zero read reports `fallbackReady`. A saved setup holding no
+groups keeps no stored row (`store_model_setup` drops it) and reads no page, but stays subscribed:
+the first row arriving means another editor added a group, so the panel re-reads `/summary`. `/settings`, the only one of these that reads the evidence, runs
+once when the editor opens, and the editor mounts on an answer newer than the click; while that
+read runs or after it fails the panel offers Close, because the panel toggle is disabled while a
+draft is open. As Standard's
+editor does, an edit or a duplicate takes its group from that answer by `group_id`, because the answer
+carries the save token. A group the answer no longer holds is reported as removed and `/summary` is
+read again, while an open draft keeps its group and token until its save reports the conflict. Each later
+change of the shown page (a new Zero row, a REST
 answer, or a refused REST read, which is how a hidden saved task arrives once Zero drops
-the row) reads the saved setup again, as the Standard group bar re-reads its groups summary,
-so another editor's save reaches the management panel; the first is the page arriving and reads nothing. A share or role change writes nothing: the next query
+the row) re-reads `/summary` and marks `/settings` stale, as the Standard group bar re-reads its
+groups summary, so another editor's save reaches the management panel. The first is the page
+arriving, and the stored row taking over from REST's answer is the same page unless it was computed
+after `/summary` was read, so neither reads anything then. A share or role change writes nothing: the next query
 transformation rechecks access and removes the row from a reader who lost it.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
@@ -158,7 +175,8 @@ The isolated `services/zero/proof/auth-events.ts` experiment (2026-11-05) applie
 source-hash-checked `proof/auth-events-patch.ts` patch to Zero 1.11.1 in its own
 worktree; the production image copies only `src`. The patcher rejects roots outside
 `.worktrees` before writing; proof cleanup attempts every owned resource and reports
-close failures. Its access transaction
+close failures. An installation carrying an earlier patch must be restored with
+`npm ci` before applying a newer one. Its access transaction
 bumps a published fixture revision. The cache compares revisions from the old and
 new SQLite snapshots before delivering any data changes, clears cached permission
 filters and runs connection validation plus full retransforms under its existing
@@ -169,22 +187,30 @@ Two fixed-token clients on Node 24.22.1 and native Postgres 18.6 made 12 actual
 authorization calls per quiet 16-second baseline window and zero in each of three
 patched windows, with equal data. A normal comparison requires windows and
 successful baseline reads from each client. Same-transaction revoke/write, user disable,
-outage recovery, principal mismatch and cache restart catch-up passed. Quiet
-expiry with the permission endpoint down reached both clients after 3 ms with no
-additional authorization calls or later data delivery.
+outage recovery, principal mismatch and cache restart catch-up passed. The expiry
+proof waits for an allowed control to receive a later write before checking the
+expired clients. Valid fixture tokens with missing, unsafe or past server expiry
+metadata must receive the deadline guard's rejection and no row.
 
-Two independent raw sockets in one client group also passed: the selected
-background socket expired in its deadline's millisecond while its valid peer
+Two independent raw sockets in one client group also passed: the error frame
+arrived 0 ms after expiry in one run and 103 ms after expiry in a later barrier run;
+those runs did not timestamp socket closure. A later run observed the close event
+101 ms after expiry. The proof accepts a close from 0 to less than 1000 ms after
+expiry; its valid peer
 received a later write without another authorization call. Revocation delivered
 a row deletion and withheld later writes; disabling the user closed that peer.
-The raw clients validate text frames against the pinned downstream schema, decode
-pokes with `PokeHandler`, and never refresh auth or reconnect.
+The proof waits for an allowed user in a separate group to receive each later
+write before checking the denied wire. The raw clients validate text frames
+against the pinned downstream schema, decode pokes with `PokeHandler`, and never
+refresh auth or reconnect.
 
 The busy-lock case pauses both outgoing sends before the deadline check while a
 real ViewSyncer operation holds its lock, queues another WAL write and releases
 after token expiry. The expired socket must receive neither write while its
 valid peer receives both. Assertions retain raw wire bytes as well as decoded
-pokes because disconnect clears `PokeHandler` buffers. This loopback barrier
+pokes because disconnect clears `PokeHandler` buffers. The proof waits for the
+expired socket to close before checking its wire, and requires the later disabled
+socket to be open before disablement and closed before its own expiry. This barrier
 belongs only to the proof. The warm fixed-token fixture fails if setup misses
 its verified deadline; it does not promise acceptance under arbitrary host load.
 

@@ -73,9 +73,12 @@ five-second maintenance schedule and requires successful authorization reads for
 both clients in each window. The second applies `proof/auth-events-patch.ts`
 to this worktree's installed package, verifies every source hash before writing,
 and runs the same windows plus revocation, outage, reconnect and expiry cases.
+It also checks that missing, unsafe or past server expiry metadata rejects a
+valid fixture token before any row is delivered.
 It refuses roots outside `.worktrees`, other package versions, modified source and
 shared dependencies. Cleanup attempts each owned resource even if a close fails.
-`npm ci` restores the original package. The probe's schema has a separate
+`npm ci` restores the original package; run it before applying a newer proof patch
+to an installation carrying an earlier patch. The probe's schema has a separate
 TypeScript project because the application declares its production schema as
 Zero's default type: `node node_modules/typescript/bin/tsc -p proof/tsconfig.json`.
 For the focused raw-socket case only, set `GE_ZERO_EVENT_PROOF=1`,
@@ -96,12 +99,15 @@ with the same rows. Two clients used fixed tokens and never refreshed them.
 Same-transaction revocation and data writes, user disablement, endpoint outages,
 principal mismatch and restart catch-up passed. With the endpoint down and no
 writes, both connections entered `needs-auth` 3 ms after expiry without another
-authorization request; a subsequent data write reached neither client.
+authorization request. A later write was not seen within 500 ms; that run did not
+confirm WAL delivery. The current proof waits for a separate allowed control.
 
 A separate raw-WebSocket case placed two sockets in one client group, with
-different fixed expiry times and independent message records. The server closed
-the selected background socket in its expiry's millisecond and kept its valid
-peer open. A later write reached only that peer, without another authorization
+different fixed expiry times and independent message records. Earlier runs observed
+an error frame 0 ms and 103 ms after expiry; they did not timestamp socket closure.
+The later close-timestamp run observed closure 101 ms after expiry. The proof accepts
+a close from 0 to less than 1000 ms after expiry and requires its valid peer to stay
+open. A later write reached only that peer, without another authorization
 read. Grant removal delivered a decoded row deletion; later writes while denied
 delivered no row, and disabling the user closed the remaining socket. These
 clients used Zero's pinned `PokeHandler` to decode frames and had no auth refresh

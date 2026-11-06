@@ -91,6 +91,7 @@ class TaskShareAuthorizationListener:
         cloud_sql_impersonate: str = "",
         channels: Mapping[str, Callable[[Any, int, str, str], None]] | None = None,
         on_reconnect: Sequence[Callable[[], None]] = (),
+        on_disconnect: Sequence[Callable[[], None]] = (),
     ) -> None:
         """Keep the connection settings, each extra channel's callback, and what runs
         after a reconnect, when notices sent during the gap are lost."""
@@ -103,13 +104,20 @@ class TaskShareAuthorizationListener:
             **(channels or {}),
         }
         self._on_reconnect = tuple(on_reconnect)
+        self._on_disconnect = tuple(on_disconnect)
         self._connection: asyncpg.Connection | None = None
         self._connection_lock = asyncio.Lock()
         self._connection_terminated_event = asyncio.Event()
         self._supervisor_task: asyncio.Task[None] | None = None
         self.closed = False
 
+    @property
+    def connected(self) -> bool:
+        """Whether every configured channel has an active LISTEN connection."""
+        return self._connection is not None and not self._connection.is_closed()
+
     async def start(self) -> None:
+        """Subscribe now and retry failed connections with failure-only backoff."""
         if self._supervisor_task is not None and not self._supervisor_task.done():
             return
         await self._connect()
@@ -157,18 +165,20 @@ class TaskShareAuthorizationListener:
                 if connection is not None:
                     await connection.close()
                 logger.warning(
-                    "task-share invalidation listener unavailable; "
-                    "retaining TTL fallback",
+                    "PostgreSQL notification listener unavailable; retrying connection",
                     exc_info=True,
                 )
                 return False
             return True
 
     def _connection_terminated(self, connection: asyncpg.Connection) -> None:
+        """Clear the active connection and notify its disconnect subscribers."""
         if connection is not self._connection:
             return
         self._connection = None
         self._connection_terminated_event.set()
+        for disconnected in self._on_disconnect:
+            disconnected()
 
     async def _supervise(self) -> None:
         attempt = 0
@@ -219,6 +229,8 @@ class TaskShareAuthorizationListener:
     async def close(self) -> None:
         """Stop the supervisor, leave every channel and close the connection."""
         self.closed = True
+        for disconnected in self._on_disconnect:
+            disconnected()
         supervisor_task = self._supervisor_task
         self._supervisor_task = None
         if supervisor_task is not None:

@@ -41,6 +41,7 @@ class ClaudeConversation:
         self.tools: dict[str, dict[str, Any]] = {}
         self.interrupted = False
         self.active = False
+        self.turn_ready = asyncio.Event()
         self.effort: str | None = None
         self.tool_tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -162,6 +163,11 @@ class ClaudeConversation:
                     if cancelled := self.tool_tasks.get(event.get("request_id")):
                         cancelled.cancel()
                 else:
+                    if event.get("type") == "result" and event.get("session_id") in (
+                        None,
+                        self.thread_id,
+                    ):
+                        self.active = False
                     await self.events.put(event)
         finally:
             for future in self.pending.values():
@@ -255,6 +261,7 @@ class ClaudeConversation:
                 "parent_tool_use_id": None,
             }
         )
+        self.turn_ready.set()
         try:
             while True:
                 event = await self.events.get()
@@ -319,6 +326,7 @@ class ClaudeConversation:
                     }
                     return
         finally:
+            self.turn_ready.clear()
             self.active = False
             await self._cancel_tools()
 

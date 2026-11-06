@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-contributions"
+  at: "2026-11-06T03:13:10Z"
+  kind: reread
+  status: pass
+  method: "Read contribution interface and verified resolved-thread and placement regressions."
+  details: "Resolved discussions hide replies; proposal cards expose slug, parent and position before review."

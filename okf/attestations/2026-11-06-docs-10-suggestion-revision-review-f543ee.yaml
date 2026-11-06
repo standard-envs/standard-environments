@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-contributions"
+  at: "2026-11-06T03:39:55Z"
+  kind: reread
+  status: pass
+  method: "Read suggestion revision handling and tested a publication change during editing."
+  details: "Unfinished suggestions retain their base until the contributor explicitly reviews the newer revision."

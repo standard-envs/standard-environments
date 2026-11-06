@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-public-proposals"
+  at: "2026-11-06T02:11:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read slug history, image authorization and proposal admission; reproduced both admission defects, then ran 72 proposal/page tests and scoped Ruff/mypy/OpenAPI."
+  details: "Public proposal images require a current published reference without granting access by guessed hash; private drafts and unpublish revocation remain intact."

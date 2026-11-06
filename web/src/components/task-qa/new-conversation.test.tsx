@@ -6,7 +6,7 @@ import * as qa from "@/data/task-qa-client";
 import * as modelGroups from "@/data/leaderboard-model-groups";
 
 vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(),
-  fetchModelGroupDefault: vi.fn(async () => null) }));
+  fetchModelGroupDefault: vi.fn(async () => ({ audience: null, settings_ids: {} })) }));
 
 let row: qa.QaSession;
 
@@ -72,7 +72,7 @@ it("starts a refinement from an issue on its frozen evidence, in Refine skills, 
 /** New waits for the grouping the chat starts from, so a saved Model groups setup is not read as Standard. */
 it("holds New until the opening grouping resolves, then starts from the model groups", async () => {
   serveBenchmark(async () => { throw new Error("no handoff"); });
-  let open!: (audience: "custom") => void;
+  let open!: (opening: { audience: "custom"; settings_ids: object }) => void;
   vi.mocked(modelGroups.fetchModelGroupDefault).mockReturnValueOnce(new Promise((done) => { open = done; }));
   const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/evidence-choices") ? { groups: [
@@ -85,7 +85,7 @@ it("holds New until the opening grouping resolves, then starts from the model gr
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await screen.findByRole("option", { name: "Question" });
   expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
-  open("custom");
+  open({ audience: "custom", settings_ids: {} });
   await waitFor(() => expect(screen.getByRole("button", { name: "New" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "New" }));
   await waitFor(() => expect(created()).toHaveLength(1));

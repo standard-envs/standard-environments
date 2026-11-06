@@ -10,7 +10,8 @@ import postgres from 'postgres';
 import {cleanup} from '../proof/auth-events-cleanup.ts';
 import {stopChildren} from '../src/processes.ts';
 
-test('cleanup attempts every resource and retains multiple close failures', async () => {
+/** Verify cleanup continues after resource failures. */
+async function verifyCleanup() {
   const cache = join(homedir(), '.cache/ge-zero-events-proof');
   await mkdir(cache, {recursive: true});
   const directory = await mkdtemp(join(cache, 'cleanup-'));
@@ -28,14 +29,14 @@ test('cleanup attempts every resource and retains multiple close failures', asyn
     let failure: unknown;
     try {
       await cleanup([
-        async () => {attempts.push('client'); throw first;},
-        () => {attempts.push('peer');},
-        () => stopChildren([child]),
-        () => server.closeAllConnections(),
-        () => new Promise<void>(done => server.close(() => done())),
-        async () => {attempts.push('other'); throw second;},
-        async () => {await sql.end({timeout: 5}); attempts.push('sql');},
-        () => log.close(),
+        /** Record the first failing client cleanup. */ async () => {attempts.push('client'); throw first;},
+        /** Record the peer cleanup. */ () => {attempts.push('peer');},
+        /** Stop the fixture child. */ () => stopChildren([child]),
+        /** Close active server connections. */ () => server.closeAllConnections(),
+        /** Wait for the fixture server to close. */ () => new Promise<void>(/** Resolve when the server closes. */ done => server.close(/** Complete the server-close wait. */ () => done())),
+        /** Record the second cleanup failure. */ async () => {attempts.push('other'); throw second;},
+        /** Close and record the database cleanup. */ async () => {await sql.end({timeout: 5}); attempts.push('sql');},
+        /** Close the fixture log. */ () => log.close(),
       ]);
     } catch (error) {failure = error;}
     assert.deepEqual(attempts, ['client', 'peer', 'other', 'sql']);
@@ -47,10 +48,11 @@ test('cleanup attempts every resource and retains multiple close failures', asyn
   } finally {
     await Promise.allSettled([
       stopChildren([child]),
-      new Promise<void>(done => server.close(() => done())),
+      new Promise<void>(/** Resolve when the fixture server closes. */ done => server.close(/** Complete the server-close wait. */ () => done())),
       sql.end({timeout: 5}),
       log.close(),
     ]);
     await rm(directory, {recursive: true, force: true});
   }
-});
+}
+test('cleanup attempts every resource and retains multiple close failures', verifyCleanup);
