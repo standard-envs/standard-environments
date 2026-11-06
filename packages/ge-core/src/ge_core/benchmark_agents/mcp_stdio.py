@@ -645,11 +645,12 @@ def _start(config_path: Path, socket_path: Path, status_path: Path) -> int:
         if notice != b"E" or category not in SAFE_ERRORS:
             category = "helper_lifecycle_failure"
         if notice != b"E" and process.poll() is None:
-            try:
+            # macOS can reject a signal while the owned child is becoming a zombie.
+            # The failure response leaves the identity receipt for caller cleanup.
+            with contextlib.suppress(PermissionError):
                 _signal_group(process.pid, signal.SIGTERM)
-            except PermissionError:
-                if process.poll() is None:
-                    raise
+        # POSIX wait(timeout) polls; this short-lived command uses a blocking waiter.
+        # The daemon ends with the command even if the child stays alive.
         waiter = threading.Thread(target=process.wait, daemon=True)
         with contextlib.suppress(RuntimeError):
             waiter.start()
@@ -752,6 +753,13 @@ def _owned_session_pidfds(pid: int, identity: Any) -> list[int]:
     return []
 
 
+def _pidfd_exited(descriptor: int) -> bool:
+    """Check the identity-fenced Linux exit notification without PID reuse."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(descriptor, selectors.EVENT_READ)
+        return bool(selector.select(0))
+
+
 def _terminate_status(status_path: Path) -> None:
     try:
         status = json.loads(status_path.read_text(encoding="utf-8"))
@@ -804,15 +812,20 @@ def _terminate_status(status_path: Path) -> None:
                 pids = [owned_pid for owned_pid in pids if owned_pid != pid]
             else:
                 descriptors.append(descriptor)
-                with contextlib.suppress(ProcessLookupError):
-                    _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline:
-                    current = json.loads(status_path.read_text(encoding="utf-8"))
-                    if current.get("stopped") is True:
-                        return
-                    time.sleep(0.01)
-                raise TransportFailure("helper_lifecycle_failure")
+                if not _pidfd_exited(descriptor):
+                    with contextlib.suppress(ProcessLookupError):
+                        _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        current = json.loads(status_path.read_text(encoding="utf-8"))
+                        if current.get("stopped") is True:
+                            return
+                        time.sleep(0.01)
+                    if not _pidfd_exited(descriptor):
+                        raise TransportFailure("helper_lifecycle_failure")
+                descriptors.remove(descriptor)
+                os.close(descriptor)
+                pids = [owned_pid for owned_pid in pids if owned_pid != pid]
         for owned_pid in pids:
             descriptors.extend(
                 _owned_session_pidfds(owned_pid, identities.get(str(owned_pid)))

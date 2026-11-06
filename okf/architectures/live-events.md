@@ -557,9 +557,9 @@ authorization and durable evidence rules.
   status; the starter waits on the pipe or its deadline and reads the receipt once.
   EOF reports startup failure, and a lost starter closes the helper's ready socket.
   The private status file remains the ownership and cleanup receipt. If the starting
-  helper is confirmed absent by pidfd, cleanup uses recorded server identities to fence signals;
-  a live mismatched helper identity is refused. The separate stop-during-startup path
-  still rereads that file every 10 ms and remains pending.
+  helper is absent or its identity-matched pidfd signals exit, cleanup uses recorded
+  server identities to fence signals; a live mismatched helper identity is refused.
+  The separate stop-during-startup path still rereads that file every 10 ms and remains pending.
 
 ### Test polling families
 

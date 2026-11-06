@@ -63,8 +63,16 @@ def test_start_waits_for_ready_event_without_repeated_reads(
     release = threading.Event()
     calls = []
     reads = []
+    processes = []
     real_sleep = time.sleep
     real_exists, real_read = Path.exists, Path.read_text
+    real_popen = subprocess.Popen
+
+    def spawn(*args, **kwargs):
+        """Retain the exact helper process for its final shutdown."""
+        process = real_popen(*args, **kwargs)
+        processes.append(process)
+        return process
 
     def count_sleep(delay):
         """Record parent startup sleeps without changing their behavior."""
@@ -93,6 +101,7 @@ def test_start_waits_for_ready_event_without_repeated_reads(
     thread = threading.Thread(target=open_gate, daemon=True)
     thread.start()
     monkeypatch.setattr(helper.time, "sleep", count_sleep)
+    monkeypatch.setattr(helper.subprocess, "Popen", spawn)
     monkeypatch.setattr(Path, "exists", exists)
     monkeypatch.setattr(Path, "read_text", read)
     timer = threading.Timer(0.2, release.set)
@@ -133,7 +142,18 @@ def test_start_waits_for_ready_event_without_repeated_reads(
         thread.join(4)
         if socket.exists():
             asyncio.run(helper._socket_request(socket, json.dumps({"op": "close"})))
-        directory.cleanup()
+        try:
+            if processes:
+                waiter = threading.Thread(target=processes[0].wait, daemon=True)
+                waiter.start()
+                waiter.join(5)
+                if waiter.is_alive():
+                    processes[0].kill()
+                    waiter.join(5)
+                    pytest.fail("helper did not exit after close")
+                assert processes[0].returncode is not None
+        finally:
+            directory.cleanup()
 
 
 @pytest.mark.parametrize(
@@ -241,6 +261,36 @@ def test_start_timeout_signals_child_group(tmp_path, monkeypatch, helper, capsys
     )
     assert helper._start(config, tmp_path / "socket", tmp_path / "status") == 1
     assert signals == [(12345, helper.signal.SIGTERM)]
+    assert json.loads(capsys.readouterr().out)["error"] == "helper_lifecycle_failure"
+
+
+def test_early_eof_signal_permission_race_still_reports_failure(
+    tmp_path, monkeypatch, helper, capsys
+):
+    """An exiting child can reject a group signal before poll observes exit."""
+    config = tmp_path / "config"
+    config.write_text(json.dumps({"timeout_sec": 1}))
+
+    class Process:
+        """Stand in for an exiting but not yet reaped startup helper."""
+
+        pid = 12345
+
+        def poll(self):
+            """The exit has not yet become visible to waitpid."""
+            return None
+
+        def wait(self):
+            """Reap after the signal attempt."""
+            return 1
+
+    def denied(pid, sig):
+        """Simulate the macOS exiting-group response."""
+        raise PermissionError
+
+    monkeypatch.setattr(helper.subprocess, "Popen", lambda *args, **kwargs: Process())
+    monkeypatch.setattr(helper, "_signal_group", denied)
+    assert helper._start(config, tmp_path / "socket", tmp_path / "status") == 1
     assert json.loads(capsys.readouterr().out)["error"] == "helper_lifecycle_failure"
 
 
@@ -468,3 +518,114 @@ def test_starting_helper_with_reused_pid_refuses_cleanup(tmp_path, monkeypatch, 
         os.close(write_fd)
         with contextlib.suppress(OSError):
             os.close(descriptor)
+
+
+@pytest.mark.parametrize("exit_after_signal", [False, True])
+def test_exited_starting_helper_cleans_recorded_servers(
+    tmp_path, monkeypatch, helper, exit_after_signal
+):
+    """An exited pidfd permits cleanup whether exit precedes or follows TERM."""
+    owner = {"boot_id": "boot", "start_time": "1", "session": "100"}
+    child = {"boot_id": "boot", "start_time": "2", "session": "200"}
+    status = tmp_path / "status"
+    status.write_text(
+        json.dumps(
+            {
+                "ready": False,
+                "starting": True,
+                "pid": 100,
+                "children": [200],
+                "process_identities": {"100": owner, "200": child},
+            }
+        )
+    )
+    owner_fd, owner_writer = os.pipe()
+    child_fd, child_writer = os.pipe()
+    if not exit_after_signal:
+        os.close(owner_writer)
+        owner_writer = None
+    calls = []
+    ticks = iter([0.0, 3.0])
+
+    def pidfd_call(name, descriptor, sig):
+        """Record signals and simulate the helper exiting on TERM."""
+        nonlocal owner_writer
+        calls.append((name, descriptor, sig))
+        if descriptor == owner_fd and owner_writer is not None:
+            os.close(owner_writer)
+            owner_writer = None
+
+    monkeypatch.setattr(
+        helper, "_process_identity", lambda pid: {100: owner, 200: child}.get(pid)
+    )
+    monkeypatch.setattr(helper, "_owned_pidfd", lambda pid, identity: owner_fd)
+    monkeypatch.setattr(
+        helper,
+        "_owned_session_pidfds",
+        lambda pid, identity: (
+            [child_fd]
+            if (pid, identity) == (200, child)
+            else pytest.fail("unowned session")
+        ),
+    )
+    monkeypatch.setattr(helper, "_pidfd_call", pidfd_call)
+    monkeypatch.setattr(helper.time, "monotonic", lambda: next(ticks, 3.0))
+    try:
+        helper._terminate_status(status)
+        assert [(fd, sig) for _, fd, sig in calls if fd == child_fd] == [
+            (child_fd, helper.signal.SIGTERM),
+            (child_fd, helper.signal.SIGKILL),
+        ]
+        owner_signals = [sig for _, fd, sig in calls if fd == owner_fd]
+        assert owner_signals == ([helper.signal.SIGTERM] if exit_after_signal else [])
+    finally:
+        if owner_writer is not None:
+            os.close(owner_writer)
+        os.close(child_writer)
+        for fd in (owner_fd, child_fd):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def test_live_starting_helper_timeout_refuses_server_signals(
+    tmp_path, monkeypatch, helper
+):
+    """A still-live helper retains ownership when the stop deadline expires."""
+    owner = {"boot_id": "boot", "start_time": "1", "session": "100"}
+    child = {"boot_id": "boot", "start_time": "2", "session": "200"}
+    status = tmp_path / "status"
+    status.write_text(
+        json.dumps(
+            {
+                "ready": False,
+                "starting": True,
+                "pid": 100,
+                "children": [200],
+                "process_identities": {"100": owner, "200": child},
+            }
+        )
+    )
+    owner_fd, owner_writer = os.pipe()
+    calls = []
+    ticks = iter([0.0, 3.0])
+    monkeypatch.setattr(
+        helper, "_process_identity", lambda pid: {100: owner, 200: child}.get(pid)
+    )
+    monkeypatch.setattr(helper, "_owned_pidfd", lambda pid, identity: owner_fd)
+    monkeypatch.setattr(
+        helper,
+        "_owned_session_pidfds",
+        lambda *args: pytest.fail("live helper owns servers"),
+    )
+    monkeypatch.setattr(
+        helper, "_pidfd_call", lambda name, fd, sig: calls.append((name, fd, sig))
+    )
+    monkeypatch.setattr(helper.time, "monotonic", lambda: next(ticks, 3.0))
+    try:
+        with pytest.raises(helper.TransportFailure, match="helper_lifecycle_failure"):
+            helper._terminate_status(status)
+        assert calls == [("pidfd_send_signal", owner_fd, helper.signal.SIGTERM)]
+    finally:
+        os.close(owner_writer)
+        with contextlib.suppress(OSError):
+            os.close(owner_fd)
