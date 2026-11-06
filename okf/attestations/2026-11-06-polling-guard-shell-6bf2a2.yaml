@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard-shell"
+  at: "2026-11-06T09:30:32Z"
+  kind: reread
+  status: pass
+  method: "Read the entire polling-policy runbook against the Python, JavaScript, Astro and Shell inventory interfaces, indexed-file selection, ledger checks and the configuration-stage boundary. Reviewed all 14 historical shell rows against the 6238 main sources; 11 remain in this scope, YAML is deferred and the old hook wait is gone. No deployment or running polling behavior is attested."

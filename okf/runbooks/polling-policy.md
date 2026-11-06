@@ -1,7 +1,7 @@
 ---
 type: runbook
-title: "Python and JavaScript polling inventories"
-description: "Review recurring Python, JavaScript, TypeScript and Astro waits."
+title: "Source polling inventories"
+description: "Review recurring Python, JavaScript, TypeScript, Astro and shell waits."
 resource: "scripts/polling_policy.py"
 tags: [runbook, testing, polling]
 sources:
@@ -10,6 +10,8 @@ sources:
   - "scripts/polling_guard/common.py"
   - "scripts/polling_guard/python.py"
   - "scripts/polling_guard/javascript.py"
+  - "scripts/polling_guard/shell.py"
+  - "cli/tests/test_polling_guard_shell.py"
   - "cli/tests/test_polling_guard_javascript.py"
   - "cli/tests/test_polling_guard_python.py"
   - "cli/tests/test_polling_guard_contract.py"
@@ -23,8 +25,8 @@ Omit `--inventory` to compare the selected language with the ledger. The explici
 language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
 
-Automatic pre-push enforcement, shell and deployment configuration remain pending. Python string literals are collected with their
-owner for a later shell scanner; docstrings are excluded. A matching row does not
+Automatic pre-push enforcement and deployment configuration remain pending. The Shell
+scanner checks Python string literals under their owner; docstrings are excluded. A matching row does not
 approve an outstanding polling implementation. Reasons identify removal debt,
 retry, expiry, resource sampling, event batching, security or blocking work.
 
@@ -40,5 +42,14 @@ enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
 comments. Deferred callbacks do not inherit the loop that registers them; Promise
-executors run immediately. Embedded shell literals and environment settings remain
-outside this stage, including production Zero authorization configuration.
+executors run immediately. Environment settings remain outside this stage, including production Zero
+authorization configuration.
+
+`--language shell` selects shell loops in shell scripts, extensionless shell hooks,
+Makefiles and shell-form Docker RUN/CMD/ENTRYPOINT instructions. It also selects
+non-docstring Python literals with their function owner and JavaScript template
+literals with an embedded-shell owner, excluding comments and Astro HTML text.
+Python/JavaScript language selections keep their own syntax candidates separate.
+Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
+command substitutions retain their executable loops. Decoded TOML/YAML commands
+and deployment schedules arrive with the configuration stage.

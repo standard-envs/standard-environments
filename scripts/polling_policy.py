@@ -19,10 +19,15 @@ from scripts.polling_guard.javascript import (  # noqa: E402
     scan_javascript,
 )
 from scripts.polling_guard.python import scan_python  # noqa: E402
+from scripts.polling_guard.shell import scan_shell  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "scripts/polling_policy.json"
-LANGUAGE_SUFFIXES = {"python": {".py"}, "javascript": JAVASCRIPT_SUFFIXES | {".astro"}}
+LANGUAGE_SUFFIXES = {
+    "python": {".py"},
+    "javascript": JAVASCRIPT_SUFFIXES | {".astro"},
+    "shell": JAVASCRIPT_SUFFIXES | {".py", ".astro", ".sh", ".Dockerfile", ""},
+}
 CATEGORIES = {
     "outstanding",
     "retry",
@@ -63,7 +68,12 @@ def inventory(root: Path, *, language: str = "python") -> Counter[Site]:
     """Count candidates in the explicitly selected language."""
     sites: Counter[Site] = Counter()
     for path in tracked_sources(root, language=language):
-        sites.update(scan_source(path, (root / path).read_text()))
+        source = (root / path).read_text()
+        sites.update(
+            scan_shell(path, source)
+            if language == "shell"
+            else scan_source(path, source)
+        )
     return sites
 
 
@@ -92,13 +102,14 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
             )
             or not runtime_source(site.path)
             or any(char in site.path for char in "*?[")
-            or site.kind == "shell-loop-sleep"
         ):
             raise ValueError(
                 f"policy paths must name a supported runtime file: {site.path}"
             )
         seen.add(site)
-        if Path(site.path).suffix in LANGUAGE_SUFFIXES[language]:
+        if (site.kind == "shell-loop-sleep") == (language == "shell") and Path(
+            site.path
+        ).suffix in LANGUAGE_SUFFIXES[language]:
             rows[site] = row["count"]
     return rows
 
