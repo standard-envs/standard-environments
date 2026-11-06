@@ -409,3 +409,174 @@ def test_embedded_shell_and_environment_settings_remain_deferred():
         "const ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS = 300;"
     )
     assert not javascript.scan_javascript("scripts/example.ts", source)
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        ("function f() { return /setInterval(read, 1)/.test(x); }", {}),
+        (
+            "test(/setInterval(read, 1)/); setInterval(read, 1);",
+            {("<module>", "interval"): 1},
+        ),
+        (
+            "const x = total / count; setInterval(read, 1);",
+            {("<module>", "interval"): 1},
+        ),
+        (
+            "while (pending()) { new Promise<void>((r) => setTimeout(r, 1)); }",
+            {("<module>", "loop-timeout"): 1},
+        ),
+        (
+            "while (pending()) { new Promise<void>(function(r) "
+            "{ setTimeout(r, 1); }); }",
+            {("<module>", "loop-timeout"): 1},
+        ),
+        (
+            "const poll = () => (\n setTimeout(poll, 1)\n);",
+            {("poll", "recursive-timeout"): 1},
+        ),
+        ("while (await sleep(1)) { read(); }", {("<module>", "loop-sleep"): 1}),
+        (
+            "for (init(); pending(); await sleep(1)) { read(); }",
+            {("<module>", "loop-sleep"): 1},
+        ),
+        ("for (await sleep(1); pending(); update()) { read(); }", {}),
+        ("for (const x of await sleep(1)) { read(); }", {}),
+        (
+            "while (pending()) { (function wait() { setTimeout(read, 1); })(); }",
+            {("wait", "loop-timeout"): 1},
+        ),
+        (
+            "while (pending()) { (async () => { setTimeout(read, 1); })(); }",
+            {("<module>", "loop-timeout"): 1},
+        ),
+        ("const help = <p>setInterval(read, 1) refetchInterval: 1000</p>;", {}),
+        (
+            "const help = <p>text {setInterval(read, 1)}</p>;",
+            {("<module>", "interval"): 1},
+        ),
+        (
+            "function first() { return {refetchInterval: 1000}; }",
+            {("first", "refetch-interval"): 1},
+        ),
+        (
+            "while (pending()) [1, 2].forEach(() => setTimeout(read, 1));",
+            {("<module>", "loop-timeout"): 1},
+        ),
+        ("while (pending()) items.map(() => setTimeout(read, 1));", {}),
+        (
+            "const refetchInterval = 1000; useQuery({refetchInterval});",
+            {("<module>", "refetch-interval"): 1},
+        ),
+        ("const refetchInterval = false; useQuery({refetchInterval});", {}),
+        ("function poll(poll) { setTimeout(poll, 1); }", {}),
+        ("function setInterval(callback, delay) { callback(); }", {}),
+        ("class Clock { setInterval(callback, delay) { callback(); } }", {}),
+        ("do await sleep(1); while (pending());", {("<module>", "loop-sleep"): 1}),
+        (
+            "class Client { poll<T>(state: T) "
+            "{ setTimeout(() => this.poll(state), 1); } }",
+            {("poll", "recursive-timeout"): 1},
+        ),
+    ],
+)
+def test_reviewed_javascript_syntax_cases(source, expected):
+    """Track bounded syntax cases while retaining adjacent non-recurring behavior."""
+    path = "web/src/example.tsx"
+    assert javascript.scan_javascript(path, source) == Counter(
+        {Site(path, symbol, kind): count for (symbol, kind), count in expected.items()}
+    )
+
+
+def test_refetch_interval_movement_changes_identity():
+    """A reviewed query cannot transfer its allowance to a different function."""
+    path = "web/src/example.ts"
+    first = javascript.scan_javascript(
+        path, "function first() { return {refetchInterval: 1000}; }"
+    )
+    second = javascript.scan_javascript(
+        path, "function second() { return {refetchInterval: 1000}; }"
+    )
+    assert len(policy.violations(second, dict(first))) == 2
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("function poll() { const poll = other; setTimeout(poll, 1); }", 0),
+        ("function poll(poll) {} function next() { setTimeout(next, 1); }", 1),
+        ("class C { poll(poll) { setTimeout(() => this.poll(), 1); } }", 1),
+        ("const x = <div><p>setInterval(read, 1)</p>{setInterval(read, 1)}</div>;", 1),
+        ("const poll = <T>(x: T) => (\n setTimeout(poll, 1)\n);", 1),
+        ("while (pending()) { later(() => setTimeout(read, 1)); }", 0),
+        ("const refetchInterval = 0; useQuery({refetchInterval});", 0),
+        ("useQuery({refetchInterval});", 1),
+        ("const refetchInterval = 1000; consume(refetchInterval);", 0),
+    ],
+)
+def test_review_adjacent_javascript_cases(source, count):
+    """Keep bounded recognition separate from adjacent deferred and disabled forms."""
+    assert (
+        sum(javascript.scan_javascript("web/src/example.tsx", source).values()) == count
+    )
+
+
+def test_javascript_cli_check_exit_status(tmp_path):
+    """The JavaScript check accepts its ledger and rejects a new runtime timer."""
+    import shutil
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name in (
+        "polling_policy.py",
+        "polling_guard/__init__.py",
+        "polling_guard/common.py",
+        "polling_guard/python.py",
+        "polling_guard/javascript.py",
+    ):
+        target = tmp_path / "scripts" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(policy.ROOT / "scripts" / name, target)
+    (tmp_path / "scripts/polling_policy.json").write_text('{"version": 1, "sites": []}')
+    source = tmp_path / "services/demo/src/app.ts"
+    source.parent.mkdir(parents=True)
+    source.write_text("const value = 1;\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    command = [
+        sys.executable,
+        str(tmp_path / "scripts/polling_policy.py"),
+        "--language",
+        "javascript",
+    ]
+    good = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert good.returncode == 0
+    source.write_text("setInterval(read, 1);\n")
+    bad = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert bad.returncode == 1
+    assert "services/demo/src/app.ts" in bad.stdout
+
+
+def test_shorthand_disabled_binding_does_not_hide_shadowed_parameter():
+    """A disabled outer variable cannot disable a function's dynamic parameter."""
+    source = (
+        "const refetchInterval = false; function query(refetchInterval) "
+        "{ return useQuery({refetchInterval}); }"
+    )
+    assert javascript.scan_javascript("web/src/example.ts", source) == Counter(
+        {Site("web/src/example.ts", "query", "refetch-interval"): 1}
+    )
+
+
+def test_jsx_like_strings_do_not_hide_executable_timers():
+    """Tag-shaped string literals cannot mask code between them."""
+    source = 'const a = "<p>"; setInterval(read, 1); const b = "</p>";'
+    assert sum(javascript.scan_javascript("web/src/example.tsx", source).values()) == 1
+
+
+def test_for_of_iterable_with_semicolons_executes_once():
+    """Semicolons inside the iterable do not turn it into a repeated for header."""
+    source = (
+        "for (const item of (() => { const x = 1; sleep(1); return []; })()) "
+        "{ read(item); }"
+    )
+    assert not javascript.scan_javascript("web/src/example.ts", source)

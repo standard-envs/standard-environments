@@ -83,6 +83,40 @@ async def _watched_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
     }
 
 
+async def _closed_runs(
+    session: AsyncSession, jobs: Collection[UUID], *, take_turns: bool
+) -> set[UUID | None]:
+    """The runs of these *jobs*' finished ones with nothing left going, and None for a
+    finished job in no run; *take_turns* makes two last jobs read each other."""
+    finished = (
+        await session.execute(
+            sa.select(JobSubmission.job_id, RunGroupAttemptExecution.group_id)
+            .outerjoin(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+            )
+            .where(JobSubmission.job_id == sa.any_(uuid_array(jobs)), _job_finished())
+        )
+    ).all()
+    runs = sorted({run for _, run in finished if run is not None})
+    # Two last jobs committing together must not each read the other as still running.
+    for run in runs if take_turns else ():
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": f"watched-run:{run}"},
+        )
+    open_runs = {run for run in runs if await unsettled(session, [run])}
+    return {run for _, run in finished} - open_runs
+
+
+async def run_finished(session: AsyncSession, jobs: Collection[UUID]) -> bool:
+    """Whether a run of these *jobs* has nothing going. Takes no lock, so job ends never
+    queue on one another: two last jobs that miss each other cost one gap."""
+    return any(
+        run is not None for run in await _closed_runs(session, jobs, take_turns=False)
+    )
+
+
 async def finished_watched_owners(
     session: AsyncSession, families: Iterable[Family], jobs: Collection[UUID]
 ) -> list[tuple[str, UUID]]:
@@ -94,28 +128,8 @@ async def finished_watched_owners(
     watched = await _watched_owners(session)
     if not watched or not jobs:
         return []
-    finished = (
-        await session.execute(
-            sa.select(JobSubmission.job_id, RunGroupAttemptExecution.group_id)
-            .outerjoin(
-                RunGroupAttemptExecution,
-                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
-            )
-            .where(JobSubmission.job_id == sa.any_(uuid_array(jobs)), _job_finished())
-        )
-    ).all()
-    if not finished:
-        return []
-    runs = sorted({run for _, run in finished if run is not None})
-    # Two last jobs committing together must not each read the other as still running.
-    for run in runs:
-        await session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-            {"scope": f"watched-run:{run}"},
-        )
     # One run with nothing left is enough, and a job in no run waits on nothing.
-    open_runs = {run for run in runs if await unsettled(session, [run])}
-    if {run for _, run in finished} <= open_runs:
+    if not await _closed_runs(session, jobs, take_turns=True):
         return []
     # Review (PR 1381), kept: another owner's run on a shared task wakes this owner too.
     # The same change marked this owner's boards, and a reader opening one starts the
@@ -138,7 +152,7 @@ async def ask_after_retry_decisions(
     )
     asked = await finished_watched_owners(session, set(families.tuples()), jobs)
     if asked:
-        request_rebuilds(session, asked)
+        request_rebuilds(session, asked, run_finished=True)
 
 
 async def _covered(
@@ -288,8 +302,8 @@ async def launch_watched_groups(
             # No digest stored, and the other groups still run.
             logger.exception("watched group launch failed group=%s", row_id)
             failed.append(row_id)
-    # A run asks only as it ends, so Temporal retries the pass: a launched group's
-    # digest skips it, and a mark the rebuild left gets another try.
+    # This may be the pass a run's end asked for, so Temporal retries it: a launched
+    # group's digest skips it, and a mark the rebuild left gets another try.
     if failed:
         raise RuntimeError(f"watched group launches failed: {failed}")
 

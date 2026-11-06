@@ -18,6 +18,7 @@ covers:
   - "services/api/migrations/versions/20261023_analyze_group_stats.py"
   - "services/api/migrations/versions/20261027_public_analyze_boards.py"
   - "services/api/migrations/versions/20261028_dataset_group_boards.py"
+  - "services/api/migrations/versions/20261106_dataset_stored_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
@@ -46,6 +47,7 @@ covers:
   - "services/api/tests/test_analyze_board_marks.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
+  - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/tests/test_dataset_groups.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/tests/test_analyze_board.py"
@@ -120,8 +122,8 @@ it re-reads each time a stored row Zero cannot cut changes, as Standard's (2026-
 ## When a board is marked and when it is calculated
 
 A change never rebuilds a board in its own commit and takes no `analyze:` lock. It marks
-the boards it feeds stale, and a rebuild runs later, once per board owner, started by a
-reader (see "Marks and the lazy rebuild"). The writers:
+the boards it feeds stale, and a rebuild runs later, once per board owner, asked for after
+the commit (see "Marks and the rebuild"). The writers:
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   marks its boards (`mark_family_boards`) unless the change cannot reach one. After its loop
@@ -241,9 +243,29 @@ reach the pairing every reader sees. A dataset no longer published keeps no boar
 tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`
 holds the only two differences: the round scope that numbers errored attempts, and whether
 each pool is a run. `BOARD_OWNERS` lists each kind of board once: the owners holding a task
-family (`_holdings` for custom benchmarks, `_dataset_holdings` for public datasets) and how
-one owner recalculates. The refresh and the start-up pass both walk that list, so a new kind
+family (`_holdings` for custom benchmarks, `_dataset_holdings` for public datasets), how one
+owner recalculates, and its tables, Standard's page table first. The refresh, the start-up
+pass, `backfill_stored_pages` and the start-up page checks all walk that list, so a new kind
 of board is one row.
+
+Since 2026-11-06 a dataset group's row also holds its Standard page, as a custom benchmark's
+does (`analyze_stats._keep_page`, `StoredPage` columns; migration
+`20261106_dataset_stored_pages`, which extends the flag triggers). The page is whole, usage
+included, so it equals the live read. `dataset_groups.dataset_group_page` serves it through
+`stored_leaderboard.stored_dataset_page` to a reader who reads every covered trial and sees
+every covered task (`viewer_reads_dataset_page`, the rule a dataset model setup uses). A
+dataset has no run rule because its pool is the same for everyone, and a custom group's page
+reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
+rule affects public and custom dataset groups on every lane, and it hides nothing, since the
+live read shows that reader what they may see. A definition mark, or a page of an older
+schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
+with reason `viewer`, `definition` or `schema`, on Standard's and model setups' reads too
+(`stored_leaderboard.answer_from_store`, the one path all three share). A data mark keeps
+the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
+held 186,495 members with none non-public, so no reader sees a wider page than the stored
+one. The start-up pass marks each built board with no page once; the two dataset boards in
+production then get theirs from one rebuild each. Zero does not carry this table yet, so
+these pages reach the browser over REST.
 
 A dataset group's board is calculated again when:
 
@@ -778,7 +800,7 @@ the follow stores nothing more for that board. A configuration that lost every s
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 
-## Marks and the lazy rebuild
+## Marks and the rebuild
 
 A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its
 digest is the time it was set and its value says why: `data` (a score or member change) or
@@ -787,17 +809,34 @@ assembled document, from the store's delete of vanished parts and from `read_doc
 and a delete trigger removes it with its board. Zero already publishes the table, so the
 open page sees the mark appear and clear.
 
-A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its groups
-summary) that sees a mark, once the viewer's read rule has passed, and the Zero permission
-pass (`/sync/authorize`) for each marked board it allows, start one rebuild for the board's
-owner (`start_marked`, `request_rebuilds`) and answer at once with what is stored. The start
-is `AnalyzeBoardRebuildWorkflow` on the control queue, id `analyze-rebuild-{kind}-{owner}`
-with `USE_EXISTING` and an `ask` signal, so any number of asks share one run and a mark or an
-ask during a pass runs one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
+A job end that marks a board asks for its owner's rebuild after the commit (`drain`,
+`request_rebuilds`), so a board moves with nobody viewing it, and a job with no trial asks
+nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its
+groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
+permission pass (`/sync/authorize`) for each marked board it allows, start one too
+(`start_marked`, `request_rebuilds`) and answer at once with what is stored; those two are the
+retry for a lost start. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+`analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
+share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
+(30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
+by then runs it. A job whose commit leaves its run with nothing going says so (`run_finished`,
+which reads `unsettled` with no lock, so job ends never queue on one another), and that ask ends
+the gap at once; two last jobs that miss each other cost one gap, and a job in no run never
+skips it. Passes for one owner never overlap: 207 production passes on RandomBench took a median
+36 s and at most 272 s (2026-11-06), so a trial landing just after a pass starts reaches its page
+in about 100 s there, and a median owner's in under 60 s.
+
+The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
 heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
 may start that idempotent workflow. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then ends on `launch_watched_groups` ("Watched groups").
+
+A pass over a board that did not change writes no row: `_store_board` compares the row (the
+pass loads its deferred page columns for this) and `store_parts` compares each part's digest,
+`store_inputs` leaves a configuration whose facts did not move, and `computed_at` moves only when
+one of them changed. So "Calculated" on a page says when its numbers last changed, not when they
+were last checked. The mark and its clearing still flip `scores_updating`, by trigger.
 
 Rules this sets for users: opening Analyze or a leaderboard after a change shows the last
 stored board labelled updating until the rebuild lands (custom benchmark and dataset

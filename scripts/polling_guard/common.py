@@ -36,6 +36,7 @@ def runtime_source(path: str, *, root: Path | None = None) -> bool:
             "services/",
             "packages/",
             "cli/src/",
+            "cli/example/",
             "scripts/",
             "infra/",
             "images/",
@@ -101,10 +102,10 @@ def closing(source: str, start: int, left: str, right: str) -> int:
 
 
 def config_enabled(name: str, value: str) -> bool:
-    """Zero env options default to 300 s; text undefined is invalid.
-    A numeric zero is due now; constructor-level undefined is a separate API."""
+    """Use watchfiles disable strings; Zero interval zero remains due now.
+    Text undefined is invalid; constructor-level undefined is a separate API."""
     return name != "WATCHFILES_FORCE_POLLING" or value.lower() not in {
         "false",
-        "0",
-        "no",
+        "disable",
+        "disabled",
     }

@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round2"
+  at: "2026-11-06T10:02:16Z"
+  kind: reread
+  status: pass
+  method: "Reviewed Python runtime admission, bindings, direct recurrence and configuration controls against focused regressions; indirect callback graphs remain outside this syntax scan."

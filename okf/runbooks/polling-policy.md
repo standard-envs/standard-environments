@@ -32,17 +32,21 @@ F-string interpolations use placeholders; their runtime values are not reconstru
 Python AST traversal recognizes named schedules, loop sleeps and timed waits.
 Function, lambda and comprehension bindings shadow timing imports; defaults and
 outer iterables execute in the enclosing scope. One-shot callback deadlines are
-excluded; callback timers inside loops and direct self-rescheduling remain candidates. Dynamic aliases and
+excluded; callback timers inside loops and direct self-rescheduling remain
+candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
-not proof that an implementation avoids polling.
+not proof that an implementation avoids polling. Armed signal timers with nonzero recurring intervals are also candidates.
 
 JavaScript candidates include intervals, direct recursive timeouts, loop waits and
 enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
-comments. Simple unbraced loop bodies and generic arrow owners are recognized.
-Deferred callbacks do not inherit the loop that registers them; Promise executors
-and directly invoked arrows run immediately. This lexical scan does not parse
-complex unbraced control statements or indirect recursion. Embedded shell literals
+comments. Paired JSX text is masked, while brace expressions remain executable.
+Simple unbraced loop bodies, repeated loop headers, generic owners and direct
+recursive calls are recognized. Deferred callbacks do not inherit the registering
+loop; Promise executors, directly invoked functions and callbacks on array literals
+run immediately. Unknown callback receivers, complex unbraced statements, indirect
+recursion, dynamic bindings and complex JSX require manual review. Shorthand query
+intervals are candidates unless an adjacent constant is visibly disabled. Embedded shell literals
 and environment settings remain outside this stage, including production Zero
 authorization configuration.
