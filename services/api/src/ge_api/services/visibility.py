@@ -218,14 +218,27 @@ def campaign_readable() -> sa.ColumnElement[bool]:
     )
 
 
+def carried_tile() -> sa.ColumnElement[bool]:
+    """A tile a converted round carried in: finished on the round's trial and never
+    claimed, so no pledge or run group of the campaign holds it."""
+    return sa.and_(CampaignTask.state == "finished", CampaignTask.claimed_at.is_(None))
+
+
 def campaign_job(
     job_id: UUID | sa.ColumnExpressionArgument[UUID | None],
 ) -> sa.ColumnElement[bool]:
-    """A job a readable campaign's board links to, open to every signed-in user."""
+    """A job a readable campaign's board links to, open to every signed-in user; a
+    carried tile's job only while its trial, maybe an older version, reads for all."""
     return sa.exists().where(
         CampaignTask.job_id == job_id,
         Campaign.campaign_id == CampaignTask.campaign_id,
         campaign_readable(),
+        sa.or_(
+            ~carried_tile(),
+            sa.exists().where(
+                Trial.trial_id == CampaignTask.trial_id, signed_in_trial_clause()
+            ),
+        ),
     )
 
 

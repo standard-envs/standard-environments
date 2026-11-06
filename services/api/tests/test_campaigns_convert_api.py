@@ -31,7 +31,10 @@ from test_round_completion_api import (
 
 from ge_api.db.tables import (
     Campaign,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
     CustomBenchmarkTask,
+    Dataset,
     JobSubmission,
     RunGroup,
     RunGroupJob,
@@ -353,6 +356,115 @@ async def _carried(session, campaign_id: str, task_id) -> object:
     """The campaign's tile for *task_id*."""
     [tile] = [t for t in await _cells(session, campaign_id) if t.task_id == task_id]
     return tile
+
+
+def _copy(row, **changes):
+    """A new row of *row*'s table holding its column values with *changes* applied."""
+    values = {a.key: getattr(row, a.key) for a in sa.inspect(row).mapper.column_attrs}
+    values.pop("created_at", None)
+    return type(row)(**{**values, **changes})
+
+
+async def _convert_older_version(client, session, fake_catalogs) -> tuple:
+    """A later publication pins version 2 of the scored task, so converting its round
+    carries the trial run on version 1, which stays public until its author hides it."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    dataset = await session.get(Dataset, dataset_id)
+    later = _copy(dataset, dataset_id=uuid4(), version="1.1.0")
+    session.add(later)
+    await session.flush()
+    publication = await session.get(CanonicalDatasetPublication, dataset_id)
+    session.add(
+        _copy(
+            publication,
+            dataset_id=later.dataset_id,
+            version="1.1.0",
+            manifest_digest="sha256:" + "9" * 64,
+        )
+    )
+    members = await session.scalars(
+        sa.select(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .order_by(CanonicalDatasetTask.ordinal)
+    )
+    older = await session.get(Task, children[0].task_id)
+    newer = _newer_version(older)
+    session.add(newer)
+    await session.flush()
+    for member in list(members):
+        pin = member.task_id == older.task_id
+        session.add(
+            _copy(
+                member,
+                dataset_id=later.dataset_id,
+                task_id=newer.task_id if pin else member.task_id,
+                task_digest=newer.digest if pin else member.task_digest,
+            )
+        )
+    ids = (later.dataset_id, older.task_id, newer.task_id, children[0].job_id)
+    await session.commit()
+    later_id, older_id, newer_id, job_id = ids
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(later_id))
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            1,
+            "convert",
+            dataset_id=str(later_id),
+            round=LIBRARY_ROUND,
+        ),
+        headers=as_user(OTHER),
+    )
+    assert converted.status_code == 202, converted.text
+    campaign_id = converted.json()["campaign_id"]
+    tile = await _carried(session, campaign_id, newer_id)
+    assert (tile.state, tile.job_id) == ("finished", job_id)
+    return campaign_id, older_id, newer_id, job_id
+
+
+async def _hide(client, task_id) -> None:
+    """The fixture tasks' author, `dev-admin`, makes *task_id* private as the task
+    page does."""
+    hidden = await client.patch(
+        f"/tasks/{task_id}/visibility",
+        json={"visibility": "private"},
+        headers=as_user("dev-admin"),
+    )
+    assert hidden.status_code == 200, hidden.text
+
+
+async def test_a_carried_job_closes_when_its_older_version_turns_private(
+    client, session, users, fake_catalogs
+) -> None:
+    """The campaign opens a carried job to every signed-in user only while its trial's
+    own version reads for them; the board's dataset check sees only pinned versions."""
+    _, older, _, job_id = await _convert_older_version(client, session, fake_catalogs)
+    shown = await client.get(f"/jobs/{job_id}", headers=as_user(OTHER))
+    assert shown.status_code == 200, shown.text
+
+    await _hide(client, older)
+
+    hidden = await client.get(f"/jobs/{job_id}", headers=as_user(OTHER))
+    assert hidden.status_code == 404, hidden.text
+
+
+async def test_the_sweep_reopens_a_carried_tile_whose_older_version_turns_private(
+    client, session, users, fake_catalogs
+) -> None:
+    """A hidden version stops counting in the round, so the sweep puts its task back in
+    the pool as it does for a purge."""
+    campaign_id, older, newer, _ = await _convert_older_version(
+        client, session, fake_catalogs
+    )
+    await _hide(client, older)
+
+    await reconcile_campaigns(session)
+
+    tile = await _carried(session, campaign_id, newer)
+    assert (tile.state, tile.trial_id, tile.contributor_user_id) == ("open", None, None)
 
 
 async def test_a_carried_tile_whose_run_is_purged_goes_back_to_the_pool(

@@ -25,14 +25,13 @@ from ge_api.db.tables import (
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CELL_COLUMNS,
-    carried_tile,
     follow_carried,
     open_cell,
     recompute_cells,
     recount_campaigns,
 )
 from ge_api.services.dataset_groups import publish_campaign_group
-from ge_api.services.visibility import signed_in_trial_clause
+from ge_api.services.visibility import carried_tile, signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -85,8 +84,8 @@ async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
 
 
 async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Follow each carried tile whose trial no longer counts, as the regrade event
-    would: a purge, a failed hook or a reprojection never reaches that event."""
+    """Follow each carried tile whose trial stops counting or reading for everyone, as
+    the regrade event would: a purge or a visibility change never reaches that event."""
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     counted = sa.exists().where(
         TrialOutcome.trial_id == CampaignTask.trial_id,
@@ -116,7 +115,12 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
                 ),
             )
             .outerjoin(Trial, Trial.trial_id == graded.trial_id)
-            .where(carried_tile(), CampaignTask.trial_id.is_not(None), ~counted)
+            # `Trial` is the graded outcome's trial: the held one whenever `counted`.
+            .where(
+                carried_tile(),
+                CampaignTask.trial_id.is_not(None),
+                ~sa.and_(counted, signed_in_trial_clause()),
+            )
             .with_for_update(of=CampaignTask, skip_locked=True)
         )
     ).all()

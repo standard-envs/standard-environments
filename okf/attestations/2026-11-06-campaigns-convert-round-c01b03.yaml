@@ -117,3 +117,10 @@
   status: unknown
   method: "Dependency-only: Named only because visibility.py changed. Searched the note for public_task_trial_clause, public task, security review, unapproved and security_approved; read the publication-guard passage (an unapproved generated lineage never becomes public) against visibility._trial_on and task_access.public_member, both of which still exclude an unapproved origin. The rest of the note was not re-read."
   details: "PR 1547: public_task_trial_clause's body moved into _trial_on unchanged, and signed_in_trial_clause adds a published benchmark's member (public_member) for campaign carries; generated-task review exclusions are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:48:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Running jobs paragraph and the carried-tile reconcile sentence against visibility.campaign_job, visibility.carried_tile, signed_in_trial_clause and campaign_reconcile._refollow_carried"
+  details: "PR 1547 review round 9: campaign_job re-checks a carried tile's trial with signed_in_trial_clause on every read, and _refollow_carried reopens a carried tile whose trial stops passing it (an older version made private)."

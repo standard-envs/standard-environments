@@ -642,12 +642,16 @@ function ConvertRound({
               value={count ?? String(most)}
               aria-label="Tasks to pledge"
               className="input w-20"
-              onChange={(event) => setCount(event.target.value)}
+              onChange={/** Keep the typed count; `countRefusal` judges it. */ (event) => setCount(event.target.value)}
             />
             {`of the ${taskCount(missing)} this round is missing`}
           </label>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={runNow} onChange={(event) => setRunNow(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={runNow}
+              onChange={/** Fire the campaign at start instead of when it fills. */ (event) => setRunNow(event.target.checked)}
+            />
             Run immediately
           </label>
           <p className="text-faint">{`${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`}</p>
@@ -658,7 +662,7 @@ function ConvertRound({
           variant="primary"
           size="sm"
           disabled={plan === null || refusal !== null || countRefusal !== null || blocked || starting}
-          onClick={() => void start()}
+          onClick={/** Start the converted campaign with this pledge. */ () => void start()}
         >
           {starting ? "Starting…" : "Start campaign"}
         </Button>

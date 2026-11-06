@@ -28,7 +28,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.run_group_retries import awaiting_automatic_retry
-from ge_api.services.visibility import signed_in_trial_clause
+from ge_api.services.visibility import carried_tile, signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -159,12 +159,6 @@ async def _attempts(
             # A graded trial outside the round cannot fill it, whatever it scored.
             attempts.failure = "not_comparable" if reward is not None else kind
     return seen
-
-
-def carried_tile() -> sa.ColumnElement[bool]:
-    """A tile a converted round carried in: finished on the round's trial and never
-    claimed, so no pledge or run group of the campaign holds it."""
-    return sa.and_(CampaignTask.state == "finished", CampaignTask.claimed_at.is_(None))
 
 
 def open_cell(now: datetime) -> dict[str, Any]:
