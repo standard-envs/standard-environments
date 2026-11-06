@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {assertExpiryWithheldAfter, assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from '../proof/auth-events-checks.ts';
+import {assertBeforeDeadline, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from '../proof/auth-events-checks.ts';
 
 /** Check the comparison prerequisites for both modes. */
 function verifyComparisonWindows() {
@@ -56,3 +56,28 @@ async function verifyExpiryWithholding() {
   }
 }
 test('expiry proof waits for the allowed write and checks each denied client', verifyExpiryWithholding);
+
+/** Delay the denied socket close and expose a leak before it completes. */
+async function verifyBothSendPaths() {
+  let release!: () => void;
+  const closed = new Promise<void>(/** Capture the denied socket close. */ done => {release = done;});
+  let checked = false;
+  let leaked = false;
+  const proof = assertWithheldAfterBoth(Promise.resolve(), closed,
+    /** Record the wire check and return the simulated leak. */ () => {checked = true; return leaked;}, 'denied wire received data');
+  await Promise.resolve();
+  assert.equal(checked, false);
+  leaked = true;
+  release();
+  await assert.rejects(proof, /denied wire received data/);
+}
+test('wire checks wait for the allowed send and denied socket close', verifyBothSendPaths);
+
+/** Reject disablement evidence from an expired or already closed socket. */
+function verifyDisablementWitness() {
+  assert.doesNotThrow(/** Accept an open socket before its deadline. */ () => assertOpenBeforeDeadline(false, 100, 99));
+  assert.throws(/** Reject a socket that was already closed. */ () => assertOpenBeforeDeadline(true, 100, 99), /already closed/);
+  assert.throws(/** Reject a socket at its deadline. */ () => assertOpenBeforeDeadline(false, 100, 100), /expiry deadline/);
+  assert.throws(/** Reject a close observed after the deadline. */ () => assertBeforeDeadline(100, 101), /expiry deadline/);
+}
+test('disablement requires an open witness and a close before expiry', verifyDisablementWitness);

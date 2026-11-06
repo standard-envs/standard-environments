@@ -31,6 +31,23 @@ export async function assertWithheldAfter(control: Promise<void>, received: () =
   assert.equal(received(), false, message);
 }
 
+/** Check a denied wire after the allowed send and denied socket both finish. */
+export async function assertWithheldAfterBoth(control: Promise<void>, closed: Promise<void>, received: () => boolean, message: string): Promise<void> {
+  await Promise.all([control, closed]);
+  assert.equal(received(), false, message);
+}
+
+/** Require the observed disablement to precede the token deadline. */
+export function assertBeforeDeadline(deadline: number, now: number): void {
+  assert.ok(now < deadline, 'disablement witness reached its expiry deadline');
+}
+
+/** Require an open, unexpired socket before disabling its identity. */
+export function assertOpenBeforeDeadline(closed: boolean, deadline: number, now: number): void {
+  assert.equal(closed, false, 'disablement witness was already closed');
+  assertBeforeDeadline(deadline, now);
+}
+
 /** Check both expired clients after an allowed client receives the same write. */
 export async function assertExpiryWithheldAfter(control: Promise<void>, received: (() => boolean)[]): Promise<void> {
   /** Check each expired client's retained updates. */

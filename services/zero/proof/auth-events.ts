@@ -17,7 +17,7 @@ import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
-import {assertExpiryWithheldAfter, assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from './auth-events-checks.ts';
+import {assertBeforeDeadline, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from './auth-events-checks.ts';
 import {cleanup} from './auth-events-cleanup.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
@@ -327,7 +327,8 @@ async function main(): Promise<void> {
       const shortExpiresAt = Date.now() + 6000;
       const short = rawClient('raw-short', shortExpiresAt);
       await changed(signals, /** Check that the short-lived socket received the initial row. */ () => received(short, 'raw-ready'), 'first same-group socket did not receive its row');
-      const long = rawClient('raw-long', Date.now() + 30_000);
+      const longExpiresAt = Date.now() + 120_000;
+      const long = rawClient('raw-long', longExpiresAt);
       await changed(signals, /** Check that the long-lived socket received the initial row. */ () => received(long, 'raw-ready'), 'second same-group socket did not receive its row');
       sendBarrierArmed = true;
       const callsBeforeBusyExpiry = calls.length;
@@ -341,9 +342,13 @@ async function main(): Promise<void> {
       sendBarrierArmed = false;
       for (const release of sendBarrierWaiters) release();
       sendBarrierWaiters.clear();
-      await changed(signals, /** Check that the valid peer decoded the queued write. */ () => long.decoded.some(/** Search decoded patch groups for the queued write. */ patches => patches.some(/** Match the queued row update. */ row => row.op === 'put' && row.value !== null &&
-        typeof row.value === 'object' && 'value' in row.value && row.value.value === 'group-busy-queued')),
-        'valid peer did not decode the queued WAL update after lock release');
+      await assertWithheldAfterBoth(
+        changed(signals, /** Check that the valid peer decoded the queued write. */ () => long.decoded.some(/** Search decoded patch groups for the queued write. */ patches => patches.some(/** Match the queued row update. */ row => row.op === 'put' && row.value !== null &&
+          typeof row.value === 'object' && 'value' in row.value && row.value.value === 'group-busy-queued')),
+          'valid peer did not decode the queued WAL update after lock release'),
+        changed(signals, /** Check that the expired socket closed. */ () => short.closed, 'expired background socket stayed open'),
+        /** Check both values on the expired socket. */ () => received(short, 'group-busy-first') || received(short, 'group-busy-queued'),
+        'expired socket received a held or queued write');
       const validWire = Buffer.concat(long.wireChunks);
       assert.ok(validWire.includes(Buffer.from('"group-busy-first"')), 'positive control missed the held value on the valid wire');
       assert.ok(validWire.includes(Buffer.from('"group-busy-queued"')), 'positive control missed the queued value on the valid wire');
@@ -354,7 +359,6 @@ async function main(): Promise<void> {
       console.log(JSON.stringify({kind: 'busy-lock-expiry', barrierEntries: sendBarrierEntries,
         expiredReceivedHeldRow: received(short, 'group-busy-first'), expiredReceivedQueuedRow: received(short, 'group-busy-queued'),
         validReceivedHeldRow: received(long, 'group-busy-first'), validReceivedQueuedRow: received(long, 'group-busy-queued')}));
-      await changed(signals, /** Check that the short-lived socket closed. */ () => short.closed, 'expired background socket stayed open');
       assert.ok(short.messages.some(/** Find an error frame. */ message => message.body[0] === 'error'));
       const shortExpiryLateMs = short.messages.find(/** Find the expiry error frame. */ message => message.body[0] === 'error')!.at - shortExpiresAt;
       assert.ok(shortExpiryLateMs >= 0 && shortExpiryLateMs < 1000, `shared-group expiry arrived ${shortExpiryLateMs}ms late`);
@@ -376,8 +380,10 @@ async function main(): Promise<void> {
         changed(signals, /** Check that the control received the post-revocation write. */ () => received(control, 'group-denied-later'), 'allowed control missed the later WAL write'),
         /** Check whether the revoked socket received the write. */ () => received(long, 'group-denied-later'), 'revoked socket received the later write');
       assert.equal(received(long, 'group-grant-forbidden'), false);
+      assertOpenBeforeDeadline(long.closed, longExpiresAt, Date.now());
       await sql`UPDATE proof_access SET active = false WHERE user_id = 'a'`;
       await changed(signals, /** Check that the disabled socket closed. */ () => long.closed, 'disabled shared-group principal stayed connected');
+      assertBeforeDeadline(longExpiresAt, Date.now());
       await sql`UPDATE proof_rows SET value = 'group-disabled-later' WHERE id = 'one'`;
       await assertWithheldAfter(
         changed(signals, /** Check that the control received the post-disable write. */ () => received(control, 'group-disabled-later'), 'allowed control missed the post-disable write'),

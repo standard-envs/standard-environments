@@ -161,7 +161,9 @@ The busy-lock case pauses both outgoing sends before the deadline check while a
 real ViewSyncer operation holds its lock, queues another WAL write and releases
 after token expiry. The expired socket must receive neither write while its
 valid peer receives both. Assertions retain raw wire bytes as well as decoded
-pokes because disconnect clears `PokeHandler` buffers. This loopback barrier
+pokes because disconnect clears `PokeHandler` buffers. The proof waits for the
+expired socket to close before checking its wire, and requires the later disabled
+socket to be open before disablement and closed before its own expiry. This barrier
 belongs only to the proof. The warm fixed-token fixture fails if setup misses
 its verified deadline; it does not promise acceptance under arbitrary host load.
 
