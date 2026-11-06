@@ -3246,6 +3246,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("leaderboard_model_groups", "definition"),
         ("leaderboard_model_settings", "definition"),
         ("plugin_settings", "agent_options"),
+        # A public page's stored documents are read whole by the public site.
+        ("public_benchmark_parts", "value"),
         ("repo_import_tasks", "review_snapshot"),
         ("repo_import_trees", "manifest"),
         ("repo_import_trees", "tree"),

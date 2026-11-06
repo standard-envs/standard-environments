@@ -475,6 +475,8 @@ __all__ = [
     "PromptWorkspaceDraft",
     "PromptWorkspaceFile",
     "PromptWorkspaceView",
+    "PublicBenchmark",
+    "PublicBenchmarkPart",
     "RepoBenchmark",
     "RepoBlobObject",
     "RepoImport",
@@ -522,6 +524,7 @@ from ge_api.db.tables.leaderboard_model_groups import (
     LeaderboardModelSettings,
 )
 from ge_api.db.tables.orgs import Org, OrgMember
+from ge_api.db.tables.public_benchmarks import PublicBenchmark, PublicBenchmarkPart
 from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspace,
     PromptWorkspaceDraft,
