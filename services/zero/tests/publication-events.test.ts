@@ -24,7 +24,7 @@ async function fixture(t: TestContext) {
   const table = `ge_zero_rows_${suffix}`;
   const admin = postgres(url, {max: 1, onnotice: /** Ignore fixture database notices. */ () => {}});
   const sql = postgres(url, {max: 1, onnotice: /** Ignore listener database notices. */ () => {}, connection: {application_name: name}});
-  t.after(/** Clean up the fixture publication, table and connections. */ async () => {
+  t.after(/** Drop only the publication and table owned by this fixture. */ async () => {
     await sql.end({timeout: 1});
     await admin.unsafe(`DROP PUBLICATION IF EXISTS ${name}`);
     await admin.unsafe(`DROP TABLE IF EXISTS ${table}`);
