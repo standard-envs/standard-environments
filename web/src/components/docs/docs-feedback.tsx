@@ -23,25 +23,27 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
   const [slug, setSlug] = useState("");
   const editVersion = useRef(0);
   const [submitted, setSubmitted] = useState(false);
-  /** Mark an edited form as an unsent draft. */
-  function markEdited() { editVersion.current += 1; setSubmitted(false); }
+  const [draftRevision, setDraftRevision] = useState<string>();
+  const staleDraft = Boolean(page && kind !== "new_page" && draftRevision && draftRevision !== page.revision_id);
+  /** Mark an edited form as an unsent draft tied to the viewed revision. */
+  function markEdited() { editVersion.current += 1; setSubmitted(false); setDraftRevision(/** Preserve the original viewed revision. */ (revision) => revision ?? page?.revision_id); }
   const client = useQueryClient();
   const submit = useMutation({
-    mutationFn: /** Submit the captured suggestion draft. */ (submitted: { kind: DocsProposal["kind"]; body: string; title: string; slug: string; page?: DocsPage; blockId?: string; version: number }) => docsDiscussionMutation("/proposals", {
+    mutationFn: /** Submit the captured suggestion draft. */ (submitted: { kind: DocsProposal["kind"]; body: string; title: string; slug: string; page?: DocsPage; blockId?: string; baseRevision?: string; version: number }) => docsDiscussionMutation("/proposals", {
       kind: submitted.kind, ...(submitted.kind === "new_page" ? { title: submitted.title.trim(), slug: submitted.slug.trim(), parent_id: submitted.page?.id ?? null } : {
-        page_id: submitted.page!.id, base_revision_id: submitted.page!.revision_id, target_block_id: submitted.blockId,
+        page_id: submitted.page!.id, base_revision_id: submitted.baseRevision ?? submitted.page!.revision_id, target_block_id: submitted.blockId,
       }),
       blocks: proposalBlocks(submitted.body, submitted.kind === "replace" ? submitted.blockId : undefined),
     }),
     onSuccess: /** Clear only fields unchanged since submission. */ async (_, submitted) => {
-      if (editVersion.current === submitted.version) { setBody(""); setTitle(""); setSlug(""); setSubmitted(true); }
+      if (editVersion.current === submitted.version) { setBody(""); setTitle(""); setSlug(""); setDraftRevision(undefined); setSubmitted(true); }
       else setSubmitted(false);
       await client.invalidateQueries({ queryKey: ["docs", "proposals"] });
     },
   });
   return <details className="rounded border border-border-soft p-3">
     <summary className="cursor-pointer text-sm font-medium">Suggest a change or new page</summary>
-    <form className="mt-3 space-y-3" onSubmit={/** Submit the suggestion without navigating. */ (event) => { event.preventDefault(); setSubmitted(false); submit.mutate({ kind, body, title, slug, page, blockId, version: editVersion.current }); }}>
+    <form className="mt-3 space-y-3" onSubmit={/** Submit the suggestion without navigating. */ (event) => { event.preventDefault(); if (staleDraft) return; setSubmitted(false); submit.mutate({ kind, body, title, slug, page, blockId, baseRevision: draftRevision, version: editVersion.current }); }}>
       <p className="text-xs text-muted">Suggestions enter the review queue. An operator can accept them into a draft before publication.</p>
       <label className="block text-sm">Suggestion type<select className={field} value={kind} onChange={/** Choose the suggestion type. */ (event) => { markEdited(); setKind(event.target.value as DocsProposal["kind"]); }}>
         {page && <><option value="insert">Insert after selected section</option><option value="replace">Replace selected section</option></>}
@@ -54,9 +56,10 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
         <label className="block text-sm">Page slug<input className={field} required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="my-guide" value={slug} onChange={/** Update the slug setting. */ (event) => { markEdited(); setSlug(event.target.value); }} /></label>
       </>}
       <label className="block text-sm">Suggested text<textarea className={field} rows={5} required value={body} onChange={/** Update the suggested text. */ (event) => { markEdited(); setBody(event.target.value); }} /></label>
+      {staleDraft && <div role="alert" className="text-sm text-warn">The guide changed since you started. Review the current section before using its revision. <Button type="button" size="sm" variant="ghost" onClick={/** Explicitly rebase the draft after review. */ () => setDraftRevision(page?.revision_id)}>Use current revision</Button></div>}
       {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
       {submitted && <p role="status" className="text-sm text-ok">Suggestion submitted for review.</p>}
-      <Button type="submit" disabled={submit.isPending || !body.trim() || (kind === "new_page" ? !title.trim() || !slug.trim() : !blockId)}>{submit.isPending ? "Submitting…" : "Submit suggestion"}</Button>
+      <Button type="submit" disabled={staleDraft || submit.isPending || !body.trim() || (kind === "new_page" ? !title.trim() || !slug.trim() : !blockId)}>{submit.isPending ? "Submitting…" : "Submit suggestion"}</Button>
     </form>
   </details>;
 }

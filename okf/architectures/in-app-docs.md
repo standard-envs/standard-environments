@@ -213,4 +213,5 @@ replies to resolved threads and retains their resolved state. New-page suggestio
 show the proposed slug, parent and position before an operator accepts a draft. The
 feedback queue expands one suggestion at a time and shows its diagrams as source. If a
 publication changes while composing a passage comment, the composer requires a fresh
-selection or an explicit clear before posting.
+selection or an explicit clear before posting. An unfinished section suggestion retains
+its starting revision and requires explicit review before using a newer revision.
