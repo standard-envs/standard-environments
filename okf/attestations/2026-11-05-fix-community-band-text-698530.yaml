@@ -1,0 +1,19 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-community-band-text"
+  at: "2026-11-05T23:08:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Publishing paragraph about the detail page and menus against custom-benchmark-detail.tsx and custom-benchmark-cards.tsx, and walked it on worktree servers as owner, admin and reader; the rest of the note was not re-read."
+  details: "The detail page's published band is gone, a locked owner keeps only the admin-only sentence, and neither menu offers Share on a published benchmark."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-community-band-text"
+  at: "2026-11-05T23:14:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed; searched both for Share on a published benchmark and for the removed band sentence and found neither; neither note was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-community-band-text"
+  at: "2026-11-05T23:14:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed; searched both for Share on a published benchmark and for the removed band sentence and found neither; neither note was re-read."

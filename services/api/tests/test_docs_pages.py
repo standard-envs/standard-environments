@@ -259,6 +259,85 @@ async def test_authenticated_cas_images_require_a_public_reference(client, users
     ).status_code == 422
 
 
+async def test_contributor_cannot_upload_image_or_create_metadata(
+    client, users, session, api_app, monkeypatch
+):
+    """Only operators can create documentation image objects or metadata."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables.docs import DocImage
+
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    put = AsyncMock()
+    monkeypatch.setattr(api_app.state.services.storage, "put_bytes", put)
+    response = await client.post(
+        "/docs/images",
+        headers=READER,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert response.status_code == 403
+    put.assert_not_awaited()
+    assert await session.scalar(sa.select(sa.func.count()).select_from(DocImage)) == 0
+
+
+async def test_missing_upload_and_duplicate_page_target_are_rejected(client, users):
+    """New drafts cannot point at missing images or claim another page's target."""
+    missing = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={"slug": "missing", "title": "Missing", "blocks": [image_block()]},
+    )
+    assert missing.status_code == 422
+    await create(client, "owner", targets=[{"key": "shared", "block_id": "intro"}])
+    collision = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={
+            "slug": "other",
+            "title": "Other",
+            "blocks": [block()],
+            "targets": [{"key": "shared", "block_id": "intro"}],
+        },
+    )
+    assert collision.status_code == 409
+
+
+@pytest.mark.parametrize("field", ["title", "blocks", "source_refs"])
+@pytest.mark.parametrize("bad", ["\x00", "\ud800"])
+async def test_page_write_rejects_postgres_invalid_text(client, users, field, bad):
+    """Invalid text cannot reach PostgreSQL or break validation error rendering."""
+    import json
+
+    body = {"slug": "invalid-text", "title": "Guide", "blocks": [block()]}
+    body[field] = {
+        "title": f"bad{bad}text",
+        "blocks": [block(f"bad{bad}text")],
+        "source_refs": [f"bad{bad}text"],
+    }[field]
+    response = await client.post(
+        "/docs/pages",
+        headers={**ADMIN, "content-type": "application/json"},
+        content=json.dumps(body, ensure_ascii=True).encode(),
+    )
+    assert response.status_code == 422
+
+
+async def test_static_image_above_pixel_limit_is_rejected(client, users, monkeypatch):
+    """A single compressed frame above the pixel cap is refused before decode."""
+    from ge_api.routers import docs as router
+
+    monkeypatch.setattr(router, "MAX_IMAGE_DECODED_PIXELS", 3)
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2), "blue").save(image, "PNG")
+    response = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert response.status_code == 422
+
+
 async def test_live_subjects_and_list_bounds(session, client, users):
     """Only operators may subscribe to private changes and collection limits are
     enforced."""
@@ -428,6 +507,139 @@ async def test_image_upload_bounds_stream_before_multipart_parsing(
     assert consumed == (0 if declared == "999999999" else 5)
 
 
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("POST", "/docs/pages"),
+        ("PUT", "/docs/pages/00000000-0000-0000-0000-000000000001"),
+    ],
+)
+async def test_page_write_bounds_json_before_parsing(client, users, method, path):
+    """Oversized streamed JSON is rejected before the entire body is buffered."""
+    consumed = 0
+
+    async def chunks():
+        """Yield more than the bounded request with no reliable length."""
+        nonlocal consumed
+        for _ in range(6):
+            consumed += 1
+            yield b"x" * (512 * 1024)
+
+    response = await client.request(
+        method,
+        path,
+        headers={**ADMIN, "content-type": "application/json"},
+        content=chunks(),
+    )
+    assert response.status_code == 413
+    assert consumed < 6
+
+
+async def test_image_upload_takes_shared_slot_before_consuming_body(client, users):
+    """An operator at the upload cap cannot buffer another image request."""
+    from ge_api.deps import upload_slot
+
+    principal = Principal(user_id="dev-admin", role=Role.ADMIN)
+    held = [upload_slot(principal), upload_slot(principal)]
+    for slot in held:
+        await anext(slot)
+    consumed = False
+
+    async def chunks():
+        """Record any attempt to consume the over-cap request."""
+        nonlocal consumed
+        consumed = True
+        yield b"unneeded"
+
+    try:
+        response = await client.post(
+            "/docs/images",
+            headers={**ADMIN, "content-type": "multipart/form-data; boundary=x"},
+            content=chunks(),
+        )
+        assert response.status_code == 429
+        assert not consumed
+    finally:
+        for slot in held:
+            await slot.aclose()
+
+
+async def test_image_read_releases_database_before_storage(
+    client, users, session, api_app, monkeypatch
+):
+    """Slow CAS reads cannot retain the authorization database connection."""
+    from types import SimpleNamespace
+
+    from ge_api.routers import docs as router
+
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1), "blue").save(image, "PNG")
+    uploaded = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("x.png", image.getvalue(), "image/png")},
+    )
+    assert uploaded.status_code == 200
+    released = []
+
+    def read(_storage, _digest, _size):
+        """Inspect the caller's transaction at the storage boundary."""
+        released.append(not session.in_transaction())
+        return image.getvalue()
+
+    monkeypatch.setattr(router, "read_image", read)
+    response = await router.get_image(
+        uploaded.json()["sha256"],
+        SimpleNamespace(app=api_app),
+        Principal(user_id="dev-admin", role=Role.ADMIN),
+        session,
+        api_app.state.services.storage,
+    )
+    assert response.body == image.getvalue()
+    assert released == [True]
+
+
+async def test_image_read_slot_survives_request_cancellation(api_app, monkeypatch):
+    """Cancelled callers cannot free a slot while their CAS worker still runs."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from ge_api.routers import docs as router
+
+    release, started_four = threading.Event(), asyncio.Event()
+    count = 0
+    lock = threading.Lock()
+    loop = asyncio.get_running_loop()
+
+    def read(_storage, _digest, _size):
+        """Hold each storage thread until the test permits it to finish."""
+        nonlocal count
+        with lock:
+            count += 1
+            if count == 4:
+                loop.call_soon_threadsafe(started_four.set)
+        release.wait(5)
+        return b"image"
+
+    monkeypatch.setattr(router, "read_image", read)
+    request = SimpleNamespace(app=api_app)
+    tasks = [
+        asyncio.create_task(router.read_image_bounded(request, None, "digest", 1))
+        for _ in range(5)
+    ]
+    try:
+        await asyncio.wait_for(started_four.wait(), 5)
+        tasks[0].cancel()
+        await asyncio.gather(tasks[0], return_exceptions=True)
+        await asyncio.sleep(0.05)
+        assert count == 4
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert count == 5
+
+
 async def test_image_response_schema_matches_binary_media_types(client, users):
     """The image download advertises the four supported binary formats."""
     schema = (await client.get("/openapi.json")).json()
@@ -438,6 +650,21 @@ async def test_image_response_schema_matches_binary_media_types(client, users):
     assert all(
         item["schema"] == {"type": "string", "format": "binary"}
         for item in content.values()
+    )
+
+
+async def test_page_openapi_describes_actual_response_shapes(client, users):
+    """Generated clients can see page, collection and revision fields."""
+    schema = (await client.get("/openapi.json")).json()
+    types = schema["components"]["schemas"]
+    assert {"id", "slug", "revision_id", "blocks"} <= set(
+        types["PageSnapshot"]["properties"]
+    )
+    assert {"items", "total", "limit", "offset"} <= set(
+        types["PageCollection"]["properties"]
+    )
+    assert {"id", "page_id", "blocks", "created_by"} <= set(
+        types["HistoryRevision"]["properties"]
     )
 
 

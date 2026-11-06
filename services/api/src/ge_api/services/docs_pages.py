@@ -10,7 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, load_only
+from sqlalchemy.orm import InstrumentedAttribute, aliased, load_only
 
 from ge_api.db.tables.docs import DocImage, DocPage, DocPublication, DocRevision
 from ge_api.services.docs_content import (
@@ -20,6 +20,7 @@ from ge_api.services.docs_content import (
     RestoreIn,
     View,
     block_map,
+    walk_blocks,
 )
 from ge_core.ports.identity import Principal
 
@@ -41,11 +42,16 @@ async def write_lock(session: AsyncSession) -> None:
     await session.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('ge.docs'))"))
 
 
+def revision_pointer(view: View) -> InstrumentedAttribute[UUID | None]:
+    """Select the revision pointer for the requested audience."""
+    return DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+
+
 async def page_revision(
     session: AsyncSession, page_id: UUID, view: View
 ) -> tuple[DocPage, DocRevision]:
     """Resolve a page's selected immutable revision, never falling back to its draft."""
-    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    pointer = revision_pointer(view)
     row = (
         await session.execute(
             sa.select(DocPage, DocRevision)
@@ -96,7 +102,7 @@ async def pages(
     """Read a stable page window; search filters only the selected audience's
     revision."""
     check_view(principal, view)
-    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    pointer = revision_pointer(view)
     statement = sa.select(DocPage, DocRevision).join(
         DocRevision, DocRevision.id == pointer
     )
@@ -143,7 +149,7 @@ async def read_page(
     """Look up a slug against the selected snapshot, including published rename
     history."""
     check_view(principal, view)
-    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    pointer = revision_pointer(view)
     row = (
         await session.execute(
             sa.select(DocPage, DocRevision)
@@ -173,7 +179,7 @@ async def validate_snapshot(
 ) -> None:
     """Check slug uniqueness, global contextual targets, parent existence, and
     cycles."""
-    pointer = DocPage.revision_id if view == "draft" else DocPage.published_revision_id
+    pointer = revision_pointer(view)
     rows = list(
         await session.scalars(
             sa.select(DocRevision)
@@ -231,15 +237,6 @@ async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -
         )
         if digests - uploaded:
             raise HTTPException(422, "image has not been uploaded")
-
-
-def walk_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Flatten nested editor blocks while retaining the original objects."""
-    return [
-        item
-        for block in blocks
-        for item in [block, *walk_blocks(block.get("children", []))]
-    ]
 
 
 async def append_revision(

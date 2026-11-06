@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-final-cascade"
+  at: "2026-11-06T01:14:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged discussion, page, admission and image paths; verified 91 content/page/comment tests, scoped Ruff and mypy, and regenerated OpenAPI."
+  details: "Integrated the published page and request-contract parent while retaining image anchors and batched revision reads."

@@ -120,6 +120,82 @@ def test_comment_offsets_are_a_complete_ordered_range(start, end):
         CommentIn(revision_id=uuid4(), body="Question", start=start, end=end)
 
 
+@pytest.mark.parametrize("selection", [{"quote": "hi"}, {"start": 0, "end": 2}])
+def test_comment_selection_requires_quote_and_offsets(selection):
+    """A text selection has both its original quote and its ordered offsets."""
+    from uuid import uuid4
+
+    from ge_api.services.docs_content import CommentIn
+
+    with pytest.raises(ValueError):
+        CommentIn(revision_id=uuid4(), body="Question", block_id="intro", **selection)
+
+
+def test_comment_accepts_page_block_selection_and_reply_anchors():
+    """Valid page, block, selection and inherited reply anchors remain available."""
+    from uuid import uuid4
+
+    from ge_api.services.docs_content import CommentIn
+
+    base = {"revision_id": uuid4(), "body": "Question"}
+    assert CommentIn(**base)
+    assert CommentIn(**base, block_id="intro")
+    assert CommentIn(**base, block_id="intro", quote="hi", start=0, end=2)
+    assert CommentIn(**base, parent_id=uuid4())
+
+
+@pytest.mark.parametrize("field", ["body", "quote", "block_id"])
+@pytest.mark.parametrize("bad", ["\x00", "\ud800"])
+def test_comment_rejects_strings_postgres_cannot_store(field, bad):
+    """Invalid PostgreSQL text fails validation before a database transaction."""
+    from uuid import uuid4
+
+    from ge_api.services.docs_content import CommentIn
+
+    values = {"revision_id": uuid4(), "body": "Question", field: bad}
+    with pytest.raises(ValueError):
+        CommentIn(**values)
+
+
+def test_unicode_document_limit_counts_utf8_bytes():
+    """Non-ASCII characters consume their UTF-8 bytes, not JSON escape sequences."""
+    document = PageIn(slug="guide", title="Guide", blocks=[block("é" * 50_000)])
+    assert document.blocks[0]["content"][0]["text"] == "é" * 50_000
+
+
+@pytest.mark.parametrize("field", ["title", "blocks", "source_refs"])
+def test_snapshot_rejects_nested_postgres_invalid_text(field):
+    """Text and JSON array fields reject NUL before reaching PostgreSQL."""
+    body = {"slug": "guide", "title": "Guide", "blocks": [block()]}
+    body[field] = {
+        "title": "bad\x00text",
+        "blocks": [block("bad\x00text")],
+        "source_refs": ["bad\x00text"],
+    }[field]
+    with pytest.raises(ValueError):
+        PageIn(**body)
+
+
+def test_reserved_slug_is_rejected_for_pages_and_new_proposals():
+    """The creation route cannot be claimed by either page admission path."""
+    from ge_api.services.docs_content import ProposalIn
+
+    with pytest.raises(ValueError):
+        PageIn(slug="new", title="Guide")
+    with pytest.raises(ValueError):
+        ProposalIn(kind="new_page", slug="new", title="Guide", blocks=[block()])
+
+
+@pytest.mark.parametrize("level", [0, 4, True, "2"])
+def test_heading_levels_reject_values_outside_integer_one_to_three(level):
+    """Heading metadata cannot request an unsupported or incorrectly typed level."""
+    heading = block()
+    heading["type"] = "heading"
+    heading["props"]["level"] = level
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[heading])
+
+
 def test_snapshot_targets_require_unique_keys_and_existing_blocks():
     """Targets may name an existing block or the page, never a missing anchor."""
     for targets in (
