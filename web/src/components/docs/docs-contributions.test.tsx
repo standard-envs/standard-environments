@@ -239,6 +239,17 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(screen.getByRole("button", { name: "Post comment" })).toBeDisabled();
   });
 
+  it("keeps outline-selected comments tied to their published revision", /** Treat outline and highlighted passages consistently. */ async () => {
+    const { client } = mount(<DocsReader slug="guide" />);
+    await screen.findByRole("heading", { name: "Guide" });
+    fireEvent.click(screen.getByRole("link", { name: "First section" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discussion (0)" }));
+    fireEvent.change(screen.getByLabelText("Comment on selected section"), { target: { value: "Outline draft" } });
+    act(/** Publish a new guide revision. */ () => { client.setQueryData(["docs", "page", "guide", "published", "reader"], page("revision-newer")); });
+    expect(await screen.findByText(/select the section again/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Post comment" })).toBeDisabled();
+  });
+
   it("renders only one suggestion on demand and shows diagrams as source", /** Bound rendering work from untrusted suggestions. */ async () => {
     const diagram = /** Build one untrusted diagram suggestion. */ (id: string, text: string) => ({ ...proposal(), id, blocks: [{ id: `${id}-block`, type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text }] }] });
     state.request.mockResolvedValue({ items: [diagram("one", "flowchart LR; A-->B"), diagram("two", "flowchart LR; C-->D")], total: 2, offset: 0, limit: 30 });

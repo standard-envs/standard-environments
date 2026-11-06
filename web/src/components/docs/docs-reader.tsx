@@ -111,6 +111,9 @@ export function DocsReader({ slug }: { slug?: string }) {
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);
   const pageData = page.error instanceof ApiRequestError && [401, 403, 404].includes(page.error.status) ? undefined : page.data;
+  if (pageData && anchorSelection && !anchorSelection.revisionId && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData.slug)) {
+    setAnchorSelection({ ...anchorSelection, revisionId: pageData.revision_id });
+  }
   const anchorStale = Boolean(anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && anchorSelection.revisionId && anchorSelection.revisionId !== pageData?.revision_id);
   const anchor = anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && (!anchorSelection.revisionId || anchorSelection.revisionId === pageData?.revision_id) ? anchorSelection.anchor : undefined;
   const searchKey = ["docs", "search", search, identity.userId];
@@ -143,7 +146,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
-    setAnchorSelection(blockId ? { slug: nextSlug, anchor: { block_id: blockId } } : undefined);
+    setAnchorSelection(blockId ? { slug: nextSlug, revisionId: nextSlug === selectedSlug || nextSlug === pageData?.slug ? pageData?.revision_id : undefined, anchor: { block_id: blockId } } : undefined);
     pendingReveal.current = undefined;
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
