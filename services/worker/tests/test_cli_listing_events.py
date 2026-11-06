@@ -248,7 +248,11 @@ async def test_request_commit_and_rollback_notifications(queue):
     )
     async with queue.deps.sessions() as session, session.begin():
         await session.execute(sa.update(UserCliModels).values(versions={"fixture": {}}))
-    await asyncio.sleep(0.05)
+    async with queue.deps.sessions() as session, session.begin():
+        await session.execute(
+            sa.text("SELECT pg_notify('ge_worker_queues', 'barrier')")
+        )
+    assert await asyncio.wait_for(queue.notices.get(), 2) == "barrier"
     assert queue.notices.empty()
     async with queue.deps.sessions() as session, session.begin():
         await session.execute(sa.delete(UserCliModels))
