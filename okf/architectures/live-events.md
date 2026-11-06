@@ -219,8 +219,9 @@ tab retries any subscription whose last read failed.
 ## Worker cancellation
 
 Each worker process that serves job activities adds `ge_live_changes` to its own
-`TaskShareAuthorizationListener`. `WorkerWakes` routes subjects without the SSE
-heartbeat. Image composition subscribes to the job and its owner's subjects before
+`TaskShareAuthorizationListener` after schema admission. Startup cleanup closes a
+created listener and releases the instance lock. `WorkerWakes` routes subjects without
+the SSE heartbeat. Image composition subscribes to the job and its owner's subjects before
 reading cancellation and `User.is_active`, then closes the read session before waiting.
 A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration
 `20261105_worker_user_wakes` sends `user:<id>` when `users.is_active` changes.
