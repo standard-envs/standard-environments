@@ -195,8 +195,11 @@ revision. Admission validates the complete resulting snapshot and uploaded image
 A public proposal may reference only images already available from published pages;
 this rule applies to all principals and credential types. Private operator proposals may
 use private uploaded images. If the last source page is unpublished, readers lose image
-access even for an earlier public proposal. Current private draft slugs and published
-slug aliases remain reserved at submission time. A block proposal's audience follows
+access even for an earlier public proposal. Published slug aliases remain reserved at
+submission time. Operators can also check current private draft slugs; public submission
+does not disclose private ownership. A public suggestion may therefore collide with a
+private slug, and operator acceptance rejects it without changing that draft.
+A block proposal's audience follows
 the page's current published pointer; an operator's suggestion on an unpublished page
 stays private even when its base was published previously.
 Under the docs write lock, each author may have at most 20 pending proposals and submit
