@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
@@ -61,12 +61,14 @@ export function DocsReader({ slug }: { slug?: string }) {
   const docs = useDocs();
   const pathname = usePathname();
   const appSearch = useSearchParams();
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
+  const isAdmin = capabilities?.isAdmin === true;
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [searchError, setSearchError] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<{ slug: string; blockId?: string } | undefined>(undefined);
   const scrolledSlug = useRef<string | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
@@ -88,18 +90,30 @@ export function DocsReader({ slug }: { slug?: string }) {
     queryFn: /** Read matching documentation search results. */ async ({ signal }) => searchDocs(search, signal),
   });
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
+  const showInApp = docs.showInApp;
+  const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
+    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => (binding.key !== "task-qa" || isAdmin) && DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key));
+    const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
+    const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
+    if (registered) showInApp(registered.key, "automatic");
+  }, [showInApp, isAdmin]);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
+    pendingReveal.current = undefined;
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     if (docs.follow) {
       const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (pageData?.slug === nextSlug ? pageData : undefined);
-      const bindings = selectedPage?.targets.filter(/** Keep bindings for registered app targets. */ (binding) => DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key)) ?? [];
-      const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
-      const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-      if (registered) docs.showInApp(registered.key, "automatic");
+      if (selectedPage) revealPageTarget(selectedPage, blockId);
+      else pendingReveal.current = { slug: nextSlug, blockId };
     }
   }
+  useEffect(/** Reveal a renamed guide's target once its page has resolved. */ () => {
+    const pending = pendingReveal.current;
+    if (!pending) return;
+    if (!docs.follow || selectedSlug !== pending.slug || page.error) { pendingReveal.current = undefined; return; }
+    if (pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
+  }, [docs.follow, page.error, pageData, revealPageTarget, selectedSlug]);
   /** Resolve followed and opening contexts only from published bindings. */
   useEffect(/** Follow the latest app target after bindings load. */ () => {
     const pending = docs.followedTarget;
@@ -188,7 +202,7 @@ export function DocsReader({ slug }: { slug?: string }) {
           <div ref={article} onClick={followArticleLink}><DocsBlocks blocks={pageData.blocks} /></div>
           {pageData.targets.length > 0 && <div className="flex flex-wrap gap-2">{pageData.targets.map(/** Offer a button to reveal this app target. */ (target) => {
             const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
-            return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
+            return registered && (registered.key !== "task-qa" || isAdmin) && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
           })}</div>}
         </div>}
     </div></section>

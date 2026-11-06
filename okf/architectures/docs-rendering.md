@@ -63,7 +63,9 @@ Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions. On opening, a visible contextual control takes precedence
 over its generic route, using the last focused or clicked control when available.
 Followed controls are retained until the reader resolves a published binding; an
-unbound control leaves the selected guide alone. Incidental clicks on the workspace
+unbound control leaves the selected guide alone. A renamed guide can resolve
+its target after the page loads, and Task QA reveals are offered only to admins.
+Incidental clicks on the workspace
 wrapper do not select a target. A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
 setup falls back to Tasks, including from the benchmark builder; Task QA falls
@@ -72,6 +74,7 @@ appears on custom benchmark details. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens the reader closes before showing the app, and
-any pending reveal guidance remains visible above the workspace. Manual selections
+any pending reveal guidance remains visible above the workspace, including after
+the viewport widens while the dock is closed. Manual selections
 add browser history entries; automatic following replaces them. Disabling Follow
 cancels its pending reveals but keeps explicitly requested reveals.

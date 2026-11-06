@@ -332,3 +332,18 @@ it("cancels only automatic reveals when Follow is disabled", /** Respect follow-
   view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
   await waitFor(/** Wait for the explicitly requested target. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
 });
+
+
+it("does not reuse an old opening context after leaving and returning", /** Re-evaluate context when revisiting a previously viewed route. */ () => {
+  navigation.pathname = "/benchmarks/custom/example"; window.history.replaceState(null, "", navigation.pathname);
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  const view = render(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs")); fireEvent.click(screen.getByText("Follow"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("task-qa");
+  navigation.pathname = "/settings"; window.history.pushState(null, "", "/settings");
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  navigation.pathname = "/benchmarks/custom/example"; window.history.pushState(null, "", navigation.pathname);
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  expect(screen.getByTestId("context-target")).toHaveTextContent("benchmarks");
+  rects.mockRestore();
+});
