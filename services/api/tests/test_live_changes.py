@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -38,13 +39,23 @@ MIGRATION = (
 )
 
 
-def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The migration's table registry, read from the migration itself."""
-    spec = importlib.util.spec_from_file_location("live_changes_migration", MIGRATION)
+USER_RUNS_MIGRATION = (
+    Path(__file__).parents[1] / "migrations/versions/20261106_live_user_runs.py"
+)
+
+
+def _registry(migration: Path, name: str) -> Any:
+    """A migration's table registry, read from the migration itself."""
+    spec = importlib.util.spec_from_file_location(migration.stem, migration)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.LIVE_TABLES
+    return getattr(module, name)
+
+
+def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The live tables and the columns each one's subjects hear."""
+    return _registry(MIGRATION, "LIVE_TABLES")
 
 
 @asynccontextmanager
@@ -391,6 +402,14 @@ async def test_a_run_list_hears_a_run_appear_finish_and_go(isolated_engine) -> N
         )
         await writer.commit()
         assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+
+def test_a_run_lists_columns_are_ones_a_listed_row_hears() -> None:
+    """`user_runs` narrows `job:` and `run_group:`, so a column it names that they miss
+    would change a list while a row on it heard nothing."""
+    live = {table: set(columns) for table, _select, columns in _live_tables()}
+    for table, columns in _registry(USER_RUNS_MIGRATION, "USER_RUN_TABLES"):
+        assert set(columns) <= live[table], table
 
 
 async def test_a_job_that_is_no_run_leaves_run_lists_alone(isolated_engine) -> None:
