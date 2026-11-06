@@ -2818,7 +2818,10 @@ Logs are streamed while execution runs (414 layer 3): the docker lane's growing
 there (`relayed_log_tail`, ticket 445; no worker copy), are returned with
 `streaming: true`, scrubbed like every other read, and cut at the last newline
 so a partially written credential cannot escape through a live snapshot; a
-batch job whose tail has not arrived answers `agent: pending`. Cloud cleanup
+batch job whose tail has not arrived answers `agent: pending`.
+The VM relay's native wake, failure retry and final flush contract is described
+in [Live publication from the agent VM](two-vm-gcp-batch.md#live-publication-from-the-agent-vm-414).
+Cloud cleanup
 failures affect only their own phase and do not discard other phase
 diagnostics.
 
@@ -3522,3 +3525,22 @@ choice with notes; this launches no work and changes no machine grade. Prepared 
 documents live where "Where run files live" says. The review contract and its scope
 (every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md).
+
+
+## AGY mailbox notification blocker (2026-11-05)
+
+`AgyConversation._broker` still enumerates requests every 20 ms, and the copied
+`agy_mcp_bridge` still checks response existence every 20 ms. Native filesystem
+notifications cannot replace these waits across Cloud Run's sandbox HOME bind
+mount. A controlled live probe made the child enter its second inotify wait
+before the host atomically published a response: that wait returned no events at
+its two-second test deadline, then the child read the exact response and exited
+successfully after 2.0775 seconds. Execution
+`ge-native-mailbox-probe-20261105-vcl7b` used the actual sandbox launcher; the
+non-barrier roundtrip had passed because the response could precede the wait.
+
+This matches [gVisor's documented external-write limitation](https://github.com/google/gvisor/blob/master/pkg/sentry/vfs/g3doc/inotify.md#L152-L159).
+Removing these polls needs a supported host-to-sandbox producer notification hook
+or a separately reviewed transport that preserves the filesystem capability and
+epoch boundary. This change retains the mailbox transport, its 120-second tool
+and 125-second response deadlines, and its existing authorization checks.

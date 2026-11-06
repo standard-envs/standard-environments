@@ -1663,7 +1663,7 @@ class JobService:
         claimed_job: JobSubmission,
         run_id: str | None = None,
     ) -> JobSubmission:
-        """Launch admitted work and persist its handle before another step can fail."""
+        """Compose image builds, or persist a runner handle before post-launch work."""
         # The capacity reservation is committed before slow materialisation.
         # Re-read immediately before launch work so cancellation committed in
         # the reservation window wins. Do not retain a row lock across bundle

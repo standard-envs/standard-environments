@@ -127,6 +127,49 @@ async def test_running_stop_wakes_without_a_transcript_event(
     assert state["opened"] == 0
 
 
+async def test_a_new_turn_wakes_an_idle_running_session(
+    client, session, qa, isolated_engine
+):
+    """A committed turn insert wakes the already-subscribed idle runtime."""
+    row, _ = qa
+    session_id = UUID(row["session_id"])
+    path, headers = await runtime(session, row)
+    assert (await client.post(path + "/next", headers=headers)).json() == {
+        "command": "idle"
+    }
+    await session.commit()
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={commands.COMMAND_CHANNEL: commands.command_wakes.receive},
+    )
+    await listener.start()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    iterator = commands.command_frames(
+        request,
+        async_sessionmaker(isolated_engine, expire_on_commit=False),
+        session_id,
+        1,
+        headers["X-QA-Capability"],
+    )
+    try:
+        assert '"command": "idle"' in await anext(iterator)
+        turn, _ = await message(client, row)
+        await session.commit()
+        update = await asyncio.wait_for(anext(iterator), 1)
+        assert '"command": "turn"' in update
+        assert turn["turn_id"] in update
+        assert (
+            await session.get(TaskQaSession, session_id, populate_existing=True)
+        ).status == "running"
+    finally:
+        await iterator.aclose()
+        await listener.close()
+
+
 @pytest.mark.parametrize(
     "change", ["role", "user", "credential", "settings", "evidence", "generation"]
 )

@@ -1,6 +1,10 @@
 """Pre-push plans exclude unrelated checks while retaining affected owners."""
 
+import ast
+import json
+import os
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -72,6 +76,81 @@ def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
     source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
     assert roots == ["services/api/tests/test_rounds.py"]
+
+
+def test_confirmed_readers_are_discovered_once_per_source_in_each_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Planning and admission share discovery within each selection."""
+    _mapped_repo(tmp_path, monkeypatch)
+    calls: list[str] = []
+    lookup = gate._mapped_source_readers
+
+    def counted(path: str) -> list[str]:
+        """Count confirmed-reader discovery without replacing its behavior."""
+        calls.append(path)
+        return lookup(path)
+
+    monkeypatch.setattr(gate, "_mapped_source_readers", counted)
+    for _ in range(2):
+        assert gate.touched_surfaces([VISIBLE])[0] == [
+            "services/api/tests/test_rounds.py"
+        ]
+    assert calls == [VISIBLE, VISIBLE]
+
+
+def test_recorded_readers_do_not_union_unchanged_helper_imports_in_other_suites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Known sources keep recorded readers instead of unioning all imports."""
+    _mapped_repo(tmp_path, monkeypatch)
+    reader = "services/worker/tests/test_via_helper.py"
+    commit = _commit(
+        tmp_path,
+        {
+            "services/worker/tests/visibility_helpers.py": (
+                "from ge_api.visibility import count\n"
+            ),
+            reader: (
+                "from visibility_helpers import count\n\ndef test_count():\n"
+                "    assert callable(count)\n"
+            ),
+        },
+    )
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: gate.CoverageMap(
+            commit, "2026-11-05", {VISIBLE: ("services/api/tests/test_rounds.py",)}
+        ),
+    )
+    assert reader in gate.import_readers(VISIBLE)
+    roots, web, unknown = gate.touched_surfaces([VISIBLE])
+    assert roots == ["services/api/tests/test_rounds.py"]
+    assert web is False
+    assert unknown == []
+
+
+def test_import_scans_parse_each_content_and_package_only_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Overlapping scans reuse imports while edits and packages stay distinct."""
+    source = f"# {tmp_path}\nfrom . import model\n"
+    parsed: list[str] = []
+    parse = gate.ast.parse
+
+    def counted(text: str, filename: str = "<unknown>", mode: str = "exec") -> ast.AST:
+        """Record the source parsed without replacing Python's syntax parser."""
+        parsed.append(text)
+        return parse(text, filename, mode)
+
+    monkeypatch.setattr(gate.ast, "parse", counted)
+    for _ in range(3):
+        assert gate._imported(source, "first") == {"first", "first.model"}
+    assert gate._imported(source, "second") == {"second", "second.model"}
+    changed = source.replace("model", "other")
+    assert gate._imported(changed, "first") == {"first", "first.other"}
+    assert parsed == [source, source, changed]
 
 
 def test_a_test_added_since_the_map_in_another_suite_runs_if_it_imports_the_file(
@@ -262,6 +341,991 @@ def test_a_map_from_a_commit_this_clone_lacks_selects_the_owning_suite(
     stale = gate.CoverageMap("f" * 40, "2026-10-29T14:00:00+00:00", {path: ("x",)})
     monkeypatch.setattr(gate, "coverage_map", lambda: stale)
     assert gate.touched_surfaces([path])[0] == ["services/api/tests"]
+
+
+def test_committed_deletion_keeps_its_surviving_import_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A removed module's import still links its test when the map never recorded it."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/gone.py"
+    test = "services/api/tests/test_gone.py"
+    commit = _commit(
+        tmp_path,
+        {source: "VALUE = 1\n", test: "from ge_api.gone import VALUE\n"},
+    )
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: gate.CoverageMap(commit, "2026-11-05T07:58:17+00:00", {}),
+    )
+    (tmp_path / source).unlink()
+    _commit(tmp_path, {})
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == [test]
+    assert web is False
+    assert unknown == []
+
+
+def _rename_manifest(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    operation: str = "rename",
+    linked: bool = True,
+    changed: bool = False,
+    renamed_test: bool = False,
+    destination: str = "services/api/src/ge_api/current_ü.py",
+    stale_import: bool = False,
+) -> tuple[Path, str, str, str]:
+    """Collect a real source change with an empty usable on-disk coverage map."""
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    old = "services/api/src/ge_api/legacy_ü.py"
+    reader = "services/api/tests/test_constants.py"
+    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
+    test_body = (
+        '\n\ndef test_value():\n    """Read a constant."""\n'
+        + "    assert VALUE_1 == 1\n" * 20
+    )
+    base = _commit(
+        repo,
+        {
+            old: content,
+            "services/api/src/ge_api/__init__.py": "",
+            reader: "from ge_api.legacy_ü import VALUE_1\n" + test_body,
+        },
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", base],
+        check=True,
+    )
+    (repo / destination).parent.mkdir(parents=True, exist_ok=True)
+    if operation != "delete":
+        (repo / destination).write_text(content + ("EXTRA = 1\n" if changed else ""))
+    if operation != "copy":
+        (repo / old).unlink()
+    if renamed_test:
+        (repo / reader).unlink()
+        reader = "services/api/tests/test_renamed_ü\tline\n.py"
+    files = {reader: "def test_unrelated(): pass\n"}
+    if linked:
+        module = (
+            "scripts.current_ü"
+            if destination.startswith("scripts/")
+            else "ge_api.current_ü"
+        )
+        files[reader] = f"from {module} import VALUE_1\n" + test_body
+    stale = "services/api/tests/test_stale.py"
+    if stale_import:
+        files[stale] = "from ge_api.legacy_ü import VALUE_1\n"
+    head = _commit(repo, files)
+    monkeypatch.chdir(repo)
+    destination_map = gate.map_path()
+    destination_map.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "commit": base,
+                "recorded": "2026-11-05T00:00:00+00:00",
+                "files": {},
+            }
+        )
+    )
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: coverage_map.load(destination_map)
+    )
+    updates = repo / ".git/updates"
+    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
+    manifest = repo / ".git/paths.json"
+    assert gate.collect_paths("origin", updates, manifest) == 0
+    return manifest, old, destination, reader
+
+
+def _capture_rename_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[list[str], dict]]:
+    """Capture selected execution while retaining real Git and admission behavior."""
+    selected: list[tuple[list[str], dict]] = []
+    monkeypatch.setattr(gate, "production_gate", lambda paths: ("", ""))
+    monkeypatch.setattr(gate, "red_tests_note", lambda: None)
+    monkeypatch.setattr(
+        gate, "execute", lambda paths, **kwargs: selected.append((paths, kwargs))
+    )
+    return selected
+
+
+@pytest.mark.parametrize(
+    "changed,renamed_test,other_tree",
+    [(False, False, False), (True, True, False), (False, False, True)],
+)
+def test_rename_manifest_executes_only_the_updated_reader(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: bool,
+    renamed_test: bool,
+    other_tree: bool,
+) -> None:
+    """R100 and edited renames preserve identity from collection to execution."""
+    manifest, old, new, reader = _rename_manifest(
+        tmp_path, monkeypatch, changed=changed, renamed_test=renamed_test
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    if other_tree:
+        base = json.loads(manifest.read_text())["groups"][0]["base"]
+        subprocess.run(["git", "checkout", "-q", "--detach", base], check=True)
+    paths, groups = gate.read_manifest(manifest)
+    gate.execute_groups(paths, groups, gate=True)
+    assert selected[0][1]["python_roots"] == [reader]
+    assert selected[0][0] == paths
+    payload = json.loads(manifest.read_text())
+    group = payload["groups"][0]
+    assert payload["version"] == 2
+    assert group["base"]
+    rename = next(change for change in group["changes"] if change[0].startswith("R"))
+    assert rename[1:] == [old, new]
+    assert (rename[0] == "R100") is (not changed)
+    if renamed_test:
+        assert any(
+            change[0].startswith("R") and change[2] == reader
+            for change in group["changes"]
+        )
+
+
+@pytest.mark.parametrize("operation", ["rename", "delete", "copy"])
+def test_unmapped_rename_or_deletion_still_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """An unlinked replacement or true deletion keeps admission fail-closed."""
+    manifest, old, new, _reader = _rename_manifest(
+        tmp_path, monkeypatch, operation=operation, linked=False
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert (old if operation == "delete" else new) in str(failure.value)
+    assert selected == []
+
+
+@pytest.mark.parametrize(
+    "destination", ["services/api/tests/test_moved.py", "docs/moved.md"]
+)
+def test_source_rename_to_a_non_source_still_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, destination: str
+) -> None:
+    """A runnable test or document cannot admit the production source it replaced."""
+    manifest, old, _new, _reader = _rename_manifest(
+        tmp_path, monkeypatch, destination=destination, linked=False
+    )
+    _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value)
+
+
+def test_rename_keeps_a_surviving_old_import_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stale import remains selected so its missing-module failure is observable."""
+    manifest, _old, _new, reader = _rename_manifest(
+        tmp_path, monkeypatch, stale_import=True
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    gate.execute_groups(paths, groups, gate=True)
+    assert selected[0][1]["python_roots"] == [
+        "services/api/tests/test_stale.py",
+        reader,
+    ]
+    updated = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; sys.path.insert(0, 'services/api/src'); "
+            "runpy.run_path(sys.argv[1])",
+            reader,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert updated.returncode == 0, updated.stderr
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; sys.path.insert(0, 'services/api/src'); "
+            "runpy.run_path(sys.argv[1])",
+            "services/api/tests/test_stale.py",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "ModuleNotFoundError: No module named 'ge_api.legacy_ü'" in result.stderr
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_rename_into_shared_tooling_requires_an_actual_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    """The shared tooling fallback alone cannot admit a renamed source."""
+    manifest, old, _new, reader = _rename_manifest(
+        tmp_path, monkeypatch, linked=linked, destination="scripts/current_ü.py"
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    if linked:
+        gate.execute_groups(paths, groups, gate=True)
+        assert selected[0][1]["python_roots"] == [
+            reader,
+            "cli/tests/test_temp_folder_guard.py",
+        ]
+    else:
+        with pytest.raises(ValueError, match="unmapped code") as failure:
+            gate.execute_groups(paths, groups, gate=True)
+        assert old in str(failure.value)
+        assert selected == []
+
+
+@pytest.mark.parametrize("version", [0, 1])
+def test_legacy_rename_manifests_keep_unknown_source_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int
+) -> None:
+    """Legacy lists and v1 groups have no proven rename identity to discharge."""
+    manifest, old, _new, _reader = _rename_manifest(tmp_path, monkeypatch)
+    payload = json.loads(manifest.read_text())
+    group = payload["groups"][0]
+    legacy = (
+        group["paths"]
+        if version == 0
+        else {"version": 1, "groups": [{"sha": group["sha"], "paths": group["paths"]}]}
+    )
+    manifest.write_text(json.dumps(legacy))
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value)
+    assert selected == []
+
+
+@pytest.mark.parametrize("broken", ["base", "pair", "status", "paths", "conflict"])
+def test_malformed_rename_provenance_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    """Partial, mismatched and conflicting v2 provenance cannot change admission."""
+    manifest, _old, _new, _reader = _rename_manifest(tmp_path, monkeypatch)
+    payload = json.loads(manifest.read_text())
+    group = payload["groups"][0]
+    if broken == "base":
+        del group["base"]
+    elif broken == "pair":
+        group["changes"][0].pop()
+    elif broken == "status":
+        group["changes"][0][0] = "R101"
+    elif broken == "paths":
+        group["paths"].pop()
+    else:
+        payload["groups"].append({**group, "base": "f" * 40})
+    manifest.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="provenance"):
+        gate.read_manifest(manifest)
+
+
+def test_duplicate_rename_paths_and_groups_execute_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeated ref updates retain one revision and one copy of each selected path."""
+    manifest, _old, _new, reader = _rename_manifest(tmp_path, monkeypatch)
+    payload = json.loads(manifest.read_text())
+    group = payload["groups"][0]
+    group["paths"] *= 2
+    payload["groups"].append(group)
+    manifest.write_text(json.dumps(payload))
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    gate.execute_groups(paths, groups, gate=True)
+    assert len(selected) == 1
+    assert len(paths) == 3
+    assert selected[0][1]["python_roots"] == [reader]
+
+
+def test_copy_provenance_does_not_discharge_a_missing_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copy record does not prove that the removed source's identity survives."""
+    manifest, old, _new, _reader = _rename_manifest(tmp_path, monkeypatch)
+    payload = json.loads(manifest.read_text())
+    payload["groups"][0]["changes"][0][0] = "C100"
+    manifest.write_text(json.dumps(payload))
+    _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value)
+
+
+def test_non_rename_groups_keep_the_existing_gate_callback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Structured modifications do not require a new keyword from existing callbacks."""
+    _mapped_repo(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(gate, "execute_gate", lambda paths: calls.append(paths))
+    head = gate._git_output(["git", "rev-parse", "HEAD"]).decode().strip()
+    group = gate.PushedGroup(head, [VISIBLE], head, (("M", VISIBLE),))
+    gate.execute_groups([VISIBLE], [group], gate=True)
+    assert calls == [[VISIBLE]]
+
+
+@pytest.mark.parametrize(
+    "changed,stale_import", [(False, False), (False, True), (True, True)]
+)
+def test_case_only_rename_retains_exact_git_identity_and_old_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: bool, stale_import: bool
+) -> None:
+    """Case-insensitive aliases must neither block R100 nor hide stale imports."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    old = "services/api/src/ge_api/constants.py"
+    new = "services/api/src/ge_api/Constants.py"
+    reader = "services/api/tests/test_updated.py"
+    stale = "services/api/tests/test_stale.py"
+    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
+    base = _commit(
+        tmp_path,
+        {
+            old: content,
+            "services/api/src/ge_api/__init__.py": "",
+            reader: "from ge_api.constants import VALUE_1\nassert VALUE_1 == 1\n",
+            **(
+                {stale: "from ge_api.constants import VALUE_1\nassert VALUE_1 == 1\n"}
+                if stale_import
+                else {}
+            ),
+        },
+    )
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "update-ref", "refs/remotes/origin/main", base],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "mv", "-f", old, new], check=True)
+    files = {
+        reader: "from ge_api.Constants import VALUE_1\n"
+        f"assert VALUE_1 == {2 if changed else 1}\n"
+    }
+    if changed:
+        files[new] = content.replace("VALUE_1 = 1\n", "VALUE_1 = 2\n")
+    head = _commit(tmp_path, files)
+    monkeypatch.chdir(tmp_path)
+    destination_map = gate.map_path()
+    destination_map.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "commit": base,
+                "recorded": "2026-11-05T00:00:00+00:00",
+                "files": {},
+            }
+        )
+    )
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: coverage_map.load(destination_map)
+    )
+    updates = tmp_path / ".git/updates"
+    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
+    manifest = tmp_path / ".git/paths.json"
+    assert gate.collect_paths("origin", updates, manifest) == 0
+    paths, groups = gate.read_manifest(manifest)
+    rename = next(change for change in groups[0].changes if change[0].startswith("R"))
+    assert rename[1:] == (old, new)
+    assert (rename[0] == "R100") is (not changed)
+    alias_exists = Path(old).exists()
+    print(
+        json.dumps(
+            {
+                "status": rename[0],
+                "old_alias_exists": alias_exists,
+                "stale_import": stale_import,
+            }
+        )
+    )
+    selected = _capture_rename_gate(monkeypatch)
+    gate.execute_groups(paths, groups, gate=True)
+    assert selected[0][1]["python_roots"] == (
+        [stale, reader] if stale_import else [reader]
+    )
+    if changed:
+        monkeypatch.delenv("PYTHONCASEOK", raising=False)
+        updated = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import runpy, sys; sys.path.insert(0, 'services/api/src'); "
+                "runpy.run_path(sys.argv[1])",
+                reader,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert updated.returncode == 0, updated.stderr
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import runpy, sys; sys.path.insert(0, 'services/api/src'); "
+                "runpy.run_path(sys.argv[1])",
+                stale,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 1
+        print(
+            json.dumps(
+                {
+                    "updated_reader_returncode": updated.returncode,
+                    "updated_value": 2,
+                    "stale_import_returncode": result.returncode,
+                    "error": result.stderr.splitlines()[-1],
+                }
+            )
+        )
+        assert (
+            "ModuleNotFoundError: No module named 'ge_api.constants'" in result.stderr
+        )
+
+
+def test_rename_cannot_borrow_a_reader_for_an_untracked_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A present untracked replacement cannot discharge its missing source identity."""
+    manifest, old, new, _reader = _rename_manifest(tmp_path, monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    subprocess.run(["git", "rm", "--cached", "--", new], check=True)
+    _capture_rename_gate(monkeypatch)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_gate(paths, changes=groups[0].changes)
+    assert old in str(failure.value)
+
+
+@pytest.mark.parametrize(
+    "destination", ["scripts/lanes/current_ü.py", "images/verifier/current_ü.py"]
+)
+@pytest.mark.parametrize("named_reader", [True, False])
+def test_rename_into_tracked_python_tooling_keeps_named_reader_proof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    destination: str,
+    named_reader: bool,
+) -> None:
+    """Tracked Python tools retain identity without requiring a dotted module name."""
+    manifest, old, _new, reader = _rename_manifest(
+        tmp_path, monkeypatch, destination=destination, linked=False
+    )
+    if named_reader:
+        base = json.loads(manifest.read_text())["groups"][0]["base"]
+        head = _commit(
+            tmp_path,
+            {
+                reader: "from pathlib import Path\n"
+                f"assert 'VALUE_1 = 1' in Path({destination!r}).read_text()\n"
+            },
+        )
+        updates = tmp_path / ".git/updates"
+        updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
+        assert gate.collect_paths("origin", updates, manifest) == 0
+    selected = _capture_rename_gate(monkeypatch)
+    paths, groups = gate.read_manifest(manifest)
+    if named_reader:
+        gate.execute_groups(paths, groups, gate=True)
+        assert selected[0][1]["python_roots"] == [
+            reader,
+            "cli/tests/test_temp_folder_guard.py",
+        ]
+    else:
+        with pytest.raises(ValueError, match="unmapped code") as failure:
+            gate.execute_groups(paths, groups, gate=True)
+        assert old in str(failure.value)
+        assert selected == []
+
+
+def _run_isolated_reader(repo: Path, reader: str) -> subprocess.CompletedProcess[str]:
+    """Run the real reader and its child processes in the fixture repository."""
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--tb=short", reader],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PYTHONPATH": f"{repo}{os.pathsep}{repo / 'services/api/src'}",
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize("rename", [True, False])
+@pytest.mark.parametrize("reader_kind", ["launcher", "initializer_import", "combined"])
+def test_python_tooling_selects_unchanged_cross_suite_readers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rename: bool,
+    reader_kind: str,
+) -> None:
+    """Tooling selection retains its distinct runnable dependency candidates."""
+    monkeypatch.undo()
+    gate.coverage_map.cache_clear()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    old = "services/api/src/ge_api/legacy.py"
+    destination = (
+        "scripts/moved.py" if reader_kind == "launcher" else "scripts/__init__.py"
+    )
+    reader = "services/worker/tests/test_reader.py"
+    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
+    body = (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+        "def test_child():\n"
+        "    for path in Path('scripts').glob('*.py'):\n"
+        "        tool = path.stem\n"
+        "        code = f'from scripts import {tool}; assert {tool}.VALUE_1 == 1'\n"
+        "        subprocess.run([sys.executable, '-c', code], check=True)\n"
+        if reader_kind == "launcher"
+        else "import scripts\n\ndef test_import():\n"
+        "    if hasattr(scripts, 'VALUE_1'):\n"
+        "        assert scripts.VALUE_1 == 1\n"
+    )
+    extra = (
+        {
+            "services/worker/tests/test_named.py": "from pathlib import Path\n\n"
+            "def test_named():\n"
+            "    target = Path('scripts/__init__.py')\n"
+            "    if target.exists():\n"
+            "        assert 'VALUE_1 = 1\\n' in target.read_text()\n",
+            "services/worker/tests/test_launcher.py": (
+                "import subprocess\nimport sys\n\ndef test_child():\n"
+                '    code = "import scripts; assert '
+                "getattr(scripts, 'VALUE_1', 1) == 1\"\n"
+                "    subprocess.run([sys.executable, '-c', code], check=True)\n"
+            ),
+        }
+        if reader_kind == "combined"
+        else {}
+    )
+    base = _commit(
+        tmp_path,
+        {
+            ".gitignore": "__pycache__/\n.pytest_cache/\n",
+            old if rename else destination: content,
+            "services/api/src/ge_api/__init__.py": "",
+            "scripts/stable.py": "VALUE_1 = 1\n",
+            reader: body,
+            **extra,
+        },
+    )
+    assert _run_isolated_reader(tmp_path, reader).returncode == 0
+    for additional in extra:
+        assert _run_isolated_reader(tmp_path, additional).returncode == 0
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "update-ref", "refs/remotes/origin/main", base],
+        check=True,
+    )
+    if rename:
+        (tmp_path / old).unlink()
+    head = _commit(
+        tmp_path, {destination: content.replace("VALUE_1 = 1\n", "VALUE_1 = 99\n")}
+    )
+    monkeypatch.chdir(tmp_path)
+    gate.map_path().write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "commit": base,
+                "recorded": "2026-11-05T00:00:00+00:00",
+                "files": {},
+            }
+        )
+    )
+    loaded = gate.coverage_map()
+    assert loaded is not None and loaded.commit == base
+    updates = tmp_path / ".git/updates"
+    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
+    manifest = tmp_path / ".git/paths.json"
+    assert gate.collect_paths("origin", updates, manifest) == 0
+    paths, groups = gate.read_manifest(manifest)
+    assert reader not in paths
+    named = ["services/worker/tests/test_named.py"] if extra else []
+    assert gate._suites_naming(destination) == named
+    if reader_kind == "launcher":
+        assert gate.launchers_reading(destination) == [reader]
+    else:
+        assert gate._mapped_source_readers(destination) == [reader]
+    roots, web, unknown = gate.touched_surfaces(paths, changes=groups[0].changes)
+    failed = _run_isolated_reader(tmp_path, reader)
+    assert failed.returncode == 1
+    expected = "AssertionError" if reader_kind == "launcher" else "assert 99 == 1"
+    assert expected in failed.stdout
+    assert (web, unknown) == (False, [])
+    launchers = ["services/worker/tests/test_launcher.py"] if extra else []
+    assert roots == ["cli/tests/test_temp_folder_guard.py", *named, *launchers, reader]
+    for additional in extra:
+        assert additional not in paths
+        failed = _run_isolated_reader(tmp_path, additional)
+        assert failed.returncode == 1
+        expected = "AssertionError" if "launcher" in additional else "VALUE_1 = 99"
+        assert expected in failed.stdout
+    assert any(change[0].startswith("R") for change in groups[0].changes) is rename
+
+
+@pytest.mark.parametrize(
+    "guard", ["if False:", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:"]
+)
+def test_static_import_candidates_do_not_attest_runtime_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guard: str
+) -> None:
+    """Dead imports retain conservative candidates without claiming execution."""
+    monkeypatch.undo()
+    gate.coverage_map.cache_clear()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    source = "services/api/src/ge_api/legacy.py"
+    reader = "services/worker/tests/test_reader.py"
+    base = _commit(
+        tmp_path,
+        {
+            ".gitignore": "__pycache__/\n.pytest_cache/\n",
+            source: "VALUE_1 = 1\n",
+            "services/api/src/ge_api/__init__.py": "",
+            reader: f"{guard}\n    from ge_api.legacy import VALUE_1\n\n"
+            "def test_unrelated():\n    assert True\n",
+        },
+    )
+    _commit(
+        tmp_path,
+        {
+            source: "from pathlib import Path\n"
+            "Path('executed.marker').write_text('executed')\n"
+            "raise RuntimeError('unexecuted source')\n"
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    gate.map_path().write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "commit": base,
+                "recorded": "2026-11-05T00:00:00+00:00",
+                "files": {},
+            }
+        )
+    )
+    loaded = gate.coverage_map()
+    assert loaded is not None and loaded.commit == base
+    assert gate.touched_surfaces([source]) == ([reader], False, [])
+    assert _run_isolated_reader(tmp_path, reader).returncode == 0
+    assert not (tmp_path / "executed.marker").exists()
+
+
+def _unlinked_source_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str = "services/api/src/ge_api/unlinked.py",
+    text: str = "def value():\n    return 1\n",
+    link: str = "",
+) -> str:
+    """A usable map omits a source whose guards and unrelated newer test still run."""
+    _mapped_repo(tmp_path, monkeypatch)
+    commit = _commit(
+        tmp_path,
+        {
+            source: text,
+            "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+                "def test_boundary(): pass\n"
+            ),
+            "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+        },
+    )
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: gate.CoverageMap(commit, "2026-11-05T07:58:17+00:00", {}),
+    )
+    files = {"services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n"}
+    if link:
+        files["services/api/tests/test_source_link.py"] = link
+    _commit(tmp_path, files)
+    return source
+
+
+def test_unlinked_mapped_source_refuses_despite_guards_and_newer_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Generic guards and stale-map candidates do not establish a source dependency."""
+    source = _unlinked_source_repo(tmp_path, monkeypatch)
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == [
+        "services/api/tests/test_r4b_trust_ingest_boundary.py",
+        "services/api/tests/test_row_lock_strength.py",
+        "services/api/tests/test_newer_unrelated.py",
+    ]
+    assert web is False
+    assert unknown == [source]
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    with pytest.raises(ValueError, match="unmapped code"):
+        gate.execute_gate([source])
+    assert commands == []
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "from ge_api.unlinked import value\n\n"
+        "def test_value():\n    assert value() == 1\n",
+        "from pathlib import Path\n\ndef test_source():\n"
+        "    assert 'return 1' in "
+        "Path('services/api/src/ge_api/unlinked.py').read_text()\n",
+    ],
+)
+def test_actual_source_link_repairs_selection_without_dropping_newer_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    """Importing or reading the source repairs its link and retains candidates."""
+    source = _unlinked_source_repo(tmp_path, monkeypatch, link=link)
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert set(roots) == {
+        "services/api/tests/test_r4b_trust_ingest_boundary.py",
+        "services/api/tests/test_row_lock_strength.py",
+        "services/api/tests/test_source_link.py",
+        "services/api/tests/test_newer_unrelated.py",
+    }
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_new_source_linked_by_a_new_conftest_in_another_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    """Conftest readers retain newer suite tests; unlinked candidates do not."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/added.py"
+    folder = "services/worker/tests/flows"
+    _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            f"{folder}/conftest.py": (
+                "from ge_api.added import VALUE\n" if linked else "import json\n"
+            ),
+            f"{folder}/test_flow.py": "def test_flow(): pass\n",
+            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+        },
+    )
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert web is False
+    assert unknown == ([] if linked else [source])
+    if linked:
+        assert folder in roots
+        assert "services/worker/tests/test_unrelated.py" in roots
+        assert any(
+            Path(f"{folder}/test_flow.py").is_relative_to(root) for root in roots
+        )
+    else:
+        assert not any(root.startswith("services/worker/") for root in roots)
+
+
+@pytest.mark.parametrize("recorded_reader", [True, False])
+def test_old_conftest_reader_is_selected_only_without_a_narrow_recorded_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded_reader: bool
+) -> None:
+    """An old conftest links its folder only when recorded readers cannot narrow."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/conftest_only.py"
+    folder = "services/worker/tests/flows"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            f"{folder}/conftest.py": "from ge_api.conftest_only import VALUE\n",
+            f"{folder}/test_flow.py": "def test_flow(): pass\n",
+            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+        },
+    )
+    files = {source: ("services/api/tests/test_rounds.py",)} if recorded_reader else {}
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: gate.CoverageMap(commit, "2026-11-05", files)
+    )
+    Path(source).write_text("VALUE = 2\n")
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == (
+        ["services/api/tests/test_rounds.py"] if recorded_reader else [folder]
+    )
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_support_launcher_requires_a_runnable_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    """Only a runnable test reaching a support launcher confirms its child imports."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/launched.py"
+    reader = "services/worker/tests/test_launch.py"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "def value():\n    return 1\n",
+            "services/worker/tests/run_helpers.py": (
+                "import subprocess, sys\n\ndef run():\n"
+                "    subprocess.run([sys.executable, '-c', "
+                "'from ge_api.launched import value'])\n"
+            ),
+            reader: (
+                "from run_helpers import run\n\ndef test_launch():\n    run()\n"
+                if linked
+                else "def test_other(): pass\n"
+            ),
+        },
+    )
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: gate.CoverageMap(commit, "2026-11-05", {})
+    )
+    assert gate.launchers_reading(source) == ([reader] if linked else [])
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == ([reader] if linked else [])
+    assert web is False
+    assert unknown == ([] if linked else [source])
+
+
+@pytest.mark.parametrize("dynamic", [True, False])
+def test_unchanged_test_of_transitive_importer_links_an_unrecorded_constant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dynamic: bool
+) -> None:
+    """A recorded reader links constants imported through multiple sources."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/base.py"
+    top = "services/api/src/ge_api/top.py"
+    reader = "services/worker/tests/test_top.py"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            "services/api/src/ge_api/mid.py": "from ge_api.base import VALUE\n",
+            top: "from ge_api.mid import VALUE\n\ndef value():\n    return VALUE\n",
+            reader: (
+                "import importlib\nTARGET = 'ge_api.top'\n\ndef test_top():\n"
+                "    assert importlib.import_module(TARGET).value() == 1\n"
+                if dynamic
+                else "from ge_api.top import value\n\ndef test_top():\n"
+                "    assert value() == 1\n"
+            ),
+            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+        },
+    )
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: gate.CoverageMap(commit, "2026-11-05", {top: (reader,)}),
+    )
+    Path(source).write_text("VALUE = 2\n")
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == [reader]
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_narrow_import_readers_do_not_expand_to_recorded_transitive_ancestors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool
+) -> None:
+    """Transitive recorded readers fill missing links without widening known readers."""
+    _mapped_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/base.py"
+    mid = "services/api/src/ge_api/mid.py"
+    top = "services/api/src/ge_api/top.py"
+    reader = "services/worker/tests/test_narrow.py"
+    broader = "services/worker/tests/test_top.py"
+    commit = _commit(
+        tmp_path,
+        {
+            source: "VALUE = 1\n",
+            mid: "from ge_api.base import VALUE\n\ndef read():\n    return VALUE\n",
+            top: "from ge_api.mid import read\n\ndef value():\n    return read()\n",
+            reader: (
+                "from ge_api.base import VALUE\n\ndef test_value():\n"
+                "    assert VALUE == 1\n"
+                if direct
+                else "from ge_api.mid import read\n\ndef test_read():\n"
+                "    assert read() == 1\n"
+            ),
+            broader: "from ge_api.top import value\n\ndef test_top():\n    value()\n",
+        },
+    )
+    files = {top: (broader,)}
+    if not direct:
+        files[mid] = (reader,)
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: gate.CoverageMap(commit, "2026-11-05", files)
+    )
+    roots, web, unknown = gate.touched_surfaces([source])
+    assert roots == [reader]
+    assert web is False
+    assert unknown == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", '"""Package marker."""\n', "VALUE = 1\n"],
+)
+def test_all_package_initializers_require_test_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """Package initializers require links regardless of their current contents."""
+    source = _unlinked_source_repo(
+        tmp_path,
+        monkeypatch,
+        source="services/api/src/ge_api/unlinked/__init__.py",
+        text=text,
+    )
+    assert gate.touched_surfaces([source])[2] == [source]
+
+
+def test_deleted_package_marker_still_requires_test_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing initializer cannot be classified as an empty package marker."""
+    source = _unlinked_source_repo(
+        tmp_path,
+        monkeypatch,
+        source="services/api/src/ge_api/unlinked/__init__.py",
+        text="",
+    )
+    Path(source).unlink()
+    assert gate.touched_surfaces([source])[2] == [source]
+
+
+def test_new_empty_initializer_after_recording_requires_test_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding an empty initializer can change namespace-package import resolution."""
+    _unlinked_source_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/new_package/__init__.py"
+    _commit(tmp_path, {source: ""})
+    assert gate.touched_surfaces([source])[2] == [source]
+
+
+def test_initializer_cleared_after_recording_requires_test_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty current initializer can have removed meaningful package behavior."""
+    source = _unlinked_source_repo(
+        tmp_path,
+        monkeypatch,
+        source="services/api/src/ge_api/unlinked/__init__.py",
+        text="VALUE = 1\n",
+    )
+    _commit(tmp_path, {source: ""})
+    assert gate.touched_surfaces([source])[2] == [source]
 
 
 #: A test that loads its module by name, as `test_task_scaffold.py` does.
@@ -1084,11 +2148,10 @@ def test_a_package_init_is_named_by_its_folder(
     ]
 
 
-def test_import_readers_skip_a_package_file_and_a_conftest_folder(
+def test_package_initializer_imports_count_without_expanding_conftest_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A re-export's targets have their own readers, and a helper the root conftest
-    imports must not turn one model file into the whole suite."""
+    """Package imports run the initializer; conftest helpers stay scoped."""
     _mapped_repo(tmp_path, monkeypatch)
     commit = _commit(
         tmp_path,
@@ -1103,7 +2166,13 @@ def test_import_readers_skip_a_package_file_and_a_conftest_folder(
     )
     recorded = gate.CoverageMap(commit, "2026-10-29T14:00:00+00:00", {})
     monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
-    package, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/__init__.py"])
-    assert package == []
+    package, _, unknown = gate.touched_surfaces(
+        ["services/api/src/ge_api/db/__init__.py"]
+    )
+    assert package == [
+        "services/api/tests/test_pkg.py",
+        "services/api/tests/test_rows.py",
+    ]
+    assert unknown == []
     model, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/rows.py"])
     assert model == ["services/api/tests/test_rows.py"]

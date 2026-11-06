@@ -848,6 +848,14 @@ async def test_command_reconnect_keeps_the_original_idle_deadline(monkeypatch):
     """Repeated readiness and transport retries cannot renew the caller's idle lease."""
     calls = []
     retrying = asyncio.Event()
+    timeouts = []
+    timeout_at = asyncio.timeout_at
+
+    def capture_timeout(deadline):
+        """Capture the original timeout so the test can expire it after reconnect."""
+        scope = timeout_at(deadline)
+        timeouts.append((deadline, scope))
+        return scope
 
     def respond(request):
         """End one connection after authoritative idle readiness."""
@@ -865,10 +873,13 @@ async def test_command_reconnect_keeps_the_original_idle_deadline(monkeypatch):
         base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
     )
     monkeypatch.setattr(runtime.asyncio, "sleep", backoff)
+    monkeypatch.setattr(runtime.asyncio, "timeout_at", capture_timeout)
     try:
-        deadline = asyncio.get_running_loop().time() + 0.02
+        deadline = asyncio.get_running_loop().time() + 60
         pending = asyncio.create_task(broker.wait_command(deadline))
         await asyncio.wait_for(retrying.wait(), 1)
+        assert len(timeouts) == 1 and timeouts[0][0] == deadline
+        timeouts[0][1].reschedule(asyncio.get_running_loop().time())
         assert await asyncio.wait_for(pending, 1) is None
         assert len(calls) == 1 and calls[0].method == "GET"
     finally:

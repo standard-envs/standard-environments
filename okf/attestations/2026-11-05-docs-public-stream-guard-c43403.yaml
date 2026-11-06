@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-public-stream-guard"
+  at: "2026-11-05T23:54:41Z"
+  kind: reread
+  status: pass
+  method: "Read the public-only admission paragraph against refresh_privileged_subjects, the ready/change/resync loop and the new identity-outage regression; other resource policies were not reverified."
+  details: "Added coverage for the existing public-only no-reauthentication guarantee; runtime behavior is unchanged."

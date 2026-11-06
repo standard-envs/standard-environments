@@ -75,6 +75,8 @@ The consumer subscribes to `queue:display-preparation` on the worker's existing
 changes to availability, generation, lease or attempts notify at commit, including
 writes from source-change SQL triggers. Notifications carry no display content and
 do not change read authorization. The durable queue remains the source of work.
+Display revision `5dc8b3a74e90` follows worker revision `6b8e2a41c9f0`, which follows
+docs revision `09c37f5a812d`.
 Startup and listener reconnect drain that queue; listener loss parks the consumer
 until reconnect without fallback reads. Each database session closes before an idle
 wait. One timer tracks the earliest eligible request's stored `available_at`, covering

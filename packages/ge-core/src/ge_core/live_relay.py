@@ -188,7 +188,7 @@ class LiveRelayPush:
                 start = max(0, size - LOG_TAIL_BYTES)
                 stream.seek(start)
                 tail = stream.read(LOG_TAIL_BYTES)
-        except OSError:
+        except FileNotFoundError:
             return 0
         # Only whole lines leave the VM: a line cut by the window or still being
         # written could carry half a credential the scrubber cannot recognise.
@@ -368,7 +368,7 @@ def _trial_names(output_dir: Path) -> list[str]:
             for entry in output_dir.iterdir()
             if entry.is_dir() and not entry.is_symlink()
         )
-    except OSError:
+    except FileNotFoundError:
         return []
     return [name for name in entries if _TRIAL_NAME.fullmatch(name)]
 
