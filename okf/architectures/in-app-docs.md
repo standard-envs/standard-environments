@@ -157,6 +157,11 @@ audience.
 
 Signed-in viewers may suggest a new page or insert or replace blocks in an accessible
 revision. Admission validates the complete resulting snapshot and uploaded images.
+A public proposal may reference only images already available from published pages;
+this rule applies to all principals and credential types. Private operator proposals may
+use private uploaded images. If the last source page is unpublished, readers lose image
+access even for an earlier public proposal. Published slug aliases remain reserved at
+submission time.
 Under the docs write lock, each author may have at most 20 pending proposals and submit
 at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
 retain decisions and do not expire or delete history. Operators accept a pending suggestion

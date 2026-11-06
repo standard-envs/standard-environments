@@ -239,6 +239,28 @@ async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -
             raise HTTPException(422, "image has not been uploaded")
 
 
+async def published_image_digests(session: AsyncSession, digests: set[str]) -> set[str]:
+    """Find image digests actually referenced by currently published pages."""
+    if not digests:
+        return set()
+    published = await session.scalars(
+        sa.select(DocRevision.blocks)
+        .join(DocPage, DocPage.published_revision_id == DocRevision.id)
+        .where(sa.or_(*(DocRevision.blocks.contains(sha) for sha in sorted(digests))))
+    )
+    found: set[str] = set()
+    for blocks in published:
+        for block in walk_blocks(json.loads(blocks)):
+            if block["type"] == "image":
+                url = block.get("props", {}).get("url", "")
+                sha = url.rsplit("/", 1)[-1]
+                if sha in digests and url == f"/api/ge/docs/images/{sha}":
+                    found.add(sha)
+        if found == digests:
+            break
+    return found
+
+
 async def append_revision(
     session: AsyncSession, page: DocPage, body: PageIn, principal: Principal
 ) -> DocRevision:

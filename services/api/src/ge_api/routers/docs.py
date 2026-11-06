@@ -2,14 +2,12 @@
 
 import asyncio
 import io
-import json
 import re
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import sqlalchemy as sa
 from fastapi import (
     APIRouter,
     File,
@@ -23,7 +21,7 @@ from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
 from starlette.types import Receive, Scope, Send
 
-from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
+from ge_api.db.tables.docs import DocImage
 from ge_api.deps import CurrentUser, DbSession, Storage, get_current_user, upload_slot
 from ge_api.services import docs_comments as comments
 from ge_api.services import docs_content as content
@@ -289,7 +287,7 @@ async def list_proposals(
 async def add_proposal(
     body: content.ProposalIn, principal: CurrentUser, session: DbSession
 ) -> dict:
-    """Suggest a block replacement, insertion, or new page without editing drafts."""
+    """Public suggestions require published images; unpublishing revokes access."""
     return await proposals.add_proposal(session, principal, body)
 
 
@@ -315,7 +313,7 @@ async def reject_proposal(
     return await proposals.reject_proposal(session, principal, proposal_id, body)
 
 
-# These are the only documentation asset endpoints; they share CAS and upload admission.
+# Asset routes use shared CAS and upload admission.
 def image_type(data: bytes) -> str:
     """Decode and verify an allowlisted raster image under a bounded pixel budget."""
     try:
@@ -487,23 +485,12 @@ async def get_image(
     image = await session.get(DocImage, sha256)
     if image is None:
         raise HTTPException(404, "documentation image not found")
-    if not principal.is_admin:
-        # Review: streaming one candidate missed the 30% target at 100 pages
-        # (27.918 vs 23.490 ms warm median in local ASGI with 245 KB blocks).
-        published = await session.scalars(
-            sa.select(DocRevision.blocks)
-            .join(DocPage, DocPage.published_revision_id == DocRevision.id)
-            .where(DocRevision.blocks.contains(sha256))
-        )
-        if not any(
-            any(
-                b["type"] == "image"
-                and b.get("props", {}).get("url") == f"/api/ge/docs/images/{sha256}"
-                for b in docs.walk_blocks(json.loads(blocks))
-            )
-            for blocks in published
-        ):
-            raise HTTPException(404, "documentation image not found")
+    # Review: streaming one candidate missed the 30% target at 100 pages
+    # (27.918 vs 23.490 ms warm median in local ASGI with 245 KB blocks).
+    if not principal.is_admin and sha256 not in await docs.published_image_digests(
+        session, {sha256}
+    ):
+        raise HTTPException(404, "documentation image not found")
     image_size, media_type = image.size_bytes, image.content_type
     await session.close()
     slots = getattr(request.app.state, "docs_image_read_slots", None)
