@@ -450,8 +450,8 @@ async def run_phase(
                 poll_seconds=live_poll_seconds,
             )
             live_task = asyncio.create_task(live.run(live_stop))
-        # Wake sources can coalesce, so cancellation, status, and rearming share ownership.
-        # _phase_change waits without selecting a single reason or owning the monitors.
+        # Wake sources can coalesce; run_phase owns cancellation, status, and rearming.
+        # _phase_change waits without choosing one reason or owning the monitors.
         group: asyncio.Task[None] | None = None
         retry_wait: asyncio.Task[None] | None = None
         try:
