@@ -213,8 +213,18 @@ async def backfill_task_qa(
     session: AsyncSession, since: datetime, shape: JobShape | None
 ) -> int:
     """Close launched generations at terminal time, with legacy activity fallback."""
-    rows = await session.scalars(
-        sa.select(TaskQaSession)
+    rows = await session.execute(
+        sa.select(TaskQaSession, ComputeUsageAttempt.started_at)
+        .outerjoin(
+            ComputeUsageAttempt,
+            ComputeUsageAttempt.attempt_key
+            == sa.func.concat(
+                "task_qa:",
+                sa.cast(TaskQaSession.session_id, sa.Text),
+                ":",
+                TaskQaSession.generation,
+            ),
+        )
         .where(
             TaskQaSession.generation > 0,
             sa.or_(
@@ -233,13 +243,8 @@ async def backfill_task_qa(
         .order_by(TaskQaSession.created_at)
     )
     count = 0
-    for row in rows:
+    for row, recorded_start in rows.tuples():
         key = task_qa_attempt_key(str(row.session_id), row.generation)
-        recorded_start = await session.scalar(
-            sa.select(ComputeUsageAttempt.started_at).where(
-                ComputeUsageAttempt.attempt_key == key
-            )
-        )
         started_at = recorded_start or row.created_at
         flags = (
             "backfill",

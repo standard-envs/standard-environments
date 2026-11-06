@@ -426,6 +426,61 @@ async def test_get_events_rejects_a_foreign_capability_or_generation(
     assert response.status_code == 401
 
 
+async def test_get_events_streams_ready_for_an_authorized_runtime(api_app, active):
+    """The FastAPI route sends an authorized ready frame and streaming headers."""
+    session_id, turn_id, headers = active
+    path = f"/task-qa/runtime/{session_id}/1/events"
+    disconnect = asyncio.Event()
+    messages = []
+    received_request = False
+
+    async def receive():
+        """Disconnect immediately after the first response body."""
+        nonlocal received_request
+        if not received_request:
+            received_request = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        """Capture the HTTP response without buffering the ongoing stream."""
+        messages.append(message)
+        if message["type"] == "http.response.body" and message.get("body"):
+            disconnect.set()
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [
+            (key.lower().encode(), value.encode()) for key, value in headers.items()
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+        "root_path": "",
+    }
+    await asyncio.wait_for(api_app(scope, receive, send), timeout=5)
+
+    start = next(
+        message for message in messages if message["type"] == "http.response.start"
+    )
+    response_headers = dict(start["headers"])
+    assert start["status"] == 200
+    assert response_headers[b"content-type"].startswith(b"text/event-stream")
+    assert response_headers[b"cache-control"] == b"private, no-store"
+    assert response_headers[b"x-accel-buffering"] == b"no"
+    body = b"".join(message.get("body", b"") for message in messages)
+    assert body.startswith(b"event: ready\n")
+    assert b'"command": "turn"' in body
+    assert str(turn_id).encode() in body
+
+
 async def test_auth_source_write_does_not_wait_for_a_locked_chat_row(
     isolated_engine, session, active
 ):
