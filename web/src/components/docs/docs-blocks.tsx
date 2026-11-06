@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
+import { MessageSquare } from "lucide-react";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { DocsDiagram } from "./docs-diagram";
@@ -145,7 +146,7 @@ function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[
 }
 
 /** Render a single read-only block using its persisted ID as its deep-link anchor. */
-function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: string; listNumber?: number }) {
+function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: { block: DocsBlock; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; listNumber?: number }) {
   const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
   let body: ReactNode;
   if (block.type === "heading") {
@@ -174,19 +175,20 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
   }
   const alignment = block.props?.textAlignment;
   const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined } as const;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 `}>
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id}  className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+    {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
       <summary className="cursor-pointer"><div data-doc-block-content={block.id} style={blockStyle}>{body}</div></summary>
-      <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>
+      <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>
     </details> : <>
       <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id} style={blockStyle}>{body}</div>
-      {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} idPrefix={idPrefix} /></div>}
+      {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
     </>}
   </div>;
 }
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
-export function DocsBlocks({ blocks, idPrefix = "" }: { blocks: DocsBlock[]; idPrefix?: string }) {
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "" }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string }) {
   const rendered: ReactNode[] = [];
   let listItems: ReactNode[] = [];
   let listKind: "numbered" | "bullet" | undefined;
@@ -208,8 +210,8 @@ export function DocsBlocks({ blocks, idPrefix = "" }: { blocks: DocsBlock[]; idP
       if (!listKind) { listKind = kind; listKey = block.id; }
       const start = block.props?.start;
       listNumber = kind === "numbered" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : listNumber + 1 : 0;
-      listItems.push(<li key={block.id} value={kind === "numbered" ? listNumber : undefined}><Block block={block} idPrefix={idPrefix} listNumber={listNumber} /></li>);
-    } else rendered.push(<Block key={block.id} block={block} idPrefix={idPrefix} />);
+      listItems.push(<li key={block.id} value={kind === "numbered" ? listNumber : undefined}><Block block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} /></li>);
+    } else rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} />);
   }
   flushList();
   return <div className="docs-blocks space-y-1 whitespace-pre-wrap break-words text-sm leading-[1.6]">{rendered}</div>;

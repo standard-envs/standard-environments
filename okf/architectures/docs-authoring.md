@@ -10,6 +10,9 @@ sources:
   - resource: "okf/architectures/docs-rendering.md"
 covers:
   - "web/src/components/docs/docs-editor*"
+  - "web/src/components/docs/docs-discussion*"
+  - "web/src/components/docs/docs-feedback*"
+  - "web/src/components/docs/docs-contributions.test.tsx"
   - "web/src/app/(app)/docs/**/edit/page.tsx"
 ---
 
@@ -25,3 +28,11 @@ halts autosave and keeps local work until the operator chooses a resolution.
 Recovery stays in memory for the current operator across in-app navigation; role
 change, sign-out and shell unmount clear it. History restores a selected revision
 as a private draft rather than publishing it.
+
+## Discussion and review
+
+Readers can comment on a page or select a passage and suggest changes. Comments
+keep their original revision and show earlier text when its anchor changes.
+Operators review contributions in a queue. Acceptance creates a private draft;
+publication remains a separate action. Decisions show the recorded operator ID,
+name and time when present; older decisions without those fields remain unknown.
