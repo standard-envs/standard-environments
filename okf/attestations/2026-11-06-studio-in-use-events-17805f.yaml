@@ -12,3 +12,17 @@
   status: pass
   method: "Read the Studio event and load sections against the migration, wait, API and worker listener code; checked the 69-test batch, post-format migration tests, MVCC red and green, and local comparison. Other sections were not re-read."
   details: "Wait on shared job/route notices and endpoint-specific model notices, retaining the deadline and listener failure behavior."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T20:17:01Z"
+  kind: reread
+  status: pass
+  method: "After merging main, reread the Studio wait and load sections against migration, consumer and listener code; upstream guard wording is preserved. Reviewed the 69-test batch, post-format tests, MVCC red/green and local comparison. Other sections were not re-read."
+  details: "Shared job/route and endpoint model notices replace the database wait timer."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T20:17:01Z"
+  kind: reread
+  status: pass
+  method: "After merging main, reread the Studio wait and load sections against migration, consumer and listener code; upstream guard wording is preserved. Reviewed the 69-test batch, post-format tests, MVCC red/green and local comparison. Other sections were not re-read."
+  details: "Shared job/route and endpoint model notices replace the database wait timer."
