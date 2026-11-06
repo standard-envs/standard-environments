@@ -270,6 +270,14 @@ function clock(iso: string): string {
   });
 }
 
+/** A percent left that does not round a sliver to empty or a nick to full. */
+function allowanceLeft(percent: number): string {
+  const rounded = Math.round(percent);
+  if (percent > 0 && rounded === 0) return "<1% left";
+  if (percent < 100 && rounded === 100) return ">99% left";
+  return `${rounded}% left`;
+}
+
 /** The chips for one credential's windows, money, and detail. */
 function UsageLine({ usage }: { usage: CredentialUsage }) {
   const tone = usage.status === "ok" ? "text-faint" : "text-warn";
@@ -277,7 +285,7 @@ function UsageLine({ usage }: { usage: CredentialUsage }) {
     <div className="mt-1 flex flex-wrap items-center gap-1.5">
       {usage.windows.map((window) => (
         <Chip key={window.label}>
-          {window.label} {Math.round(window.remainingPercent)}% left
+          {window.label} {allowanceLeft(window.remainingPercent)}
           {window.resetsAt ? ` · resets ${clock(window.resetsAt)}` : ""}
         </Chip>
       ))}

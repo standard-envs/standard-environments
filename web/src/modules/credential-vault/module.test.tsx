@@ -283,6 +283,30 @@ describe("what the vault shows", () => {
     expect(screen.queryByText(/5h 94% left/)).not.toBeInTheDocument();
   });
 
+  it("does not round a sliver of allowance to empty or full", async () => {
+    const user = userEvent.setup();
+    const checkUsage = vi.fn(async () => [
+      {
+        credentialId: "cred",
+        status: "ok" as const,
+        detail: "",
+        windows: [
+          { label: "5h", usedPercent: 99.6, remainingPercent: 0.4 },
+          { label: "week", usedPercent: 0.4, remainingPercent: 99.6 },
+        ],
+        checkedAt: "2026-11-05T18:00:00.000Z",
+      },
+    ]);
+    renderVault([credential()], { allowUsageCheck: true }, {
+      "credentials.checkUsage": checkUsage,
+    });
+    await user.click(screen.getByRole("button", { name: "Check usage" }));
+    expect(screen.getByText(/5h <1% left/)).toBeInTheDocument();
+    expect(screen.getByText(/week >99% left/)).toBeInTheDocument();
+    expect(screen.queryByText(/5h 0% left/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/week 100% left/)).not.toBeInTheDocument();
+  });
+
   it("hides allowance on a revoked credential with the same fingerprint", async () => {
     const user = userEvent.setup();
     const checkUsage = vi.fn(async () => [
