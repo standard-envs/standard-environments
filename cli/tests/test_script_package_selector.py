@@ -517,3 +517,98 @@ def test_changed_runnable_pytest_plugin_selects_declaring_tests(
     assert not any(
         "services/api/tests/test_unrelated.py" in command for command in calls
     )
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_non_src_script_initializer_keeps_canonical_import_readers(
+    tmp_path, monkeypatch, deleted
+):
+    """A non-src scripts initializer keeps readers of its sibling modules."""
+    initializer = "services/api/scripts/__init__.py"
+    reader = "services/worker/tests/test_rebuild.py"
+    _index_fixture(
+        tmp_path,
+        {
+            initializer: "",
+            "services/api/scripts/rebuild.py": "VALUE = 1\n",
+            "services/api/tests/test_owner.py": "def test_owner(): pass\n",
+            reader: "from scripts.rebuild import VALUE\n",
+            "services/worker/tests/test_noise.py": (
+                "class Item:\n    def __init__(self): pass\n"
+            ),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", initializer], check=True)
+    roots, _, unknown = gate.touched_surfaces([initializer])
+    assert gate._dotted_names(initializer) == ["scripts"]
+    assert reader in roots
+    assert "services/worker/tests/test_noise.py" not in roots
+    assert not unknown
+
+
+@pytest.mark.parametrize("plugin_kind", ["script", "package"])
+@pytest.mark.parametrize("mapped", [False, True])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_launched_plugin_runner_selects_its_test_reader(
+    tmp_path, monkeypatch, plugin_kind, mapped, deleted
+):
+    """Literal plugin runners retain their launched readers, even after deletion."""
+    plugin = (
+        "scripts/lanes/plugin.py"
+        if plugin_kind == "script"
+        else "packages/example/src/example/plugin.py"
+    )
+    name = "scripts.lanes.plugin" if plugin_kind == "script" else "example.plugin"
+    runner = "scripts/runner.py"
+    reader = "services/worker/tests/test_launch.py"
+    _index_fixture(
+        tmp_path,
+        {
+            plugin: "VALUE = 1\n",
+            runner: (
+                "import subprocess, sys\n"
+                f'subprocess.run([sys.executable, "-m", "pytest", "-p", "{name}"])\n'
+            ),
+            reader: (
+                "import subprocess, sys\n"
+                'subprocess.run([sys.executable, "scripts/runner.py"])\n'
+            ),
+            "services/worker/tests/test_noise.py": 'note = "scripts/runner.py"\n',
+        },
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    monkeypatch.chdir(tmp_path)
+    recorded = coverage_map.CoverageMap(commit, "2026-11-06T00:00:00+00:00", {})
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded if mapped else None)
+    if deleted:
+        subprocess.run(["git", "rm", "-q", plugin], check=True)
+    assert reader in gate.launchers_reading(runner)
+    roots, _, unknown = gate.touched_surfaces([plugin])
+    assert reader in roots
+    assert "services/worker/tests/test_noise.py" not in roots
+    assert not unknown

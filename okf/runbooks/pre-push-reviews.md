@@ -122,10 +122,12 @@ Both names keep their normal readers, and every reader supporting rename admissi
 is included in the selected execution. Python tooling includes named, child-Python
 and recorded/import readers; the CLI suite is its fallback when none are found.
 Nested script packages use their full import names rather than generic basenames;
-literal child Python filenames select same-named scripts without resolving a dynamic
+non-src `scripts` initializers keep the canonical package name.
+Literal child Python filenames select same-named scripts without resolving a dynamic
 working directory. Without a map, nested script imports also select their readers.
 Literal pytest plugin declarations and `-p` arguments select script and package
-module readers even when the plugin was deleted; those readers also admit a source
+module readers, including tests launching a declaring helper, even when the plugin
+was deleted; those readers also admit a source
 without a recorded map entry. A tracked root conftest selects every affected test
 root. A bare plugin declaration string may contain comma-separated names; literal
 list and tuple extensions are included, while sequence elements and `-p` arguments

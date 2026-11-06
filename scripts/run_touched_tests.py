@@ -480,17 +480,15 @@ def _dotted_names(path: str) -> list[str]:
     """Resolve src modules and scripts packages; only direct scripts have bare names."""
     parts = Path(path).with_suffix("").parts
     script = len(parts) >= 2 and parts[0] == "scripts"
-    direct_script = (
-        len(parts) >= 2
-        and parts[-2] == "scripts"
-        and parts[-1] != "__init__"
-        and "src" not in parts[:-1]
+    script_package = (
+        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
     )
+    direct_script = script_package and parts[-1] != "__init__"
     if script:
         dotted = parts
     elif "src" in parts[:-1]:
         dotted = parts[parts.index("src") + 1 :]
-    elif direct_script:
+    elif script_package:
         dotted = parts[-2:]
     else:
         return []
@@ -980,6 +978,7 @@ def _pytest_plugin_readers(path: str) -> list[str]:
             readers.extend(helper_readers(source))
         else:
             readers.extend(import_readers(source))
+            readers.extend(launchers_reading(source))
     return list(dict.fromkeys(readers))
 
 
@@ -1286,12 +1285,12 @@ def _touched_surfaces(
             readers = _suites_naming(path)
             if path.endswith(".py"):
                 readers += launchers_reading(path) + confirmed_readers(path)
-                if coverage_map() is None or path in _pytest_plugin_importers(
-                    str(Path.cwd())
-                ):
+                plugin = path in _pytest_plugin_importers(str(Path.cwd()))
+                if coverage_map() is None or plugin:
                     readers += import_readers(path)
-                if path.startswith("scripts/") and not _module_present(
-                    str(Path.cwd()), path
+                if plugin or (
+                    path.startswith("scripts/")
+                    and not _module_present(str(Path.cwd()), path)
                 ):
                     readers += _pytest_plugin_readers(path)
             python_roots.extend(readers or ["cli/tests"])

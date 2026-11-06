@@ -34,3 +34,9 @@
   kind: reread
   status: pass
   method: "Read script import and launcher selection plus plugin reader scope against the changed selectors and regressions; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:43:04Z"
+  kind: reread
+  status: pass
+  method: "Read script initializer and launched plugin-helper reader scope against the selector and regression fixtures; other sections were not re-read."
