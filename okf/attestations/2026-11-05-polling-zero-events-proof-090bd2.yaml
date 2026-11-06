@@ -1,0 +1,49 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T18:43:24Z"
+  kind: reread
+  status: pass
+  method: "Read the new server-authorization experiment section against auth-events-patch.ts, proof/auth-events.ts, launcher.ts and the retained baseline, candidate and same-group outputs. Read the rest of the note for context; existing deployment and browser claims were not reverified."
+  details: "Local fixed-token mechanism proof only; production authorization and publication timers remain unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T18:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero, zero-display, permission, authorization, retransform, revalidate, poll and interval references after the architecture note gained a separate local experiment. No campaign or historical comparison behavior changed. Neither dependent note was read in full."
+  details: "Named only through the changed Zero architecture note; no production behavior or prior measurement changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T18:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero, zero-display, permission, authorization, retransform, revalidate, poll and interval references after the architecture note gained a separate local experiment. No campaign or historical comparison behavior changed. Neither dependent note was read in full."
+  details: "Named only through the changed Zero architecture note; no production behavior or prior measurement changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T20:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read the busy-lock experiment section against the proof patcher, raw-socket harness and candidate-safe.log/checks-safe.log. Both sends were held under the real syncer lock across expiry; raw wire and decoded positive controls passed with authorization checks intact. Other architecture sections and hosted behavior were not reverified."
+  details: "Move the patcher outside deployable src and add busy-lock expiry coverage; production timers remain unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T21:25:16Z"
+  kind: reread
+  status: pass
+  method: "Read the local proof lifecycle, raw-socket readiness and pre-expiry barrier assertion against the retained candidate-safe.log. Added only ownership/setup comments, the missing timing-helper docstring and the experiment limitation. Other note sections and runtime behavior were not reverified."
+  details: "Keep the existing fixed-token setup precondition and one cleanup owner; no speculative scenario framework or runtime change."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T22:43:27Z"
+  kind: reread
+  status: pass
+  method: "Read the experiment section against the current proof harness, patcher, tests and retained zero-checks-after-retry.log; the prior baseline and focused group run passed, while other architecture sections and hosted behavior were not reverified."
+  details: "Require baseline positive controls and validate pinned downstream frames; production timers remain unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-05T23:57:41Z"
+  kind: reread
+  status: pass
+  method: "Read the server authorization experiment section against the patcher guard, cleanup helper, proof harness and focused tests; other sections and hosted behavior were not reverified."
+  details: "Cover outside-worktree rejection and attempt all proof cleanup steps while retaining errors."

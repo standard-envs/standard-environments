@@ -142,3 +142,58 @@ replicated through this table. See
 Campaign boards (2026-10-31) are published from `campaigns` and `campaign_tasks`, named columns only. Since 2026-11-01 `campaigns` also publishes `fired_at`, when the last pledge filled a campaign, so a board and a tile can tell one cancelled while it filled from one that ran. `contributor_user_id`, `join_key`, `group_id`, `started_by`, `setup` and `config_digest` stay out: a `join_key` is a replay key, and a board shows the contributor's label and setup columns instead. `/sync/authorize` takes kind `campaign`, decided by `campaign_readable()` in `services/visibility.py`, the rule REST reads use too: any signed-in viewer reads a started campaign while every member of its benchmark is public, on every lane, and a member going private takes the campaign off both. `campaigns.get`, `campaigns.viewport` and `campaigns.tasks` are the named queries, the last returning every tile of one campaign in benchmark order. `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards` in `web/src/lib/zero-reads.tsx` wrap them for the board and the Campaigns tab, and REST answers until the replica delivers. First load and update lag for 10,000 rows to 10 clients were measured on a laptop against local Postgres and one zero-cache; Cloud SQL plus the Zero VM is not measured yet.
 
 Improvement issues (2026-11-01) are published from `improvement_issues`, named columns only: `issue_id`, `state`, `last_seen_at`, `dismissed_reason`, `dismissed_at`. The suggestion, its tasks and its report stay behind `GET /improvement-issues`. `/sync/authorize` takes kind `improvement_issue` and grants an id when the viewer reads the report that raised it (`readable_issue_ids`). Grants are per id and an answer holds at most 200, so the Analyze panel lists issues over REST, as the catalog pages do, and `improvementIssues.viewport` keeps up to 100 of those rows live. A new issue appears when a report is filed, because the panel's REST key follows the newest reports.
+
+## Server authorization experiment
+
+The isolated `services/zero/proof/auth-events.ts` experiment (2026-11-05) applies a
+source-hash-checked `proof/auth-events-patch.ts` patch to Zero 1.11.1 in its own
+worktree; the production image copies only `src`. The patcher rejects roots outside
+`.worktrees` before writing; proof cleanup attempts every owned resource and reports
+close failures. An installation carrying an earlier patch must be restored with
+`npm ci` before applying a newer one. Its access transaction
+bumps a published fixture revision. The cache compares revisions from the old and
+new SQLite snapshots before delivering any data changes, clears cached permission
+filters and runs connection validation plus full retransforms under its existing
+lock. Failed authorization retains cached rows and blocks new data until a retry
+succeeds; verified token expiry uses one deadline and an outgoing-send check.
+
+Two fixed-token clients on Node 24.22.1 and native Postgres 18.6 made 12 actual
+authorization calls per quiet 16-second baseline window and zero in each of three
+patched windows, with equal data. A normal comparison requires windows and
+successful baseline reads from each client. Same-transaction revoke/write, user disable,
+outage recovery, principal mismatch and cache restart catch-up passed. The expiry
+proof waits for an allowed control to receive a later write before checking the
+expired clients. Valid fixture tokens with missing, unsafe or past server expiry
+metadata must receive the deadline guard's rejection and no row.
+
+Two independent raw sockets in one client group also passed: the error frame
+arrived 0 ms after expiry in one run and 103 ms after expiry in a later barrier run;
+those runs did not timestamp socket closure. A later run observed the close event
+101 ms after expiry. The proof accepts a close from 0 to less than 1000 ms after
+expiry; its valid peer
+received a later write without another authorization call. Revocation delivered
+a row deletion and withheld later writes; disabling the user closed that peer.
+The proof waits for an allowed user in a separate group to receive each later
+write before checking the denied wire. The raw clients validate text frames
+against the pinned downstream schema, decode pokes with `PokeHandler`, and never
+refresh auth or reconnect.
+
+The busy-lock case pauses both outgoing sends before the deadline check while a
+real ViewSyncer operation holds its lock, queues another WAL write and releases
+after token expiry. The expired socket must receive neither write while its
+valid peer receives both. Assertions retain raw wire bytes as well as decoded
+pokes because disconnect clears `PokeHandler` buffers. The proof waits for the
+expired socket to close before checking its wire, and requires the later disabled
+socket to be open before disablement and closed before its own expiry. This barrier
+belongs only to the proof. The warm fixed-token fixture fails if setup misses
+its verified deadline; it does not promise acceptance under arbitrary host load.
+
+The production launcher still uses its five-second authorization checks and
+60-second publication fingerprint check. The fixture revision changes every
+client group and is not a production invalidation design: production must target
+affected subjects/resources without resetting unrelated benchmarks. Python expiry
+metadata must cover token refresh and demotion, which the fixed-token proof does
+not exercise. Durable demanded-owner Analyze rebuild retries and committed
+publication notifications with startup/reconnect fingerprints remain required
+before removal.
+The experiment does not verify Cloud SQL, Linux runtime images or browser delivery.

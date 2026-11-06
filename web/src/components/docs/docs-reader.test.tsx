@@ -256,3 +256,30 @@ it("does not offer an admin-only Task QA target to other readers", /** Avoid rev
   fireEvent.click(await screen.findByRole("link", { name: "Guide" }));
   expect(state.showInApp).not.toHaveBeenCalled();
 });
+
+
+it("does not anchor discussion to a missing linked passage", /** Keep stale links navigable without submitting invalid anchors. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "#missing", content: [{ type: "text", text: "Old section" }] }] }] });
+  mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Old section" }));
+  expect(state.select).toHaveBeenCalledWith("guide", "missing");
+  fireEvent.click(screen.getByRole("button", { name: "Discussion (0)" }));
+  expect(screen.getByLabelText("Comment on this page")).toBeVisible();
+  expect(screen.queryByLabelText("Comment on selected section")).not.toBeInTheDocument();
+});
+
+it("validates a linked passage after another guide resolves", /** Do not assign a missing cross-guide block to its resolved revision. */ async () => {
+  let finish!: (value: unknown) => void;
+  state.page.mockImplementation(/** Hold the destination guide until after navigation. */ (slug: string) => slug === "guide"
+    ? Promise.resolve({ ...summary, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/other#missing", content: [{ type: "text", text: "Old destination" }] }] }] })
+    : new Promise(/** Retain the destination response. */ (resolve) => { finish = resolve; }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Old destination" }));
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="other" /></QueryClientProvider>);
+  await waitFor(/** Wait until the destination request starts. */ () => expect(finish).toBeDefined());
+  await act(/** Resolve the new guide without the linked block. */ async () => finish({ ...summary, id: "other", slug: "other", blocks: [{ id: "new", type: "heading", content: [{ type: "text", text: "New section" }] }] }));
+  expect(await screen.findByText("New section", { selector: "h2" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Discussion (0)" }));
+  expect(screen.getByLabelText("Comment on this page")).toBeVisible();
+  expect(screen.queryByLabelText("Comment on selected section")).not.toBeInTheDocument();
+});

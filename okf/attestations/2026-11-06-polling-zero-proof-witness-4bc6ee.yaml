@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-06T03:32:22Z"
+  kind: reread
+  status: pass
+  method: "Read only the busy-lock and disablement witness sentences in the server authorization experiment against assertWithheldAfterBoth, assertOpenBeforeDeadline, assertBeforeDeadline and the raw client flow. Other sections were not reread. Three proof-assertion mutations failed as intended; 13 focused Node tests, both TypeScript projects and the real isolated group proof passed. The private database stopped; hosted acceptance and production authorization changes are not attested."
+  details: "Wait for expired socket closure and require a live unexpired disablement witness."

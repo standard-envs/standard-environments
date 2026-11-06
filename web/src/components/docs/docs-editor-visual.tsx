@@ -113,6 +113,7 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
   const [pages, setPages] = useState<DocsPageSummary[]>([]);
   const [error, setError] = useState("");
   const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(/** Scope recovery to the current operator. */ () => {
     setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
     if (!capabilities.isAdmin || slug === "new") return;
@@ -138,10 +139,10 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
     }
     void load();
     return /** Cancel the pending documentation request. */ () => controller.abort();
-  }, [slug, capabilities.isAdmin, identity.userId, returnTo]);
+  }, [slug, capabilities.isAdmin, identity.userId, returnTo, loadAttempt]);
   if (!capabilities.isAdmin) return <p className="p-8">Documentation editing is available to operators.</p>;
   if (slug === "new") return <NewPage returnTo={returnTo} />;
-  if (error && loadedIdentity === identity.userId) return <div className="p-8"><p role="alert">{error}</p><Link href={returnTo}>Back to documentation</Link></div>;
+  if (error && loadedIdentity === identity.userId) return <div className="p-8"><p role="alert">{error}</p><button className={button} type="button" onClick={/** Restart loading and cancel the previous attempt. */ () => { setError(""); setLoadedIdentity(null); setLoadAttempt(/** Start a fresh load. */ (attempt) => attempt + 1); }}>Retry</button> <Link href={returnTo}>Back to documentation</Link></div>;
   return page && loadedIdentity === identity.userId ? <EditorDocument key={`${identity.userId}:${page.id}`} initial={page} pages={pages} userId={identity.userId} returnTo={returnTo} /> : <p className="p-8 text-muted">Loading private draft…</p>;
 }
 

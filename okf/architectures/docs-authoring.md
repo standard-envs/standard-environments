@@ -25,6 +25,8 @@ Admin and Dev operators create and edit private drafts in a full-screen BlockNot
 editor. Edits preserve block IDs, support image upload and Mermaid preview, and
 are saved after 900 ms without further edits. Publishing requires an explicit
 operator action after the current local snapshot has been saved.
+Opening an existing editor loads its draft and complete hierarchy before enabling
+editing. A failed load offers Retry; each attempt cancels the preceding request.
 
 Every save, publication and restore uses the expected draft revision. A conflict
 halts autosave and keeps local work until the operator chooses a resolution.
