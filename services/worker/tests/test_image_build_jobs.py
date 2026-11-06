@@ -1428,6 +1428,72 @@ async def test_committed_cancel_wins_listener_loss_on_last_attempt(
     assert streams[0].state is LiveStreamState.CANCELLED
 
 
+async def test_listener_loss_refresh_fences_concurrent_job_updates(
+    isolated_engine, tmp_path, monkeypatch
+) -> None:
+    """The actual listener-loss refresh blocks a concurrent non-key update."""
+    from ge_api.services.worker_wakes import WorkerWakesUnavailable
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    statements = []
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Record SQL emitted by the real refresh."""
+        statements.append(statement.upper())
+
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", capture)
+    async with factory() as session:
+        session.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await session.flush()
+        _, _, job = await _pending_spec_and_job(session)
+        await session.commit()
+        claimed = await claim(session, kinds=[IMAGE_BUILD_KIND])
+        assert claimed is not None
+        await session.commit()
+        locked = asyncio.Event()
+        release = asyncio.Event()
+        refresh = session.refresh
+
+        async def observed_refresh(instance, **kwargs):
+            """Pause after the production locking refresh returns."""
+            await refresh(instance, **kwargs)
+            if kwargs.get("with_for_update"):
+                locked.set()
+                await release.wait()
+
+        async def disconnected(_spec, *, progress=None, wait_cancelled=None):
+            """Enter the listener-loss recovery path."""
+            raise WorkerWakesUnavailable("listener disconnected")
+
+        monkeypatch.setattr(session, "refresh", observed_refresh)
+        monkeypatch.setattr(image_compose, "compose_build_spec", disconnected)
+        service, _ = _service(session, tmp_path)
+        running = asyncio.create_task(
+            service.claim_and_launch(session, claimed_job=claimed)
+        )
+        try:
+            await asyncio.wait_for(locked.wait(), 10)
+            async with factory() as competitor:
+                await competitor.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+                key_check = await competitor.scalar(
+                    sa.select(JobSubmission.job_id)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .with_for_update(read=True, key_share=True)
+                )
+                assert key_check == job.job_id
+                with pytest.raises(sa.exc.DBAPIError) as blocked:
+                    await competitor.execute(
+                        sa.update(JobSubmission)
+                        .where(JobSubmission.job_id == job.job_id)
+                        .values(workflow_run_id="replacement-run")
+                    )
+                assert blocked.value.orig.sqlstate == "55P03"
+            assert any("FOR NO KEY UPDATE" in sql for sql in statements)
+        finally:
+            release.set()
+            await asyncio.wait_for(running, 10)
+
+
 @pytest.mark.parametrize("replacement", ["owner", "status"])
 async def test_listener_loss_cannot_ack_a_stale_image_build(
     session, users, tmp_path, monkeypatch, replacement

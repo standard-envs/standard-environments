@@ -462,7 +462,8 @@ async def process_image_build(
                 wait_cancelled=wait_cancelled,
             )
         except WorkerWakesUnavailable as exc:
-            # The child has stopped; lock the job before deciding its terminal state.
+            # key_share without read=True emits FOR NO KEY UPDATE: it fences writes
+            # while allowing foreign-key references to the job.
             await session.refresh(
                 job,
                 attribute_names=["workflow_run_id", "status", "cancel_requested_at"],
