@@ -110,6 +110,8 @@ not proof that the source executed; dead or type-only imports can still select a
 test. The map records historical execution; this dependency-link gate does not
 prove current runtime coverage of every changed file. A missing link stops the
 push before checks start; add an affected test that imports or reads the source.
+Nested `scripts` packages use their dotted import names; bare filename matching
+remains available for scripts directly under `scripts/`.
 Empty initializers also require links: adding or
 removing one can change package resolution.
 
