@@ -77,7 +77,8 @@ It also checks that missing, unsafe or past server expiry metadata rejects a
 valid fixture token before any row is delivered.
 It refuses roots outside `.worktrees`, other package versions, modified source and
 shared dependencies. Cleanup attempts each owned resource even if a close fails.
-`npm ci` restores the original package. The probe's schema has a separate
+`npm ci` restores the original package; run it before applying a newer proof patch
+to an installation carrying an earlier patch. The probe's schema has a separate
 TypeScript project because the application declares its production schema as
 Zero's default type: `node node_modules/typescript/bin/tsc -p proof/tsconfig.json`.
 For the focused raw-socket case only, set `GE_ZERO_EVENT_PROOF=1`,

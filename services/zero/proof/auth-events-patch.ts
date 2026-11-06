@@ -48,7 +48,7 @@ const patches: Patch[] = [
   ]},
   {path: 'zero-cache/src/services/view-syncer/client-handler.js', hash: 'ca854125d3c838a442fae5c2336216a6c3dc373f4ca53e657d9fb54dde9b5c11', edits: [
     ['\t#everPoked = false;', '\t#everPoked = false;\n\t#authorizationAllowed;'],
-    ['baseCookie, downstream) {', 'baseCookie, downstream, authorizationAllowed = () => true) {'],
+    ['baseCookie, downstream) {', 'baseCookie, downstream, authorizationAllowed = /** Permit sends when no proof fence is provided. */ () => true) {'],
     ['\t\tthis.#downstream = downstream;', '\t\tthis.#downstream = downstream;\n\t\tthis.#authorizationAllowed = authorizationAllowed;'],
     ['\tasync #push(msg, serialized) {', `\tasync #push(msg, serialized) {
 \t\t// The loopback fixture pauses a real locked send before checking its deadline.
@@ -65,7 +65,7 @@ const patches: Patch[] = [
     ['\t\t\t\tif (reloaded && this.#resetPipelinesIfBehindCVR(lc, this.#cvr)) {', '\t\t\t\tif (this.#geAuthorizationPending && !await this.#resumeAuthorization(lc)) return;\n\t\t\t\tif (reloaded && this.#resetPipelinesIfBehindCVR(lc, this.#cvr)) {'],
     ['\t\t\t\t\t\t\tcase "permissions-change": break;', '\t\t\t\t\t\t\tcase "ge-authorization-change": this.#geAuthorizationPending = true; break;\n\t\t\t\t\t\t\tcase "permissions-change": break;'],
     ['\t\t\t\t\tconst backgroundConnCtx = this.connContextManager.getBackgroundConnectionContext();', '\t\t\t\t\tif (this.#geAuthorizationPending) {await this.#resumeAuthorization(lc); return;}\n\t\t\t\t\tconst backgroundConnCtx = this.connContextManager.getBackgroundConnectionContext();'],
-    ['connCtx.baseCookie, downstream);', `connCtx.baseCookie, downstream, () => {
+    ['connCtx.baseCookie, downstream);', `connCtx.baseCookie, downstream, /** Check the live socket deadline before a send. */ () => {
 \t\t\t\tconst live = this.connContextManager.getConnectionContext(connCtx);
 \t\t\t\tif (!live) return false;
 \t\t\t\tif (live.authorizationExpiresAt !== void 0 && live.authorizationExpiresAt <= Date.now()) {
@@ -85,12 +85,12 @@ const patches: Patch[] = [
 \t/** Retry failed authorization without scheduling reads for quiet views. */
 \t#retryAuthorization() {
 \t\tif (this.#geAuthorizationRetry) return;
-\t\tthis.#geAuthorizationRetry = this.#setTimeout(() => {
+\t\tthis.#geAuthorizationRetry = this.#setTimeout(/** Retry pending authorization after a failure. */ () => {
 \t\t\tthis.#geAuthorizationRetry = 0;
-\t\t\tthis.#runInLockWithCVR(async lc => {
+\t\t\tthis.#runInLockWithCVR(/** Resume the fenced snapshot under the view lock. */ async lc => {
 \t\t\t\tif (!this.#geAuthorizationPending) return;
 \t\t\t\tawait this.#resumeAuthorization(lc);
-\t\t\t}).catch(error => this.#stateChanges.fail(error));
+\t\t\t}).catch(/** Fail the view if the locked retry fails. */ error => this.#stateChanges.fail(error));
 \t\t}, 500);
 \t}
 \t/** Reuse connection validation and full transforms before resuming a fenced snapshot. */
