@@ -146,8 +146,9 @@ def read_chunks(
 
 async def _resolve(
     session: AsyncSession, records: list[_Record]
-) -> tuple[set[str], dict[tuple[str, str], _Target]]:
-    """The dataset folders that reach a current publication, and each task's version."""
+) -> tuple[set[str], dict[tuple[str, str], list[_Target]]]:
+    """The dataset folders that reach a current publication, and every task version a
+    folder task backs (one folder can feed several catalog datasets)."""
     roots = text_array({record.dataset for record in records})
     current = sa.and_(
         CanonicalDatasetPublication.name
@@ -181,15 +182,16 @@ async def _resolve(
                     DatasetPipelineDefinition.dataset_root,
                     CanonicalDatasetTask.bundle_path,
                 ),
-                roots,
+                # One position per record: `in_arrays` pairs the arrays by index.
+                text_array(record.dataset for record in records),
                 text_array(f"tasks/{record.task}" for record in records),
             )
         )
     )
-    targets = {
-        (root, path.removeprefix("tasks/")): _Target(task_id, digest, archive)
-        for root, path, task_id, digest, archive in rows
-    }
+    targets: dict[tuple[str, str], list[_Target]] = {}
+    for root, path, task_id, digest, archive in rows:
+        key = (root, path.removeprefix("tasks/"))
+        targets.setdefault(key, []).append(_Target(task_id, digest, archive))
     return known, targets
 
 
@@ -233,18 +235,19 @@ async def import_task_metadata(
         known, targets = await _resolve(session, records) if records else (set(), {})
         matched: list[tuple[_Record, _Target]] = []
         for record in records:
-            target = targets.get((record.dataset, record.task))
+            found = targets.get((record.dataset, record.task), [])
             if record.dataset not in known:
                 report.add("unknown_dataset", record.label)
-            elif target is None:
+            elif not found:
                 report.add("unknown_task", record.label)
-            elif target.task_id in seen:
-                report.add(
-                    "invalid", f"{record.label}: task appears twice in the input"
-                )
-            else:
-                seen.add(target.task_id)
-                matched.append((record, target))
+            for target in found if record.dataset in known else []:
+                if target.task_id in seen:
+                    report.add(
+                        "invalid", f"{record.label}: task appears twice in the input"
+                    )
+                else:
+                    seen.add(target.task_id)
+                    matched.append((record, target))
         shas = await asyncio.gather(*(current_sha(target) for _, target in matched))
         fresh = []
         for (record, target), sha in zip(matched, shas, strict=True):

@@ -32,34 +32,46 @@ def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
 
-async def _published_task(
-    session, bundle_storage, tmp_path: Path, *, root: str, source_task_id: str
-) -> tuple[Task, str]:
-    """A benchmark task in a current publication, as the publisher writes it, with the
-    hash of its stored instruction."""
+async def _published_tasks(
+    session,
+    bundle_storage,
+    tmp_path: Path,
+    *,
+    root: str,
+    source_task_ids: tuple[str, ...],
+    catalog_name: str | None = None,
+) -> list[tuple[Task, str]]:
+    """Benchmark tasks in one current publication, as the publisher writes them, each
+    with the hash of its stored instruction."""
     marker = uuid4().hex
-    bundle = write_bundle(tmp_path / marker, name=f"example/{source_task_id}-{marker}")
-    instruction = (bundle / "instruction.md").read_text(encoding="utf-8")
-    stored = await bundle_storage.put_dir_layered(bundle)
     dataset = Dataset(
-        name=f"example/{root}",
+        name=catalog_name or f"example/{root}",
         org="example",
         version=f"1-{marker}",
         content_hash=_digest(f"dataset-{marker}"),
-        task_count=1,
+        task_count=len(source_task_ids),
         harbor_payload={},
     )
-    task = Task(
-        org="example",
-        name=f"{source_task_id}-{marker}",
-        version=1,
-        digest=_digest(f"task-{marker}"),
-        archive_digest=stored.digest,
-        contributor_id="dev-admin",
-        title="Metadata task",
-        provenance=TaskProvenance.BENCHMARK_REFERENCE,
-    )
-    session.add_all([dataset, task])
+    made: list[tuple[Task, str]] = []
+    for source_task_id in source_task_ids:
+        bundle = write_bundle(
+            tmp_path / f"{marker}-{source_task_id}",
+            name=f"example/{source_task_id}-{marker}",
+        )
+        instruction = (bundle / "instruction.md").read_text(encoding="utf-8")
+        stored = await bundle_storage.put_dir_layered(bundle)
+        task = Task(
+            org="example",
+            name=f"{source_task_id}-{marker}",
+            version=1,
+            digest=_digest(f"task-{source_task_id}-{marker}"),
+            archive_digest=stored.digest,
+            contributor_id="dev-admin",
+            title="Metadata task",
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        )
+        made.append((task, hashlib.sha256(instruction.encode("utf-8")).hexdigest()))
+    session.add_all([dataset, *(task for task, _ in made)])
     await session.flush()
     session.add(
         CanonicalDatasetPublication(
@@ -81,24 +93,27 @@ async def _published_task(
         )
     )
     await session.flush()
-    session.add(
-        CanonicalDatasetTask(
-            dataset_id=dataset.dataset_id,
-            ordinal=0,
-            source_task_id=source_task_id,
-            harbor_name=f"example/{source_task_id}",
-            bundle_path=f"tasks/{source_task_id}",
-            task_id=task.task_id,
-            task_digest=task.digest,
-            bundle_manifest_digest=_digest(f"bundle-{marker}"),
-            step_count=1,
-            verifier_environment_mode="separate",
-            environment_type="docker",
-            criterion_count=0,
-            dimensions=[],
-            app_identities=[],
+    for ordinal, (source_task_id, (task, _)) in enumerate(
+        zip(source_task_ids, made, strict=True)
+    ):
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset.dataset_id,
+                ordinal=ordinal,
+                source_task_id=source_task_id,
+                harbor_name=f"example/{source_task_id}",
+                bundle_path=f"tasks/{source_task_id}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"bundle-{source_task_id}-{marker}"),
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=0,
+                dimensions=[],
+                app_identities=[],
+            )
         )
-    )
     session.add(
         DatasetPipelineDefinition(
             definition_id=uuid4(),
@@ -111,7 +126,7 @@ async def _published_task(
             source_revision="release-1",
             family="example",
             readiness="runnable",
-            task_count=1,
+            task_count=len(source_task_ids),
             adapter_name="test",
             adapter_version="1",
             mapping_digest=_digest(f"mapping-{marker}"),
@@ -120,7 +135,17 @@ async def _published_task(
         )
     )
     await session.flush()
-    return task, hashlib.sha256(instruction.encode("utf-8")).hexdigest()
+    return made
+
+
+async def _published_task(
+    session, bundle_storage, tmp_path: Path, *, root: str, source_task_id: str
+) -> tuple[Task, str]:
+    """A benchmark task alone in a current publication, with its instruction's hash."""
+    (made,) = await _published_tasks(
+        session, bundle_storage, tmp_path, root=root, source_task_ids=(source_task_id,)
+    )
+    return made
 
 
 def _record(root: str, task: str, sha: str, **extra) -> dict:
@@ -181,6 +206,57 @@ async def test_a_record_resolves_through_folder_publication_and_path(
         sa.select(Task.summary).where(Task.task_id == stored.task_id)
     )
     assert summary is None
+
+
+async def test_tasks_sharing_a_benchmark_resolve_in_one_batch(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Several tasks of one benchmark, beside another's, all resolve in one batch."""
+    first = await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-a",
+        source_task_ids=("t1", "t2", "t3"),
+    )
+    (other,) = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-b", source_task_ids=("t9",)
+    )
+    records = [_record("bench-a", f"t{i}", sha) for i, (_, sha) in enumerate(first, 1)]
+    path = _write(tmp_path / "m.jsonl", *records, _record("bench-b", "t9", other[1]))
+
+    report = await _run(session, bundle_storage, path, apply=True)
+
+    assert report.as_json()["written"] == 4, report.as_json()
+
+
+async def test_a_folder_task_behind_two_catalog_datasets_reaches_both(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """One folder can feed several catalog datasets; each task row gets the document."""
+    ((main, sha),) = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-a", source_task_ids=("t1",)
+    )
+    ((pro, _),) = await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-a",
+        source_task_ids=("t1",),
+        catalog_name="example/bench-a-pro",
+    )
+    path = _write(tmp_path / "m.jsonl", _record("bench-a", "t1", sha))
+    task_ids = [main.task_id, pro.task_id]
+
+    report = await _run(session, bundle_storage, path, apply=True)
+
+    assert report.as_json()["written"] == 2, report.as_json()
+    stored = await session.scalars(
+        sa.select(TaskMetadataDocument.task_id).where(
+            TaskMetadataDocument.task_id.in_(task_ids)
+        )
+    )
+    assert sorted(stored) == sorted(task_ids)
 
 
 async def test_unknown_dataset_and_unknown_task_are_reported(
