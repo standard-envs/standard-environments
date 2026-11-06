@@ -19,3 +19,10 @@
   status: pass
   method: "Read the merged polling runbook against the Config decoder and inherited Shell heredoc behavior; checked the Python loop-import fix is present in published parent ffb9 and ran all four inventory comparisons."
   details: "Preserve scoped configuration inventory and Shell heredoc boundaries after parent integration."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T12:15:36Z"
+  kind: reread
+  status: pass
+  method: "Read the YAML command extraction and runbook against workflow heredoc and Compose shell-entrypoint controls, including the real identity-sync ledger row; compared all four inventories."
+  details: "Separate workflow command blocks from YAML metadata before shell parsing while preserving recognized Compose commands."

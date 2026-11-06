@@ -6,6 +6,7 @@ import contextlib
 import json
 import re
 import shlex
+import textwrap
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -91,6 +92,83 @@ def yaml_run_commands(source: str) -> str:
         else:
             lines.append(line)
     return "".join(lines)
+
+
+def yaml_shell_commands(source: str) -> list[str]:
+    """Separate executable YAML command values from metadata before shell parsing."""
+    lines = source.splitlines(keepends=True)
+    commands = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        block = re.fullmatch(r"(\s*)(?:-\s*)?run:\s*[|>][+-]?\s*(?:#.*)?\n?", line)
+        if block:
+            indent = len(block[1])
+            body = []
+            index += 1
+            while index < len(lines):
+                current = lines[index]
+                if current.strip() and len(current) - len(current.lstrip()) <= indent:
+                    break
+                body.append(current)
+                index += 1
+            commands.append(textwrap.dedent("".join(body)))
+            continue
+        field = re.fullmatch(r"(\s*)command:\s*\n?", line)
+        if field:
+            indent = len(field[1])
+            start = index - 1
+            while start >= 0:
+                previous = lines[start]
+                if (
+                    previous.strip()
+                    and not previous.lstrip().startswith("#")
+                    and len(previous) - len(previous.lstrip()) < indent
+                ):
+                    break
+                start -= 1
+            end = index + 1
+            while end < len(lines):
+                following = lines[end]
+                if (
+                    following.strip()
+                    and not following.lstrip().startswith("#")
+                    and len(following) - len(following.lstrip()) < indent
+                ):
+                    break
+                end += 1
+            service = "".join(lines[start + 1 : end])
+            shell_entry = re.search(
+                r"(?m)^\s*entrypoint:\s*\[\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*,\s*['\"]?-c['\"]?\s*\]",
+                service,
+            )
+            body_end = index + 1
+            while body_end < end:
+                item = lines[body_end]
+                if item.strip() and len(item) - len(item.lstrip()) <= indent:
+                    break
+                body_end += 1
+            body = lines[index + 1 : body_end]
+            script_index = 0 if shell_entry else 2
+            shell_command = (
+                len(body) > 2
+                and re.fullmatch(r"\s*-\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*", body[0])
+                and re.fullmatch(r"\s*-\s*['\"]?-c['\"]?\s*", body[1])
+            )
+            if (
+                (shell_entry or shell_command)
+                and len(body) > script_index
+                and re.fullmatch(r"\s*-\s*[|>][+-]?\s*\n?", body[script_index])
+            ):
+                commands.append(textwrap.dedent("".join(body[script_index + 1 :])))
+            index = body_end
+            continue
+        if re.match(r"\s*(?:(?:-\s*)?run|command):", line):
+            decoded = yaml_run_commands(line)
+            if decoded != line:
+                commands.append(decoded)
+        index += 1
+    return commands
 
 
 def compose_environment_sites(path: str, source: str) -> Counter[Site]:
@@ -251,7 +329,8 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
         for command in toml_commands(source):
             sites.update(shell_sites(path, command))
     elif suffix in {".yaml", ".yml"}:
-        sites.update(shell_sites(path, yaml_run_commands(source)))
+        for command in yaml_shell_commands(source):
+            sites.update(shell_sites(path, command))
         sites.update(deployment_sites(path, source))
         if re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path):
             sites.update(compose_environment_sites(path, source))

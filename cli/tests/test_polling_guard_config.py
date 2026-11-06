@@ -453,3 +453,46 @@ def test_compose_candidates_fail_real_cli_without_ledger_rows(tmp_path):
     )
     clean = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert clean.returncode == 0, clean.stdout + clean.stderr
+
+
+def test_workflow_metadata_cannot_change_heredoc_shell_parsing():
+    """A YAML apostrophe cannot turn heredoc data into executable shell code."""
+    source = (
+        "name: A runner's test\non: push\n"
+        "jobs:\n  example:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: |\n"
+        "          cat <<EOF\n"
+        "          while :; do sleep 1; done\n"
+        "          EOF\n"
+        "      - run: |\n"
+        "          while :; do sleep 1; done\n"
+    )
+    assert configuration_sites(".github/workflows/example.yml", source) == Counter(
+        {Site(".github/workflows/example.yml", "<shell>", "shell-loop-sleep"): 1}
+    )
+    assert not configuration_sites(
+        ".github/workflows/example.yml",
+        source.replace("      - run: |\n          while :; do sleep 1; done\n", ""),
+    )
+
+
+@pytest.mark.parametrize("entrypoint,expected", [("[sh, -c]", 1), ("[echo]", 0)])
+def test_compose_folded_command_uses_shell_entrypoint(entrypoint, expected):
+    """A Compose command list runs as shell only with a shell entrypoint."""
+    source = (
+        "services:\n  identity:\n"
+        f"    entrypoint: {entrypoint}\n"
+        "    command:\n      - >-\n"
+        "        while :; do\n        sleep 1;\n        done\n"
+    )
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == expected
+
+
+def test_compose_multiline_shell_command_list():
+    """A shell command list executes the folded script as its third argument."""
+    source = (
+        "services:\n  worker:\n    command:\n"
+        "      - sh\n      - -c\n      - >-\n"
+        "        while :; do sleep 1; done\n"
+    )
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == 1
