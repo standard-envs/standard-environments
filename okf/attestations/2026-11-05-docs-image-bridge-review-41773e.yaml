@@ -1,0 +1,70 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the documentation image and bridge upload paragraphs against the router, cache boundary, transport classification and proxy matcher; other sections were not reverified."
+  details: "Documented private error caching and the shared image upload envelope."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the documentation image and bridge upload paragraphs against the router, cache boundary, transport classification and proxy matcher; other sections were not reverified."
+  details: "Documented private error caching and the shared image upload envelope."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/docs-image-bridge-review"
+  at: "2026-11-05T23:33:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-named notes for docs/images, documentation image, private_cache_boundary and MAX_IMAGE_REQUEST; no matches. Notes were not read in full."
+  details: "Image upload and response boundaries do not alter these notes other than their named dependencies."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-image-candidates"
+  at: "2026-11-05T23:53:09Z"
+  kind: reread
+  status: pass
+  method: "Read the image access code against a measured local ASGI and PostgreSQL comparison at 1, 10 and 100 matching snapshots; other sections were not reverified."
+  details: "Recorded the candidate streaming experiment and retained the original query after it missed the target."
