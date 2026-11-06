@@ -286,6 +286,14 @@ def test_python_inventory_cli_check_exit_status(tmp_path):
     bad = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert bad.returncode == 1
     assert "services/demo/src/app.py" in bad.stdout
+    source.write_text("pass\n")
+    escaped = source.parent / "\x1b[2Jpoll.py"
+    escaped.write_text("while True:\n time.sleep(1)\n")
+    subprocess.run(["git", "add", str(escaped)], cwd=tmp_path, check=True)
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "\x1b" not in result.stdout
+    assert r"\u001b[2Jpoll.py" in result.stdout
 
 
 def test_python_inventory_matches_reviewed_rows():
