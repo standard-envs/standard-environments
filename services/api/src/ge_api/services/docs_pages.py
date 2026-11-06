@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,8 @@ from ge_api.services.docs_content import (
     walk_blocks,
 )
 from ge_core.ports.identity import Principal
+
+_IMAGE_CURSOR = "ge_docs_image_candidates"
 
 
 def operator(principal: Principal) -> None:
@@ -240,24 +243,49 @@ async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -
 
 
 async def published_image_digests(session: AsyncSession, digests: set[str]) -> set[str]:
-    """Find image digests actually referenced by currently published pages."""
+    """Find image digests referenced by published blocks without buffering all pages."""
     if not digests:
         return set()
-    published = await session.scalars(
+    query = (
         sa.select(DocRevision.blocks)
         .join(DocPage, DocPage.published_revision_id == DocRevision.id)
         .where(sa.or_(*(DocRevision.blocks.contains(sha) for sha in sorted(digests))))
     )
+    compiled = query.compile(compile_kwargs={"render_postcompile": True})
+    # SQLAlchemy's asyncpg cursor fetches 50 rows even when yield_per is one.
+    declare = sa.text(f"DECLARE {_IMAGE_CURSOR} NO SCROLL CURSOR FOR {compiled}")  # noqa: S608
+    fetch = sa.text(f"FETCH FORWARD 8 FROM {_IMAGE_CURSOR}")  # noqa: S608
+    close = sa.text(f"CLOSE {_IMAGE_CURSOR}")  # noqa: S608
+    await session.execute(declare, compiled.params)
     found: set[str] = set()
-    for blocks in published:
-        for block in walk_blocks(json.loads(blocks)):
-            if block["type"] == "image":
-                url = block.get("props", {}).get("url", "")
-                sha = url.rsplit("/", 1)[-1]
-                if sha in digests and url == f"/api/ge/docs/images/{sha}":
-                    found.add(sha)
-        if found == digests:
-            break
+    failed = False
+    try:
+        while True:
+            rows = (await session.execute(fetch)).scalars().all()
+            if not rows:
+                break
+            for blocks in rows:
+                for block in walk_blocks(json.loads(blocks)):
+                    if block["type"] == "image":
+                        url = block.get("props", {}).get("url", "")
+                        if not isinstance(url, str):
+                            continue
+                        sha = url.rsplit("/", 1)[-1]
+                        if sha in digests and url == f"/api/ge/docs/images/{sha}":
+                            found.add(sha)
+                            if found == digests:
+                                return found
+                await asyncio.sleep(0)
+            del rows, blocks
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        try:
+            await session.execute(close)
+        except Exception:
+            if not failed:
+                raise
     return found
 
 

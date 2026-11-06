@@ -485,7 +485,6 @@ async def get_image(
     image = await session.get(DocImage, sha256)
     if image is None:
         raise HTTPException(404, "documentation image not found")
-    # The streaming tradeoff is measured in okf/architectures/in-app-docs.md.
     if not principal.is_admin and sha256 not in await docs.published_image_digests(
         session, {sha256}
     ):

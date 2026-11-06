@@ -416,6 +416,26 @@ def test_table_colspan_cannot_overlap_an_earlier_rowspan():
     assert PageIn(slug="guide", title="Guide", blocks=[table])
 
 
+def test_table_rowspan_must_end_within_the_existing_rows():
+    """A merged cell cannot extend beyond the final row of its table."""
+    cell = {"type": "tableCell", "content": [], "props": {"rowspan": 2}}
+    table = {
+        "id": "table",
+        "type": "table",
+        "content": {"type": "tableContent", "rows": [{"cells": [cell]}]},
+    }
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[table])
+    cell["props"]["rowspan"] = 1
+    assert PageIn(slug="guide", title="Guide", blocks=[table])
+    cell["props"]["rowspan"] = 2
+    table["content"]["rows"].append({"cells": [[]]})
+    assert PageIn(slug="guide", title="Guide", blocks=[table])
+    cell["props"]["rowspan"] = 3
+    with pytest.raises(ValueError):
+        PageIn(slug="guide", title="Guide", blocks=[table])
+
+
 def test_block_count_and_nesting_limits():
     """One thousand blocks and eight block levels are the admitted boundaries."""
     from ge_api.services.docs_content import validate_blocks
