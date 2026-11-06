@@ -55,5 +55,8 @@ non-docstring Python literals with their function owner and JavaScript template
 literals with an embedded-shell owner, excluding comments and Astro HTML text.
 Python/JavaScript language selections keep their own syntax candidates separate.
 Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
-command substitutions retain their executable loops. Decoded TOML/YAML commands
+command substitutions retain their executable loops. Here-document bodies with
+literal identifier delimiters are data, except `$()` expansions in unquoted bodies.
+Backtick expansions and other delimiter forms require manual review.
+Decoded TOML/YAML commands
 and deployment schedules arrive with the configuration stage.

@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard-shell"
+  at: "2026-11-06T10:21:09Z"
+  kind: reread
+  status: pass
+  method: "Reread the polling policy runbook against the Shell scanner and tests after heredoc handling: literal delimiters, quoted data, unquoted command substitutions and unsupported forms are stated; Python, JavaScript, ledger and configuration-stage claims remain consistent with the composed interfaces."

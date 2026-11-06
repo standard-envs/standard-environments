@@ -74,6 +74,44 @@ def test_shell_commands_and_parameter_hashes(source, count):
     assert sum(shell_sites("scripts/example.sh", source).values()) == count
 
 
+@pytest.mark.parametrize("delimiter", ["EOF", "'EOF'", '"EOF"'])
+def test_heredoc_data_does_not_create_shell_candidates(delimiter):
+    """Here-document text is data, with executable shell after it still scanned."""
+    source = (
+        f"cat <<{delimiter}\nwhile :; do sleep 1; done\n"
+        "EOF\nwhile :; do sleep 2; done\n"
+    )
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_unquoted_heredoc_command_substitution_remains_executable():
+    """Unquoted heredocs expand command substitutions; quoted heredocs do not."""
+    source = "cat <<EOF\n$(while :; do sleep 1; done)\nEOF\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+    assert not shell_sites("infra/example.sh", source.replace("<<EOF", "<<'EOF'"))
+
+
+def test_multiple_tab_stripped_heredocs_keep_only_expansions():
+    """Process each delimiter in order and keep multiline command substitutions."""
+    source = (
+        "cat <<-'ONE' <<TWO\n\twhile :; do sleep 1; done\n\tONE\n"
+        "$(while :; do\n sleep 2; done)\nTWO\n"
+    )
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_quoted_heredoc_operator_is_data():
+    """A redirection-looking string cannot consume later executable shell."""
+    source = 'echo "<<EOF"\nwhile :; do sleep 1; done\n'
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
+    """A partially matched delimiter cannot hide the rest of the file."""
+    source = "cat <<EOF$SUFFIX\ntext\nEOF$SUFFIX\nwhile :; do sleep 1; done\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
 def test_shell_function_body_has_independent_loop_scope():
     """A deferred function does not inherit its definition's enclosing loop."""
     source = "while read x; do later() { sleep 1; }; done"
