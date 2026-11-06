@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-polling-dispatch-events"
+  at: "2026-11-06T09:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for CLI listing, model listing, user_cli_models, cli_model_listing and listing queue; none appear. The impact follows its live-events dependency; the note was not otherwise re-read."

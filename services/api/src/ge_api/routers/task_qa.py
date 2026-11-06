@@ -9,10 +9,11 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Header, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.deps import (
     Admin,
@@ -128,6 +129,34 @@ async def start_from_issue(
 
 
 router.include_router(sessions_router)
+
+
+@router.get(
+    "/runtime/{session_id}/{generation}/events", response_class=StreamingResponse
+)
+async def runtime_commands(
+    session_id: UUID,
+    generation: int,
+    request: Request,
+    x_qa_capability: Annotated[str, Header()],
+) -> Response:
+    """Stream runtime commands separately from transcript events."""
+    from ge_api.services.task_qa_commands import (
+        command_frames,
+        command_listener_available,
+        command_snapshot,
+    )
+
+    if not command_listener_available(request):
+        return PlainTextResponse("Command listener reconnecting", status_code=503)
+    factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    async with factory() as db:
+        await command_snapshot(db, session_id, generation, x_qa_capability)
+    return StreamingResponse(
+        command_frames(request, factory, session_id, generation, x_qa_capability),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/runtime/{session_id}/{generation}/next")

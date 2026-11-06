@@ -46,6 +46,9 @@ class TaskQaSession(Base):
     )
     title: Mapped[str] = mapped_column(sa.Text, default="Task QA")
     context: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    command_revision: Mapped[int] = mapped_column(
+        sa.BigInteger, default=1, server_default="1"
+    )
     context_revision: Mapped[int] = mapped_column(default=1)
     plugin_version: Mapped[str] = mapped_column(sa.Text)
     skill_text: Mapped[str] = mapped_column(sa.Text, default="")
@@ -62,6 +65,9 @@ class TaskQaSession(Base):
     #: When this session's workflow must next look at it; NULL when nothing is due.
     look_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     token_hash: Mapped[str | None] = mapped_column(sa.Text)
+    execution_ended_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     heartbeat_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     thread_id: Mapped[str | None] = mapped_column(sa.Text)
     checkpoint_digest: Mapped[str | None] = mapped_column(sa.Text)

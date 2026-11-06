@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-06T02:14:03Z"
+  kind: reread
+  status: pass
+  method: "Read only the expiry-control sentence in the server authorization experiment against rawClient, received, assertExpiryWithheldAfter, and the fixed-token expiry flow. No other section was reread for this stamp. The blocked-control mutation failed as intended; 11 focused Node tests, project and proof TypeScript, and the full local candidate completed with the allowed post-expiry write observed before both denied-client checks. This does not attest hosted acceptance or production timer removal."
+  details: "Synchronize the post-expiry denial check with an allowed control receiving the same WAL write."

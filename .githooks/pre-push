@@ -20,21 +20,10 @@ unset $(git rev-parse --local-env-vars)
 
 # Temporary manifests and clone-lock state share one lifecycle from allocation.
 lock_file="$git_common_dir/ge-prepush.lock"
-lock_backend=
 gate_pid=
-gate_start=
-lock_owner_tmp=
 updates_file=
 test_paths_file=
 cleanup() {
-  # flock is kernel-released; shlock follows a live gate child across hook exit.
-  if [ "$lock_backend" = shlock ]; then
-    if [ -z "$gate_pid" ] || ! kill -0 "$gate_pid" 2>/dev/null; then
-      rm -f "$lock_file"
-    fi
-    [ -z "$gate_start" ] || rm -f "$gate_start"
-    [ -z "$lock_owner_tmp" ] || rm -f "$lock_owner_tmp"
-  fi
   if [ -n "$gate_pid" ] && kill -0 "$gate_pid" 2>/dev/null; then
     return
   fi
@@ -83,52 +72,16 @@ if ! python3 "$classifier" --has-paths "$test_paths_file"; then
   exit 0
 fi
 
-# Serialize DB-owning gates across clone worktrees using the clone's git directory.
-# Prefer kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"$lock_file"
-  if ! flock -n 9; then
-    echo "pre-push: another verification gate is already running for this clone" >&2
-    echo "pre-push: lock: $lock_file" >&2
-    exit 1
-  fi
-  lock_backend=flock
-elif command -v shlock >/dev/null 2>&1; then
-  if ! shlock -p "$$" -f "$lock_file"; then
-    echo "pre-push: another verification gate is already running for this clone" >&2
-    echo "pre-push: lock: $lock_file" >&2
-    exit 1
-  fi
-  lock_backend=shlock
-else
-  echo "pre-push: install flock (Linux) or shlock (BSD/macOS) to serialize the gate" >&2
-  exit 1
-fi
 run_gate() {
   if [ -f "$classifier" ]; then
-    exec python3 "$classifier" --run-gate "$test_paths_file"
+    exec python3 "$tooling/suite_lock.py" \
+      --clone-lock "$lock_file" "$$" "$test_paths_file" -- \
+      python3 "$classifier" --run-gate "$test_paths_file"
   fi
   echo "pre-push: changed-surface classifier is unavailable; restore it and retry" >&2
   exit 1
 }
-if [ "$lock_backend" = shlock ]; then
-  # One child owns the lock throughout static checks and all selected tests.
-  gate_start="${lock_file}.start.$$"
-  lock_owner_tmp="${lock_file}.owner.$$"
-  parent_pid=$$
-  (
-    while [ ! -e "$gate_start" ]; do
-      kill -0 "$parent_pid" 2>/dev/null || exit 0
-      sleep 0.05
-    done
-    run_gate
-  ) &
-  gate_pid=$!
-  (umask 077 && printf '%s\n' "$gate_pid" >"$lock_owner_tmp")
-  mv -f "$lock_owner_tmp" "$lock_file"
-  (umask 077 && : >"$gate_start")
-else
-  (run_gate) &
-  gate_pid=$!
-fi
+# The gate child keeps its kernel lock if the hook shell exits first.
+(run_gate) &
+gate_pid=$!
 wait "$gate_pid"

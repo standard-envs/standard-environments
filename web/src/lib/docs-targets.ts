@@ -1,4 +1,5 @@
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
+const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 
 /** The shared destinations documentation may reveal, never operational actions. */
 export const DOCS_TARGETS = [
@@ -10,10 +11,10 @@ export const DOCS_TARGETS = [
   { key: "settings", label: "Credentials and settings", href: "/settings", slug: "credentials" },
   { key: "review", label: "Human review", href: "/review", slug: "results" },
   { key: "registry", label: "Registry", href: "/registry", slug: "getting-started" },
-  { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "task-qa", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
-  { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
-  { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
-  { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], slug: "task-qa", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
+  { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
+  { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
 
 export type DocsTargetKey = (typeof DOCS_TARGETS)[number]["key"];
@@ -27,10 +28,11 @@ export function docsRouteTarget(pathname: string) {
 export function docsTargetHostsPath(key: string, pathname: string): boolean {
   const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
   if (!target) return false;
-  if (key === "task-qa") return pathname === "/benchmarks" || /^\/benchmarks\/custom\/[^/]+(?:\/|$)/.test(pathname);
-  if (key.startsWith("run-") && /^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/.test(pathname)) return false;
   const excluded: readonly string[] = "excludedPaths" in target ? target.excludedPaths : [];
   if (excluded.some(/** Reject paths outside this target’s host family. */ (path) => pathname === path || pathname.startsWith(`${path}/`))) return false;
+  const patterns: readonly RegExp[] = "excludedPathPatterns" in target ? target.excludedPathPatterns : [];
+  if (patterns.some(/** Reject route families excluded from this target. */ (pattern) => pattern.test(pathname))) return false;
+  const exact: readonly string[] = "hostExactPaths" in target ? target.hostExactPaths : [];
   const paths: readonly string[] = "hostPaths" in target ? target.hostPaths : [target.href];
-  return paths.some(/** Match a host route and its detail pages. */ (path) => pathname === path || pathname.startsWith(`${path}/`));
+  return exact.includes(pathname) || paths.some(/** Match a host route and its detail pages. */ (path) => pathname === path || pathname.startsWith(`${path}/`));
 }

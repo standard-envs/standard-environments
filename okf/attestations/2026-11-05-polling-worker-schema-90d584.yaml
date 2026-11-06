@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-schema"
+  at: "2026-11-05T23:56:15Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation and listener lifecycle paragraphs against worker serve, the schema gate and listener startup and cleanup. Ran isolated refusal and focused startup, shutdown and lease controls. Other note sections and deployment were not re-verified."
+  details: "Construct the worker listener after schema admission and include database setup in the existing startup cleanup guard."

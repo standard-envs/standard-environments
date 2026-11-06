@@ -109,7 +109,8 @@ before `:run` and close from the execution's own start and completion; the Task 
 close runs inside the finish guard, so a books error never skips the secret delete.
 A failed record (a template read error, a database error) is logged and the launch
 goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the
-same way and leaves the attempt open until the backfill is rerun. A missed Batch record shows up as an
+same way and leaves the attempt open; Task QA backfill can close it when the
+generation has a broker heartbeat. A missed Batch record shows up as an
 unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
 
 A close carries what the attempt used when its lane measured it. The Batch runner reads
@@ -205,6 +206,17 @@ a missing number names its state instead of $0.00. A person reads as their saved
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.
+
+Task QA backfill requires a broker heartbeat for the latest generation. A new
+generation clears the prior heartbeat; an execution name, terminal timestamp or
+usage record written before `:run` alone cannot prove runtime. Without a heartbeat,
+backfill leaves the attempt for the provider close and may leave it open if that
+close is unavailable. When that generation already has
+an attempt, its recorded launch time supplies the close's start, marked `launch_to_terminal`.
+A missing legacy attempt retains the session-creation start and current-template flags.
+The eligible-session query joins the current generation's recorded start by attempt key.
+The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
+Existing closes are preserved, including a provider report that the execution never started.
 
 ## Access
 
