@@ -799,6 +799,23 @@ async def test_refresh_of_an_unknown_sign_in_is_not_found(client, users) -> None
     assert response.status_code == 404, response.text
 
 
+async def test_refresh_shares_the_principal_listing_window(client, users, monkeypatch):
+    """Repeated refreshes cannot bypass the existing per-principal admission window."""
+    from collections import OrderedDict
+
+    from ge_api.routers import settings as settings_router
+
+    monkeypatch.setattr(settings_router, "_LISTING_RECENT", OrderedDict())
+    monkeypatch.setattr(settings_router, "_LISTING_WINDOW_LIMIT", 1)
+    mine = await _codex_key_via_api(client, users)
+    path = f"/settings/credentials/{mine}/models/refresh"
+    headers = as_user(users["contributor"])
+    assert (await client.post(path, headers=headers)).status_code == 200
+    response = await client.post(path, headers=headers)
+    assert response.status_code == 429
+    assert int(response.headers["retry-after"]) > 0
+
+
 async def test_refresh_of_a_sign_in_with_no_list_queues_nothing(
     client, session, users
 ) -> None:

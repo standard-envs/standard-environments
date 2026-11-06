@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-polling-dispatch-events"
+  at: "2026-11-06T00:12:07Z"
+  kind: reread
+  status: pass
+  method: "Read only the schema-first startup and CLI listing consumer passages against the merged serve listener construction, its LIVE and QUEUE channels, and control-worker consumer ownership. The rest of the note was not re-verified."
+  details: "Retain private CLI queue delivery while integrating schema-first listener initialization and post-lock failure cleanup. Nine focused lifecycle and real queue-update cases plus main.py mypy and Ruff passed after conflict resolution."

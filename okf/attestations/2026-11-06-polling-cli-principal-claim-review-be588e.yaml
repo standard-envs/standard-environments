@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-dispatch-events"
+  at: "2026-11-06T03:01:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the CLI listing consumer paragraph against principal locking, the fresh claim query and next_listing_delay; the rest of the note was not re-read."
+  details: "Claimers lock principals with NO KEY UPDATE, then use a fresh database time and eligibility snapshot. The wait path backs off on principal or request lock contention."

@@ -472,15 +472,28 @@ dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 `collect_orphaned_secrets` at most 500 deletes a pass, and the harness release sync
 (`harness-release-sync`, every `harness_release_sync_interval_seconds`, an hour by
 default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
-harness-version freeze pins the newest npm release, and the user model listing
-(`cli-model-listing`, every 30 s), which runs `list_cli_models`: on the main VM it
-lists the sign-ins users asked for with the CLI its image baked, elsewhere it
-claims nothing, and the round registry (`round-registry`, every 5 minutes), which
+harness-version freeze pins the newest npm release, and the round registry
+(`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
 5 minutes), which runs `ask_for_score_drain` to restart a drain whose start was lost
 (`okf/runbooks/worker-loop.md`). Overlap policy is skip. Startup deletes any
 housekeeping Schedule no row names, so a sweep the settings turn off stops.
+CLI listings use a control-worker consumer only when `cli_model_listing_enabled`
+is true. It subscribes to `queue:cli-model-listing` on the private
+`ge_worker_queues` channel before reading `user_cli_models.requested`, drains
+pending requests at startup and after listener reconnect, and calls the existing
+`list_cli_models` writer. SQL insert, delete and `requested` changes notify at
+commit; this covers credential replacement, lease claims and completed results.
+The consumer waits without holding a database session. An empty queue has no timer;
+a pending lease sets one timer for its actual earliest expiry. Failed database
+operations, including a locked ready row, back off from one to 30 seconds.
+Claims select eligible JSON requests before the row limit, retain `SKIP LOCKED`,
+ten-minute leases and the two-attempt timeout, and keep the existing credential
+refresh, revocation, secret-rotation and last-good-list rules. No stored-list TTL
+scan runs. Startup removes the retired 30-second CLI Schedule; `list_cli_models`
+remains callable for existing housekeeping histories. The dispatcher's periodic
+full pass and other schedules remain pending conversion.
 The `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
 pending display preparation in bounded batches; it does not change a job outcome.
 It takes only tasks with a job finished after their `review_prepared_at`, a retry
