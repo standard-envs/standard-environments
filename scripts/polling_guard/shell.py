@@ -70,11 +70,70 @@ def mask_shell(source: str) -> str:
     return "".join(masked)
 
 
+def heredoc_expansions(source: str) -> str:
+    """Retain executable command substitutions in an unquoted here-document."""
+    result = ["\n" if char == "\n" else " " for char in source]
+    offset = 0
+    while offset < len(source):
+        if source[offset] == "\\":
+            offset += 2
+        elif source.startswith("$(", offset):
+            masked = mask_shell(source[offset:])
+            end = closing(masked, 1, "(", ")")
+            if end == len(masked):
+                break
+            result[offset : offset + end + 1] = masked[: end + 1]
+            offset += end + 1
+        else:
+            offset += 1
+    return "".join(result)
+
+
+def mask_heredocs(source: str) -> str:
+    """Mask here-document data while retaining unquoted command substitutions."""
+    lines = source.splitlines(keepends=True)
+    result: list[str] = []
+    pending: list[tuple[str, bool, bool]] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if pending:
+            delimiter, quoted, strip_tabs = pending.pop(0)
+            body: list[str] = []
+            while index < len(lines):
+                line = lines[index]
+                index += 1
+                text = line.rstrip("\r\n")
+                if (text.lstrip("\t") if strip_tabs else text) == delimiter:
+                    break
+                body.append(line)
+            content = "".join(body)
+            result.append(
+                "".join("\n" if char == "\n" else " " for char in content)
+                if quoted
+                else heredoc_expansions(content)
+            )
+            result.append("\n")
+            continue
+        result.append(line)
+        visible = mask_shell(line)
+        for match in re.finditer(r"(?<!<)<<-?(?!<)", visible):
+            word = re.match(
+                r"[ \t]*(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\1(?=[ \t\r\n;&|<>()]|$)",
+                line[match.end() :],
+            )
+            if word:
+                pending.append((word[2], bool(word[1]), match[0].endswith("-")))
+        index += 1
+    return "".join(result)
+
+
 def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site]:
     """Find literal shell loop waits, including strings embedded in other files."""
     sites: Counter[Site] = Counter()
     depth = 0
     owner = symbol
+    source = mask_heredocs(source)
     chunks = [[source]]
     if Path(path).suffix in {".yaml", ".yml"}:
         chunks = []

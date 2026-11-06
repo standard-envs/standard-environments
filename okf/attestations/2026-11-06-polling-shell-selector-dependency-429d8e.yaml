@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/feat-polling-guard-shell"
+  at: "2026-11-06T10:18:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the selector and reader sections for scripts/run_touched_tests.py and compared the inherited Python parent diff for explicit pytest plugin readers. Shell adds no selector behavior; the remainder of this note was not reverified for this dependency-only check."
