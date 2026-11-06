@@ -29,7 +29,11 @@ from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 
 
-@pytest.mark.parametrize("text", ["a" * 240_000, '\\\n"\t' * 20_000, "🙂" * 50_000])
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 240_000, '\\\n"\t' * 20_000, "🙂" * 50_000],
+    ids=["ascii", "escaped", "unicode"],
+)
 async def test_proposal_pages_bound_serialized_content(client, users, session, text):
     """Large historical suggestions remain reachable through smaller byte pages."""
     session.add_all(
