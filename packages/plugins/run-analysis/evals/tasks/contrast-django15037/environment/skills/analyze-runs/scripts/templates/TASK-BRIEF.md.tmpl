@@ -66,8 +66,9 @@ its name starts with `draft-`; the scripts move it to its final name.
      attempt dropped it: never read, read but not judged, planned and then dropped, or done but
      broken.
    - Before reading a zero as a wrong answer, confirm in the grader's own output that it graded.
-     A crash, an error status, an empty rationale or a failure in the grader's own machinery is
-     the grader's fault, not the agent's.
+     A crash, an error status or a failure in the grader's own machinery is the grader's fault,
+     not the agent's. A missing rationale is not that evidence on its own: some graders score
+     without writing one.
    - When attempts give the same wrong answer, compare it arithmetically with the expected value
      the grader's output states (ratio, offset, unit, denominator, base). One shared wrong value
      points at the task's wording or its key.

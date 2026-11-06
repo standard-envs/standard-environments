@@ -384,6 +384,9 @@ def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, 
     # Review (pre-push, 2026-11-06): one attempt per configuration has no spread inside its entry.
     assert "never enough for an attempt that scored below full reward" in text
     assert "each `verifier/` folder" in text
+    # Review (Greptile, PR 1571): a grader can score zero with no rationale ("empty findings list").
+    assert "an empty rationale" not in text
+    assert "A missing rationale is not that evidence on its own" in text
 
 
 def test_digest_of_an_execution_whose_download_failed_says_so(api, out, capsys):
