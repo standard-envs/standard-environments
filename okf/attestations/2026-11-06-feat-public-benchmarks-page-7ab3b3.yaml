@@ -212,3 +212,17 @@
   status: pass
   method: "Read the listing and refresh paragraphs against controlled_taxonomy.py (persist_controlled_taxonomy, _write_labels), public_benchmarks.py (_fingerprints), custom_benchmarks.py (refresh_listings, set_member_order) and analyze_stats.mark_member_boards; the rest of the note was not re-read."
   details: "Review round 5: a classifier run that changes a listed member's domain or capability asks for a refresh, member edits already ask through mark_member_boards, and a runs part's fingerprint includes its members' ordinals."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:42:57Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh-order sentences in both notes against services/worker/src/ge_worker/analyze_rebuild.py (AnalyzeRebuildActivities.rebuild) and its tests; the rest of each note was not re-read."
+  details: "Review round 5: the listing refresh runs in a finally after the watched-group check, so a failing launch no longer skips it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T11:42:57Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh-order sentences in both notes against services/worker/src/ge_worker/analyze_rebuild.py (AnalyzeRebuildActivities.rebuild) and its tests; the rest of each note was not re-read."
+  details: "Review round 5: the listing refresh runs in a finally after the watched-group check, so a failing launch no longer skips it."

@@ -370,9 +370,9 @@ numbers. Details, trial links, votes, selection, task contents, files, the Queue
 in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
-The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction. A
-failure raises for the pass's retry and keeps `refreshed_at`, so the watched-group check has already run and an admin
-sees the stale time. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
+The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
+after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
+back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs; both hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` flag into the
 `status` part in the transaction that changes it, and when the setup's stored page row is inserted or deleted (no row

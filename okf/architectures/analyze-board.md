@@ -832,7 +832,7 @@ next ask. The permission pass still writes nothing to Postgres and takes no writ
 may start that idempotent workflow. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
 A benchmark's pass ends by refreshing its public listing, if it has one, in its own transaction,
-and a failed refresh raises for the pass's retry
+even when `launch_watched_groups` raised, and a failed refresh raises for the pass's retry
 (`refresh_listed`, "The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 
 A pass over a board that did not change writes no row: `_store_board` compares the row (the

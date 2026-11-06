@@ -465,3 +465,31 @@ async def test_a_failed_listing_refresh_still_checks_the_watched_groups(
             AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
         )
     assert checked == [("benchmark", owner)]
+
+
+async def test_a_failed_watched_check_still_refreshes_the_listing(monkeypatch) -> None:
+    """A watched launch that keeps breaking raises for the retry, and the public listing
+    has refreshed first, so retries that run out leave no stale page behind."""
+    owner, refreshed = uuid4(), []
+
+    async def rebuild(*_args) -> bool:
+        """Finish with no mark left."""
+        return False
+
+    async def refresh(_sessions, refreshed_owner) -> None:
+        """Record the refresh."""
+        refreshed.append(refreshed_owner)
+
+    async def watched(*_args) -> None:
+        """Fail as a broken launch would."""
+        raise RuntimeError("the launch broke")
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    with pytest.raises(RuntimeError, match="the launch broke"):
+        await ActivityEnvironment().run(
+            activities.rebuild,
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+        )
+    assert refreshed == [owner]

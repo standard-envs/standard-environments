@@ -36,13 +36,15 @@ class AnalyzeRebuildActivities:
         owner = UUID(request.owner_id)
         async with heartbeating():
             again = await rebuild_owner(self.sessions, request.kind, owner)
-            if not again and self.launch_watched is not None:
-                await self.launch_watched(request.kind, owner)
-            # Review (PR 1529, refresh after score-follow passes) does not hold:
-            # since #1525 the score drain asks for this pass for every benchmark it
-            # marked (score_projection), so a scored run reaches an unviewed listing.
-            if request.kind == "benchmark":
-                await refresh_listed(self.sessions, owner)
+            try:
+                if not again and self.launch_watched is not None:
+                    await self.launch_watched(request.kind, owner)
+            finally:
+                # Review (PR 1529, refresh after score-follow passes) does not hold:
+                # since #1525 the score drain asks for this pass for every benchmark
+                # it marked (score_projection), so a scored run reaches the listing.
+                if request.kind == "benchmark":
+                    await refresh_listed(self.sessions, owner)
             return again
 
     @activity.defn(name="analyze_follow_pass")
