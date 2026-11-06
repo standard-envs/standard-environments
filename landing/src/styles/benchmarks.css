@@ -1,0 +1,25 @@
+/* The public Benchmarks page. Tables take .tableWrap from blog.css; values line up in tabular numerals. */
+.benchmarkPage { display: flex; flex-direction: column; gap: 10px; padding: 32px 0 24px; }
+.benchmarkPage h1 { margin: 0; font-size: clamp(32px, 3.6vw, 52px); line-height: 1.08; font-weight: 650; letter-spacing: -.035em; }
+.benchmarkPage h2 { margin: 26px 0 0; font-size: 20px; font-weight: 650; }
+.benchmarkName { margin: 0; color: var(--muted); font-size: 16px; }
+.benchmarkStatus { margin: 0; color: var(--blue); font-size: 14px; font-weight: 600; }
+.benchmarkResults[hidden], .benchmarkStatus[hidden], .pageButton[hidden] { display: none; }
+.benchmarkResults .tableWrap { margin-top: 12px; }
+.runsTable td, .benchmarkResults table[aria-label="Leaderboard"] td:nth-child(-n+3) { white-space: nowrap; }
+.benchmarkResults td:has(.taskTitle) { min-width: 22em; }
+.benchmarkResults .unfinished td { color: var(--muted); font-weight: 400; }
+.taskToolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.taskPager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; color: var(--muted); font-size: 13px; }
+.taskPager select { padding: 5px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; }
+.pageButton { padding: 5px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.pageButton:hover:not(:disabled) { border-color: var(--frame); }
+.pageButton:disabled { color: var(--mark-muted); cursor: default; }
+.pageButton:focus-visible, .taskPager select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.taskOrg { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.taskName { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+.taskVersion { margin-left: 8px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11px; }
+.taskTitle { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+.tableWrap td.runsCell { padding: 8px 14px 14px; background: var(--code-bg); color: var(--muted); }
+.runsTable { background: var(--raised); }
+.passPager { display: flex; gap: 8px; padding-bottom: 8px; }
