@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python-cli"
+  at: "2026-11-06T09:37:35Z"
+  kind: reread
+  status: pass
+  method: "Compared the CLI merge runtime Python sites against the reviewed ledger and inspected the removed schedule and retained retry; other languages and global enforcement remain deferred."
+  details: "Removed the retired CLI listing schedule only; the new event consumer wakes on subscriptions, shutdown, or lease and retry deadlines."
