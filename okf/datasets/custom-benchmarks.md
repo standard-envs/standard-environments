@@ -850,7 +850,8 @@ in many. The public benchmark page has no such column, since its rows are the or
   that settles: one seen going inactive after the page's first answer, or one
   pushed off the first page by newer groups, which is followed on its own query
   until it settles. Groups already settled in that first answer change nothing, since
-  the page's own reads hold them. A settle rereads Run scores too, and Run scores re-reads on the
+  the page's own reads hold them; a group settling between those reads and that answer
+  leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
   viewer's runs appearing, finishing or going (`user_runs:`) and, while scores are being stored, on the score drain
   (`scores`), so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.

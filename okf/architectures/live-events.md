@@ -281,8 +281,8 @@ tab retries any subscription whose last read failed.
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
-re-reads that key when one changes, through one gate per key: a change that lands during a read
-waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
+re-reads that key when one changes, through one gate per key, held only while a re-read runs or
+waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
 heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change

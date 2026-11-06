@@ -123,7 +123,10 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     const inactive = new Set(items.filter((group) => !groupActive(group)).map((group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
-    // The first answer shows what this page opened on: the page's own reads hold those groups.
+    // Review note: the first answer is what this page opened on, so its groups restart nothing;
+    // doing so restarted three reads on every open. A group settling between those reads and this
+    // answer can leave Tasks run counts behind until the next settle or reload: the leaderboard
+    // follows its stored row and rounds hear `user_runs:`. Closing it needs a finish time on groups.
     if (!previous) return;
     if ([...inactive].some((id) => !previous.inactive.has(id))) refresh();
     const left = [...previous.active].filter((id) => !active.has(id) && !inactive.has(id));

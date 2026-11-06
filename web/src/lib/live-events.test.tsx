@@ -376,6 +376,26 @@ describe("LiveEvents reads", () => {
     expect(reads).toHaveLength(4);
   });
 
+  it("holds a key's gate only while a re-read runs or waits, so visited keys are not kept", async () => {
+    const reads = heldQuery(["runs"]);
+    reads[0].finish();
+    await settled();
+    const live = new LiveEvents(client, "/live");
+    stops.push(live.add(["job:a"], ["runs"]));
+    await tick();
+    const gates = (live as unknown as { gates: Map<string, unknown> }).gates;
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    reads[1].finish();
+    await settled();
+    expect(gates.size).toBe(1);
+    reads[2].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+    expect(gates.size).toBe(0);
+  });
+
   it("reads after a read the stream did not start, because it began before the change", async () => {
     const reads = await listening();
     void client.refetchQueries({ queryKey: ["runs"] });

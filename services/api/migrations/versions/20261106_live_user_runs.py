@@ -7,9 +7,8 @@ down_revision = "09c37f5a812d"
 branch_labels = None
 depends_on = None
 
-#: The tables a run list reads and the columns it shows that no job's progress moves. A
-#: settled group has no `run_group:` subscription, so its own columns are named here.
-#: A run list reads harbor runs only, so other `job_submissions` kinds are skipped.
+#: Columns a run list shows that no job's progress moves: a settled group has no
+#: `run_group:` subscription. Only harbor runs count; other job kinds are skipped.
 USER_RUN_TABLES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("job_submissions", ("finished_at", "purged_at")),
     (

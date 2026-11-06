@@ -138,3 +138,17 @@
   status: pass
   method: "Read the Model groups paragraph (lines 70-90) against leaderboard-model-groups.tsx (savedGroup, missingGroup, draftGroup, takenOver) and leaderboard-model-group-editor.tsx (removed), and against Standard's prepareEditor in leaderboard-group-bar.tsx. Did not re-read the rest of the note."
   details: "An edit or duplicate takes its group from the /settings answer by group_id, a missing group is reported and /summary re-read, and a stored row computed after /summary was read counts as a change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:20:16Z"
+  kind: reread
+  status: pass
+  method: "Read the gate sentence in live-events.md against LiveEvents.gate and oneAtATime in live-events.tsx, and the settle paragraph in custom-benchmarks.md against useMembersRefreshOnSettle and the read of members, rounds and the leaderboard. Did not re-read the rest of either note."
+  details: "A gate is held only while a re-read runs or waits, and a group settling between a page's first reads and its first group answer can leave run counts behind."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:20:16Z"
+  kind: reread
+  status: pass
+  method: "Read the gate sentence in live-events.md against LiveEvents.gate and oneAtATime in live-events.tsx, and the settle paragraph in custom-benchmarks.md against useMembersRefreshOnSettle and the read of members, rounds and the leaderboard. Did not re-read the rest of either note."
+  details: "A gate is held only while a re-read runs or waits, and a group settling between a page's first reads and its first group answer can leave run counts behind."

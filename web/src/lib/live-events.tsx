@@ -21,7 +21,7 @@ export class LiveEvents {
   private readySet = new Set<string>();
   private readonly changedAt = new Map<string, number>();
   private readonly fetchedAt = new Map<string, number>();
-  // One gate per query key, so a change during a re-read waits for it and reads once after.
+  // One gate per query key with a re-read running or waiting, so a change during it reads once after.
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
@@ -193,9 +193,13 @@ export class LiveEvents {
     for (const [hash, key] of keys) this.gate(hash, key)();
   }
 
-  /** The key's one-at-a-time re-read, kept across the subscriptions that share the key. */
+  /** The key's one-at-a-time re-read, shared by its subscriptions and held only while it has work. */
   private gate(hash: string, key: QueryKey): () => void {
-    const gate = this.gates.get(hash) ?? oneAtATime(() => this.reread(key));
+    const held = this.gates.get(hash);
+    if (held) return held;
+    const gate = oneAtATime(() => this.reread(key), () => {
+      if (this.gates.get(hash) === gate) this.gates.delete(hash);
+    });
     this.gates.set(hash, gate);
     return gate;
   }
@@ -279,8 +283,9 @@ export function waitForQuery(client: QueryClient, key: QueryKey, options: WaitFo
 }
 
 /** Run `read` on each call, one at a time: a call that lands mid-read runs it once more
- *  after, so an older reply can never land after a newer one. `read` handles its own errors. */
-export function oneAtATime(read: () => Promise<void>): () => void {
+ *  after, so an older reply can never land after a newer one. `read` handles its own errors;
+ *  `idle` runs once no read is running or waiting. */
+export function oneAtATime(read: () => Promise<void>, idle?: () => void): () => void {
   let reading = false;
   let again = false;
   const run = (): void => {
@@ -293,6 +298,7 @@ export function oneAtATime(read: () => Promise<void>): () => void {
     void read().finally(() => {
       reading = false;
       if (again) run();
+      else idle?.();
     });
   };
   return run;
