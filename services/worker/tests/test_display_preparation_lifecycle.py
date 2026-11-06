@@ -193,6 +193,47 @@ async def lifecycle(monkeypatch, tmp_path):
     return state
 
 
+async def test_schema_refusal_does_not_initialize_listener(lifecycle, monkeypatch):
+    """Schema admission precedes listener construction and releases the lock."""
+    failure = WorkerFailFast("schema refused")
+    main.assert_database_schema_current.side_effect = failure
+    constructor = Mock()
+    monkeypatch.setattr(main, "TaskShareAuthorizationListener", constructor)
+
+    with pytest.raises(WorkerFailFast) as stopped:
+        await main.run()
+
+    assert stopped.value is failure
+    constructor.assert_not_called()
+    assert lifecycle.events == ["locks released", "engine disposed"]
+
+
+@pytest.mark.parametrize(
+    "stage", ["sessionmaker", "listener_constructor", "listener_start"]
+)
+async def test_startup_failure_releases_resources(lifecycle, monkeypatch, stage):
+    """Setup failures release the lock and close an initialized listener."""
+    failure = RuntimeError(stage)
+    if stage == "sessionmaker":
+        monkeypatch.setattr(main, "get_sessionmaker", Mock(side_effect=failure))
+    elif stage == "listener_constructor":
+        monkeypatch.setattr(
+            main, "TaskShareAuthorizationListener", Mock(side_effect=failure)
+        )
+    else:
+        lifecycle.listener.start.side_effect = failure
+
+    with pytest.raises(RuntimeError) as stopped:
+        await main.run()
+
+    assert stopped.value is failure
+    assert lifecycle.events == ["locks released", "engine disposed"]
+    if stage == "listener_start":
+        lifecycle.listener.close.assert_awaited_once()
+    else:
+        lifecycle.listener.close.assert_not_awaited()
+
+
 async def test_shutdown_consumer_failure_propagates_after_cleanup(lifecycle):
     """Gathering consumers still surfaces errors raised while draining shutdown."""
     lifecycle.mode = "drain_error"
