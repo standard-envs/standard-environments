@@ -1,0 +1,305 @@
+"""Verify the Python-only polling scanner and its execution scopes."""
+
+from collections import Counter
+
+import pytest
+
+from scripts import polling_policy as policy
+from scripts.polling_guard.python import scan_python
+
+
+@pytest.mark.parametrize(
+    "source,kind,count",
+    [
+        (
+            "async def poll():\n while True:\n  await asyncio.sleep(1)\n",
+            "loop-sleep",
+            1,
+        ),
+        (
+            "from asyncio import sleep as pause\n"
+            "async def poll():\n for _ in range(3):\n  await pause(1)\n",
+            "loop-sleep",
+            1,
+        ),
+        (
+            "async def poll():\n while True:\n"
+            "  await asyncio.wait_for(stop.wait(), 5)\n",
+            "loop-timeout",
+            1,
+        ),
+        ("def poll():\n while not stop.wait(5):\n  read()\n", "loop-timeout", 1),
+        (
+            "def schedules():\n"
+            " return [Sweep('a', period, 'read'), Sweep('b', period, 'read')]\n",
+            "schedule",
+            2,
+        ),
+    ],
+)
+def test_python_wait_candidates(source: str, kind: str, count: int) -> None:
+    """Count syntax candidates even when a bounded loop might be a valid retry."""
+    sites = policy.scan_source("services/api/src/example.py", source)
+    assert sum(value for site, value in sites.items() if site.kind == kind) == count
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "async def wait():\n await asyncio.wait_for(queue.get(), 5)\n",
+        "async def wait():\n while True:\n  await queue.get()\n",
+        "async def wait():\n for item in work:\n"
+        "  await asyncio.wait(tasks, return_when=FIRST_COMPLETED)\n",
+        "async def wait():\n while True:\n  await asyncio.wait(tasks, timeout=None)\n",
+        "def wait():\n while True:\n  stop.wait(None)\n",
+        "async def wait():\n while True:\n  await asyncio.wait_for(task, None)\n",
+        "def build():\n for _ in work:\n  def later():\n   time.sleep(1)\n",
+    ],
+)
+def test_one_shot_and_blocking_waits_are_not_periodic(source: str) -> None:
+    """A deadline, indefinite event wait or declaration inside a loop is not a poll."""
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+@pytest.mark.parametrize(
+    "body,count",
+    [
+        ("async def poll():\n while True:\n  await pause(1)\n", 1),
+        ("async def poll(pause):\n while True:\n  await pause(1)\n", 0),
+        ("async def poll():\n pause = other\n while True:\n  await pause(1)\n", 0),
+        (
+            "def outer(pause):\n async def poll():\n  while True:\n   await pause(1)\n",
+            0,
+        ),
+        (
+            "async def poll():\n from asyncio import sleep as pause\n"
+            " while True:\n  await pause(1)\n",
+            1,
+        ),
+    ],
+)
+def test_later_module_timing_import_respects_function_bindings(body, count):
+    """Later module imports resolve unless a local binding shadows them."""
+    source = body + "from asyncio import sleep as pause\n"
+    assert (
+        sum(policy.scan_source("services/api/src/example.py", source).values()) == count
+    )
+
+
+def test_later_module_import_does_not_apply_to_function_defaults():
+    """Function defaults execute at definition, before a later module import."""
+    source = (
+        "for item in items:\n def make(delay=pause(1)):\n  pass\n"
+        "from asyncio import sleep as pause\n"
+    )
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+def test_python_docstrings_are_not_embedded_commands():
+    """Usage text in module, class and function docstrings is not shell execution."""
+    source = (
+        '"""while true; do sleep 5; done"""\n'
+        'class Example:\n """while true; do sleep 5; done"""\n'
+        ' def run(self):\n  """while true; do sleep 5; done"""\n'
+    )
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+@pytest.mark.parametrize("api,keyword", [("timeout", "delay"), ("timeout_at", "when")])
+@pytest.mark.parametrize("value,count", [("5", 1), ("None", 0)])
+def test_asyncio_timeout_keyword_names(api, keyword, value, count):
+    """Use each timing API's real keyword while preserving None as indefinite."""
+    source = (
+        "async def run():\n while True:\n"
+        f"  async with asyncio.{api}({keyword}={value}):\n"
+        "   await read()\n"
+    )
+    sites = policy.scan_source("services/api/src/example.py", source)
+    assert sum(n for site, n in sites.items() if site.kind == "loop-timeout") == count
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        (
+            "for item in items:\n callbacks.append(lambda: time.sleep(1))\n",
+            0,
+        ),
+        (
+            "for item in items:\n"
+            " callbacks.append(lambda delay=time.sleep(1): delay)\n",
+            1,
+        ),
+        (
+            "for item in items:\n"
+            " callbacks.append(lambda: [time.sleep(1) for _ in items])\n",
+            1,
+        ),
+    ],
+)
+def test_lambda_body_has_its_own_loop_scope(source, count):
+    """Lambda defaults keep their defining scope; body comprehensions add loops."""
+    sites = policy.scan_source("services/api/src/example.py", source)
+    assert (
+        sum(value for site, value in sites.items() if site.kind == "loop-sleep")
+        == count
+    )
+
+
+@pytest.mark.parametrize(
+    "expression,kind",
+    [
+        ("[await asyncio.sleep(1) for item in items]", "loop-sleep"),
+        ("{await asyncio.sleep(1) for item in items}", "loop-sleep"),
+        ("(await asyncio.sleep(1) for item in items)", "loop-sleep"),
+        (
+            "{item: await asyncio.wait_for(read(item), 5) for item in items}",
+            "loop-timeout",
+        ),
+        (
+            "[item for item in items if await asyncio.wait_for(ready(item), 5)]",
+            "loop-timeout",
+        ),
+    ],
+)
+def test_comprehension_bodies_count_repeated_waits(expression, kind):
+    """Native comprehension bodies and filters are bounded loop contexts."""
+    sites = policy.scan_source(
+        "services/api/src/example.py", f"async def run():\n return {expression}\n"
+    )
+    assert sum(count for site, count in sites.items() if site.kind == kind) == 1
+
+
+def test_comprehension_outer_iterable_deadline_is_one_shot():
+    """Fetching a comprehension's outer iterable once is not a repeated wait."""
+    source = (
+        "async def run():\n return [item for item in "
+        "await asyncio.wait_for(read_items(), 5)]\n"
+    )
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+@pytest.mark.parametrize(
+    "body,count",
+    [
+        ("for item in await asyncio.wait_for(read_items(), 5):\n  consume(item)", 0),
+        ("for item in items:\n  consume(item)\n else:\n  await asyncio.sleep(1)", 0),
+        ("while pending():\n  consume()\n else:\n  await asyncio.sleep(1)", 0),
+        ("for item in items:\n  await asyncio.sleep(1)", 1),
+        ("while await asyncio.wait_for(pending(), 5):\n  consume()", 1),
+        ("for item in items:\n  def later(delay=time.sleep(1)):\n   pass", 1),
+        ("for item in items:\n  async def later(*, delay=time.sleep(1)):\n   pass", 1),
+        ("for item in items:\n  def later():\n   time.sleep(1)", 0),
+        (
+            "for outer in items:\n"
+            "  for item in await asyncio.wait_for(read_items(), 5):\n   pass",
+            1,
+        ),
+    ],
+)
+def test_python_definition_and_loop_execution_scopes(body, count):
+    """Definition defaults repeat in an outer loop; iterable and else run once."""
+    sites = policy.scan_source("scripts/example.py", f"async def run():\n {body}\n")
+    assert sum(sites.values()) == count
+
+
+def test_python_docstring_settings_are_not_configuration():
+    """Exclude docstring examples while retaining settings outside docstrings."""
+    source = (
+        '"""é WATCHFILES_FORCE_POLLING=true"""\n'
+        'class C:\n """WATCHFILES_FORCE_POLLING=true"""\n'
+        ' def run(self):\n  """WATCHFILES_FORCE_POLLING=true"""\n'
+        "WATCHFILES_FORCE_POLLING = True\n"
+    )
+    assert policy.scan_source("scripts/example.py", source) == Counter(
+        {
+            policy.Site(
+                "scripts/example.py", "WATCHFILES_FORCE_POLLING", "polling-config"
+            ): 1
+        }
+    )
+
+
+def test_python_class_evaluation_inherits_loop_scope():
+    """Class creation repeats in a loop; method bodies execute later."""
+    source = (
+        "for item in items:\n"
+        " @decorate(time.sleep(1))\n"
+        " class C(base(time.sleep(1))):\n"
+        "  time.sleep(1)\n"
+        "  def later(self):\n   time.sleep(1)\n"
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 3
+    assert all(site.kind == "loop-sleep" for site in sites)
+
+
+def test_python_display_strings_do_not_enable_settings():
+    """Display text is inert while assignments and environment mappings count."""
+    source = (
+        'HELP = "Set WATCHFILES_FORCE_POLLING=true only for debugging"\n'
+        'example = "WATCHFILES_FORCE_POLLING=true"\n'
+        "WATCHFILES_FORCE_POLLING = True\n"
+        'os.environ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS"] = "5"\n'
+        'settings = {"ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS": "5"}\n'
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 3
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        (
+            "from asyncio import sleep as pause\n"
+            "(lambda pause: [pause() for _ in items])(callback)\n",
+            0,
+        ),
+        (
+            "from asyncio import sleep as pause\n"
+            "(lambda other: [pause(1) for _ in items])(callback)\n",
+            1,
+        ),
+        (
+            "from asyncio import sleep as pause\n"
+            "(lambda pause=[pause(1) for _ in items]: None)()\n",
+            1,
+        ),
+    ],
+)
+def test_lambda_parameters_shadow_timing_aliases_but_defaults_do_not(source, count):
+    """Parameters shadow imports only in the lambda body, not its defaults."""
+    assert sum(policy.scan_source("services/example.py", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("loop.call_later(5, finish)\n", 0),
+        ("loop.call_later(5, lambda: finish())\n", 0),
+        ("threading.Timer(5, finish).start()\n", 0),
+        ("while running:\n loop.call_later(5, finish)\n", 1),
+        ("def tick():\n loop.call_later(5, tick)\n", 1),
+        ("class Watch:\n def tick(self):\n  loop.call_later(5, self.tick)\n", 1),
+        ("while running:\n def once():\n  loop.call_later(5, finish)\n", 0),
+    ],
+)
+def test_python_scheduled_callbacks_require_recurrence(source, count):
+    """Count loop and self-rescheduled callbacks, leaving one-shot deadlines alone."""
+    sites = policy.scan_source("services/example.py", source)
+    assert (
+        sum(value for site, value in sites.items() if site.kind == "scheduled-callback")
+        == count
+    )
+
+
+def test_embedded_shell_literals_are_collected_but_not_scanned():
+    """Keep non-docstring source and owner for the future shell stage."""
+    source = (
+        '"""while true; do sleep 2; done"""\n'
+        'def launch():\n  """while true; do sleep 3; done"""\n'
+        "  command = 'while true; do sleep 5; done'\n"
+    )
+    result = scan_python("services/api/src/example.py", source)
+    assert result.sites == Counter()
+    assert result.shell_literals == (("launch", "while true; do sleep 5; done"),)

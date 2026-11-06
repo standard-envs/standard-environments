@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python"
+  at: "2026-11-06T08:56:35Z"
+  kind: reread
+  status: pass
+  method: "Read the Python-only inventory, scope and ledger guidance against its implementation and focused controls; other syntax and automatic gate integration were not reviewed."
+  details: "The current indexed Python inventory contains 105 identities and 114 occurrences; embedded shell is collected for a later stage."

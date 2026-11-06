@@ -1,0 +1,386 @@
+"""Find Python polling candidates without interpreting embedded shell strings."""
+
+from __future__ import annotations
+
+import ast
+from collections import Counter
+from dataclasses import dataclass
+
+from scripts.polling_guard.common import CONFIG_NAMES, Site, config_enabled
+
+
+def dotted(node: ast.AST) -> str:
+    """Return a syntactic callable name without resolving dynamic imports."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{dotted(node.value)}.{node.attr}"
+    return ""
+
+
+def function_bindings(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[set[str], set[str]]:
+    """Find function-local names and explicit globals without entering nested scopes."""
+    local = {
+        arg.arg
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+    }
+    local.update(arg.arg for arg in (node.args.vararg, node.args.kwarg) if arg)
+    declared: set[str] = set()
+    global_names: set[str] = set()
+
+    class Bindings(ast.NodeVisitor):
+        """Collect bindings that Python assigns to this function's scope."""
+
+        def visit_Name(self, value: ast.Name) -> None:
+            """Record assignment and deletion targets."""
+            if isinstance(value.ctx, (ast.Store, ast.Del)):
+                local.add(value.id)
+
+        def visit_Import(self, value: ast.Import) -> None:
+            """Record local module import names."""
+            local.update(
+                alias.asname or alias.name.split(".")[0] for alias in value.names
+            )
+
+        def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
+            """Record local imported names."""
+            local.update(alias.asname or alias.name for alias in value.names)
+
+        def visit_Global(self, value: ast.Global) -> None:
+            """Keep explicit global names in module scope."""
+            global_names.update(value.names)
+            declared.update(value.names)
+
+        def visit_Nonlocal(self, value: ast.Nonlocal) -> None:
+            """Keep explicit nonlocal names in their enclosing scope."""
+            declared.update(value.names)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            """Bind a nested function without reading its body."""
+            local.add(node.name)
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            """Bind a nested async function without reading its body."""
+            local.add(node.name)
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            """Bind a nested class without reading its body."""
+            local.add(node.name)
+
+        def visit_Lambda(self, value: ast.Lambda) -> None:
+            """Leave lambda bindings in their own scope."""
+
+        def visit_ExceptHandler(self, value: ast.ExceptHandler) -> None:
+            """Record an exception target and visit its body."""
+            if value.name:
+                local.add(value.name)
+            self.generic_visit(value)
+
+        def visit_comprehension(self, value: ast.comprehension) -> None:
+            """Comprehension targets have their own scope."""
+            self.visit(value.iter)
+            for condition in value.ifs:
+                self.visit(condition)
+
+    visitor = Bindings()
+    for statement in node.body:
+        visitor.visit(statement)
+    return local - declared, global_names
+
+
+class PythonSites(ast.NodeVisitor):
+    """Find Python wait candidates and retain embedded string literals."""
+
+    def __init__(self, path: str) -> None:
+        """Start with a module owner and no active loop."""
+        self.path = path
+        self.owners: list[str] = []
+        self.loops = 0
+        self.sites: Counter[Site] = Counter()
+        self.aliases: dict[str, str] = {}
+        self.module_aliases: dict[str, str] = {}
+        self.shadowed: set[str] = set()
+        self.docstrings: set[ast.Constant] = set()
+        self.shell_literals: list[tuple[str, str]] = []
+
+    def visit_Module(self, node: ast.Module) -> None:
+        """Keep usage examples in declaration docstrings out of embedded shell scans."""
+        for statement in node.body:
+            if isinstance(statement, ast.Import):
+                for alias in statement.names:
+                    self.module_aliases[alias.asname or alias.name.split(".")[0]] = (
+                        alias.name
+                    )
+            elif isinstance(statement, ast.ImportFrom):
+                for alias in statement.names:
+                    self.module_aliases[alias.asname or alias.name] = (
+                        f"{statement.module}.{alias.name}"
+                    )
+        for declaration in ast.walk(node):
+            if (
+                isinstance(
+                    declaration,
+                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                )
+                and declaration.body
+            ):
+                first = declaration.body[0]
+                if (
+                    isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)
+                ):
+                    self.docstrings.add(first.value)
+        self.generic_visit(node)
+
+    def add(self, kind: str, detail: str = "") -> None:
+        """Count a site under its stable enclosing declaration."""
+        symbol = ".".join(self.owners) or "<module>"
+        self.sites[Site(self.path, symbol + detail, kind)] += 1
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        """Keep direct imports of timing primitives visible through aliases."""
+        for alias in node.names:
+            self.aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def visit_Import(self, node: ast.Import) -> None:
+        """Keep module aliases such as asyncio as aio visible."""
+        for alias in node.names:
+            self.aliases[alias.asname or alias.name] = alias.name
+
+    def named(
+        self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> None:
+        """Keep class evaluation in scope; reset separately invoked function bodies."""
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self.visit(node.args)
+            for expression in (*node.decorator_list, node.returns):
+                if expression is not None:
+                    self.visit(expression)
+        old_loops = self.loops
+        old_aliases = self.aliases
+        old_shadowed = self.shadowed
+        if not isinstance(node, ast.ClassDef):
+            self.loops = 0
+            local, global_names = function_bindings(node)
+            self.aliases = {
+                name: target
+                for name, target in self.module_aliases.items()
+                if name not in self.shadowed or name in global_names
+            } | self.aliases
+            for name in local:
+                self.aliases.pop(name, None)
+            for name in global_names:
+                if name in self.module_aliases:
+                    self.aliases[name] = self.module_aliases[name]
+            self.shadowed = (self.shadowed | local) - global_names
+        self.owners.append(node.name)
+        if isinstance(node, ast.ClassDef):
+            self.generic_visit(node)
+        else:
+            for statement in node.body:
+                self.visit(statement)
+        self.owners.pop()
+        self.loops = old_loops
+        self.aliases = old_aliases
+        self.shadowed = old_shadowed
+
+    visit_ClassDef = named
+    visit_FunctionDef = named
+    visit_AsyncFunctionDef = named
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        """Keep defaults in the enclosing scope and reset only the lambda body."""
+        for default in (*node.args.defaults, *node.args.kw_defaults):
+            if default is not None:
+                self.visit(default)
+        old_loops = self.loops
+        old_aliases = self.aliases
+        old_shadowed = self.shadowed
+        local = {
+            arg.arg
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+        }
+        local.update(arg.arg for arg in (node.args.vararg, node.args.kwarg) if arg)
+        self.aliases = {
+            name: value for name, value in self.aliases.items() if name not in local
+        }
+        self.shadowed = self.shadowed | local
+        self.loops = 0
+        self.visit(node.body)
+        self.loops = old_loops
+        self.aliases = old_aliases
+        self.shadowed = old_shadowed
+
+    def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
+        """Visit one-shot iterable and completion waits in their enclosing scope."""
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            self.visit(node.iter)
+        self.loops += 1
+        self.visit(node.test if isinstance(node, ast.While) else node.target)
+        for statement in node.body:
+            self.visit(statement)
+        self.loops -= 1
+        for statement in node.orelse:
+            self.visit(statement)
+
+    visit_For = loop
+    visit_AsyncFor = loop
+    visit_While = loop
+
+    def comprehension(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> None:
+        """Count bodies and filters after evaluating the outer iterable once."""
+        self.visit(node.generators[0].iter)
+        self.loops += 1
+        for index, generator in enumerate(node.generators):
+            if index:
+                self.visit(generator.iter)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.loops -= 1
+
+    visit_ListComp = comprehension
+    visit_SetComp = comprehension
+    visit_DictComp = comprehension
+    visit_GeneratorExp = comprehension
+
+    def visit_Call(self, node: ast.Call) -> None:
+        """Count loop waits and timer APIs; standalone deadlines do not recur."""
+        name = dotted(node.func)
+        first, dot, rest = name.partition(".")
+        name = self.aliases.get(first, first) + (dot + rest if dot else "")
+        tail = name.rsplit(".", 1)[-1]
+        if self.loops and tail == "sleep":
+            self.add("loop-sleep")
+        elif self.loops and (
+            (
+                tail in {"wait_for", "timeout", "timeout_at"}
+                and timed_argument(
+                    node,
+                    1 if tail == "wait_for" else 0,
+                    {"timeout": "delay", "timeout_at": "when"}.get(tail, "timeout"),
+                )
+            )
+            or (
+                tail == "wait"
+                and timed_argument(node, 0 if name != "asyncio.wait" else None)
+            )
+        ):
+            self.add("loop-timeout")
+        if tail in {"call_later", "call_at", "Timer", "TimerHandle"}:
+            callback = (
+                node.args[1]
+                if len(node.args) > 1
+                else next(
+                    (
+                        arg.value
+                        for arg in node.keywords
+                        if arg.arg in {"callback", "function"}
+                    ),
+                    None,
+                )
+            )
+            owner = self.owners[-1] if self.owners else ""
+            recursive = bool(
+                owner
+                and callback is not None
+                and dotted(callback).rsplit(".", 1)[-1] == owner
+            )
+            if self.loops or recursive:
+                self.add("scheduled-callback")
+        if tail in {
+            "Sweep",
+            "ScheduleIntervalSpec",
+            "ScheduleSpec",
+            "CronTrigger",
+            "IntervalTrigger",
+        }:
+            detail = (
+                f"[{node.args[0].value}]"
+                if node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                else ""
+            )
+            self.add("schedule", detail)
+        self.generic_visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        """Collect non-docstring literals for the later shell scan."""
+        if isinstance(node.value, str) and node not in self.docstrings:
+            symbol = ".".join(self.owners) or "<module>"
+            self.shell_literals.append((symbol, node.value))
+
+    def config(self, key: ast.AST, value: ast.AST) -> None:
+        """Count named settings in assignments and dictionary construction."""
+        if isinstance(key, ast.Subscript):
+            key = key.slice
+        name = (
+            key.id
+            if isinstance(key, ast.Name)
+            else key.value
+            if isinstance(key, ast.Constant)
+            else None
+        )
+        if (
+            isinstance(name, str)
+            and name in CONFIG_NAMES
+            and config_enabled(name, ast.unparse(value).strip("'\""))
+        ):
+            self.sites[Site(self.path, name, "polling-config")] += 1
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        """Inspect assignment targets without treating text literals as settings."""
+        for target in node.targets:
+            self.config(target, node.value)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        """Inspect annotated assignments with values."""
+        if node.value is not None:
+            self.config(node.target, node.value)
+        self.generic_visit(node)
+
+    def visit_Dict(self, node: ast.Dict) -> None:
+        """Inspect configuration dictionary keys and values."""
+        for key, value in zip(node.keys, node.values, strict=True):
+            if key is not None:
+                self.config(key, value)
+        self.generic_visit(node)
+
+
+def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") -> bool:
+    """Literal None disables a timeout; dynamic expressions remain candidates."""
+    value = next(
+        (arg.value for arg in node.keywords if arg.arg == name),
+        node.args[position]
+        if position is not None and len(node.args) > position
+        else None,
+    )
+    return value is not None and not (
+        isinstance(value, ast.Constant) and value.value is None
+    )
+
+
+@dataclass(frozen=True)
+class PythonScan:
+    """Return Python sites and embedded literals for the later shell scanner."""
+
+    sites: Counter[Site]
+    shell_literals: tuple[tuple[str, str], ...]
+
+
+def scan_python(path: str, source: str) -> PythonScan:
+    """Scan Python and retain non-docstring literals without scanning them yet."""
+    visitor = PythonSites(path)
+    visitor.visit(ast.parse(source, filename=path))
+    return PythonScan(visitor.sites, tuple(visitor.shell_literals))
