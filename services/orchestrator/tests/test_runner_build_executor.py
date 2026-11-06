@@ -95,12 +95,47 @@ def context(monkeypatch, config):
         lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
     )
     monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 0, raising=False)
-    monkeypatch.setattr(module, "POLL_SECONDS", 0, raising=False)
     monkeypatch.setattr(module, "RECONCILE_SECONDS", 0)
     events = BuildEvents()
     events.connection_changed(True)
     monkeypatch.setattr(module, "build_events", events, raising=False)
     return info, hearts
+
+
+async def test_idle_event_wait_keeps_heartbeating_accepted_checkpoint(
+    context, monkeypatch
+):
+    """A parked build renews its Temporal heartbeat without provider reads."""
+    checkpoint = {"phase": "accepted", "build_id": "provider-1"}
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    intervals, permits = asyncio.Queue(), asyncio.Queue()
+    real_wait = asyncio.wait
+
+    async def operation():
+        """Hold the event wait until the test releases its owner."""
+        started.set()
+        await release.wait()
+        finished.set()
+
+    async def controlled_wait(tasks, *, timeout):
+        """Advance each heartbeat interval only when the test permits it."""
+        intervals.put_nowait(timeout)
+        await permits.get()
+        return await real_wait(tasks, timeout=0)
+
+    monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 5)
+    monkeypatch.setattr(module.asyncio, "wait", controlled_wait)
+    waiting = asyncio.create_task(module._wait_for_event(operation(), checkpoint, 30))
+    assert await asyncio.wait_for(intervals.get(), 1) == 5
+    await asyncio.wait_for(started.wait(), 1)
+    assert context[1] == [checkpoint]
+    permits.put_nowait(None)
+    assert await asyncio.wait_for(intervals.get(), 1) == 5
+    assert context[1] == [checkpoint, checkpoint] and not waiting.done()
+    release.set()
+    await asyncio.wait_for(finished.wait(), 1)
+    permits.put_nowait(None)
+    await asyncio.wait_for(waiting, 1)
 
 
 async def test_running_build_reads_only_after_a_notice_or_reconnect(
