@@ -20449,6 +20449,7 @@
             "anyOf": [
               {
                 "maxLength": 100,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -43230,7 +43231,7 @@
         ]
       },
       "post": {
-        "description": "Suggest a block replacement, insertion, or new page without editing drafts.",
+        "description": "Public suggestions require published images; unpublishing revokes access.",
         "operationId": "addProposal",
         "requestBody": {
           "content": {

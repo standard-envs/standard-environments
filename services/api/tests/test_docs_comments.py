@@ -62,6 +62,17 @@ async def test_comments_preserve_earlier_text_and_hide_private_threads(client, u
         await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
     ).json()
     assert public["total"] == 2 and public["items"][0]["anchor_status"] == "current"
+    operator_reply = await client.post(
+        f"/docs/pages/{first['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": first["revision_id"],
+            "parent_id": comment["id"],
+            "body": "Public operator reply",
+        },
+    )
+    assert operator_reply.status_code == 200, operator_reply.text
+    assert operator_reply.json()["anchor_status"] == "current"
     await publish(client, changed)
     public = (
         await client.get(f"/docs/pages/{first['id']}/comments", headers=READER)
@@ -81,6 +92,7 @@ async def test_comments_preserve_earlier_text_and_hide_private_threads(client, u
         },
     )
     assert earlier_reply.status_code == 200, earlier_reply.text
+    assert earlier_reply.json()["anchor_status"] == "earlier"
     assert (
         await client.post(
             f"/docs/comments/{comment['id']}/resolve",
