@@ -147,7 +147,8 @@ export interface Campaign {
   readonly publishError: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
-  /** When the last pledge filled it; null while it fills, and for one ended before it did. */
+  /** When it began running (its last pledge, or a Run immediately start); null while it
+   *  fills, and for one ended before it did. */
   readonly firedAt: number | null;
   readonly completedAt: number | null;
   readonly endedAt: number | null;

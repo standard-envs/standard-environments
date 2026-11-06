@@ -1328,7 +1328,8 @@ class CampaignRead(BaseModel):
     publish_error: str | None
     created_at: datetime
     updated_at: datetime
-    #: When the last pledge filled it; null while it fills, or from before filling.
+    #: When it began running: its last pledge, or a Run immediately start; null while
+    #: it fills, or from before filling.
     fired_at: datetime | None = None
     completed_at: datetime | None
     ended_at: datetime | None

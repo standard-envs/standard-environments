@@ -4505,6 +4505,11 @@
           "run": {
             "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
           },
+          "run_immediately": {
+            "default": false,
+            "title": "Run Immediately",
+            "type": "boolean"
+          },
           "to_ordinal": {
             "minimum": 0.0,
             "title": "To Ordinal",

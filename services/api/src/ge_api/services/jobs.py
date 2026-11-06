@@ -1753,7 +1753,7 @@ async def campaign_regrade_refusal(
     lane: str | None,
 ) -> str | None:
     """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run while
-    the campaign can still publish: its cell keeps the lane and a named judge."""
+    its campaign can still publish: another lane, or a judge with no named model."""
     setup = await session.scalar(
         sa.select(Campaign.setup)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)

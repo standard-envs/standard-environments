@@ -189,7 +189,7 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
 
 
 def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
-    """The locked fields, of those `other` has, whose values are not the locked ones."""
+    """The locked fields in `other` whose values differ from `locked`."""
     return sorted(
         name
         for name in other

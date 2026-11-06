@@ -20,7 +20,7 @@ export const RUN_NOW_NOTE =
 
 /** Each pledge's own choices, stated on every start and join form. */
 export const OWN_ROUTE_NOTE =
-  "Each pledge runs on your own API key or sign-in and your own judge; pledge again to use another.";
+  "Each pledge runs on your own API key or sign-in and your own judge. To use a different key or judge, make another pledge.";
 
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {
