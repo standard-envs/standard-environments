@@ -1,0 +1,6 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/fix-zero-publication-review-controls"
+  at: "2026-11-06T15:12:16Z"
+  kind: reread
+  status: pass
+  method: "Read the publication notification, marker and new proof-scope paragraphs against the watcher and two changed proof tests; other note sections were not re-read. Named snapshot keys preserve all thirteen fields and every existing assertion by AST translation. Four isolated PostgreSQL cases, two Node cases and Zero tsc passed; no runtime, provider or deployment acceptance is attested."

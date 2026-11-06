@@ -32,6 +32,7 @@ sources:
   - resource: "web/src/lib/zero-reads.tsx"
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
+  - resource: "scripts/polling_guard/common.py"
 covers:
   - "scripts/polling_guard/bindings.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
@@ -79,6 +80,7 @@ covers:
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - "packages/ge-core/src/ge_core/filesystem_events.py"
   - "services/orchestrator/tests/test_runner_build_executor.py"
   - "services/orchestrator/tests/test_runner_build_executor_events.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
@@ -118,6 +120,7 @@ covers:
   - "infra/main-vm/env.example"
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
+  - "scripts/polling_guard/common.py"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -402,6 +405,10 @@ re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
+`scripts/polling_guard/common.py` defines shared site identity, runtime input
+classification, configuration literal rules and matching for masked delimiters. It
+does not scan inputs or enforce the polling rule on its own.
+
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,
 test-sleep and gate-time estimates were not verified and are omitted. This document
@@ -422,9 +429,14 @@ authorization and durable evidence rules.
 1. `services/api/src/ge_api/services/image_compose.py` races each build child against
    `wait_cancelled` and its deadline. The worker subscribes to job and owner subjects
    before a short-session read of cancellation and suspension, then waits for events.
-2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
-   `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
-   channel-failure cancellation paths.
+2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` arms native receipt and runtime
+   changes before submission. File events, supervisor exit, Stop and channel failure
+   wake the phase; failed subscriptions retry with backoff while exit and group events
+   remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
+   does not reread receipts on each tick. An exact owned-supervisor reap replaces its
+   reusable PID check. It may retire a launcher-owned unclaimed intent only when no
+   staged handoff exists; other runtime and intent fences still apply. The separate
+   AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
    Stop requests through the authenticated runtime command stream; `/next` is a short
    claim/replay after an actionable event. Generation, credential, lifetime and usage
@@ -446,7 +458,8 @@ authorization and durable evidence rules.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
    before its initial Harbor snapshot, drains each changed transcript and takes a final
    snapshot at completion. Successful publication waits for an event; only failure arms
-   retry backoff. The AGY mailbox boundary below remains separate.
+   retry backoff. Its preview exclusion is local to publication, so runner state watches
+   also work under a configured `.ge-live` parent. The AGY boundary below remains separate.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
    Linux Cloud Run gVisor probe showed that host writes do
@@ -454,10 +467,11 @@ authorization and durable evidence rules.
    the 2 s wait expired. The native-watch prototype was reverted. A supported cross-boundary
    event hook is still needed; no filesystem watcher is proven across this boundary.
    Keep the current capability boundary.
-9. `packages/ge-core/src/ge_core/adapters/local_runner.py` checks the supervisor exit
-   file every 50 ms for up to 6 s after cancellation. The worker's exit callback wakes
-   active workflows, while `mark_exited_supervisors` finds adopted processes during a
-   batch pass. Keep process-group cleanup, receipt validation and macOS process handling.
+9. `packages/ge-core/src/ge_core/adapters/local_runner.py` subscribes to native
+   receipt and runtime changes before cancellation and waits for a receipt or its
+   six-second deadline. The worker's exit callback wakes active workflows, while
+   `mark_exited_supervisors` finds adopted processes during a batch pass. Existing
+   process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
     runtime state every 200 ms; cancellation writes a marker file. The vendored

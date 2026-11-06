@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T12:25:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch owned-supervisor and intent paragraph against status, owner-only retirement and staged-handoff controls; the rest was not reread."
+  details: "An exact reap permits retiring only the current process-owned unclaimed intent when no staged handoff exists."
