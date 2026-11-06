@@ -49,6 +49,14 @@ BLOCK_TYPES = {
     "table",
     "divider",
 }
+_TEXT_LAYOUT_TYPES = frozenset(
+    {"paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem"}
+)
+_SHARED_PROPERTY_TYPES = {
+    "textColor": _TEXT_LAYOUT_TYPES | {"quote", "table"},
+    "backgroundColor": _TEXT_LAYOUT_TYPES | {"quote", "image"},
+    "textAlignment": _TEXT_LAYOUT_TYPES | {"image"},
+}
 
 
 def validate_slug(value: str) -> str:
@@ -170,11 +178,15 @@ def _table_columns(rows: list[dict[str, Any]]) -> int:
             props = {} if isinstance(cell, list) else cell.get("props", {})
             end = column + props.get("colspan", 1)
             occupied.extend([0] * max(0, end - len(occupied)))
+            if any(occupied[slot] for slot in range(column, end)):
+                raise ValueError("table cells cannot overlap")
             for slot in range(column, end):
                 occupied[slot] = max(occupied[slot], props.get("rowspan", 1))
             columns = max(columns, end)
             column = end
         occupied = [max(0, remaining - 1) for remaining in occupied]
+    if any(occupied):
+        raise ValueError("table rowspans cannot extend beyond the final row")
     return columns
 
 
@@ -314,12 +326,14 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for name, value in props.items():
                 if (
                     name in {"textColor", "backgroundColor"}
+                    and block["type"] in _SHARED_PROPERTY_TYPES[name]
                     and isinstance(value, str)
                     and value in COLORS
                 ):
                     continue
                 if (
                     name == "textAlignment"
+                    and block["type"] in _SHARED_PROPERTY_TYPES[name]
                     and isinstance(value, str)
                     and value in {"left", "center", "right", "justify"}
                 ):
@@ -336,12 +350,6 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     and block["type"] == "numberedListItem"
                     and type(value) is int
                     and 1 <= value <= 100_000
-                ):
-                    continue
-                if (
-                    name == "isToggleable"
-                    and block["type"] == "heading"
-                    and isinstance(value, bool)
                 ):
                     continue
                 if (
@@ -505,7 +513,7 @@ class ProposalIn(Input):
     page_id: UUID | None = None
     base_revision_id: UUID | None = None
     kind: Literal["replace", "insert", "new_page"]
-    target_block_id: str | None = Field(default=None, max_length=100)
+    target_block_id: str | None = Field(default=None, min_length=1, max_length=100)
     blocks: list[dict[str, Any]] = Field(min_length=1)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     slug: DocSlug | None = None
@@ -525,7 +533,7 @@ class ProposalIn(Input):
             if (
                 self.page_id
                 or self.base_revision_id
-                or self.target_block_id
+                or self.target_block_id is not None
                 or not self.slug
                 or not self.title
                 or not self.title.strip()
