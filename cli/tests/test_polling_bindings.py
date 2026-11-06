@@ -212,3 +212,124 @@ def test_nested_definition_defaults_bind_outer_locals() -> None:
         {"marker", "pause", "inner", "ready", "async_inner", "base", "Nested"},
         set(),
     )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "holder = wrap(pause := clock.sleep)",
+        "holder: object = wrap(pause := clock.sleep)",
+        "while (pause := clock.sleep):\n    break",
+        "for item in (pause := clock.sleep,):\n    pass",
+        "with manager(pause := clock.sleep):\n    pass",
+        "match (pause := clock.sleep):\n    case _:\n        pass",
+        "def f(value=(pause := clock.sleep)):\n    pass",
+        "class C((pause := clock.sleep)):\n    pass",
+        "holder = lambda value=(pause := clock.sleep): value",
+    ],
+)
+def test_evaluated_expressions_bind_timing_alias(statement: str) -> None:
+    """Evaluate named expressions in enclosing scope before branch summaries."""
+    assert aliases("import time as clock\n" + statement)["pause"] == "time.sleep"
+
+
+def test_handler_target_masks_alias_and_is_cleared() -> None:
+    """Handler paths must not derive aliases from an exception target."""
+    assert aliases(
+        """
+        import time as clock
+        try:
+            run()
+        except Exception as clock:
+            pause = clock.sleep
+            import time as clock
+        """
+    ) == {"clock": "time"}
+
+
+@pytest.mark.parametrize("statement", ["del clock", "clock += value"])
+def test_unconditional_rebinding_discards_alias(statement: str) -> None:
+    """An unconditional deletion or augmented assignment replaces the alias."""
+    assert aliases("import time as clock\n" + statement) == {}
+
+
+def test_relative_import_is_not_absolute_timing_alias() -> None:
+    """Keep package-relative names distinct from standard-library imports."""
+    assert aliases("from .time import sleep as pause") == {"pause": ".time.sleep"}
+
+
+def test_lambda_defaults_and_annotations_bind_enclosing_locals() -> None:
+    """Defaults and evaluated annotations bind outside their nested body."""
+    node = function(
+        """
+        def outer():
+            f = lambda x=(first := 1): (hidden := x)
+            def inner(x: (second := int)) -> (third := int):
+                pass
+        """
+    )
+    assert function_bindings(node) == (
+        {"f", "first", "inner", "second", "third"},
+        set(),
+    )
+
+
+def test_deferred_lambda_body_does_not_rebind_outer_scope() -> None:
+    """A lambda body has not run when its expression is evaluated."""
+    assert aliases("import time as clock\nregister(lambda: (clock := object()))") == {
+        "clock": "time"
+    }
+
+
+def test_nested_loop_else_break_belongs_to_outer_loop() -> None:
+    """A nested loop's else executes outside that loop's body."""
+    loop = ast.parse("for x in values:\n    pass\nelse:\n    break").body
+    assert direct_break(loop)
+
+
+def test_irrefutable_match_and_failed_guard_capture() -> None:
+    """Unconditional captures replace aliases, including before a failed guard."""
+    assert (
+        aliases("import time as clock\nmatch x:\n    case _ as clock:\n        pass")
+        == {}
+    )
+    assert (
+        aliases(
+            "import time as clock\nmatch x:\n    case clock if False:\n"
+            "        pass\n    case _:\n        pass"
+        )
+        == {}
+    )
+
+
+def test_break_preserves_binding_before_later_statement() -> None:
+    """A break can exit before a later assignment and skip loop else."""
+    assert aliases(
+        """
+        for item in items:
+            import time as clock
+            if item:
+                break
+            clock = object()
+        else:
+            clock = object()
+        """
+    ) == {"clock": "time"}
+
+
+def test_loop_target_masks_alias_in_entered_body() -> None:
+    """A loop target does not resolve to the prior import inside the body."""
+    assert aliases(
+        """
+        import time as clock
+        for clock in items:
+            pause = clock.sleep
+        """
+    ) == {"clock": "time"}
+
+
+def test_annotation_expression_binds_timing_alias() -> None:
+    """An evaluated nested annotation can bind in the enclosing scope."""
+    assert aliases(
+        "import time as clock\ndef f(x: (pause := clock.sleep)):\n    pass"
+    ) == {"clock": "time", "pause": "time.sleep"}
