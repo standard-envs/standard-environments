@@ -19,6 +19,17 @@ from ge_core.live.vm import VmLivePublication
 pytestmark = pytest.mark.usefixtures("private_umask")
 
 
+def _watcher_fixture(changes):
+    """Return the controlled watcher for a live subscription."""
+
+    def subscribe(_paths, *, predicate=None):
+        """Accept the live publisher's event predicate."""
+        assert predicate is not None
+        return changes
+
+    return subscribe
+
+
 async def test_a_trial_append_failure_retries_without_another_source_write(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -50,7 +61,7 @@ async def test_a_trial_append_failure_retries_without_another_source_write(
     changes = SimpleNamespace(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
     )
-    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", _watcher_fixture(changes))
     store = LocalNamedObjectStore(tmp_path / "bucket")
     reader = LiveRelayReader(store, job_id=job_id, phase="agent")
     snapshots: asyncio.Queue[list[list[str]]] = asyncio.Queue()
@@ -201,7 +212,7 @@ async def test_a_single_event_drains_the_current_transcript_burst(
     changes = SimpleNamespace(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
     )
-    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", _watcher_fixture(changes))
     store = LocalNamedObjectStore(tmp_path / "bucket")
     reader = LiveRelayReader(store, job_id=job_id, phase="agent")
     snapshots: asyncio.Queue[list[dict]] = asyncio.Queue()
@@ -261,7 +272,6 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
     """A native thread failure wakes the async waiter and still permits finish."""
-    from ge_core.live import vm
 
     failed = threading.Event()
     closed = []
@@ -269,8 +279,9 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
     class FailingNative:
         """Release a blocked native wait with an error after initial publication."""
 
-        def __init__(self, _paths):
+        def __init__(self, _paths, *, predicate=None):
             """Use explicit synchronization without a filesystem timer."""
+            assert predicate is not None
 
         def wait(self):
             """Fail only after the test observes the initial snapshot."""
@@ -285,7 +296,7 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
             """Record native descriptor cleanup after the waiter thread joins."""
             closed.append(True)
 
-    monkeypatch.setattr(vm, "_NativeTreeChanges", FailingNative)
+    monkeypatch.setattr("ge_core.filesystem_events._NativeTreeChanges", FailingNative)
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),
@@ -535,7 +546,7 @@ async def test_an_unavailable_native_backend_keeps_the_final_snapshot(
             """Record cleanup of the rejected fallback instance."""
             closed.append(True)
 
-    monkeypatch.setattr("ge_core.live.vm.RustNotify", Fallback)
+    monkeypatch.setattr("ge_core.filesystem_events.RustNotify", Fallback)
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),
@@ -578,7 +589,7 @@ async def test_transient_read_failure_retries_without_a_new_event(
     changes = SimpleNamespace(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
     )
-    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", _watcher_fixture(changes))
     attempts = 0
     original_open = os.open
     original_scandir = os.scandir
@@ -729,7 +740,7 @@ async def test_source_burst_is_coalesced_and_stop_flushes(
     changes = SimpleNamespace(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
     )
-    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", _watcher_fixture(changes))
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),

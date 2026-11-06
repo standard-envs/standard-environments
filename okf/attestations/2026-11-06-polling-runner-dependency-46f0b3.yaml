@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T12:01:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the live-event dependency and notification passages; did not reread the remainder of the note."
+  details: "Local runner receipt waits do not alter documentation subjects or their delivery."

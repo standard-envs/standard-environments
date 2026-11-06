@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 from ge_core.ports.runner import RunHandle, RuntimeState
 
 _SYSTEM_POPEN = subprocess.Popen
+LAUNCH_INTENT_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,8 +345,19 @@ def read_runtime_record(path: Path) -> RuntimeRecord:
     )
 
 
+def launch_intent_remaining(
+    path: Path, *, timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS
+) -> float | None:
+    """Return the existing launch-intent expiry delay, or None for other records."""
+    try:
+        intent = _read_launch_intent(path)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return max(0.0, timeout_seconds - (time.time() - intent.created_at))
+
+
 def runtime_state(
-    path: Path, *, launch_intent_timeout_seconds: float = 30.0
+    path: Path, *, launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS
 ) -> RuntimeState:
     """Prove the recorded group active/inactive, or fail closed as unknown."""
     staged_publication = any(path.parent.glob(f".{path.name}.*.tmp"))

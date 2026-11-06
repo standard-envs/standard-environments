@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T10:48:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch phase, watcher retry, launch-intent deadline and group-transition paragraph against runner.py, harbor_runtime.py, filesystem_events.py and the focused tests; the rest was not reread."
+  details: "Native observation remains event-driven through watch failure and the existing launch expiry; kernel liveness sampling and known process identity and sandbox limits remain."

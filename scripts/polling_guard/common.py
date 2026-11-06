@@ -26,6 +26,8 @@ class Site:
 def runtime_source(path: str, *, root: Path | None = None) -> bool:
     """Classify runtime inputs; each scanner selects its supported types."""
     file = Path(path)
+    # Admission includes executable validation scripts; later scanning and purpose
+    # classification decide whether their waits are relevant.
     if any(
         part in {"tests", "__tests__", "fixtures", "evals", "node_modules"}
         for part in file.parts
