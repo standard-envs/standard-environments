@@ -369,6 +369,7 @@ async def test_an_api_key_commits_the_list_before_its_read(
     [
         ("refused", "The sign-in needs to be connected again."),
         ("unavailable", "The sign-in could not be refreshed."),
+        ("store", "The sign-in could not be refreshed."),
     ],
 )
 async def test_a_refresh_failure_leaves_the_other_row(
@@ -386,11 +387,13 @@ async def test_a_refresh_failure_leaves_the_other_row(
         OAuthRefreshUnavailable,
     )
 
-    raised = (
-        OAuthRefreshRefused("refresh-refused")
-        if kind == "refused"
-        else OAuthRefreshUnavailable("refresh-down")
-    )
+    raised: Exception
+    if kind == "refused":
+        raised = OAuthRefreshRefused("refresh-refused")
+    elif kind == "unavailable":
+        raised = OAuthRefreshUnavailable("refresh-down")
+    else:
+        raised = RuntimeError("vault object failed authentication")
 
     async def refresh(session, store, **kwargs):
         """The provider will not rotate this sign-in."""
@@ -447,6 +450,7 @@ async def test_a_refresh_failure_leaves_the_other_row(
     assert rows[other.json()["credential_id"]]["status"] == "ok"
     assert "refresh-refused" not in response.text
     assert "refresh-down" not in response.text
+    assert "vault object failed authentication" not in response.text
 
 
 async def test_a_refresh_someone_else_finished_reads_the_new_secret(

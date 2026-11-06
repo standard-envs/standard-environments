@@ -215,6 +215,7 @@ export default function CredentialVault({
           allowRevoke={config.allowRevoke}
           allowEdit={config.allowEdit}
           usage={
+            !credential.revokedAt &&
             usageById.get(credential.id)?.fingerprint === credential.fingerprint
               ? usageById.get(credential.id)?.usage
               : undefined

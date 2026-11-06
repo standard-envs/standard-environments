@@ -6,7 +6,7 @@ import asyncio
 import json
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -78,6 +78,7 @@ class UsageRead:
     windows: tuple[UsageWindow, ...] = ()
     balance: UsageBalance | None = None
     spent: UsageBalance | None = None
+    http_status: int | None = None
 
 
 def _unsupported(detail: str) -> UsageRead:
@@ -639,7 +640,10 @@ async def _get_json(
             "This sign-in is missing the profile scope. Connect it again."
         )
     if status in (401, 403):
-        return _unavailable("The provider rejected this credential.")
+        return replace(
+            _unavailable("The provider rejected this credential."),
+            http_status=status,
+        )
     if not 200 <= status < 300:
         return _unavailable(f"The provider answered {status}.")
     try:
@@ -806,11 +810,14 @@ async def _openai_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
     )
 
 
-def _scope_note(detail: str, scope: str) -> str:
+def _scope_note(read: UsageRead, scope: str) -> str:
     """A 403 from a scoped route, named as the scope the key is missing."""
-    if detail == "The provider rejected this credential.":
+    if (
+        read.http_status == 403
+        and read.detail == "The provider rejected this credential."
+    ):
         return f"This key is missing the {scope} scope."
-    return detail
+    return read.detail
 
 
 async def _cheaperinference(secret: str, http: httpx.AsyncClient) -> UsageRead:
@@ -835,9 +842,9 @@ async def _cheaperinference(secret: str, http: httpx.AsyncClient) -> UsageRead:
     )
     notes: list[str] = []
     if left.balance is None and left.detail:
-        notes.append(_scope_note(left.detail, "account:read"))
+        notes.append(_scope_note(left, "account:read"))
     if spent_read.spent is None and spent_read.detail:
-        notes.append(_scope_note(spent_read.detail, "usage:read"))
+        notes.append(_scope_note(spent_read, "usage:read"))
     if left.balance is None and spent_read.spent is None:
         return UsageRead(
             left.status,

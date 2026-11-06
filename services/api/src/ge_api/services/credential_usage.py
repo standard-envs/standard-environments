@@ -127,6 +127,19 @@ async def check_credential_usage(
                     )
                 )
                 continue
+            except Exception:
+                # A vault failure while refreshing is this sign-in, not the click.
+                await session.rollback()
+                prepared.append(
+                    (
+                        credential_id,
+                        provider,
+                        kind,
+                        None,
+                        _unavailable("The sign-in could not be refreshed."),
+                    )
+                )
+                continue
             if refreshed is not None:
                 secret_ref = refreshed.secret_ref
             else:

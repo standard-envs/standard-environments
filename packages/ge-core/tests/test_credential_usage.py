@@ -301,6 +301,24 @@ async def test_a_cheaperinference_key_without_the_wallet_scope_says_so() -> None
     assert read.balance is None
     assert read.spent is not None
     assert read.detail == "This key is missing the account:read scope."
+
+
+async def test_a_rejected_cheaperinference_key_is_not_a_missing_scope() -> None:
+    """A 401 is a rejected key, not a prompt to add account:read."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """The wallet route rejects the bearer."""
+        del request
+        return httpx.Response(401, json={"error": "unauthorized"})
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci_live_example",
+            http=http,
+        )
+    assert read.detail == "The provider rejected this credential."
     assert "ci_live_example" not in read.detail
 
 
