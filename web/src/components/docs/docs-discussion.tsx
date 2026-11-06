@@ -65,11 +65,11 @@ export function DocsCommentCard({ comment, page, onLocate, children }: {
     <p className="whitespace-pre-wrap break-words">{comment.body}</p>
     <div className="flex flex-wrap gap-1">
       {comment.block_id && comment.anchor_status === "current" && onLocate && <Button size="sm" variant="ghost" onClick={/** Navigate to the comment’s anchored section. */ () => onLocate(comment.block_id!)}>Go to section</Button>}
-      {page && !comment.parent_id && <Button size="sm" variant="ghost" onClick={/** Toggle the reply form. */ () => setReplying(!replying)}>Reply</Button>}
+      {page && !comment.parent_id && !comment.resolved && <Button size="sm" variant="ghost" onClick={/** Toggle the reply form. */ () => setReplying(!replying)}>Reply</Button>}
       {capabilities.isAdmin && !comment.parent_id && <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={/** Resolve or reopen this comment thread. */ () => resolve.mutate()}>{comment.resolved ? "Reopen" : "Resolve"}</Button>}
     </div>
     {resolve.error && <p role="alert" className="text-err">{resolve.error.message}</p>}
-    {replying && page && <CommentForm page={page} parentId={comment.id} revisionId={comment.revision_id} onDone={/** Close the reply form after posting. */ () => setReplying(false)} />}
+    {replying && page && !comment.resolved && <CommentForm page={page} parentId={comment.id} revisionId={comment.revision_id} onDone={/** Close the reply form after posting. */ () => setReplying(false)} />}
     {children}
   </article>;
 }

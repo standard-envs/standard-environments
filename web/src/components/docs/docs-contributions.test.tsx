@@ -121,6 +121,21 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(JSON.parse(posted![1].body)).toEqual({ revision_id: "revision-earlier", body: "My reply", parent_id: "comment-id" });
   });
 
+  it("does not allow replies to resolved threads", /** Keep resolved replies out of the review queue. */ async () => {
+    state.request.mockResolvedValue({ items: [{ ...comment(), resolved: true }], total: 1, offset: 0, limit: 30 });
+    mount(<DocsDiscussion page={page()} onLocate={vi.fn()} open />);
+    expect(await screen.findByText("Resolved")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+  });
+
+  it("shows new-page route and placement before review", /** Expose the placement an operator will approve. */ async () => {
+    state.request.mockResolvedValue({ items: [{ ...proposal(), kind: "new_page", page_id: null, base_revision_id: null, target_block_id: null, title: "New guide", slug: "new-guide", parent_id: "page-id", position: 3 }], total: 1, offset: 0, limit: 30 });
+    mount(<DocsProposals pages={[summary()]} />);
+    expect(await screen.findByText("Slug: new-guide")).toBeVisible();
+    expect(screen.getByText("Parent: Guide")).toBeVisible();
+    expect(screen.getByText("Position: 3")).toBeVisible();
+  });
+
   it("submits the selected root comment with the current revision and offsets", /** Preserve the exact anchored root payload. */ async () => {
     mount(<DocsDiscussion page={page()} anchor={{ block_id: "section", quote: "First", start: 0, end: 5 }} onLocate={vi.fn()} open />);
     fireEvent.change(screen.getByLabelText("Comment on selected section"), { target: { value: "Clarify this" } });

@@ -206,4 +206,6 @@ Comment and suggestion forms retain newer text when an earlier request completes
 keep an unfinished comment when its passage changes. Pointer and keyboard selection use
 single-block anchors; a cross-block highlight clears the previous anchor. Suggestions
 are fetched and rendered only while their discussion is open. Operator feedback reports
-draft-list errors instead of presenting a failed request as an empty queue.
+draft-list errors instead of presenting a failed request as an empty queue. Resolved
+threads do not offer a reply form; operators can reopen them. New-page suggestion cards
+show the proposed slug, parent and position before an operator accepts a draft.

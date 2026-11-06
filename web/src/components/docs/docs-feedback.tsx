@@ -58,7 +58,7 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
 }
 
 /** Compare a proposal with its current draft before applying a guarded acceptance. */
-function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsPageSummary }) {
+function ProposalCard({ proposal, page, pages }: { proposal: DocsProposal; page?: DocsPageSummary; pages?: DocsPageSummary[] }) {
   const { capabilities } = useIdentity();
   const router = useRouter();
   const client = useQueryClient();
@@ -86,6 +86,11 @@ function ProposalCard({ proposal, page }: { proposal: DocsProposal; page?: DocsP
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span className="font-medium text-text">{proposal.author_name || "Contributor"}</span>
       <span>{proposal.kind === "new_page" ? `New page: ${proposal.title}` : proposal.kind === "replace" ? "Replace section" : "Insert section"}</span><span>{proposal.status}</span>
     </div>
+    {proposal.kind === "new_page" && <div className="text-xs text-muted">
+      <p>Slug: {proposal.slug}</p>
+      <p>Parent: {proposal.parent_id ? (page?.id === proposal.parent_id ? page.title : pages?.find(/** Find the proposed parent guide. */ (item) => item.id === proposal.parent_id)?.title ?? proposal.parent_id) : "Top level"}</p>
+      <p>Position: {proposal.position}</p>
+    </div>}
     {proposal.target_block_id && <p className="text-xs text-muted">Section: {proposal.target_block_id}</p>}
     <DocsBlocks blocks={proposal.blocks} idPrefix={`proposal-${proposal.id}-`} />
     {proposal.decided_by && <p className="text-xs text-muted">Decided by {proposal.decided_by_name || proposal.decided_by}{proposal.decided_by_name && ` (${proposal.decided_by})`}{proposal.decided_at && ` · ${new Date(proposal.decided_at).toLocaleString()}`}</p>}
@@ -127,7 +132,7 @@ export function DocsProposals({ page, pages, visible = true }: { page?: DocsPage
     </div>
     {proposals.isPending && <p className="text-sm text-muted">Loading suggestions…</p>}
     {proposals.error && <p role="alert" className="text-sm text-err">{proposals.error.message}</p>}
-    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
+    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} pages={pages} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
     {proposals.data?.pages[0].total === 0 && <p className="text-sm text-muted">No {status} suggestions.</p>}
     {proposals.hasNextPage && <Button disabled={proposals.isFetchingNextPage} onClick={/** Load more suggestions. */ () => proposals.fetchNextPage()}>Load more suggestions</Button>}
   </section>;
