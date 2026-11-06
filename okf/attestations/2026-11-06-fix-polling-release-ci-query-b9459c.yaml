@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/polling-release-ci-query"
+  at: "2026-11-06T10:06:55Z"
+  kind: reread
+  status: pass
+  method: "Read require-migration-head.sh, its CI and migration boundary tests, the Migrate workflow and the migration runbook guard/recovery sections; reproduced exact live CI metadata with and without the optional status filter."
+  details: "Filter exact completed main push CI from returned metadata while retaining commit/schema/success guards."
