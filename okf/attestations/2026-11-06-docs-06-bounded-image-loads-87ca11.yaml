@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T03:39:47Z"
+  kind: reread
+  status: pass
+  method: "Read bounded image admission, failure-only retry and shape-label guards against source. Five focused regressions failed before fixes; 40 block and diagram tests pass. Browser acceptance remains outstanding."

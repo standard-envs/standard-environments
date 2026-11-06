@@ -347,3 +347,16 @@ it("does not reuse an old opening context after leaving and returning", /** Re-e
   expect(screen.getByTestId("context-target")).toHaveTextContent("benchmarks");
   rects.mockRestore();
 });
+
+it("keeps the mobile reader open for automatic following", /** Allow guide browsing until the user explicitly reveals the app. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen breakpoint. */ () => ({ matches: true })));
+  navigation.pathname = "/tasks"; window.history.replaceState(null, "", "/tasks"); localStorage.setItem("ge.docs.follow", "true");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.click(screen.getByText("Auto setup"));
+  expect(screen.getByRole("status")).not.toHaveTextContent("closed");
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a task");
+  fireEvent.click(screen.getByText("Docs"));
+  view.rerender(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  await waitFor(/** Reveal the target after the reader is dismissed. */ () => expect(screen.getByText("Agent").parentElement).toHaveFocus());
+});

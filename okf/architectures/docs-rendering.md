@@ -24,14 +24,16 @@ numbered-list starts continue the current sequence. An overlapping preview span
 does not release a longer occupied rowspan early. Links with backslashes or ASCII
 control characters are rejected and render as text; image URLs must name the
 authenticated documentation image route. An image with its preview disabled is
-a link and is not fetched until opened.
+a link and is not fetched until opened. Preview images use at most two active
+loads, with three failure-only retries and an explicit retry control after exhaustion.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. Plain diagram labels and descriptions may contain web addresses
-and words such as data or file; resource directives remain rejected before
-rendering. An attribute mixing local and external URLs is removed whole; local-only
-markers remain. A failed runtime load can be retried by a later diagram;
+remain supported. Plain diagram labels, including round and diamond nodes, and
+descriptions may contain web addresses and words such as data or file; resource
+directives remain rejected before rendering. An attribute mixing local and external
+URLs is removed whole; local-only markers remain. A failed runtime load can be
+retried by a later diagram;
 invalid diagrams retain their source as a readable fallback.
 
 ## Reader
@@ -53,8 +55,8 @@ hierarchy reordering while it remains published. Definitive access errors hide
 stale cached content. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments; choosing a different
-guide clears an inherited fragment; app navigation retains a selected guide in
-the URL. The reader uses its
+guide clears an inherited documentation fragment while preserving an app-owned
+fragment; app navigation retains a selected guide in the URL. The reader uses its
 own paper palette and receives published live updates.
 
 ## Following app context
@@ -73,8 +75,8 @@ back to the benchmark library and
 appears on custom benchmark details. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
-and navigation within that family keep it pending. On narrow screens the reader closes before showing the app, and
-any pending reveal guidance remains visible above the workspace, including after
-the viewport widens while the dock is closed. Manual selections
+and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
+following keeps it open. Pending guidance remains visible when the dock is closed,
+including after the viewport widens. Manual selections
 add browser history entries; automatic following replaces them. Disabling Follow
 cancels its pending reveals but keeps explicitly requested reveals.

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocsBlocks } from "./docs-blocks";
 import { docsBlockSchema } from "@/data/docs-client";
 import editorBlocks from "./docs-editor-blocknote.fixture.json";
@@ -15,7 +15,7 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
   it("allows only safe links and authenticated documentation image URLs", /** Check link schemes and image route restrictions. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "p", type: "paragraph", content: [{ type: "link", href: "javascript:alert(1)", content: [{ type: "text", text: "Unsafe" }] }] }, { id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }, { id: "external", type: "image", props: { url: "https://external.test/track.png" } }]} />);
     expect(screen.getByText("Unsafe")).not.toHaveAttribute("href");
-    expect(screen.getByAltText("Example")).toHaveAttribute("src", `/api/ge/docs/images/${"a".repeat(64)}`);
+    expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).href).toBe(new URL(`/api/ge/docs/images/${"a".repeat(64)}`, window.location.href).href);
     expect(container.querySelectorAll("img")).toHaveLength(1);
   });
   it("renders Mermaid source as a diagram", /** Check diagram blocks retain their source. */ () => {
@@ -199,4 +199,48 @@ it("keeps a parent's block styles off independently styled children", /** Avoid 
   expect(parent.style.backgroundColor).toBe("");
   expect(content.style.color).toBeTruthy();
   expect(content.style.textAlign).toBe("right");
+});
+
+
+afterEach(/** Restore timer and random test doubles. */ () => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it("limits simultaneous documentation image loads and advances on completion", /** Prevent a guide's images from exceeding per-user admission. */ async () => {
+  const blocks = ["a", "b", "c", "d"].map(/** Build a distinct authenticated image block. */ (id) => ({ id, type: "image", props: { url: `/api/ge/docs/images/${id.repeat(64)}`, name: `Image ${id}` } }));
+  render(<DocsBlocks blocks={blocks} />);
+  expect(screen.getAllByRole("img")).toHaveLength(2);
+  fireEvent.load(screen.getByAltText("Image a"));
+  await waitFor(/** Wait until the next queued image starts. */ () => expect(screen.getByAltText("Image c")).toBeInTheDocument());
+  fireEvent.load(screen.getByAltText("Image b"));
+  await waitFor(/** Wait until the last queued image starts. */ () => expect(screen.getByAltText("Image d")).toBeInTheDocument());
+});
+
+it("retries failed image loads a bounded number of times and offers manual retry", /** Recover transient admission failures without a repeating poll. */ () => {
+  vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
+  render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }]} />);
+  for (const delay of [1000, 2000, 4000]) {
+    fireEvent.error(screen.getByAltText("Example"));
+    act(/** Advance the failure-only retry delay. */ () => vi.advanceTimersByTime(delay));
+  }
+  fireEvent.error(screen.getByAltText("Example"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Image unavailable");
+  fireEvent.click(screen.getByRole("button", { name: "Retry Example" }));
+  expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).searchParams.has("docsRetry")).toBe(true);
+});
+
+it("cancels a scheduled image retry when its block unmounts", /** Avoid retrying an image after leaving the guide. */ () => {
+  vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
+  const view = render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }]} />);
+  fireEvent.error(screen.getByAltText("Example"));
+  expect(vi.getTimerCount()).toBe(1);
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+
+it("schedules only one retry for repeated errors from one attempt", /** Avoid duplicate backoff work from the same failed load. */ () => {
+  vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
+  render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }]} />);
+  const image = screen.getByAltText("Example");
+  act(/** Deliver repeated errors before React commits the update. */ () => { image.dispatchEvent(new Event("error")); image.dispatchEvent(new Event("error")); });
+  expect(vi.getTimerCount()).toBe(1);
 });
