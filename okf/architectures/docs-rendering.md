@@ -15,9 +15,9 @@ covers:
 
 The typed client validates page and hierarchy responses before use and preserves
 cancellation while reading response bodies and reports validation details through
-the shared API error policy. The shared
-block renderer preserves block anchors, line breaks, table headers, widths and
-merged cells. Empty table cells default to empty content. Consecutive bullet and
+the shared API error policy. The block renderer preserves anchors, line breaks,
+table headers, widths and merged cells; each block’s styles stay separate from
+its nested children. Empty table cells default to empty content. Consecutive bullet and
 numbered items use accessible lists, legacy toggleable headings provide disclosures,
 and read-only checklist controls expose their
 checked state. Invalid preview spans are limited before table layout, and invalid
