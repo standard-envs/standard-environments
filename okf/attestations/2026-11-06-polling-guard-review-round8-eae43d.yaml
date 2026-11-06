@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round8"
+  at: "2026-11-06T11:52:50Z"
+  kind: reread
+  status: pass
+  method: "Reviewed loop state alternatives, pattern captures and branches, immediate lambda execution and terminal-safe identity output against focused controls."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from scripts.polling_guard.common import CONFIG_NAMES, Site, config_enabled
@@ -76,6 +77,23 @@ def function_bindings(
             """Record an exception target and visit its body."""
             if value.name:
                 local.add(value.name)
+            self.generic_visit(value)
+
+        def visit_MatchAs(self, value: ast.MatchAs) -> None:
+            """Record names captured by as and wildcard patterns."""
+            if value.name:
+                local.add(value.name)
+            self.generic_visit(value)
+
+        def visit_MatchStar(self, value: ast.MatchStar) -> None:
+            """Record a starred sequence capture."""
+            if value.name:
+                local.add(value.name)
+
+        def visit_MatchMapping(self, value: ast.MatchMapping) -> None:
+            """Record a mapping rest capture and visit nested patterns."""
+            if value.rest:
+                local.add(value.rest)
             self.generic_visit(value)
 
         def visit_comprehension(self, value: ast.comprehension) -> None:
@@ -155,7 +173,7 @@ class ScopeImports(ast.NodeVisitor):
         if value.value is not None and isinstance(value.target, ast.Name):
             self.aliases.pop(value.target.id, None)
 
-    def branches(self, alternatives: list[list[ast.stmt]]) -> None:
+    def branches(self, alternatives: Iterable[Iterable[ast.AST]]) -> None:
         """Keep possible timing aliases from mutually exclusive branches."""
         before = self.aliases.copy()
         merged: dict[str, str] = {}
@@ -200,6 +218,51 @@ class ScopeImports(ast.NodeVisitor):
         for statement in value.finalbody:
             self.visit(statement)
 
+    def visit_For(self, value: ast.For | ast.AsyncFor) -> None:
+        """Retain bindings from both an entered and a skipped loop."""
+        self.branches([[], value.body])
+        for statement in value.orelse:
+            self.visit(statement)
+
+    def visit_AsyncFor(self, value: ast.AsyncFor) -> None:
+        """Retain both outcomes of an asynchronous loop."""
+        self.visit_For(value)
+
+    def visit_While(self, value: ast.While) -> None:
+        """Retain bindings from both an entered and a skipped loop."""
+        self.branches([[], value.body])
+        for statement in value.orelse:
+            self.visit(statement)
+
+    def visit_MatchAs(self, value: ast.MatchAs) -> None:
+        """Discard an alias rebound by a capture pattern."""
+        if value.name:
+            self.aliases.pop(value.name, None)
+        self.generic_visit(value)
+
+    def visit_MatchStar(self, value: ast.MatchStar) -> None:
+        """Discard an alias rebound by a starred capture."""
+        if value.name:
+            self.aliases.pop(value.name, None)
+
+    def visit_MatchMapping(self, value: ast.MatchMapping) -> None:
+        """Discard a mapping rest capture and visit nested patterns."""
+        if value.rest:
+            self.aliases.pop(value.rest, None)
+        self.generic_visit(value)
+
+    def visit_Match(self, value: ast.Match) -> None:
+        """Retain possible bindings from each case and the no-match path."""
+        alternatives: list[list[ast.AST]] = [
+            [
+                case.pattern,
+                *([case.guard] if case.guard is not None else []),
+                *case.body,
+            ]
+            for case in value.cases
+        ]
+        self.branches([[], *alternatives])
+
     def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
         """Do not collect nested function bindings."""
 
@@ -224,6 +287,7 @@ class PythonSites(ast.NodeVisitor):
         self.shadowed: set[str] = set()
         self.comprehension_targets: set[str] = set()
         self.loop_targets: set[str] = set()
+        self.match_targets: set[str] = set()
         self.owner_classes: list[bool] = []
         self.lexical_aliases: list[dict[str, str]] = []
         self.recursive_names: list[set[str]] = []
@@ -294,6 +358,50 @@ class PythonSites(ast.NodeVisitor):
         )
         for statement in node.finalbody:
             self.visit(statement)
+
+    def visit_MatchAs(self, node: ast.MatchAs) -> None:
+        """Hide an alias captured by this pattern."""
+        if node.name:
+            self.aliases.pop(node.name, None)
+            self.match_targets.add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchStar(self, node: ast.MatchStar) -> None:
+        """Hide an alias captured by a starred pattern."""
+        if node.name:
+            self.aliases.pop(node.name, None)
+            self.match_targets.add(node.name)
+
+    def visit_MatchMapping(self, node: ast.MatchMapping) -> None:
+        """Hide a mapping rest capture and visit nested patterns."""
+        if node.rest:
+            self.aliases.pop(node.rest, None)
+            self.match_targets.add(node.rest)
+        self.generic_visit(node)
+
+    def visit_Match(self, node: ast.Match) -> None:
+        """Scan each case independently while retaining possible later aliases."""
+        self.visit(node.subject)
+        before, old_targets = self.aliases.copy(), self.match_targets
+        merged = before.copy()
+        alternatives: list[list[ast.AST]] = [
+            [
+                case.pattern,
+                *([case.guard] if case.guard is not None else []),
+                *case.body,
+            ]
+            for case in node.cases
+        ]
+        ScopeImports(merged).branches([[], *alternatives])
+        for case in node.cases:
+            self.aliases = before.copy()
+            self.match_targets = old_targets.copy()
+            self.visit(case.pattern)
+            if case.guard is not None:
+                self.visit(case.guard)
+            for statement in case.body:
+                self.visit(statement)
+        self.aliases, self.match_targets = merged, old_targets
 
     def named(
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -370,9 +478,18 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
         """Keep defaults in the enclosing scope and reset only the lambda body."""
+        self.lambda_body(node)
+
+    def lambda_body(self, node: ast.Lambda, call: ast.Call | None = None) -> None:
+        """Evaluate defaults and arguments before the optionally immediate body."""
         for default in (*node.args.defaults, *node.args.kw_defaults):
             if default is not None:
                 self.visit(default)
+        if call is not None:
+            for arg in call.args:
+                self.visit(arg)
+            for keyword in call.keywords:
+                self.visit(keyword.value)
         old_loops = self.loops
         old_aliases = self.aliases
         old_shadowed = self.shadowed
@@ -385,7 +502,7 @@ class PythonSites(ast.NodeVisitor):
             name: value for name, value in self.aliases.items() if name not in local
         }
         self.shadowed = self.shadowed | local
-        self.loops = 0
+        self.loops = old_loops if call is not None else 0
         self.visit(node.body)
         self.loops = old_loops
         self.aliases = old_aliases
@@ -401,6 +518,9 @@ class PythonSites(ast.NodeVisitor):
             self.shadowed,
             self.loop_targets,
         )
+        possible = old_aliases.copy()
+        ScopeImports(possible).branches([[], node.body])
+        self.aliases = old_aliases.copy()
         if isinstance(node, (ast.For, ast.AsyncFor)):
             targets = {
                 value.id
@@ -420,7 +540,7 @@ class PythonSites(ast.NodeVisitor):
             self.visit(statement)
         self.loops -= 1
         self.aliases, self.shadowed, self.loop_targets = (
-            old_aliases,
+            possible,
             old_shadowed,
             old_targets,
         )
@@ -474,7 +594,7 @@ class PythonSites(ast.NodeVisitor):
         first, dot, rest = name.partition(".")
         name = self.aliases.get(first, first) + (dot + rest if dot else "")
         if isinstance(node.func, ast.Name) and first in (
-            self.comprehension_targets | self.loop_targets
+            self.comprehension_targets | self.loop_targets | self.match_targets
         ):
             name = self.aliases.get(first, "")
         tail = name.rsplit(".", 1)[-1]
@@ -565,7 +685,10 @@ class PythonSites(ast.NodeVisitor):
                 else ""
             )
             self.add("schedule", detail)
-        self.generic_visit(node)
+        if isinstance(node.func, ast.Lambda):
+            self.lambda_body(node.func, node)
+        else:
+            self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
         """Collect non-docstring literals for the later shell scan."""
