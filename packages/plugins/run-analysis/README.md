@@ -268,11 +268,12 @@ grader timeouts and sizes, at most 3 suggestions per page, `ra_plan`'s byte and 
   file. A failed plugin check is recorded as `check` beside the reward and no longer replaces it.
   The earlier steps' checks are 1.0 or 0.0 but never count. Until dataset 0.12.0 any one -1.0
   hazard also floored the trial to 0.0: 31 of the 54 baseline trials of group `d37c6bc7`.
-- **The app still refuses a report on a stale fingerprint.** `plugin.toml`'s `check`
-  (`ra_report.py finish --partial`) fails on a group file older than its task analyses, and
-  `plugin_exec.final_check` then stores no report. Skill steps 4 and 8 now rebuild such a file
-  before that check, but the eval judges a report the app would refuse: read `check` beside the
-  reward. Publishing past the marker would also let a group report from an earlier analysis through.
+- **The app still refuses a report that fails its check.** `plugin.toml`'s `check`
+  (`ra_report.py finish --partial`) can fail on a group file older than its task analyses, a
+  missing group file or an input integrity mismatch, and `plugin_exec.final_check` then stores no
+  report. Skill steps 4 and 8 now rebuild a stale or missing group file before that check, but the
+  eval judges any report the app would refuse: read `check` beside the reward. Publishing past a
+  stale marker would also let a group report from an earlier analysis through.
 - **Regrades write 0.0 for the earlier steps' checks**, as above, and still need the agent's
   4-CPU container to replay them.
 - **The grader's Reward Kit wheel is stale.** `evals/generator/rubric/vendor/` still holds the
