@@ -15,7 +15,7 @@ covers:
 
 # Documentation rendering
 
-The typed client validates page and hierarchy responses before use and preserves
+The typed client validates page, hierarchy and search responses before use and preserves
 cancellation while reading response bodies and reports validation details through
 the shared API error policy. The block renderer preserves anchors, line breaks,
 table headers, widths and merged cells; each block’s styles stay separate from
@@ -39,3 +39,26 @@ resource directives remain rejected before rendering. An attribute mixing local
 and external URLs is removed whole;
 local-only markers remain. A failed runtime load can be retried by a later diagram;
 invalid diagrams retain their source as a readable fallback.
+
+## Reader
+
+The app header opens a resizable documentation pane beside the mounted app.
+Narrow screens use a modal reader, make the app header and workspace inert,
+and suspend the command palette. Focus wraps among visible modal controls,
+including disclosure summaries.
+Navigation starts open and its manual collapse state is saved locally. Search,
+hierarchy, section links and ordinary inline guide links remain in the pane;
+modified link clicks retain browser behavior and section links preserve the current
+workspace query. A hierarchy error is shown as an error, not an empty catalog.
+Historical guide URLs highlight the
+current guide in the tree. Switching guides returns the reader
+to the title unless a passage is selected; selecting a nested passage opens its
+parent disclosures. Explicit missing guides show an
+error and an unspecified entry selects an available guide, retaining it through
+hierarchy reordering while it remains published. Definitive access errors hide
+stale cached content. Search accepts 2 to
+200 characters, and Back restores the selection in its URL. Shared guide URLs
+retain passage query parameters and inherited fragments; choosing a different
+guide clears an inherited documentation fragment while preserving an app-owned
+fragment; app navigation retains a selected guide in the URL. The reader uses its
+own paper palette and receives published live updates.

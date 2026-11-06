@@ -34,8 +34,8 @@ function inlineContent(items: DocsInline[] = []): ReactNode {
 }
 
 /** Read the stored diagram source without generated rendering labels. */
-function inlineText(items: DocsInline[]): string {
-  return items.map(/** Collect text from this inline span. */ (item) => item.text ?? inlineText(item.content ?? [])).join("");
+export function docsInlineText(items: DocsInline[]): string {
+  return items.map(/** Collect text from this inline span. */ (item) => item.text ?? docsInlineText(item.content ?? [])).join("");
 }
 
 /** Accept documentation images only from the authenticated image route. */
@@ -149,7 +149,7 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
     const name = String(block.props?.name ?? "") || "Documentation image";
     body = <figure>{src ? block.props?.showPreview === false ? <a href={src} className="text-accent underline">{name}</a> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
-    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? inlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
+    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? docsInlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
   } else if (block.type === "quote") {
     body = <blockquote className="border-l-2 border-border pl-4 italic">{content}</blockquote>;
   } else if (block.type === "divider") {
@@ -157,7 +157,7 @@ function Block({ block, idPrefix, listNumber }: { block: DocsBlock; idPrefix: st
   } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
     body = <Table content={block.content} />;
   } else if (block.type === "checkListItem") {
-    body = <div className="flex gap-3"><input type="checkbox" disabled checked={Boolean(block.props?.checked)} aria-label={Array.isArray(block.content) ? inlineText(block.content) : "Checklist item"} /><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+    body = <div className="flex gap-3"><input type="checkbox" disabled checked={Boolean(block.props?.checked)} aria-label={Array.isArray(block.content) ? docsInlineText(block.content) : "Checklist item"} /><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else if (block.type === "bulletListItem" || block.type === "numberedListItem") {
     body = <div className="flex gap-3"><span aria-hidden={block.type === "bulletListItem" ? true : undefined}>{block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else {
