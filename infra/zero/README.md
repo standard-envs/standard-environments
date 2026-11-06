@@ -50,9 +50,7 @@ A table or column added to `services/zero/src/schema.ts` needs no operator step.
 
 Meanwhile the web client treats `SchemaVersionNotSupported` as "no replica": it reads over REST and retries in 30 seconds, and never reloads the page.
 
-The launcher subscribes to `ge_zero_publication_changed` before its initial publication
-fingerprint and repeats that fingerprint after committed notifications or reconnect.
-Converge advances the publication's durable generation and queues `pg_notify` in its
+For the `ge_zero_publication_changed` channel, converge advances the publication's durable generation and queues `pg_notify` in its
 ALTER transaction; the migration hook detects effective column changes from table DDL,
 and bootstrap records the generation and wake before COMMIT. The Zero login receives
 SELECT on the generation's name and value; missing metadata or permission fails startup.
