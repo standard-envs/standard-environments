@@ -16,7 +16,7 @@ JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{(?:[^{};]|\{[^{};]*\})*\
 JAVASCRIPT_MASK_PATTERN = (
     r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
     r'"(?:\\.|[^"\\\n])*"|'
-    r"(?:(?<=[=(:,\[!&|?{};])|(?<=\breturn)|(?<=\btypeof))[ \t]*/(?![/*])"
+    r"(?:(?<=[=(:,\[!&|?{};])|(?<=\breturn)|(?<=\btypeof)|(?<==>))[ \t]*/(?![/*])"
     r"(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*"
 )
 
@@ -294,8 +294,16 @@ def shadowed_name(source: str, span: JavaScriptOwner, name: str, end: int) -> bo
         return False
     scopes = [False]
     variable = False
+    closed_functions = [
+        nested
+        for nested in javascript_owners(source)
+        if nested.names and span.start < nested.start < nested.end < end
+    ]
     pattern = rf"\b(var|let|const)\s+{re.escape(name)}\b|[{{}}]"
     for match in re.finditer(pattern, source[span.start + 1 : end]):
+        offset = span.start + 1 + match.start()
+        if any(nested.start <= offset <= nested.end for nested in closed_functions):
+            continue
         if match[0] == "{":
             scopes.append(False)
         elif match[0] == "}":

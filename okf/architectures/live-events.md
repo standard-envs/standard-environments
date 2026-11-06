@@ -413,7 +413,8 @@ JSX elements and fragments, preserving offsets and executable brace expressions.
 It finds named function and arrow owners, direct class and object property arrows,
 simple lexical shadows, TypeScript type bodies and executable Astro script blocks.
 These helpers recognize bounded syntax patterns rather than parsing all JavaScript;
-they do not identify polling sites or enforce a ledger.
+loop-header `let` and `const` lifetimes require manual review. They do not identify
+polling sites, enforce a ledger or prove the absence of polling.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,

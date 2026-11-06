@@ -154,3 +154,25 @@ def test_expression_arrow_stops_before_next_owner() -> None:
     first = next(o for o in owners if o.symbol == "identity")
     second = next(o for o in owners if o.symbol == "poll")
     assert first.end < second.start < source.index("setTimeout") < second.end
+
+
+def test_regex_after_arrow_keeps_template_interpolation_open() -> None:
+    """A regex brace in an arrow expression does not close interpolation."""
+    source = "`${fn => /}/.test(fn) && setInterval(real, 1)}`"
+    assert "setInterval(real, 1)" in mask_javascript(source)
+
+
+def test_nested_function_var_does_not_shadow_outer_owner() -> None:
+    """A nested function's var binding ends at that function boundary."""
+    source = "function poll() { function inner() { var poll; } setTimeout(poll, 1); }"
+    code = mask_javascript(source)
+    owner = next(o for o in javascript_owners(code) if o.symbol == "poll")
+    assert not shadowed_name(code, owner, "poll", code.index("setTimeout"))
+
+
+def test_function_scoped_var_still_shadows_owner() -> None:
+    """A var in the owner's own block shadows through the function."""
+    source = "function poll() { { var poll = other; } setTimeout(poll, 1); }"
+    code = mask_javascript(source)
+    owner = next(o for o in javascript_owners(code) if o.symbol == "poll")
+    assert shadowed_name(code, owner, "poll", code.index("setTimeout"))

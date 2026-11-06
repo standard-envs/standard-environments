@@ -5,3 +5,10 @@
   status: pass
   method: "Read the polling guard section against common.py and javascript.py; other architecture sections were not reverified."
   details: "Document the bounded JavaScript lexical helpers and their non-enforcement scope."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T17:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section against common.py and javascript.py; other architecture sections were not reverified."
+  details: "Document the lexical helpers, their non-enforcement scope and loop binding limitation."
