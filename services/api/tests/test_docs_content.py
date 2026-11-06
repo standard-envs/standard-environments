@@ -240,6 +240,29 @@ def test_table_header_columns_include_merged_and_rowspanned_cells():
     )
 
 
+def test_table_column_widths_cannot_exceed_logical_grid():
+    """Widths may be omitted or partial, but cannot name nonexistent columns."""
+    from ge_api.services.docs_content import table_text
+
+    table = {
+        "type": "tableContent",
+        "rows": [{"cells": [[]]}],
+        "columnWidths": [100, 200],
+    }
+    with pytest.raises(ValueError):
+        table_text(table)
+    for widths in ([], [None], [100]):
+        table["columnWidths"] = widths
+        assert table_text(table) == ""
+    table["rows"] = [{"cells": [{"type": "tableCell", "props": {"colspan": 2}}]}]
+    for widths in ([], [100], [100, None]):
+        table["columnWidths"] = widths
+        assert table_text(table) == ""
+    table["columnWidths"] = [100, 200, 300]
+    with pytest.raises(ValueError):
+        table_text(table)
+
+
 @pytest.mark.parametrize("field", ["body", "quote", "block_id"])
 @pytest.mark.parametrize("bad", ["\x00", "\ud800"])
 def test_comment_rejects_strings_postgres_cannot_store(field, bad):

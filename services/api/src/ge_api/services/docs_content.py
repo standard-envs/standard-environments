@@ -263,9 +263,13 @@ def table_text(content: Any) -> str:
                     continue
                 raise ValueError("unsupported cell property")
             text.append(inline_text(cell.get("content", [])))
-    if content.get("headerRows", 0) > len(rows) or content.get(
-        "headerCols", 0
-    ) > _table_columns(rows):
+    columns = _table_columns(rows)
+    if len(widths) > columns:
+        raise ValueError("table column widths exceed its dimensions")
+    if (
+        content.get("headerRows", 0) > len(rows)
+        or content.get("headerCols", 0) > columns
+    ):
         raise ValueError("table headers exceed its dimensions")
     return "\n".join(text)
 
