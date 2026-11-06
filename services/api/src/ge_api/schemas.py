@@ -1600,6 +1600,13 @@ class RunGroupQuotaPacedRead(BaseModel):
     quota_console_url: str | None = None
 
 
+class RunGroupStockoutMarkRead(BaseModel):
+    """One zone's mark: the last time a reservation there found no stock."""
+
+    zone: str
+    observed_at: datetime
+
+
 class RunGroupStockoutRead(BaseModel):
     """Recent reservation inserts in the decided region found no stock for the
     decided shape; placement ranks those zones last while the marks are recent."""
@@ -1610,6 +1617,10 @@ class RunGroupStockoutRead(BaseModel):
     last_seen_at: datetime
     #: Seconds from this read until the oldest mark ages out, which no write marks.
     expires_in_seconds: float
+    #: Each zone's mark, so a stored read can age them out with no write.
+    # Review (#1531, keep marks out of REST) declined: each is a listed zone's
+    # observation time, platform-wide capacity data; a second stored shape would drift.
+    marks: list[RunGroupStockoutMarkRead]
 
 
 class RetainedMetricsRead(BaseModel):
@@ -1673,7 +1684,8 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
-    #: Null unless the decided region has recent stock-outs for the decided shape.
+    #: Null unless the decided region has recent stock-outs for the decided shape
+    #: and the group still has queued or running work.
     stockout: RunGroupStockoutRead | None = None
 
 

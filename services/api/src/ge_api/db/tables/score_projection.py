@@ -175,6 +175,10 @@ class ScoreRefreshQueue(Base):
     xact_id: Mapped[int] = mapped_column(
         sa.BigInteger, server_default=sa.text("txid_current()")
     )
+    #: Whether the statement that queued it inserted, which removes and hides nothing.
+    queued_by_insert: Mapped[bool] = mapped_column(
+        sa.Boolean, server_default=sa.text("false")
+    )
     queued_at: Mapped[datetime] = created_at()
     failed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(sa.Text)
