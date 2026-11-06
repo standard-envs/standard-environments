@@ -123,6 +123,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         const savedOpen = preference("ge.docs.open");
         if (savedOpen) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
         updateOpen(savedOpen);
+      } else if (open && selection.slug && (!follow || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
+        url.searchParams.set("docs", selection.slug);
+        if (selection.blockId) url.searchParams.set("docsBlock", selection.blockId);
+        window.history.replaceState(null, "", url);
       }
       if (!initialized.current) updateFollow(preference("ge.docs.follow"));
       initialized.current = true;
@@ -130,7 +134,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     restore();
     window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query, selection.slug, selection.blockId]);
+  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId]);
   useEffect(/** Remember the last focused contextual control. */ () => {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
