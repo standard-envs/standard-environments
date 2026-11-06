@@ -44,6 +44,7 @@ OUTCOMES = (
     "unknown_dataset",
     "unknown_task",
     "stale_instruction",
+    "unreadable",
     "invalid",
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -257,9 +258,10 @@ async def import_task_metadata(
         shas = await asyncio.gather(*(current_sha(target) for _, target in matched))
         fresh = []
         for (record, target), sha in zip(matched, shas, strict=True):
-            if sha != record.instruction_sha256:
-                reason = "bundle unreadable" if sha is None else "instruction changed"
-                report.add("stale_instruction", f"{record.label}: {reason}")
+            if sha is None:
+                report.add("unreadable", record.label)
+            elif sha != record.instruction_sha256:
+                report.add("stale_instruction", record.label)
             else:
                 fresh.append((record, target))
         existing = {

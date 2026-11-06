@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     Task,
     TaskMetadataDocument,
 )
+from ge_api.services import task_metadata_import
 from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
@@ -299,6 +300,26 @@ async def test_a_stale_instruction_is_skipped(
 
     assert (report["stale_instruction"], report["written"]) == (1, 0)
     assert await _document(session, task) is None
+
+
+async def test_an_unreadable_bundle_is_not_reported_as_stale(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A storage failure is its own outcome, so it reads as retry, not regenerate."""
+    _, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-u", source_task_id="t1"
+    )
+
+    async def unreachable(_storage, _archive_digest):
+        """A bundle read that fails the way an outage does."""
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(task_metadata_import, "_instruction_sha256", unreachable)
+    path = _write(tmp_path / "m.jsonl", _record("bench-u", "t1", sha))
+
+    report = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (report["unreadable"], report["stale_instruction"]) == (1, 0), report
 
 
 async def test_a_dry_run_writes_nothing(

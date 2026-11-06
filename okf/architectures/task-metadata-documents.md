@@ -56,12 +56,13 @@ Each line is resolved in this order:
    the document.
 3. The stored bundle's first instruction (`resolve_instruction_path`) is hashed;
    a mismatch with the record's `instruction_sha256` skips it as
-   `stale_instruction`, and so does a bundle that cannot be read.
+   `stale_instruction` (regenerate it), and a bundle that cannot be read skips it
+   as `unreadable` (retry it).
 4. A missing row is inserted, a row whose `document`, `generator` or hashes
    differ is replaced, and an identical row is left alone.
 
 The report counts `written`, `replaced`, `unchanged`, `unknown_dataset`,
-`unknown_task`, `stale_instruction` and `invalid` (bad JSON, bad hash, no
+`unknown_task`, `stale_instruction`, `unreadable` and `invalid` (bad JSON, bad hash, no
 generator, or a task named twice in the file), with up to 10 sample lines for
 each failure. Dry-run counts are what `--apply` would do. Apply commits every 500
 records, so an interrupted run keeps what it finished and a re-run reports
