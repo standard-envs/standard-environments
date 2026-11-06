@@ -1284,6 +1284,8 @@ class CampaignStartRequest(CampaignRangeRequest):
     """Start a campaign on a benchmark and launch the starter's own range."""
 
     dataset_id: UUID
+    #: Fire at start: every pledge runs as it is sent instead of waiting to fill.
+    run_immediately: bool = False
 
 
 class CampaignJoinRequest(CampaignRangeRequest):
@@ -1326,7 +1328,8 @@ class CampaignRead(BaseModel):
     publish_error: str | None
     created_at: datetime
     updated_at: datetime
-    #: When the last pledge filled it; null while it fills, or from before filling.
+    #: When it began running: its last pledge, or a Run immediately start; null while
+    #: it fills, or from before filling.
     fired_at: datetime | None = None
     completed_at: datetime | None
     ended_at: datetime | None
