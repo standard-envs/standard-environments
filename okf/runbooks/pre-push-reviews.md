@@ -99,7 +99,17 @@ a runnable test reaches that helper. Generic
 guards and tests added only because they changed since the map do not supply that
 link. A missing link stops the push before checks start; add an affected test that
 imports or reads the source. Empty initializers also require links: adding or
-removing one can change package resolution. With no map, or one
+removing one can change package resolution.
+
+Version-2 push manifests retain the base/head commits, Git status and paired
+rename paths; legacy manifests remain accepted without inferred rename identity.
+Both names keep their normal readers. An unknown renamed-away Python source can
+use its present destination's confirmed reader, but generic fallbacks, copies,
+true deletions, test/document destinations and unlinked replacements supply no
+such proof. Exact Git path spellings preserve case-only renames on case-insensitive
+filesystems while retaining old-name import readers.
+
+With no map, or one
 from a commit this clone lacks, a source file selects its owning suite and every test whose imports reach
 it through any chain of first-party modules and helpers (a literal
 `importlib.import_module` counts as an import), a reached `conftest.py` selecting

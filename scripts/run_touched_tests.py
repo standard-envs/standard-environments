@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -119,16 +120,27 @@ def test_kind(path: str) -> str | None:
     return None
 
 
-def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]]]]:
+@dataclass
+class PushedGroup:
+    """Flat changed paths and their Git change identities for one pushed revision."""
+
+    sha: str
+    paths: list[str]
+    base: str | None = None
+    changes: tuple[tuple[str, ...], ...] = ()
+
+
+def read_manifest(path_file: Path) -> tuple[list[str], list[PushedGroup]]:
+    """Read current provenance or legacy manifests without assuming rename identity."""
     payload: Any = json.loads(path_file.read_text(encoding="utf-8"))
     if isinstance(payload, list):
         paths = list(
             dict.fromkeys(path for path in payload if isinstance(path, str) and path)
         )
         return paths, []
-    if not isinstance(payload, dict) or payload.get("version") != 1:
+    if not isinstance(payload, dict) or payload.get("version") not in {1, 2}:
         raise ValueError("unsupported touched-test manifest")
-    grouped: dict[str, list[str]] = {}
+    grouped: dict[str, PushedGroup] = {}
     for raw_group in payload.get("groups", []):
         if not isinstance(raw_group, dict) or not isinstance(raw_group.get("sha"), str):
             raise ValueError("invalid touched-test manifest group")
@@ -137,9 +149,46 @@ def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]
         if not isinstance(raw_paths, list):
             raise ValueError("invalid touched-test path group")
         paths = [path for path in raw_paths if isinstance(path, str) and path]
-        grouped.setdefault(sha, []).extend(paths)
-    groups = [(sha, list(dict.fromkeys(paths))) for sha, paths in grouped.items()]
-    paths = list(dict.fromkeys(path for _sha, group in groups for path in group))
+        group = PushedGroup(sha, paths)
+        if payload["version"] == 2:
+            base = raw_group.get("base")
+            changes = raw_group.get("changes")
+            if not (
+                isinstance(base, str)
+                and re.fullmatch(r"[0-9a-f]{40}", base)
+                and re.fullmatch(r"[0-9a-f]{40}", sha)
+                and isinstance(changes, list)
+                and all(
+                    isinstance(change, list)
+                    and len(change) >= 2
+                    and all(isinstance(value, str) and value for value in change)
+                    and re.fullmatch(r"[ADMTUXB]|[RC](?:100|0?[0-9]{1,2})", change[0])
+                    and len(change) == (3 if change[0].startswith(("R", "C")) else 2)
+                    for change in changes
+                )
+            ):
+                raise ValueError("invalid touched-test change provenance")
+            group.base = base
+            group.changes = tuple(tuple(change) for change in changes)
+            expected = [
+                path
+                for change in changes
+                for path in change[1:]
+                if not _is_metadata(path)
+            ]
+            if list(dict.fromkeys(paths)) != list(dict.fromkeys(expected)):
+                raise ValueError("touched-test paths disagree with change provenance")
+        if sha in grouped:
+            previous = grouped[sha]
+            if (previous.base, previous.changes) != (group.base, group.changes):
+                raise ValueError("conflicting touched-test change provenance")
+            previous.paths.extend(paths)
+        else:
+            grouped[sha] = group
+    groups = list(grouped.values())
+    for group in groups:
+        group.paths = list(dict.fromkeys(group.paths))
+    paths = list(dict.fromkeys(path for group in groups for path in group.paths))
     return paths, groups
 
 
@@ -196,14 +245,15 @@ def _remote_base(remote_name: str, local_sha: str) -> str:
     return _git_output(["git", "merge-base", local_sha, remote_head]).decode().strip()
 
 
-def _diff_paths(base: str, head: str) -> list[str]:
+def _diff_changes(base: str, head: str) -> tuple[tuple[str, ...], ...]:
+    """Preserve Git statuses and rename/copy pairs without splitting path contents."""
     payload = _git_output(
         ["git", "diff", "--name-status", "-z", "--find-renames", base, head]
     )
     fields = payload.split(b"\0")
     if fields and fields[-1] == b"":
         fields.pop()
-    paths: list[str] = []
+    changes: list[tuple[str, ...]] = []
     index = 0
     while index < len(fields):
         status = fields[index].decode("ascii")
@@ -211,9 +261,19 @@ def _diff_paths(base: str, head: str) -> list[str]:
         path_count = 2 if status.startswith(("R", "C")) else 1
         if index + path_count > len(fields):
             raise RuntimeError("truncated NUL-delimited git diff")
-        paths.extend(os.fsdecode(path) for path in fields[index : index + path_count])
+        changes.append(
+            (
+                status,
+                *(os.fsdecode(path) for path in fields[index : index + path_count]),
+            )
+        )
         index += path_count
-    return paths
+    return tuple(changes)
+
+
+def _diff_paths(base: str, head: str) -> list[str]:
+    """Retain the flat path view used by the CI planner."""
+    return [path for change in _diff_changes(base, head) for path in change[1:]]
 
 
 def _is_okf_note(path: str) -> bool:
@@ -231,11 +291,12 @@ def _is_metadata(path: str) -> bool:
 
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
-    paths_file.write_text('{"version": 1, "groups": []}\n', encoding="utf-8")
+    """Collect exact base/head changes once for each pushed revision."""
+    paths_file.write_text('{"version": 2, "groups": []}\n', encoding="utf-8")
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
         return 1
-    grouped: dict[str, list[str]] = {}
+    grouped: dict[str, PushedGroup] = {}
     status = 0
     try:
         for update in updates:
@@ -246,21 +307,24 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
                 character not in "0123456789abcdef" for character in local_sha
             ):
                 raise ValueError("invalid local object id")
-            grouped.setdefault(local_sha, [])
+            grouped.setdefault(local_sha, PushedGroup(local_sha, []))
         for local_sha in grouped:
             base = _remote_base(remote_name, local_sha)
-            grouped[local_sha] = [
-                path for path in _diff_paths(base, local_sha) if not _is_metadata(path)
+            changes = _diff_changes(base, local_sha)
+            paths = [
+                path
+                for change in changes
+                for path in change[1:]
+                if not _is_metadata(path)
             ]
+            grouped[local_sha] = PushedGroup(local_sha, paths, base, changes)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError):
         status = 1
     paths_file.write_text(
         json.dumps(
             {
-                "version": 1,
-                "groups": [
-                    {"sha": sha, "paths": paths} for sha, paths in grouped.items()
-                ],
+                "version": 2,
+                "groups": [asdict(group) for group in grouped.values()],
             }
         )
         + "\n",
@@ -426,18 +490,29 @@ def _dotted_names(path: str) -> list[str]:
 
 
 @functools.cache
-def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
-    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
-    name; a name two files share (a script and its eval snapshot) maps to both."""
+def _tracked_python_files(tree: str) -> tuple[str, ...]:
+    """Exact tracked Python paths, including executables without an import name."""
     try:
         listed = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
-        return {}
+        return ()
+    return tuple(map(os.fsdecode, filter(None, listed.split(b"\0"))))
+
+
+@functools.cache
+def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
+    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
+    name; a name two files share (a script and its eval snapshot) maps to both."""
     modules: dict[str, list[str]] = {}
-    for path in map(os.fsdecode, filter(None, listed.split(b"\0"))):
+    for path in _tracked_python_files(tree):
         for name in _dotted_names(path):
             modules.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in modules.items()}
+
+
+def _module_present(tree: str, path: str) -> bool:
+    """Require exact Git spelling as well as a file; case aliases are not identities."""
+    return Path(tree, path).is_file() and path in _tracked_python_files(tree)
 
 
 @functools.cache
@@ -758,7 +833,7 @@ def import_readers(path: str) -> list[str]:
     importers = _importers(tree)
     reached = {path}
     pending = [path]
-    if not Path(path).exists():
+    if not _module_present(tree, path):
         pending = sorted(_importers_of_deleted(tree, path))
         reached |= set(pending)
     while pending:
@@ -801,7 +876,7 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
     recorded readers of source files importing it, including package initializers."""
     tree = str(Path.cwd())
     names = {name for name, paths in _module_files(tree).items() if path in paths}
-    if not names and path.endswith(".py") and not Path(path).exists():
+    if not names and path.endswith(".py") and not _module_present(tree, path):
         names = set(_dotted_names(path))
     initializer = Path(path).name == "__init__.py"
 
@@ -960,16 +1035,24 @@ def run_node_packages(paths: list[str]) -> None:
             run(list(command))
 
 
-def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
+def touched_surfaces(
+    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+) -> tuple[list[str], bool, list[str]]:
     """Select affected surfaces within one lazy persistent import-cache scope."""
     with ImportCache(
         lambda: map_path().with_name("ge-import-cache.json"),
         lambda: Path(__file__).read_bytes(),
     ):
-        return _touched_surfaces(paths)
+        return (
+            _touched_surfaces(paths, changes=changes)
+            if changes
+            else _touched_surfaces(paths)
+        )
 
 
-def _touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
+def _touched_surfaces(
+    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
 
     @functools.cache
@@ -1047,7 +1130,32 @@ def _touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(mapped)
         else:
             unknown.append(path)
-    return list(dict.fromkeys(python_roots)), web, unknown
+    renamed = {
+        change[1]
+        for change in changes
+        if change[0].startswith("R")
+        and len(change) == 3
+        and change[1] in unknown
+        and all(
+            path in paths and path.endswith(".py") and test_kind(path) is None
+            for path in change[1:]
+        )
+        and python_surface(change[1])
+        and not change[2].startswith("docs/")
+        and not _module_present(str(Path.cwd()), change[1])
+        and _module_present(str(Path.cwd()), change[2])
+        and change[2] not in unknown
+        and (
+            _suites_naming(change[2])
+            or launchers_reading(change[2])
+            or confirmed_readers(change[2])
+        )
+    }
+    return (
+        list(dict.fromkeys(python_roots)),
+        web,
+        [path for path in unknown if path not in renamed],
+    )
 
 
 def coverage_map_note(paths: list[str]) -> str | None:
@@ -1231,9 +1339,13 @@ def execute(
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
 
 
-def execute_gate(paths: list[str]) -> None:
+def execute_gate(
+    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
-    roots, web, unknown = touched_surfaces(paths)
+    roots, web, unknown = (
+        touched_surfaces(paths, changes=changes) if changes else touched_surfaces(paths)
+    )
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
     # Scoped-only verification was explicitly requested with the display-read work.
     # Keep unknown code fail-closed until its owning surface is registered.
@@ -1306,24 +1418,34 @@ def execute_gate(paths: list[str]) -> None:
 
 def execute_groups(
     paths: list[str],
-    groups: list[tuple[str, list[str]]],
+    groups: list[PushedGroup] | list[tuple[str, list[str]]],
     *,
     gate: bool = False,
 ) -> None:
-    def execute_current(current: list[str]) -> None:
+    """Execute each revision with only the change identities collected for its tree."""
+
+    def execute_current(
+        current: list[str], changes: tuple[tuple[str, ...], ...] = ()
+    ) -> None:
+        """Keep legacy calls unchanged when no structured provenance is available."""
         if gate:
-            execute_gate(current)
+            execute_gate(current, changes=changes) if changes else execute_gate(current)
         else:
             execute(current)
 
     if not groups:
         execute_current(paths)
         return
-    for sha, group_paths in groups:
-        if not group_paths:
+    for group in groups:
+        if isinstance(group, tuple):
+            group = PushedGroup(*group)
+        if not group.paths:
             continue
-        with _pushed_tree(sha) as tree, _working_directory(tree):
-            execute_current(group_paths)
+        with _pushed_tree(group.sha) as tree, _working_directory(tree):
+            renames = tuple(
+                change for change in group.changes if change[0].startswith("R")
+            )
+            execute_current(group.paths, renames)
 
 
 def main() -> int:

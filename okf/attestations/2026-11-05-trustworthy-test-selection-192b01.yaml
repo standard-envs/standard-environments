@@ -68,3 +68,17 @@
   status: pass
   method: "Read both cache paragraphs against the real touched_surfaces fresh-process regression, its mapped/no-map fixture and exact restored production source. Read the four-callsite mutation proof, whose only failures were warm parse counts, and the 26-pass restored cache file. The selector AST is unchanged from the 13bd performance measurement; unrelated note sections were not re-read."
   details: "Add actual selector persistence coverage across fresh processes, retaining unit scope/fingerprint tests. Count three cold fixture import parses and zero warm parses while preserving exact selected targets. Remove the policy comment review-history prefix; production behavior is unchanged."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-06T00:35:44Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed selection, rename and cache paragraphs against the exact selector and manifest diff; unchanged recording and monitoring sections were not re-verified."
+  details: "Version-2 base/head and paired Git changes preserve real rename identity, keep both endpoint readers, require an actual destination reader, and use exact tracked spellings for case-only paths; legacy manifests retain their earlier admission behavior."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-06T00:35:44Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed selection, rename and cache paragraphs against the exact selector and manifest diff; unchanged recording and monitoring sections were not re-verified."
+  details: "Version-2 base/head and paired Git changes preserve real rename identity, keep both endpoint readers, require an actual destination reader, and use exact tracked spellings for case-only paths; legacy manifests retain their earlier admission behavior."
