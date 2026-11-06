@@ -1179,8 +1179,8 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   // Sector terms as `analyze_sectors` stores them: largest first, so the hues run in their validated order.
   const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [], low_confidence: 2, also: 1 });
   const sizes = [40, 20, 12, 9, 6, 4, 3, 2, 2, 1];
-  const axis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
-    terms: sizes.map((n, i) => term(`s${i}`, n)) } as unknown as SectorAxis;
+  const axis: SectorAxis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
+    terms: sizes.map((n, i) => term(`s${i}`, n)) };
   const [series] = sectorPie(v, axis).opt.series as { data: { name: string; value: number; label: { show: boolean }; itemStyle: { color: string; decal?: unknown } }[] }[];
   expect(series.data.map((d) => d.name)).toEqual([...sizes.map((_, i) => `s${i}`), "No label"]);
   expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);

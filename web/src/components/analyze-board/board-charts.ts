@@ -851,6 +851,7 @@ export function sectorPie(v: View, axis: SectorAxis): Built {
   const slices = sectorSlices(v, axis);
   const total = slices.reduce((sum, s) => sum + s.tasks, 0);
   if (!total) return empty(v, "No task on this axis carries a label.");
+  /** *n* tasks as a percentage of the axis's tasks. */
   const share = (n: number) => fmt("percent", n / total);
   const data = slices.map((s) => ({ name: s.name, value: s.tasks, low: s.low, also: s.also, label: { show: s.tasks / total >= PIE_LABEL_SHARE },
     itemStyle: { color: s.color, ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));

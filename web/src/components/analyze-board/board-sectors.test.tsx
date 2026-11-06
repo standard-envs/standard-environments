@@ -17,7 +17,7 @@ vi.mock("./echart", () => ({
   },
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); handed.length = 0; });
 
 /** The stored fixture with a sector section shaped as `analyze_sectors` writes it. */
 function view(): View {
@@ -131,7 +131,10 @@ it("keeps the built pie when the board re-renders with the same data, so an open
   const { rerender } = render(<SectorMix v={v} />);
   fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   const first = handed.at(-1);
+  expect(first).toMatchObject({ h: expect.any(Number) });
+  const before = handed.length;
   rerender(<SectorMix v={v} />);
+  expect(handed.length).toBeGreaterThan(before);
   expect(handed.at(-1)).toBe(first);
 });
 
@@ -140,7 +143,10 @@ it("keeps the built pie when only the lineup or pass line changes, which the pie
   const { rerender } = render(<SectorMix v={v} />);
   fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   const first = handed.at(-1);
+  expect(first).toMatchObject({ h: expect.any(Number) });
+  const before = handed.length;
   rerender(<SectorMix v={{ ...v, lineup: v.lineup.slice(0, 1), tau: "0.8" }} />);
+  expect(handed.length).toBeGreaterThan(before);
   expect(handed.at(-1)).toBe(first);
 });
 
