@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect } from "react";
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Keeps Tab and Shift+Tab inside `container`, wrapping at either end. */
 export function trapTab(event: KeyboardEvent<HTMLElement>, container: HTMLElement | null): void {
@@ -9,6 +9,7 @@ export function trapTab(event: KeyboardEvent<HTMLElement>, container: HTMLElemen
   const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(/** Exclude controls hidden by themselves or an ancestor. */ (node) => {
     for (let current: HTMLElement | null = node; current && current !== container; current = current.parentElement) {
       if (current.hidden || current.inert || current.getAttribute("aria-hidden") === "true") return false;
+      if (current instanceof HTMLDetailsElement && !current.open && !current.querySelector(":scope > summary")?.contains(node)) return false;
       const style = getComputedStyle(current);
       if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
     }
