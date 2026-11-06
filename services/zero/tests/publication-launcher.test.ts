@@ -51,7 +51,7 @@ async function verifyLauncher(t: import('node:test').TestContext) {
   await sql`CREATE TABLE ge_zero_launcher_probe (a int primary key, b int)`;
   await sql`CREATE PUBLICATION ge_zero_display FOR TABLE ge_zero_launcher_probe (a)`;
   await sql`INSERT INTO zero_publication_revisions VALUES ('ge_zero_display', 0) ON CONFLICT (name) DO UPDATE SET generation = 0`;
-  await writeFile(preload, `import child from 'node:child_process';\nimport {syncBuiltinESMExports} from 'node:module';\nconst spawn = child.spawn;\nchild.spawn = (_command, _args, options) => spawn(process.execPath, ['-e', ${JSON.stringify("process.on('SIGTERM',()=>{console.log('FAKE_STOP');setTimeout(()=>process.exit(0),1000)});console.log('FAKE_READY');setInterval(()=>{},10000)")}], options);\nsyncBuiltinESMExports();\n`);
+  await writeFile(preload, `import child from 'node:child_process';\nimport {syncBuiltinESMExports} from 'node:module';\nconst spawn = child.spawn;\nchild.spawn = /** Start an inert managed child. */ (_command, _args, options) => spawn(process.execPath, ['-e', ${JSON.stringify("process.on('SIGTERM',/** Record shutdown before exiting. */ ()=>{console.log('FAKE_STOP');setTimeout(/** Finish the child shutdown. */ ()=>process.exit(0),1000)});console.log('FAKE_READY');setInterval(/** Keep the fixture alive. */ ()=>{},10000)")}], options);\nsyncBuiltinESMExports();\n`);
   /** Start the unmodified launcher with local PostgreSQL and inert children. */
   function launch() {
     const child = spawn(process.execPath, ['--experimental-strip-types', '--import', preload, new URL('../src/launcher.ts', import.meta.url).pathname], {
