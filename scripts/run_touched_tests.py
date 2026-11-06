@@ -11,8 +11,10 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
+import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -922,11 +924,42 @@ def _pytest_plugins(text: str) -> set[str]:
 # Plugin readers share the selector's tracked-module and import caches;
 # keeping the graph together keeps selection and admission consistent.
 def _pytest_plugin_sources(tree: str) -> tuple[str, ...]:
-    """Include the tracked root conftest in plugin declaration discovery."""
-    sources = tuple(_import_names(tree))
-    return (
-        (*sources, "conftest.py") if _module_present(tree, "conftest.py") else sources
-    )
+    """Include tracked root pytest configuration in plugin discovery."""
+    sources = list(_import_names(tree))
+    if _module_present(tree, "conftest.py"):
+        sources.append("conftest.py")
+    try:
+        tracked = _git_output(
+            ["git", "-C", tree, "ls-files", "-z", "--cached", "--", "pyproject.toml"]
+        )
+    except subprocess.CalledProcessError:
+        tracked = b""
+    if tracked and Path(tree, "pyproject.toml").is_file():
+        sources.append("pyproject.toml")
+    return tuple(sources)
+
+
+def _pytest_plugin_specs(tree: str, source: str) -> set[str]:
+    """Read literal pytest plugin declarations from Python or root addopts."""
+    text = _read(tree, source)
+    if source != "pyproject.toml":
+        return _pytest_plugins(text)
+    try:
+        options = (
+            tomllib.loads(text)
+            .get("tool", {})
+            .get("pytest", {})
+            .get("ini_options", {})
+            .get("addopts", [])
+        )
+        arguments = shlex.split(options) if isinstance(options, str) else options
+    except (AttributeError, ValueError):
+        return set()
+    if not isinstance(arguments, list) or not all(
+        isinstance(arg, str) for arg in arguments
+    ):
+        return set()
+    return _pytest_plugins(f"args = {arguments!r}")
 
 
 @functools.cache
@@ -938,7 +971,7 @@ def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
             plugins.setdefault(Path(candidate).stem, []).append(candidate)
     importers: dict[str, set[str]] = {}
     for path in _pytest_plugin_sources(tree):
-        for plugin in _pytest_plugins(_read(tree, path)):
+        for plugin in _pytest_plugin_specs(tree, path):
             parts = plugin.split(".")
             for end in range(1, len(parts) + 1):
                 for target in plugins.get(".".join(parts[:end]), ()):
@@ -962,7 +995,7 @@ def _pytest_plugin_readers(path: str) -> list[str]:
             "/tests/" not in source or python_test_root(source) != test_root
         ):
             continue
-        declared = _pytest_plugins(_read(tree, source))
+        declared = _pytest_plugin_specs(tree, source)
         if not names.intersection(declared) and not (
             Path(path).name == "__init__.py"
             and any(
@@ -970,8 +1003,8 @@ def _pytest_plugin_readers(path: str) -> list[str]:
             )
         ):
             continue
-        if source == "conftest.py":
-            readers.extend(_conftest_readers(source))
+        if source in {"conftest.py", "pyproject.toml"}:
+            readers.extend(_conftest_readers("conftest.py"))
         elif python_test_role(source) == "runnable":
             readers.append(source)
         elif "/tests/" in source:
@@ -1245,6 +1278,30 @@ def _touched_surfaces(
         """Discover a source's readers once for this selection only."""
         return _mapped_source_readers(path)
 
+    @functools.cache
+    def plugin_readers(path: str) -> list[str]:
+        """Discover explicit plugin readers for present or removed modules."""
+        if path.endswith(".py") and (
+            path in _pytest_plugin_importers(str(Path.cwd()))
+            or not _module_present(str(Path.cwd()), path)
+        ):
+            return _pytest_plugin_readers(path)
+        return []
+
+    @functools.cache
+    def admitted_readers(path: str) -> list[str]:
+        """Use the same concrete reader evidence for source and rename admission."""
+        return list(
+            dict.fromkeys(
+                [
+                    *_suites_naming(path),
+                    *launchers_reading(path),
+                    *plugin_readers(path),
+                    *confirmed_readers(path),
+                ]
+            )
+        )
+
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
@@ -1313,21 +1370,15 @@ def _touched_surfaces(
             # A file deleted or edited here may be read by a test in another package.
             named = _suites_naming(path)
             launchers = launchers_reading(path)
-            plugin_readers: list[str] = []
             python_roots.extend(named)
             python_roots.extend(launchers)
-            if path.endswith(".py") and (
-                path in _pytest_plugin_importers(str(Path.cwd()))
-                or not _module_present(str(Path.cwd()), path)
-            ):
-                plugin_readers = _pytest_plugin_readers(path)
-                python_roots.extend(plugin_readers)
+            python_roots.extend(plugin_readers(path))
             mapped = mapped_readers(path, reader_lookup=confirmed_readers)
             if mapped is None:
                 # With no map, the owning suite and every test whose imports reach the
                 # file run; a computed loader no import scan sees stays in the suite.
                 mapped = [*import_readers(path), *recorded_readers(path), root]
-            elif not (named or launchers or plugin_readers or confirmed_readers(path)):
+            elif not admitted_readers(path):
                 unknown.append(path)
             python_roots.extend(mapped)
         else:
@@ -1347,11 +1398,7 @@ def _touched_surfaces(
         and not _module_present(str(Path.cwd()), change[1])
         and _module_present(str(Path.cwd()), change[2])
         and change[2] not in unknown
-        and (
-            _suites_naming(change[2])
-            or launchers_reading(change[2])
-            or confirmed_readers(change[2])
-        )
+        and admitted_readers(change[2])
     }
     return (
         list(dict.fromkeys(python_roots)),

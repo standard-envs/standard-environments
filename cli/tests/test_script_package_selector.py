@@ -612,3 +612,137 @@ def test_launched_plugin_runner_selects_its_test_reader(
     assert reader in roots
     assert "services/worker/tests/test_noise.py" not in roots
     assert not unknown
+
+
+def test_plugin_only_launcher_admits_a_package_plugin_rename(tmp_path, monkeypatch):
+    """A renamed plugin keeps the declaring runner's launched test as admission."""
+    old = "packages/example/src/example/old.py"
+    new = "packages/example/src/example/new.py"
+    runner = "scripts/runner.py"
+    reader = "services/worker/tests/test_runner.py"
+    _index_fixture(
+        tmp_path,
+        {
+            old: "VALUE = 1\n",
+            runner: 'args = ["-p", "example.old"]\n',
+            reader: (
+                "import subprocess, sys\n"
+                'subprocess.run([sys.executable, "scripts/runner.py"])\n'
+            ),
+        },
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    subprocess.run(["git", "mv", old, new], cwd=tmp_path, check=True)
+    rename = subprocess.run(
+        ["git", "diff", "--cached", "--name-status", "-M"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert rename == f"R100\t{old}\t{new}"
+    (tmp_path / runner).write_text('args = ["-p", "example.new"]\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        gate,
+        "coverage_map",
+        lambda: coverage_map.CoverageMap(commit, "2026-11-06T00:00:00+00:00", {}),
+    )
+    roots, _, unknown = gate.touched_surfaces(
+        [old, new, runner], changes=(("R100", old, new),)
+    )
+    assert reader in roots
+    assert not unknown
+
+
+@pytest.mark.parametrize(
+    "addopts",
+    [
+        '"-p example.plugin --maxfail=2"',
+        '"-pexample.plugin --maxfail=2"',
+        '["-p", "example.plugin", "--maxfail=2"]',
+    ],
+)
+@pytest.mark.parametrize("deleted", [False, True])
+def test_tracked_root_pyproject_addopts_selects_plugin_readers(
+    tmp_path, monkeypatch, addopts, deleted
+):
+    """Literal root addopts select every test root loading a changed plugin."""
+    plugin = "packages/example/src/example/plugin.py"
+    _index_fixture(
+        tmp_path,
+        {
+            plugin: "VALUE = 1\n",
+            "pyproject.toml": f"[tool.pytest.ini_options]\naddopts = {addopts}\n",
+            "cli/tests/test_cli.py": "def test_cli(): pass\n",
+            "services/worker/tests/test_worker.py": "def test_worker(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", plugin], check=True)
+    roots, _, unknown = gate.touched_surfaces([plugin])
+    assert {"cli/tests", "services/worker/tests"} <= set(roots)
+    assert not unknown
+
+
+def test_pyproject_addopts_does_not_treat_quoted_flag_text_as_plugin(
+    tmp_path, monkeypatch
+):
+    """A quoted expression mentioning -p is not a plugin option."""
+    plugin = "packages/example/src/example/plugin.py"
+    _index_fixture(
+        tmp_path,
+        {
+            plugin: "VALUE = 1\n",
+            "pyproject.toml": (
+                "[tool.pytest.ini_options]\n"
+                "addopts = \"--maxfail=2 -k 'not -p example.plugin'\"\n"
+            ),
+            "services/worker/tests/test_worker.py": "def test_worker(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    assert "services/worker/tests" not in gate.touched_surfaces([plugin])[0]
+
+
+def test_untracked_root_pyproject_does_not_add_plugin_readers(tmp_path, monkeypatch):
+    """Untracked configuration is not part of the outbound dependency graph."""
+    plugin = "packages/example/src/example/plugin.py"
+    _index_fixture(
+        tmp_path,
+        {
+            plugin: "VALUE = 1\n",
+            "services/worker/tests/test_worker.py": "def test_worker(): pass\n",
+        },
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\naddopts = "-p example.plugin"\n'
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    assert "services/worker/tests" not in gate.touched_surfaces([plugin])[0]

@@ -40,3 +40,9 @@
   kind: reread
   status: pass
   method: "Read script initializer and launched plugin-helper reader scope against the selector and regression fixtures; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T18:04:12Z"
+  kind: reread
+  status: pass
+  method: "Read rename admission and root pytest addopts reader scope against the selector, actual pytest behavior and focused tests; other sections were not re-read."
