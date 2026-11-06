@@ -37,6 +37,7 @@ def is_timing_target(target: str) -> bool:
 
 def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Resolve direct assignments to recognized timing primitives."""
+    # Named-expression results require manual review even when evaluated.
     name = dotted(node)
     first, dot, rest = name.partition(".")
     target = aliases.get(first, first) + (dot + rest if dot else "")
@@ -254,6 +255,7 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
         """Discard an import replaced by an annotated assignment."""
+        # Annotation execution varies by scope and future imports; review it manually.
         if value.value is not None:
             self.visit(value.value)
             timing = timing_alias(value.value, self.aliases)
