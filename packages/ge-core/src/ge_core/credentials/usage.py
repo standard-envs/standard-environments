@@ -789,16 +789,29 @@ def _anthropic_sdk_env(token: str, directory: str) -> dict[str, str]:
     }
 
 
+#: One turn reports a handful of windows. More events than this is not a plan.
+_MAX_SDK_EVENTS = 32
+#: A rate-limit field is a short token or timestamp. A longer string is not kept.
+_MAX_SDK_FIELD = 64
+
+
+def _sdk_field(value: object) -> object:
+    """A rate-limit field, with an oversized string dropped before it is stored."""
+    if isinstance(value, str) and len(value) > _MAX_SDK_FIELD:
+        return None
+    return value
+
+
 def _rate_limit_event(message: object) -> Mapping[str, object] | None:
     """One Agent SDK rate-limit event, or None for any other message."""
     info = getattr(message, "rate_limit_info", None)
     if info is None:
         return None
     return {
-        "status": getattr(info, "status", None),
-        "rate_limit_type": getattr(info, "rate_limit_type", None),
-        "utilization": getattr(info, "utilization", None),
-        "resets_at": getattr(info, "resets_at", None),
+        "status": _sdk_field(getattr(info, "status", None)),
+        "rate_limit_type": _sdk_field(getattr(info, "rate_limit_type", None)),
+        "utilization": _sdk_field(getattr(info, "utilization", None)),
+        "resets_at": _sdk_field(getattr(info, "resets_at", None)),
     }
 
 
@@ -826,19 +839,24 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
     events: list[Mapping[str, object]] = []
     refused = False
     with tempfile.TemporaryDirectory(prefix="ge-claude-usage-") as directory:
+        turn = _sdk_query(
+            _ANTHROPIC_SDK_PROMPT, _anthropic_sdk_env(token, directory), directory
+        )
         try:
-            async for message in _sdk_query(
-                _ANTHROPIC_SDK_PROMPT, _anthropic_sdk_env(token, directory), directory
-            ):
+            async for message in turn:
                 event = _rate_limit_event(message)
                 if event is not None:
                     events.append(event)
+                    if len(events) >= _MAX_SDK_EVENTS:
+                        break
                 elif _sdk_auth_failure(message):
                     refused = True
         except Exception as exc:
             if _sdk_auth_failure(exc):
                 raise _AnthropicSdkRejected from None
             raise _AnthropicSdkUnavailable from None
+        finally:
+            await turn.aclose()
     if refused and not events:
         raise _AnthropicSdkRejected
     return events

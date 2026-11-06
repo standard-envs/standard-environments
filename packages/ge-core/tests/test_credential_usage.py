@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 import httpx
@@ -15,6 +16,7 @@ from ge_core.credentials.usage import (
     _MAX_CURRENCY,
     _MAX_LIMIT_NAME,
     _MAX_NAMED_LIMITS,
+    _MAX_SDK_EVENTS,
     _MAX_USAGE_BODY_BYTES,
     CODEX_USAGE_URL,
     GROK_BILLING_URL,
@@ -23,6 +25,7 @@ from ge_core.credentials.usage import (
     UsageRead,
     UsageStatus,
     _anthropic_sdk_env,
+    _anthropic_sdk_events,
     _capped_body,
     _sdk_query,
     parse_anthropic_rate_limits,
@@ -480,6 +483,39 @@ class _AuthFailure(Exception):
     """A stand-in for an Agent SDK authentication refusal."""
 
     api_error_status = 401
+
+
+async def test_an_anthropic_turn_stops_after_a_few_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A flood of rate-limit events stops the turn at the cap."""
+    pulled = 0
+
+    class _Info:
+        """One small rate-limit payload."""
+
+        status = "allowed"
+        rate_limit_type = "five_hour"
+        utilization = 0.1
+        resets_at = None
+
+    class _Message:
+        """A message whose only content is that payload."""
+
+        rate_limit_info = _Info()
+
+    async def query(prompt: str, env: Mapping[str, str], cwd: str) -> object:
+        """Yield more events than a plan reports."""
+        nonlocal pulled
+        del prompt, env, cwd
+        for _ in range(_MAX_SDK_EVENTS + 20):
+            pulled += 1
+            yield _Message()
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", query)
+    events = await _anthropic_sdk_events("stored-token")
+    assert len(events) == _MAX_SDK_EVENTS
+    assert pulled == _MAX_SDK_EVENTS
 
 
 async def test_the_agent_sdk_turn_takes_no_tools_or_inherited_login(
