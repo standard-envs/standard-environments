@@ -45,6 +45,21 @@ _SDK_WINDOW_LABELS = MappingProxyType(
         "overage": "overage",
     }
 )
+_PLAN_HIT = "This plan's limit was hit."
+#: Pay-as-you-go still usable after the subscription window itself is rejected.
+_OVERAGE_LEFT = MappingProxyType(
+    {
+        "allowed": f"{_PLAN_HIT} Pay-as-you-go is still available.",
+        "allowed_warning": f"{_PLAN_HIT} Pay-as-you-go is nearly used up.",
+    }
+)
+#: Why a rejected overage cannot cover the hit window. Other reasons stay generic.
+_OVERAGE_REASON = MappingProxyType(
+    {
+        "out_of_credits": f"{_PLAN_HIT} Extra usage has no credit left.",
+        "monthly_cap_reached": f"{_PLAN_HIT} The extra-usage cap was hit.",
+    }
+)
 
 
 class UsageStatus(StrEnum):
@@ -249,15 +264,36 @@ def _money(amount: Decimal) -> str:
     return text or "0"
 
 
+def _anthropic_detail(rejected: bool, overage: object, reason: object) -> str:
+    """The plan sentence, including pay-as-you-go when that is what is left."""
+    if not rejected:
+        return ""
+    continued = _OVERAGE_LEFT.get(overage) if isinstance(overage, str) else None
+    if continued:
+        return continued
+    if overage == "rejected" and isinstance(reason, str):
+        return _OVERAGE_REASON.get(reason, _PLAN_HIT)
+    return _PLAN_HIT
+
+
 def parse_anthropic_rate_limits(events: object) -> UsageRead:
     """Agent SDK rate-limit events. `utilization` is the fraction already used."""
     if not isinstance(events, list):
         return _unavailable("unexpected usage response")
     by_label: dict[str, UsageWindow] = {}
     latest_status: dict[str, object] = {}
+    latest_overage: object = None
+    latest_overage_reason: object = None
+    latest_overage_reset: object = None
     for event in events:
         if not isinstance(event, Mapping):
             continue
+        overage = event.get("overage_status")
+        if isinstance(overage, str):
+            latest_overage = overage
+            latest_overage_reason = event.get("overage_disabled_reason")
+        if event.get("overage_resets_at") is not None:
+            latest_overage_reset = event.get("overage_resets_at")
         kind = event.get("rate_limit_type")
         label = _SDK_WINDOW_LABELS.get(kind) if isinstance(kind, str) else None
         if label is None:
@@ -270,9 +306,19 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
         by_label[label] = UsageWindow(
             label, used, remaining, _reset_moment(event.get("resets_at"))
         )
+    overage_window = by_label.get("overage")
+    if overage_window is not None and overage_window.resets_at is None:
+        reset = _reset_moment(latest_overage_reset)
+        if reset is not None:
+            by_label["overage"] = UsageWindow(
+                overage_window.label,
+                overage_window.used_percent,
+                overage_window.remaining_percent,
+                reset,
+            )
     windows = list(by_label.values())
     rejected = any(status == "rejected" for status in latest_status.values())
-    detail = "This plan's limit was hit." if rejected else ""
+    detail = _anthropic_detail(rejected, latest_overage, latest_overage_reason)
     if windows:
         return UsageRead(UsageStatus.OK, detail, tuple(windows))
     if rejected:
@@ -815,6 +861,11 @@ def _rate_limit_event(message: object) -> Mapping[str, object] | None:
         "rate_limit_type": _sdk_field(getattr(info, "rate_limit_type", None)),
         "utilization": _sdk_field(getattr(info, "utilization", None)),
         "resets_at": _sdk_field(getattr(info, "resets_at", None)),
+        "overage_status": _sdk_field(getattr(info, "overage_status", None)),
+        "overage_resets_at": _sdk_field(getattr(info, "overage_resets_at", None)),
+        "overage_disabled_reason": _sdk_field(
+            getattr(info, "overage_disabled_reason", None)
+        ),
     }
 
 

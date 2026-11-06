@@ -17,6 +17,7 @@ from ge_core.credentials.usage import (
     _MAX_LIMIT_NAME,
     _MAX_NAMED_LIMITS,
     _MAX_SDK_EVENTS,
+    _MAX_SDK_FIELD,
     _MAX_USAGE_BODY_BYTES,
     CODEX_USAGE_URL,
     GROK_BILLING_URL,
@@ -27,6 +28,7 @@ from ge_core.credentials.usage import (
     _anthropic_sdk_env,
     _anthropic_sdk_events,
     _capped_body,
+    _rate_limit_event,
     _sdk_query,
     parse_anthropic_rate_limits,
     parse_cheaperinference_balance,
@@ -453,6 +455,46 @@ async def test_anthropic_oauth_uses_the_stored_token_with_the_agent_sdk(
     assert env["CLAUDE_CONFIG_DIR"] == cwd
     assert read.windows[0].label == "5h"
     assert read.windows[0].remaining_percent == 94
+    assert TOKEN not in str(dataclasses.asdict(read))
+
+
+async def test_allowed_overage_on_the_sdk_event_is_still_usable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SDK's overage status survives the projection, so pay-as-you-go remains."""
+
+    class _Info:
+        """A hit five-hour window whose pay-as-you-go is still allowed."""
+
+        status = "rejected"
+        rate_limit_type = "five_hour"
+        utilization = 1
+        resets_at = 1762376399
+        overage_status = "allowed"
+        overage_resets_at = 1762966799
+        overage_disabled_reason = None
+
+    class _Message:
+        """The Agent SDK message that carries that rate-limit info."""
+
+        rate_limit_info = _Info()
+
+    async def fake(prompt: str, env: dict[str, str], cwd: str) -> object:
+        """Yield the hit window with overage still allowed."""
+        del prompt, env, cwd
+        yield _Message()
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", fake)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    assert read.detail == (
+        "This plan's limit was hit. Pay-as-you-go is still available."
+    )
     assert TOKEN not in str(dataclasses.asdict(read))
 
 
@@ -1231,6 +1273,139 @@ def test_the_later_anthropic_window_replaces_the_earlier_one() -> None:
     assert read.detail == "This plan's limit was hit."
     assert len(read.windows) == 1
     assert read.windows[0].remaining_percent == 0
+
+
+def test_allowed_overage_is_still_usable_after_the_plan_window() -> None:
+    """A rejected plan window with pay-as-you-go still allowed is not blocked."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 1,
+                "status": "rejected",
+                "overage_status": "allowed",
+                "overage_resets_at": 1762966799,
+            }
+        ]
+    )
+    assert read.detail == (
+        "This plan's limit was hit. Pay-as-you-go is still available."
+    )
+    assert read.windows[0].remaining_percent == 0
+
+
+def test_a_warned_overage_says_pay_as_you_go_is_nearly_used_up() -> None:
+    """allowed_warning on overage is nearly used, not still fully available."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 1,
+                "status": "rejected",
+                "overage_status": "allowed_warning",
+            }
+        ]
+    )
+    assert read.detail == "This plan's limit was hit. Pay-as-you-go is nearly used up."
+
+
+def test_out_of_credits_names_why_overage_cannot_cover_the_plan() -> None:
+    """A rejected overage with no credits says so, instead of a bare plan hit."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "seven_day",
+                "utilization": 1,
+                "status": "rejected",
+                "overage_status": "rejected",
+                "overage_disabled_reason": "out_of_credits",
+            }
+        ]
+    )
+    assert read.detail == "This plan's limit was hit. Extra usage has no credit left."
+
+
+def test_a_working_plan_does_not_mention_disabled_overage() -> None:
+    """Extra usage being off is normal while the subscription window has room."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 0.1,
+                "status": "allowed",
+                "overage_status": "rejected",
+                "overage_disabled_reason": "org_level_disabled",
+            }
+        ]
+    )
+    assert read.detail == ""
+    assert read.windows[0].remaining_percent == 90
+
+
+def test_a_later_allowed_overage_clears_an_earlier_rejection() -> None:
+    """The latest overage status is the one that decides what is left."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 1,
+                "status": "rejected",
+                "overage_status": "rejected",
+                "overage_disabled_reason": "out_of_credits",
+            },
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 1,
+                "status": "rejected",
+                "overage_status": "allowed",
+            },
+        ]
+    )
+    assert read.detail == (
+        "This plan's limit was hit. Pay-as-you-go is still available."
+    )
+
+
+def test_an_overage_window_uses_the_overage_reset_when_it_has_none() -> None:
+    """overage_resets_at fills the overage chip when that event omitted resets_at."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "overage",
+                "utilization": 0.25,
+                "status": "allowed",
+                "overage_resets_at": 1762966799,
+            }
+        ]
+    )
+    assert read.windows[0].label == "overage"
+    assert read.windows[0].resets_at == datetime.fromtimestamp(1762966799, UTC)
+
+
+def test_a_long_overage_reason_is_not_kept() -> None:
+    """An oversized disabled reason is dropped before it is stored."""
+    reason = "x" * (_MAX_SDK_FIELD + 1)
+
+    class _Info:
+        """A rate-limit payload whose disabled reason is past the field cap."""
+
+        status = "rejected"
+        rate_limit_type = "five_hour"
+        utilization = 1
+        resets_at = None
+        overage_status = "rejected"
+        overage_resets_at = None
+        overage_disabled_reason = reason
+
+    class _Message:
+        """A message carrying that payload."""
+
+        rate_limit_info = _Info()
+
+    event = _rate_limit_event(_Message())
+    assert event is not None
+    assert event["overage_disabled_reason"] is None
+    assert reason not in str(event)
 
 
 def test_an_empty_grok_cent_is_zero_spent() -> None:
