@@ -23,6 +23,9 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     PublicBenchmark,
     PublicBenchmarkPart,
+    RunGroup,
+    RunGroupTask,
+    Task,
     TrialOutcome,
     User,
 )
@@ -66,6 +69,7 @@ from ge_api.services.runs import (
     run_read,
 )
 from ge_api.services.stored_leaderboard import page_orders
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_reads import task_reads
 from ge_core.ports.identity import Principal, Role
 
@@ -236,6 +240,29 @@ async def _fingerprints(
     for org, name, *facts in rows:
         for number in families[(org, name)]:
             seen[number].append([str(fact) for fact in facts])
+    # A published benchmark lends its groups' runs to every account (`shared_group`), so
+    # a chunk also rests on which benchmarks running its tasks are published right now.
+    lenders = await session.execute(
+        sa.select(Task.org, Task.name, CustomBenchmark.benchmark_id, public_benchmark())
+        .select_from(RunGroupTask)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
+        )
+        .where(
+            in_arrays(
+                (Task.org, Task.name),
+                text_array(org for org, _ in families),
+                text_array(name for _, name in families),
+            )
+        )
+        .distinct()
+    )
+    for org, name, benchmark_id, published in lenders:
+        for number in families[(org, name)]:
+            seen[number].append(["lender", str(benchmark_id), str(published)])
     return {number: _digest(sorted(lines)) for number, lines in seen.items()}
 
 

@@ -12,6 +12,9 @@ const zql = createBuilder(publicSchema);
 export const publicQueries = defineQueries({
   publicBenchmark: {
     cards: defineQuery(() => zql.publicBenchmarkParts.where('part', 'card')),
+    // Review (PR 1529, load only the visible task chunks) does not hold: production's published
+    // benchmarks hold 275 members in all, and a narrower query needs a measured slow page first
+    // (Evidence rule 4); RandomBench's visitor cost is recorded in the plan.
     page: defineQuery(({args}: {args: {listing: string}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing).where('part', 'NOT LIKE', 'runs:%')),
     runs: defineQuery(({args}: {args: {listing: string; chunk: number}}) =>

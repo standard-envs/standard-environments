@@ -21,6 +21,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     close_listing,
     load_owned,
+    publication_changed,
     require_live,
 )
 from ge_api.services.task_access import is_published
@@ -52,6 +53,7 @@ async def set_published(
         benchmark.published_by = None
         await end_benchmark_campaigns(session, benchmark_id)
         await close_listing(session, benchmark_id)
+    await publication_changed(session)
     await session.flush()
     await invalidate_all_share_authorization(session)
     return benchmark

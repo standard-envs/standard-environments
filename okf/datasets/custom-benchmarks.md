@@ -355,7 +355,9 @@ another refresh; on a listed benchmark the detail page's menu offers that as "Re
 "Remove from public site". Renaming a listed benchmark, or its owner saving a new profile name, asks for one too
 (`refresh_listings`), since the card copies both names and no score change rewrites them; a classifier run that
 changes a member's domain or capability asks for the same, for the task list, and a dataset publication asks every
-listing for one, since it can become a listed fork's nearest source. Member edits already ask through
+listing for one, since it can become a listed fork's nearest source. Publishing or unpublishing a benchmark, and archiving or deleting a
+published one, asks every listing too (`publication_changed`): a published benchmark's groups lend their runs to every account
+(`shared_group`), so they reach any listing holding the same tasks and leave it when the benchmark closes. Member edits already ask through
 `mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). A `ge-ingest` command starts no workflow, so it refreshes the listings its commits asked for
 itself, before it exits (`_refresh_asked_listings`), which the controlled-taxonomy backfill needs. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
@@ -380,7 +382,8 @@ row of several rounds shows "N rounds" under Run elapsed, as the app does.
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
-of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs; both hashes live in `public_benchmarks.source_digests`,
+of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
+published; both hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score

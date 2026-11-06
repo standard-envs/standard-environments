@@ -527,6 +527,12 @@ async def refresh_listings(
         request_rebuilds(session, owners)
 
 
+async def publication_changed(session: AsyncSession) -> None:
+    """Ask every listing for a pass once a benchmark opens or closes to every reader: a
+    published benchmark lends its groups' runs to any listing holding the same tasks."""
+    await refresh_listings(session, sa.true())
+
+
 async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:
     """Take a benchmark off the public site with its stored documents; only an admin's
     new listing brings it back."""
@@ -552,6 +558,7 @@ async def archive_custom_benchmark(
         # Archiving closes the publication to every reader, as an unpublish does.
         await invalidate_all_share_authorization(session)
         await end_benchmark_campaigns(session, benchmark_id)
+        await publication_changed(session)
     await close_listing(session, benchmark_id)
     await session.flush()
     return benchmark

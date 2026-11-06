@@ -478,3 +478,38 @@
   status: unknown
   method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
   details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:35:44Z"
+  kind: reread
+  status: pass
+  method: "Read the listing asks paragraph and the fingerprint sentence against custom_benchmarks.publication_changed, its callers in set_published, archive_custom_benchmark and delete_benchmark, public_benchmarks._fingerprints (the lender rows) and benchmark_access.shared_group; the rest of the note was not re-read."
+  details: "Review round 13: a runs chunk's fingerprint includes whether each benchmark running its tasks is published, and a publish, unpublish, or archive or delete of a published benchmark asks every listing for a pass."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: reread
+  status: pass
+  method: "Read the signed-out reads paragraphs (lines 138-140) against services/zero/src/public-schema.ts and landing's byte-identical copy: the page query still reads every part but runs:*; the rest of the note was not re-read."
+  details: "Review round 13: both schema copies gain a note on why the page query loads every task chunk; no query changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
+  details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
+  details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T14:36:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public schema or custom-benchmarks.md's listing paragraphs. Searched each note for publication_changed, lender, every listing, task chunks, public-schema and NOT LIKE: no matches. The notes were not re-read."
+  details: "Review round 13: listings refresh on publication changes and the runs fingerprint covers lenders; nothing these notes describe changed."

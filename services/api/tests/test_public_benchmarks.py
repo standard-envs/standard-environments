@@ -31,6 +31,7 @@ from test_custom_benchmark_rounds_api import (
 from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import (
+    CustomBenchmark,
     CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
@@ -49,6 +50,7 @@ from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
 from ge_api.testing import drain_score_queue, worker_sessions
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION
 
@@ -503,6 +505,48 @@ async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
         )
         assert task.domain != before
         assert session.sync_session.info.get(REBUILD_KEY) == asked
+
+
+async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, users):
+    """Codex, PR 1529: another published benchmark's runs reach a listing through the
+    same task, and unpublishing it asks every listing for a pass that drops them."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    # Private, as every published benchmark's member is on production (2026-11-06).
+    for task in tasks:
+        task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["runs:0"]
+    other = CustomBenchmark(
+        owner_id=OWNER,
+        name=f"other-{uuid4().hex[:6]}",
+        domain_keys=list(benchmark.domain_keys),
+        capability_keys=list(benchmark.capability_keys),
+        taxonomy_version=benchmark.taxonomy_version,
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=other.benchmark_id,
+            ordinal=0,
+            task_id=tasks[0].task_id,
+            task_digest=tasks[0].digest,
+        )
+    )
+    await session.flush()
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await set_published(session, admin, other.benchmark_id, published=True)
+    group = await _group(session, other, tasks[:1])
+    finished = FINISHED + timedelta(hours=5)
+    await _trial(session, group, tasks[0], reward=0.3, finished_at=finished)
+    await _refresh(session, listing)
+    assert (await _parts(session, listing))["runs:0"] != before
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await set_published(session, admin, other.benchmark_id, published=False)
+    await _refresh(session, listing)
+    assert (await _parts(session, listing))["runs:0"] == before
+    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 
 async def test_a_dataset_publication_asks_every_listing_for_a_pass(

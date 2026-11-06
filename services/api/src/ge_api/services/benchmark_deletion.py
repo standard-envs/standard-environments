@@ -28,6 +28,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
     close_listing,
+    publication_changed,
 )
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
@@ -259,6 +260,7 @@ async def delete_benchmark(
         # Deletion closes the publication to every reader, as an unpublish does.
         await invalidate_all_share_authorization(session)
         await end_benchmark_campaigns(session, benchmark_id)
+        await publication_changed(session)
     await close_listing(session, benchmark_id)
     # Keep the row lock until validated purge admission commits this durable fence.
     # Interrupted or partial purges retain it; retrying deletion completes recovery.

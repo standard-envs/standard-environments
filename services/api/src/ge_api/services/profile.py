@@ -32,6 +32,9 @@ async def save_profile(
     # Security check, 2026-10-07: the leaderboard route also answers a caller with no
     # user, but production's only way in is the web, whose bridge answers 401 without
     # a session (ADR-0010). Re-opening visitor reads would make saved names public.
+    # Review (PR 1529, lock the row for this compare) does not hold: it takes one
+    # account's two saves overlapping with the second restoring the old name, and each
+    # listing pass rebuilds the card from current names; the label may lag, unlocked.
     before = await session.scalar(
         sa.select(User.display_name).where(User.user_id == user_id)
     )
