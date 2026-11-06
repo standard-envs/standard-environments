@@ -158,6 +158,24 @@ def test_duplicate_rows_and_unsupported_version_are_rejected(tmp_path):
         policy.read_policy(path)
 
 
+def test_invalid_policy_path_escapes_terminal_controls(tmp_path):
+    """Malformed policy paths cannot inject terminal controls into errors."""
+    row = dict(
+        path="bad/\x1b[2J.py",
+        symbol="poll",
+        kind="loop-sleep",
+        count=1,
+        category="outstanding",
+        reason="Candidate under review.",
+    )
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "sites": [row]}))
+    with pytest.raises(ValueError) as error:
+        policy.read_policy(path)
+    assert "\x1b" not in str(error.value)
+    assert r"\u001b" in str(error.value)
+
+
 @pytest.mark.parametrize("version", [True, 1.0])
 def test_policy_version_requires_an_integer(tmp_path, version):
     """Boolean and floating metadata are not the version-one integer schema."""

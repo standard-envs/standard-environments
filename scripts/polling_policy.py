@@ -87,8 +87,9 @@ def read_policy(path: Path) -> dict[Site, int]:
             or any(char in site.path for char in "*?[")
             or site.kind == "shell-loop-sleep"
         ):
+            safe_path = json.dumps(site.path, ensure_ascii=True)
             raise ValueError(
-                f"policy paths must name a Python runtime file: {site.path}"
+                f"policy paths must name a Python runtime file: {safe_path}"
             )
         rows[site] = row["count"]
     return rows

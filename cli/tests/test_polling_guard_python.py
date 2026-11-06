@@ -145,6 +145,15 @@ def test_try_handler_scans_imported_prefix_alias():
     assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
 
 
+def test_function_handler_scans_imported_prefix_alias():
+    """A function handler also sees an import completed before failure."""
+    source = (
+        "def poll():\n try:\n  from time import sleep as pause\n  operation()\n"
+        " except Exception:\n  while True:\n   pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
 @pytest.mark.parametrize("keyword", ["with", "async with"])
 def test_context_manager_target_shadows_import(keyword):
     """A context target is bound before its body runs."""
