@@ -158,14 +158,16 @@ async def add_proposal(
     await write_lock(session)
     await admit_proposal(session, principal)
     if body.kind == "new_page":
+        owners = [sa.exists().where(DocPublication.revision_id == DocRevision.id)]
+        # Rejecting private collisions for readers reveals draft existence.
+        # Acceptance rechecks ownership before creating any proposed draft.
+        if principal.is_admin:
+            owners.append(sa.exists().where(DocPage.revision_id == DocRevision.id))
         owned_slug = await session.scalar(
             sa.select(DocRevision.id)
             .where(
                 DocRevision.slug == body.slug,
-                sa.or_(
-                    sa.exists().where(DocPublication.revision_id == DocRevision.id),
-                    sa.exists().where(DocPage.revision_id == DocRevision.id),
-                ),
+                sa.or_(*owners),
             )
             .limit(1)
         )
