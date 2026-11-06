@@ -129,6 +129,7 @@ from ge_api.services.site_counts import (
     SiteCountsPublisher,
     landing_kv,
 )
+from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -280,10 +281,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             cloud_sql_impersonate=api_settings.cloud_sql_impersonate,
             channels={
                 TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
+                COMMAND_CHANNEL: command_wakes.receive,
                 SITE_COUNTS_CHANNEL: site_counts.receive,
                 LIVE_CHANNEL: live_wakes.receive,
             },
-            on_reconnect=(live_wakes.resync,),
+            on_reconnect=(live_wakes.resync, command_wakes.resync),
+            on_disconnect=(command_wakes.resync,),
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
