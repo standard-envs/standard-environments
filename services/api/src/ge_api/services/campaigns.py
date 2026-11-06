@@ -321,6 +321,10 @@ async def _published_task_total(session: AsyncSession, benchmark_id: UUID) -> in
 async def _pin(session: AsyncSession, campaign_id: UUID, benchmark_id: UUID) -> int:
     """Copy a custom benchmark's members, in order from 0, as the campaign's open tiles,
     in one statement; returns how many, which is the campaign's task total."""
+    # Review finding shown invalid: pins carry no per-user cap or retention. A start
+    # needs a runnable credential and submits a run group, the pin is the campaign's
+    # task list, and no cap ships without a measured reason (production's only
+    # Community benchmark pins 275 tasks).
     ordinal = sa.func.row_number().over(order_by=CustomBenchmarkTask.ordinal) - 1
     pinned = await session.execute(
         insert(CampaignTask).from_select(
