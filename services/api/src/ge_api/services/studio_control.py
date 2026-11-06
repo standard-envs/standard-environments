@@ -516,15 +516,6 @@ async def _endpoint_in_use(session: AsyncSession, endpoint_id: UUID) -> bool:
     return bool(busy)
 
 
-def _settings_wait_error() -> StudioControlError:
-    """Return the retryable error for an endpoint still in use at its deadline."""
-    return StudioControlError(
-        409,
-        "Settings were saved but the server is still serving running trials. "
-        "Try again when they finish.",
-    )
-
-
 async def _wait_for_endpoint(
     sessionmaker: async_sessionmaker[AsyncSession],
     endpoint_id: UUID,
@@ -546,12 +537,17 @@ async def _wait_for_endpoint(
             worker_wakes.require_available()
             remaining = deadline - loop.time()
             if remaining <= 0:
-                raise _settings_wait_error()
+                raise StudioControlError(
+                    409,
+                    "Settings were saved but the server is still serving "
+                    "running trials. Try again when they finish.",
+                )
             job.phase = "waiting for running trials before applying settings"
             try:
                 await asyncio.wait_for(changed.wait(), timeout=remaining)
-            except TimeoutError as exc:
-                raise _settings_wait_error() from exc
+            except TimeoutError:
+                # The release may have committed before its notice was delivered.
+                continue
 
 
 async def begin_load(

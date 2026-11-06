@@ -357,8 +357,51 @@ async def test_wait_listener_lifecycle_and_cleanup(monkeypatch, loss):
                 StudioControlError, match="still serving running trials"
             ):
                 await asyncio.wait_for(task, 1)
-            assert calls == 1
+            assert calls == 2
         assert not wakes._waiters
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_deadline_rechecks_release_before_delayed_notification(monkeypatch):
+    """A release before the deadline succeeds when its notice is delayed."""
+    from ge_api.services import studio_control as control
+    from ge_api.services.worker_wakes import WorkerWakes
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(control, "worker_wakes", wakes)
+    monkeypatch.setattr(control, "_SETTINGS_WAIT_SECONDS", 0.1)
+    snapshot = asyncio.Event()
+    decisions = []
+    released = False
+
+    class Session:
+        """Supply a short session for each authoritative snapshot."""
+
+        async def __aenter__(self):
+            """Open the read context."""
+            return self
+
+        async def __aexit__(self, *_args):
+            """Close the read context."""
+
+    async def busy(_session, _endpoint):
+        """Record current use, then expose the first snapshot to the test."""
+        result = not released
+        decisions.append(result)
+        snapshot.set()
+        return result
+
+    monkeypatch.setattr(control, "_endpoint_in_use", busy)
+    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
+    task = asyncio.create_task(control._wait_for_endpoint(Session, uuid4(), job))
+    try:
+        await asyncio.wait_for(snapshot.wait(), 1)
+        released = True
+        await asyncio.wait_for(task, 1)
+        assert decisions == [True, False] and job.phase is None
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

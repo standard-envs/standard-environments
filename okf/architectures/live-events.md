@@ -454,7 +454,8 @@ authorization and durable evidence rules.
    route writes can wake unrelated endpoint waiters; PostgreSQL folds duplicate
    notices in one transaction. Endpoint-model moves notify both endpoints. The API
    and worker receive these subjects; listener loss prevents waiting while still busy,
-   while an idle endpoint can proceed. The 900 s settings deadline is one-shot.
+   while an idle endpoint can proceed. At the one-shot 900 s deadline, a final read
+   catches a release committed before a delayed notice.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. Database failures use bounded backoff.
