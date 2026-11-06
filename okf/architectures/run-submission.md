@@ -2953,7 +2953,49 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 
 `gcp_zone_stockouts` (`db/tables/run_groups.py` `GcpZoneStockout`, revision `183b1c2d3e4f`) holds one row per `(zone, machine_type)`: the newest failed reservation insert's `observed_at` (database clock), `reason_code` and `observed_by_job_id` (set null when the job is deleted). The worker writes and clears it (`ge_worker/store.py` `record_zone_stockout`, `clear_zone_stockout`); how placement ranks on it is in the worker runbook's run-group placement section. It is shared by every job, so it is keyed on the zone, not on a run group, and stays bounded at one row per zone and shape.
 
-`RunGroupRead.stockout` (`RunGroupStockoutRead`: `machine_type`, `region`, `zones`, `last_seen_at`) is built in `services/run_groups.py` `_stockouts_by_group` from marks younger than `STOCKOUT_TTL_SECONDS` whose shape is the decision's and whose zone is in the decision's region. It is null otherwise. The API holds no placement settings, so it reports the marked zones as observed and never judges the region full. The runs table (`run-groups-table.tsx` `stockoutLabel`) renders it as `no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen 14:39 EDT); placing elsewhere when a region has room`, with the clock in the viewer's own time zone (`formatViewerTime` in `web/src/lib/utils.ts`). The quota-paced badge and its console link render beside it, since the API cannot tell a partial stock-out from a full one and both can be true (PR 526 review).
+`RunGroupRead.stockout` (`RunGroupStockoutRead`: `machine_type`, `region`, `zones`, `marks`, `last_seen_at`, `expires_in_seconds`) is built in `services/run_groups.py` `stockout_read` from marks younger than `STOCKOUT_TTL_SECONDS` whose shape is the decision's and whose zone is in the decision's region. It is null otherwise, and null once the group has no queued or running child: a finished group has nothing left to place, so the runs page stops showing the warning for it (GCP Batch, the one lane that writes marks; 2026-11-06). The API holds no placement settings, so it reports the marked zones as observed and never judges the region full. The runs table (`run-groups-table.tsx` `stockoutLabel`) renders it as `no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen 14:39 EDT); placing elsewhere when a region has room`, with the clock in the viewer's own time zone (`formatViewerTime` in `web/src/lib/utils.ts`). The quota-paced badge and its console link render beside it, since the API cannot tell a partial stock-out from a full one and both can be true (PR 526 review).
+
+## Stored run group rows (2026-11-06)
+
+`run_group_summaries` (`db/tables/run_groups.py` `RunGroupSummary`, revision `e7a2c4b8d15f`)
+holds one row per group: `summary` (what a list row shows, with the two facts a collapsed row
+derives from `children`), `detail` (`children` and `harbor_aggregates`, up to 170 KB), a
+`digest` of both, the read model's `shape`, and `computed_at`, which moves only when the
+numbers do. `_run_group_reads` stays the only calculator, and `services/run_group_summaries.py`
+stores what it returns. `GET /run-groups` reads rows and the total in one statement;
+`GET /run-groups/{id}` reads one row. Either calculates, and logs `run_group_live_read` with
+`reason=missing` or `reason=schema`, for a group with no usable row. Other services (skill
+refinement, task QA, observability) still call the calculator.
+
+Launch and comparison write the first row in their own request. Cancel, pause and resume store
+what they answer (`store_answer`), so the actor's next read shows their own change; that write
+leaves an ask, which settles a pass that finished while the route calculated. Everything else
+arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
+writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
+other. An insert or delete asks once per group per statement (a transition table), and an
+update per row whose read columns moved. `results._ingest_rewards` replaces a trial's map as
+one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
+statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
+`retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
+production's worst zone reaches 154 groups, and 3 have open work. `run_group_task_revisions`
+asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
+the group stays, and the stored child drops its draft revision label.
+
+One consumer under the worker's control queue reads asks, recalculates each group in its own
+commit, writes only when the digest moved, and deletes only the asks it read. It leaves one
+5-second gap after a pass that did work, so a group recalculates at most that often and the
+first ask after a quiet spell is served at once. A failed group keeps its asks and backs off
+1 to 30 s, through any new asks; the others still clear. A row's shape is a digest of the read model's schema, without its prose, and
+`CALCULATION_VERSION`, which a change to what the calculator computes bumps. A reader
+calculates a row of another shape and logs `reason=shape`, and at worker start one
+statement asks for every group with no row or a row of an older shape; there is no other
+backfill. A row keeps each zone's stockout
+mark and a reader drops lapsed ones on the database clock, because a clock-derived field would
+rewrite the row forever.
+
+Measured read-only on production, 2026-11-06: the stockout ask took 47 ms on its worst row, and
+one group's calculation took a median 263 ms and at most 1.17 s, so filling all 383 groups takes
+about 100 s.
 
 ## Custom benchmark source (2026-09-30)
 
