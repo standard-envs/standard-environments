@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from ge_core.credentials.usage import (
+    _MAX_AMOUNT_DIGITS,
     _MAX_CURRENCY,
     _MAX_LIMIT_NAME,
     _MAX_NAMED_LIMITS,
@@ -1129,6 +1130,30 @@ def test_a_deepseek_balance_too_large_to_print_is_unavailable() -> None:
     assert read.balance is None
 
 
+def test_a_tiny_legacy_grok_usage_stays_a_fraction() -> None:
+    """One cent of a thousand is not rounded into a full or empty month."""
+    one = parse_grok_billing(
+        {"config": {"monthlyLimit": {"val": 1000}, "used": {"val": 1}}}
+    )
+    assert one.windows[0].used_percent == pytest.approx(0.1)
+    assert one.windows[0].remaining_percent == pytest.approx(99.9)
+    almost = parse_grok_billing(
+        {"config": {"monthlyLimit": {"val": 1000}, "used": {"val": 999}}}
+    )
+    assert almost.windows[0].remaining_percent == pytest.approx(0.1)
+
+
+def test_a_long_fraction_is_not_copied() -> None:
+    """A fraction with too many digits is dropped before it is formatted."""
+    fraction = "0." + "1" * (_MAX_AMOUNT_DIGITS + 1)
+    read = parse_cheaperinference_balance(
+        {"available_usd": fraction, "currency": "USD"}
+    )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.balance is None
+    assert fraction not in str(read)
+
+
 def test_a_legacy_grok_month_is_used_over_the_limit() -> None:
     """Without a percent, used and monthlyLimit are the month still left."""
     read = parse_grok_billing(
@@ -1141,8 +1166,8 @@ def test_a_legacy_grok_month_is_used_over_the_limit() -> None:
         }
     )
     assert read.windows[0].label == "month"
-    assert read.windows[0].used_percent == 62
-    assert read.windows[0].remaining_percent == 38
+    assert read.windows[0].used_percent == pytest.approx(61.7)
+    assert read.windows[0].remaining_percent == pytest.approx(38.3)
     assert read.windows[0].resets_at == datetime(2026, 12, 1, tzinfo=UTC)
 
 

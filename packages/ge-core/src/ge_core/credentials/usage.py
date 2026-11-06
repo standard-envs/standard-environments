@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
 
@@ -181,9 +181,10 @@ def _window(label: str, used: object, resets: object) -> UsageWindow | None:
     return UsageWindow(label, used_percent, remaining, _moment(resets))
 
 
-#: A chip can show this many digits. A larger exponent is not formatted.
+#: A chip can show this many digits. A larger exponent or coefficient is not formatted.
 _MAX_AMOUNT_EXPONENT = 12
 _MIN_AMOUNT_EXPONENT = -6
+_MAX_AMOUNT_DIGITS = 16
 
 
 def _displayable(amount: Decimal) -> Decimal | None:
@@ -195,6 +196,8 @@ def _displayable(amount: Decimal) -> Decimal | None:
         return Decimal(0)
     exponent = amount.adjusted()
     if exponent > _MAX_AMOUNT_EXPONENT or exponent < _MIN_AMOUNT_EXPONENT:
+        return None
+    if len(amount.as_tuple().digits) > _MAX_AMOUNT_DIGITS:
         return None
     return amount
 
@@ -561,13 +564,12 @@ def _legacy_grok_window(config: Mapping[object, object]) -> UsageWindow | None:
     used = _amount_val(config.get("used"))
     if limit is None or used is None or limit <= 0:
         return None
-    used_percent = int((used / limit * Decimal(100)).to_integral_value(ROUND_HALF_UP))
-    used_percent = min(100, max(0, used_percent))
+    used_percent = min(Decimal(100), used / limit * Decimal(100))
     end = config.get("billingPeriodEnd")
     return UsageWindow(
         "month",
-        used_percent,
-        100 - used_percent,
+        float(used_percent),
+        float(Decimal(100) - used_percent),
         _moment(end) if isinstance(end, str) else None,
     )
 
