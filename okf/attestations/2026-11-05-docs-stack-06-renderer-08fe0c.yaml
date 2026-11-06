@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-stack-renderer"
+  at: "2026-11-05T22:33:04Z"
+  kind: reread
+  status: pass
+  method: "Read this note against docs-client, docs-blocks, docs-diagram and their focused tests; reviewed added prose using ce-noslop. Browser and deployed behavior were not checked."
