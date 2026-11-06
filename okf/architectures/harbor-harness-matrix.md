@@ -218,7 +218,10 @@ own); when the newest entry failed it reads that reason, or `listing` while that
 sign-in has a request queued. `claude-code`
 keeps one unversioned (`*`) list per sign-in. `POST
 /settings/credentials/{id}/models/refresh` queues one listing per CLI the sign-in
-has a list for; the launcher's "refresh models" (offered on a good list too since
+has a list for and shares the per-process listing admission window with the models
+read. A full window returns 429 with `Retry-After`. The durable worker queue permits
+one active listing lease per principal across all stored CLI harnesses; it serves
+other principals while that lease runs. The launcher's "refresh models" (offered on a good list too since
 2026-10-15) and `se models refresh` both call it. The in-process CLI catalogs (`CLI_CATALOG_ADAPTERS`, the darwin
 rows of `pinned_clis.toml`, `mise run clis` and the API's `cli:*` capabilities) are
 gone; `build_model_catalog_service` skips `USER_LISTED` rows. The CLI the sweep runs
