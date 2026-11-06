@@ -120,13 +120,23 @@ def clone_gate(
     manifest: str | None = None,
 ) -> int:
     """Queue a gate on its clone's kernel lock, retaining ownership across exec."""
-    fd = _open(path)
+    descriptors: list[int] = []
+    announced = False
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(f"pre-push: waiting for verification gate: {path}", file=sys.stderr)
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        # Legacy shlock cleanup may unlink its path; upgraded hooks keep a stable inode.
+        for name in (path + ".queue", path):
+            fd = _open(name)
+            descriptors.append(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if not announced:
+                    print(
+                        f"pre-push: waiting for verification gate: {name}",
+                        file=sys.stderr,
+                    )
+                    announced = True
+                fcntl.flock(fd, fcntl.LOCK_EX)
         if parent_pid is not None and os.getppid() != parent_pid:
             if manifest is not None:
                 with suppress(FileNotFoundError):
@@ -148,10 +158,12 @@ def clone_gate(
                 )
                 return 1
         os.ftruncate(fd, 0)
-        os.set_inheritable(fd, True)
+        for descriptor in descriptors:
+            os.set_inheritable(descriptor, True)
         os.execvp(command[0], command)
     finally:
-        os.close(fd)
+        for descriptor in descriptors:
+            os.close(descriptor)
     return 1
 
 

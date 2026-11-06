@@ -112,6 +112,8 @@ class _Gate:
             + "        content = probe.read_text() if probe.exists() else ''\n"
             + "        event = {'tag': os.environ['GE_QUEUE_TAG']}\n"
             + "        event['content'] = content\n"
+            + "        event['git_env'] = os.environ.get('GIT_DIR', '') "
+            "+ os.environ.get('GIT_WORK_TREE', '')\n"
             + "        channel.sendall((json.dumps(event) + '\\n').encode())\n"
             + "        if not os.environ.get('GE_QUEUE_RELEASED'):\n"
             + "            channel.recv(1)\n"
@@ -233,7 +235,7 @@ def test_hook_exit_leaves_running_gate_holding_clone_lock(
         try:
             owner = gate.start("owner", updates)
             first, _event = gate.entered("owner")
-            inode = (repo / ".git/ge-prepush.lock").stat().st_ino
+            inode = (repo / ".git/ge-prepush.lock.queue").stat().st_ino
             owner.process.send_signal(stop_signal)
             assert owner.done.wait(10)
             assert owner.process.returncode == (
@@ -247,7 +249,7 @@ def test_hook_exit_leaves_running_gate_holding_clone_lock(
             second.sendall(b"1")
             result = waiter.finish()
             assert result.returncode == 0, result.stdout
-            assert (repo / ".git/ge-prepush.lock").stat().st_ino == inode
+            assert (repo / ".git/ge-prepush.lock.queue").stat().st_ino == inode
             owner.finish()
             _clean(repo)
             return result
@@ -323,6 +325,10 @@ def test_clone_admission_cleanup_and_upgrade(tmp_path: Path, state: str) -> None
                     f"{os.getpid() if state == 'legacy_live' else 999999999}\n"
                 )
             if state == "no_binaries":
+                gate.env = env | {
+                    "GIT_DIR": str(repo / ".git"),
+                    "GIT_WORK_TREE": str(repo),
+                }
                 for name in ("flock", "shlock"):
                     binary = repo.parent / "bin" / name
                     binary.write_text(
@@ -338,7 +344,8 @@ def test_clone_admission_cleanup_and_upgrade(tmp_path: Path, state: str) -> None
                 assert "legacy" in result.stdout
                 assert lock.read_text() == f"{os.getpid()}\n"
             else:
-                channel, _event = gate.entered("gate")
+                channel, event = gate.entered("gate")
+                assert event["git_env"] == ""
                 channel.sendall(b"1")
                 result = hook.finish()
                 assert (result.returncode != 0) == (state == "failure"), result.stdout
@@ -356,3 +363,35 @@ def test_clone_admission_cleanup_and_upgrade(tmp_path: Path, state: str) -> None
         hook_runner=run,
         expect_success=state not in {"legacy_live", "failure"},
     )
+
+
+def test_late_legacy_cleanup_cannot_split_modern_gate_admission(tmp_path: Path) -> None:
+    """An old shlock shell's delayed unlink cannot admit two modern gates."""
+
+    def run(repo: Path, env: dict[str, str], updates: str):
+        """Unlink the stale legacy path only after a real gate holds its lock."""
+        gate = _Gate(repo, env)
+        lock = repo / ".git/ge-prepush.lock"
+        lock.write_text("999999999\n")
+        try:
+            owner = gate.start("owner", updates)
+            first, _event = gate.entered("owner")
+            lock.unlink()
+            waiter = gate.start("waiter", updates, GE_QUEUE_RELEASED="1")
+            try:
+                waiter.until("waiting")
+            except AssertionError:
+                gate.entered("waiter")
+                pytest.fail("legacy cleanup admitted a second gate before owner exit")
+            gate.assert_waiting()
+            first.sendall(b"1")
+            gate.entered("waiter")
+            assert owner.finish().returncode == 0
+            result = waiter.finish()
+            assert result.returncode == 0, result.stdout
+            _clean(repo)
+            return result
+        finally:
+            gate.close()
+
+    _hook_make_calls_for_change(tmp_path, PROBE, hook_runner=run)
