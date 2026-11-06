@@ -1,12 +1,12 @@
 """Live job stage: a run whose placement or wait moves notifies `job_stage:<id>`.
 
-Revises: b32e4c81a709
+Revises: 5e1c7a90d2b4
 """
 
 from alembic import op
 
 revision = "4f7c2a9e1b63"
-down_revision = "b32e4c81a709"
+down_revision = "5e1c7a90d2b4"
 branch_labels = None
 depends_on = None
 

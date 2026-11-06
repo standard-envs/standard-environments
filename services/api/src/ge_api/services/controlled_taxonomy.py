@@ -15,10 +15,13 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
 )
+from ge_api.services.custom_benchmarks import refresh_listings
 from ge_core.task_taxonomy import (
     TAXONOMY_REGISTRY,
     FallbackReason,
@@ -107,8 +110,9 @@ def _write_labels(
     task: Task,
     classification: TaskTaxonomyClassificationRun,
     labels: _Labels,
-) -> None:
-    """Add a task's assignments under one run and set the scalars task tables render."""
+) -> bool:
+    """Add a task's assignments under one run and set the scalars task tables render;
+    True when those scalars changed."""
     for assignment in labels.assignments:
         session.add(
             TaskTaxonomyAssignment(
@@ -121,8 +125,13 @@ def _write_labels(
                 is_primary=assignment.primary,
             )
         )
-    task.domain = labels.primary_labels[TaxonomyAxis.DOMAIN]
-    task.category = labels.primary_labels[TaxonomyAxis.CAPABILITY]
+    shown = (
+        labels.primary_labels[TaxonomyAxis.DOMAIN],
+        labels.primary_labels[TaxonomyAxis.CAPABILITY],
+    )
+    moved = (task.domain, task.category) != shown
+    task.domain, task.category = shown
+    return moved
 
 
 def _task_documents(report: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
@@ -253,19 +262,28 @@ async def persist_controlled_taxonomy(
             TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
         )
     )
+    relabeled: list[UUID] = []
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document["assignments"]
         assert isinstance(assignments, list)
-        _write_labels(
+        if _write_labels(
             session,
             task,
             classifications[task.task_id],
             _validated_labels(
                 assignments, fallback_reason=document.get("fallback_reason")
             ),
-        )
+        ):
+            relabeled.append(task.task_id)
     await session.flush()
+    if relabeled:
+        # A listed benchmark's task list copies these labels, and no score moves.
+        members = sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id
+            == sa.any_(sa.literal(relabeled, ARRAY(sa.Uuid)))
+        )
+        await refresh_listings(session, CustomBenchmark.benchmark_id.in_(members))
     return {
         task_id: classification.classification_id
         for task_id, classification in classifications.items()

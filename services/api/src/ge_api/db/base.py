@@ -22,9 +22,10 @@ as a row that Pydantic accepts and Postgres rejects.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -76,6 +77,17 @@ def uuid_array(ids: Iterable[UUID]) -> sa.BindParameter[list[UUID]]:
 def text_array(values: Iterable[str]) -> sa.BindParameter[list[str]]:
     """One array bind for any number of strings, as `uuid_array` is for ids."""
     return sa.literal(list(values), sa.ARRAY(sa.Text))
+
+
+def in_arrays(
+    columns: Sequence[sa.ColumnExpressionArgument[Any]],
+    *arrays: sa.BindParameter[Any],
+) -> sa.ColumnElement[bool]:
+    """Whether *columns* equal one position across *arrays*: a tuple `IN` of any size
+    in one bind per column, as `uuid_array` is for a single column."""
+    return sa.tuple_(*columns).in_(
+        sa.select(*(sa.func.unnest(array) for array in arrays))
+    )
 
 
 def created_at() -> Mapped[datetime]:
