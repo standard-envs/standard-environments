@@ -139,3 +139,11 @@ reason; stale bases cannot overwrite a newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
+
+## Contribution interface
+
+Comment and suggestion forms retain newer text when an earlier request completes and
+keep an unfinished comment when its passage changes. Pointer and keyboard selection use
+single-block anchors; a cross-block highlight clears the previous anchor. Suggestions
+are fetched and rendered only while their discussion is open. Operator feedback reports
+draft-list errors instead of presenting a failed request as an empty queue.

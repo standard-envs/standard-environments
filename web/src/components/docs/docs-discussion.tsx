@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, MessageSquare } from "lucide-react";
 
@@ -17,17 +17,21 @@ function CommentForm({ page, anchor, parentId, revisionId, onDone }: {
   page: DocsPage; anchor?: DocsAnchor; parentId?: string; revisionId?: string; onDone?: () => void;
 }) {
   const [body, setBody] = useState("");
+  const bodyRef = useRef(body);
   const client = useQueryClient();
   const submit = useMutation({
-    mutationFn: /** Submit the discussion mutation. */ () => docsDiscussionMutation(`/pages/${page.id}/comments`, {
-      revision_id: revisionId ?? page.revision_id, ...anchor, body: body.trim(), ...(parentId ? { parent_id: parentId } : {}),
+    mutationFn: /** Submit the captured discussion draft. */ (submitted: { body: string; anchor?: DocsAnchor; revision: string }) => docsDiscussionMutation(`/pages/${page.id}/comments`, {
+      revision_id: submitted.revision, ...submitted.anchor, body: submitted.body.trim(), ...(parentId ? { parent_id: parentId } : {}),
     }),
-    onSuccess: /** Update discussion after the request succeeds. */ async () => { setBody(""); onDone?.(); await client.invalidateQueries({ queryKey: ["docs", "comments"] }); },
+    onSuccess: /** Clear only the text actually submitted, retaining newer edits. */ async (_, submitted) => {
+      if (bodyRef.current === submitted.body) { bodyRef.current = ""; setBody(""); onDone?.(); }
+      await client.invalidateQueries({ queryKey: ["docs", "comments"] });
+    },
   });
-  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); submit.mutate(); }}>
+  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); submit.mutate({ body, anchor, revision: revisionId ?? page.revision_id }); }}>
     {anchor?.quote && <blockquote className="border-l-2 border-accent pl-3 text-xs text-muted">{anchor.quote}</blockquote>}
     <label className="block text-sm">{parentId ? "Reply" : anchor?.block_id ? "Comment on selected section" : "Comment on this page"}
-      <textarea className={`${field} mt-1`} value={body} rows={3} onChange={/** Update the comment text. */ (event) => setBody(event.target.value)} required />
+      <textarea className={`${field} mt-1`} value={body} rows={3} onChange={/** Update the comment text. */ (event) => { bodyRef.current = event.target.value; setBody(event.target.value); }} required />
     </label>
     {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
     <Button type="submit" disabled={!body.trim() || submit.isPending}>{submit.isPending ? "Posting…" : parentId ? "Post reply" : "Post comment"}</Button>
@@ -98,7 +102,7 @@ export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, chi
     </button>
     <div id={`docs-discussion-${page.id}`} hidden={!expanded} className="mt-4 space-y-4">
     <p className="text-xs text-muted">Select a section or highlight text to anchor your comment. Contributions are visible to verified users.</p>
-    <CommentForm key={`${page.revision_id}:${anchor?.block_id ?? ""}:${anchor?.quote ?? ""}`} page={page} anchor={anchor} />
+    <CommentForm page={page} anchor={anchor} />
     {comments.isPending && <p className="text-sm text-muted">Loading discussion…</p>}
     {comments.error && <p role="alert" className="text-sm text-err">{comments.error.message}</p>}
     {rows.filter(/** Keep roots and replies whose parent is not loaded. */ (row) => !row.parent_id || !ids.has(row.parent_id)).map(thread)}

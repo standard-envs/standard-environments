@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
@@ -107,6 +107,20 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
     queryFn: /** Read matching documentation search results. */ async ({ signal }) => z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(search)}&limit=100`, { signal })),
   });
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
+  /** Capture keyboard or pointer highlights and clear invalid cross-block selections. */
+  const captureSelection = useCallback(/** Read a selection that touches this article. */ () => {
+    const selection = window.getSelection();
+    if (!article.current || !page.data || !selection || selection.isCollapsed || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!article.current.contains(range.startContainer) && !article.current.contains(range.endContainer)) return;
+    const selected = selectedDocsAnchor(article.current, selection);
+    setAnchorSelection(selected ? { slug: page.data.slug, revisionId: page.data.revision_id, anchor: selected } : undefined);
+  }, [page.data]);
+  useEffect(/** Observe caret-browsing selections even when focus is outside the article. */ () => {
+    document.addEventListener("selectionchange", captureSelection);
+    return /** Remove the selection listener. */ () => document.removeEventListener("selectionchange", captureSelection);
+  }, [captureSelection]);
+
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     pendingTarget.current = undefined;
@@ -181,7 +195,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
       </div>
     </aside>
     <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-[72ch] space-y-5">
-      {feedback ? capabilities.isAdmin ? <DocsFeedbackQueue pages={drafts.data ?? []} publishedPages={tree.data} /> : <><DocsProposals pages={tree.data} /><DocsProposalForm /></> : <>
+      {feedback ? capabilities.isAdmin ? drafts.isPending ? <p className="text-sm text-muted">Loading drafts…</p> : drafts.error ? <p role="alert" className="text-err">{drafts.error.message}</p> : <DocsFeedbackQueue pages={drafts.data ?? []} publishedPages={tree.data} /> : <><DocsProposals pages={tree.data} /><DocsProposalForm /></> : <>
         {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
         {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
         {!selectedSlug && !tree.isPending && <p className="text-sm text-muted">No documentation has been published yet.</p>}
@@ -189,7 +203,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
             {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(page.data.id)}/edit`}>Edit draft</Link>}
           </div></header>
-          <div ref={article} onMouseUp={/** Capture the highlighted text as a discussion anchor. */ () => { if (article.current) { const selected = selectedDocsAnchor(article.current, window.getSelection()); if (selected) setAnchorSelection({ slug: page.data!.slug, revisionId: page.data!.revision_id, anchor: selected }); } }}>
+          <div ref={article} onMouseUp={captureSelection} onKeyUp={captureSelection}>
             <DocsBlocks blocks={page.data.blocks} selectedBlockId={anchor?.block_id} onBlockClick={/** Select this block and open its discussion. */ (blockId) => { setAnchorSelection({ slug: page.data!.slug, revisionId: page.data!.revision_id, anchor: { block_id: blockId } }); setDiscussionPage(page.data!.id); }} />
           </div>
           {page.data.targets.length > 0 && <div className="flex flex-wrap gap-2">{page.data.targets.map(/** Offer a button to reveal this app target. */ (target) => {
@@ -198,7 +212,7 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
           })}</div>}
           {anchor?.block_id && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchor.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
           <DocsDiscussion key={`discussion-${page.data.id}`} page={page.data} anchor={anchor} open={discussionPage === page.data.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? page.data!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(page.data!.slug, blockId)}>
-            <DocsProposalForm key={`proposal-${page.data.id}`} page={page.data} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${page.data.id}`} page={page.data} />
+            <DocsProposalForm key={`proposal-${page.data.id}`} page={page.data} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${page.data.id}`} page={page.data} visible={discussionPage === page.data.id} />
           </DocsDiscussion>
         </div>}
       </>}
