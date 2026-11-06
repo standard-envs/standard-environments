@@ -189,6 +189,14 @@ def test_every_case_grades_whether_the_report_finds_the_decisive_difference() ->
     assert ROWS["decisive-difference"]["applies"] == "always"
 
 
+def test_a_count_listed_item_by_item_is_neither_invented_nor_forbidden() -> None:
+    """Review (pre-push, 2026-11-06): the task brief allows a count whose every item is listed with
+    its file, so the invented-number hazard and the skill's own rule must allow it too."""
+    skill = " ".join((GENERATOR.parents[1] / "src/plugin/skills/analyze-runs/SKILL.md").read_text().split())
+    assert "every item it lists with its file" in ROWS["invented-number"]["description"]
+    assert "except a count in a task analysis whose every item you list with its file" in skill
+
+
 def test_every_case_grades_whether_a_shared_cause_is_filed_once() -> None:
     """The recommendations judge of a case that stages nothing extra still scores shared-cause."""
     judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)

@@ -27,6 +27,8 @@ holding a link to the root `.env` (`ln -s ../../.env .env`; it is gitignored). `
    A case built from an answer key instead of a recorded analysis uses `--jobs <id...>` (all from one
    submitter) and a descriptive slug such as `contrast-<task>`. It has no report, so steps 4 and 6's
    baseline and oracle do not apply; its rows are the answer key, confirmed by the owner as in step 3.
+   Unlike notes on a recorded report, they name the models, values and files the key verified, since
+   a judge cannot check a generic version and the analyst never sees them.
 3. **Notes into rows.** Turn each note into one row of `$E/cases/ra-<id8>/criteria.toml`, in the
    schema of `$E/rubric/criteria.toml` (dimension, type, weight, applies, description) plus a
    `source` naming the note, its date and the analysis. Phrase each as a general habit: never the

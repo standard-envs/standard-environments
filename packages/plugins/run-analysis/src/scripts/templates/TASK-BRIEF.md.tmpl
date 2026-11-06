@@ -160,11 +160,11 @@ to check against the files, and the platform's own label is sometimes wrong.
 2. Read each attempt's transcript outline, named in the facts as `transcript.outline`: every
    step of the run in a line or two.
 3. Open raw files only where the outline is not enough, using the paths in the facts. It is
-   never enough when rewards differ or an attempt scored zero: then open the grader's own output
-   in each `verifier/` folder (one per step in a multi-step trial), and the transcript where each
-   missed check should have been met, for every lower attempt and at least one higher one. A
-   stored score, status, exception or error code is a lead to check, never the cause. For a
-   large transcript, search it or read a range of it. An in-app run stages only what the
+   never enough for an attempt that scored below full reward: open the grader's own output in
+   each `verifier/` folder (one per step in a multi-step trial), and the transcript where each
+   missed check should have been met, for every such attempt and for one higher attempt when the
+   entry has one. A stored score, status, exception or error code is a lead to check, never the
+   cause. For a large transcript, search it or read a range of it. An in-app run stages only what the
    platform records; `unrecorded_files` counts the rest, such as the workspace, so a file
    missing from `raw/` is not evidence the agent never wrote it.
 4. An attempt with no trial has no files. Its facts carry the job's failure reason and error text.
