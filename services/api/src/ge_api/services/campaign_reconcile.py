@@ -32,7 +32,7 @@ from ge_api.services.campaign_cells import (
     recount_campaigns,
 )
 from ge_api.services.dataset_groups import publish_campaign_group
-from ge_api.services.visibility import public_task_trial_clause
+from ge_api.services.visibility import signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
                 graded.finished_at.label("graded_at"),
                 graded.evaluation_config_digest.label("graded_digest"),
                 held.evaluation_config_digest.label("held_digest"),
-                public_task_trial_clause().label("graded_public"),
+                signed_in_trial_clause().label("graded_readable"),
             )
             .outerjoin(held, held.trial_id == CampaignTask.trial_id)
             .outerjoin(

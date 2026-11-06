@@ -28,7 +28,7 @@ export const CONVERT_NOTE =
 
 /** Why a round planned on platform funding cannot become a campaign. */
 export const CONVERT_OWN_ROUTE =
-  "A campaign runs on your own API key or sign-in, and you have none for this round's provider. Add one in Settings to convert it.";
+  "This round ran on platform funding, and a campaign runs only on each pledger's own API key or sign-in, so it cannot become a campaign. Start a campaign from the benchmark instead.";
 
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {

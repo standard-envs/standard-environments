@@ -27,6 +27,7 @@ from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
     public_benchmark,
+    public_member,
     shared_task,
 )
 from ge_api.services.task_access import (
@@ -237,6 +238,18 @@ def ran_a_draft(job_id: sa.ColumnExpressionArgument[UUID | None]) -> sa.Exists:
 def public_task_trial_clause() -> sa.ColumnElement[bool]:
     """THE public-task set (benchmark, or listed+accepted) for Trial rows;
     shared so trials/traces/runs cannot drift apart again (PR 102)."""
+    return _trial_on(public_task_clause())
+
+
+def signed_in_trial_clause() -> sa.ColumnElement[bool]:
+    """A Trial every signed-in user may read: on a public task or a published
+    benchmark's member (`public_member`), with the same evidence and review checks."""
+    return _trial_on(sa.or_(public_task_clause(), public_member(Task.task_id)))
+
+
+def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
+    """A Trial on a task meeting *task_clause*, with no private evidence, no draft run
+    and no version awaiting security review."""
     return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
@@ -251,7 +264,7 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
                 Skill2EnvTaskOrigin.security_approved_at.is_(None),
             )
             .correlate(Trial),
-            public_task_clause(),
+            task_clause,
         )
     )
 

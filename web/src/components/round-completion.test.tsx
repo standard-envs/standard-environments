@@ -505,6 +505,8 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
 
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(within(confirm).getByRole("alert")).toHaveTextContent(CONVERT_OWN_ROUTE);
+    // The plan replays the round's own route, so a key added in Settings changes nothing.
+    expect(within(confirm).getByRole("alert")).not.toHaveTextContent(/Settings/);
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
   });
 

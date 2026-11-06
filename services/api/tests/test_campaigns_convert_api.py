@@ -48,6 +48,7 @@ from ge_api.services.campaign_reconcile import (
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
 
 LIBRARY_ROUND = {"kind": "dataset", "config_digest": ROUND_DIGEST}
 
@@ -548,6 +549,74 @@ async def test_a_carried_tile_does_not_follow_a_regrade_on_an_unreviewed_success
     tile = await _carried(session, campaign_id, scored_task)
     assert tile.trial_id != regraded
     assert tile.state == "open"
+
+
+async def _convert_private_member(client, session, fake_catalogs) -> tuple:
+    """A published benchmark whose scored first member is a private task, converted
+    by another signed-in user who reads it through the publication."""
+    benchmark, tasks, children, _ = await _private_source(
+        client, session, fake_catalogs
+    )
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    member = tasks[0].task_id
+    await session.commit()
+    assert (await session.get(Task, member)).visibility == TaskVisibility.PRIVATE
+    await _publish(client, str(benchmark.benchmark_id))
+    await _own_api_key(client, session, OTHER)
+    url, params = _standard_url(benchmark)
+    run = await _plan_run(client, url, params)
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            1,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            round=_standard_round(params),
+        ),
+        headers=as_user(OTHER),
+    )
+    assert converted.status_code == 202, converted.text
+    return converted.json()["campaign_id"], member, children[0]
+
+
+async def test_a_convert_carries_a_private_member_of_a_published_benchmark(
+    client, session, users, fake_catalogs
+) -> None:
+    """Publishing shares a private member's trials with every signed-in user, so the
+    convert carries its score instead of running the task again."""
+    campaign_id, member, job = await _convert_private_member(
+        client, session, fake_catalogs
+    )
+    scored = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job.job_id)
+    )
+
+    tile = await _carried(session, campaign_id, member)
+    assert (tile.state, tile.trial_id) == ("finished", scored)
+
+
+async def test_a_carried_private_member_follows_its_regrade(
+    client, session, users, fake_catalogs
+) -> None:
+    """A regrade on the same published private member is as readable as the trial it
+    replaces, so the carried tile moves onto it instead of reopening."""
+    campaign_id, member, job = await _convert_private_member(
+        client, session, fake_catalogs
+    )
+    original = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+
+    regrade = await _grading(session, job, original)
+    regrade_job = regrade.job_id
+    regraded = (await _land(session, regrade, reward=0.75, version="0.155.0")).trial_id
+
+    tile = await _carried(session, campaign_id, member)
+    assert (tile.state, tile.trial_id, tile.job_id) == (
+        "finished",
+        regraded,
+        regrade_job,
+    )
 
 
 async def test_a_round_carries_every_scored_task_across_insert_batches(

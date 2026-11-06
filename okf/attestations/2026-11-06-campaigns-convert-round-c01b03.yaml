@@ -103,3 +103,17 @@
   status: pass
   method: "Re-read the carry and carried-regrade sentences against campaigns._carry's public_task_trial_clause filter, campaign_cells.follow_carried's graded_public check, and visibility.campaign_job"
   details: "PR 1547 review round 7: a convert carries, and a carried tile follows, only a trial every signed-in reader may see, since campaign_job opens tile jobs to all."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:17:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carry and carried-regrade privacy sentences against visibility.signed_in_trial_clause and _trial_on, task_access.public_member, campaigns._carry and campaign_cells.follow_carried"
+  details: "PR 1547 review round 8: carried trials and followed regrades must be readable by every signed-in user, which includes a published benchmark's private member (public_member) and excludes a newer version only its reader may see."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:18:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because visibility.py changed. Searched the note for public_task_trial_clause, public task, security review, unapproved and security_approved; read the publication-guard passage (an unapproved generated lineage never becomes public) against visibility._trial_on and task_access.public_member, both of which still exclude an unapproved origin. The rest of the note was not re-read."
+  details: "PR 1547: public_task_trial_clause's body moved into _trial_on unchanged, and signed_in_trial_clause adds a published benchmark's member (public_member) for campaign carries; generated-task review exclusions are unchanged."
