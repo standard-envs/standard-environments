@@ -12,6 +12,7 @@ from scripts.polling_guard.common import Site
 from scripts.polling_guard.shell import (
     docker_shell_sites,
     javascript_template_shell_sites,
+    scan_shell,
     shell_sites,
 )
 
@@ -345,3 +346,75 @@ def test_shell_cli_prints_only_shell_rows_without_mutating_ledger():
     rows = json.loads(result.stdout)
     assert rows and all(row["kind"] == "shell-loop-sleep" for row in rows)
     assert before == policy.POLICY.read_bytes()
+
+
+def test_heredoc_operator_in_multiline_quoted_text_does_not_hide_loop():
+    """Quoted redirection-like text must not consume following shell commands."""
+    source = 'printf "%s\\n" "help\n<<EOF\n"\nwhile :; do sleep 1; done\n'
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_docker_run_heredoc_executes_its_body():
+    """Docker RUN heredoc body is shell code, unlike data passed to cat."""
+    source = "FROM base\nRUN <<EOF\nwhile :; do sleep 1; done\nEOF\n"
+    assert sum(docker_shell_sites("images/example.Dockerfile", source).values()) == 1
+
+
+def test_javascript_help_string_is_not_a_template():
+    """Backticks inside a quoted help string are not template literals."""
+    source = 'const help = "`while :; do sleep 1; done`";'
+    assert not scan_shell("scripts/example.js", source)
+
+
+def test_loop_do_on_next_line_and_sleep_in_condition():
+    """A next-line do preserves the repeated loop condition and body."""
+    source = "while sleep 1\ndo\n echo ok\ndone\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_shell_inventory_routes_supported_source_types(tmp_path):
+    """Inventory routes real indexed Docker, Astro, and extensionless hook files."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name, content in {
+        "images/Dockerfile": "FROM base\nRUN <<EOF\nwhile :; do sleep 1; done\nEOF\n",
+        "web/page.astro": (
+            "<p>`while :; do sleep 1; done`</p>\n"
+            "<script>const cmd = `while :; do sleep 1; done`;</script>"
+        ),
+        ".githooks/pre-push": "#!/bin/sh\nwhile :; do sleep 1; done\n",
+        "scripts/encoded.py": (
+            '# coding: latin-1\n# café\ncommand = "while :; do sleep 1; done"\n'
+        ),
+    }.items():
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content.encode("latin-1" if name.endswith(".py") else "utf-8"))
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert policy.inventory(tmp_path, language="shell") == Counter(
+        {
+            Site("images/Dockerfile", "<shell>", "shell-loop-sleep"): 1,
+            Site("web/page.astro", "<embedded-shell>", "shell-loop-sleep"): 1,
+            Site(".githooks/pre-push", "<shell>", "shell-loop-sleep"): 1,
+            Site("scripts/encoded.py", "<module>", "shell-loop-sleep"): 1,
+        }
+    )
+
+
+def test_next_line_do_body_was_already_scanned():
+    """A standalone do opens loop scope for the following body."""
+    source = "while ready\ndo\n sleep 1\ndone\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_yaml_outside_quote_does_not_hide_command_block():
+    """Apostrophes in YAML metadata cannot quote the next shell command."""
+    source = (
+        "name: A runner's test\nsteps:\n  - run: |\n      while :; do sleep 1; done\n"
+    )
+    assert sum(shell_sites(".github/workflows/example.yml", source).values()) == 1
+
+
+def test_docker_heredoc_data_is_not_a_run_script():
+    """A RUN command feeding cat keeps its heredoc body as data."""
+    source = "FROM base\nRUN cat <<EOF\nRUN while :; do sleep 1; done\nEOF\n"
+    assert not docker_shell_sites("images/example.Dockerfile", source)

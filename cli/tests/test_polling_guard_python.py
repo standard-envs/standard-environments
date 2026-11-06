@@ -615,3 +615,33 @@ def test_embedded_shell_literals_are_collected_but_not_scanned():
     result = scan_python("services/api/src/example.py", source)
     assert result.sites == Counter()
     assert result.shell_literals == (("launch", "while true; do sleep 5; done"),)
+
+
+@pytest.mark.parametrize(
+    "method, call, count",
+    [("self", "self.poll()", 1), ("cls", "cls.poll()", 1), ("self", "other.poll()", 0)],
+)
+def test_direct_recursive_method_waits(method, call, count):
+    """Count direct method recursion while ignoring another instance's call."""
+    source = f"class Watch:\n def poll({method}):\n  time.sleep(1)\n  {call}\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
+def test_annotated_assignment_replaces_timing_alias():
+    """A runtime annotated assignment changes a deferred function's binding."""
+    source = (
+        "from time import sleep as pause\n"
+        "pause: object = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_conditional_reassignment_keeps_possible_timing_alias():
+    """A conditional replacement cannot erase the unmodified import path."""
+    source = (
+        "from time import sleep as pause\n"
+        "if disabled:\n pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
