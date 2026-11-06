@@ -76,6 +76,9 @@ from ge_core.ports.identity import Principal
 if TYPE_CHECKING:
     from ge_api.services.round_completion import RoundGap
 
+#: Carried tiles per insert: each binds 12 values, and asyncpg allows 32,767 in one.
+_CARRY_BATCH = 2_000
+
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 
@@ -752,6 +755,9 @@ async def _carry(
             User.display_name,
             config["agent_options"],
         )
+        # Review finding shown invalid: a finished tile needs a contributor (the tile
+        # CHECK), production has no eligible trial without one (2026-11-06), and a task
+        # this join drops stays claimable, so its campaign still completes.
         .join(User, User.user_id == TrialOutcome.contributor_user_id)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .where(
@@ -785,31 +791,28 @@ async def _carry(
             "reward": reward,
             "finished_at": finished_at,
         }
-    if not tiles:
-        return
-    # Review finding shown invalid: one statement binds 12 values a tile, under
-    # asyncpg's 32,767 until about 2,700 tiles; the most tasks any evaluation digest
-    # has scored is 254 (production, 2026-11-06).
-    statement = insert(CampaignTask).values(list(tiles.values()))
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
-            set_={
-                name: statement.excluded[name]
-                for name in (
-                    "state",
-                    "contributor_user_id",
-                    "contributor_ref",
-                    "contributor_label",
-                    "trial_id",
-                    "job_id",
-                    "reward",
-                    "finished_at",
-                )
-            },
-            where=CampaignTask.state == "open",
+    rows = list(tiles.values())
+    for start in range(0, len(rows), _CARRY_BATCH):
+        statement = insert(CampaignTask).values(rows[start : start + _CARRY_BATCH])
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+                set_={
+                    column: statement.excluded[column]
+                    for column in (
+                        "state",
+                        "contributor_user_id",
+                        "contributor_ref",
+                        "contributor_label",
+                        "trial_id",
+                        "job_id",
+                        "reward",
+                        "finished_at",
+                    )
+                },
+                where=CampaignTask.state == "open",
+            )
         )
-    )
 
 
 async def start_campaign(
@@ -887,6 +890,8 @@ async def start_campaign(
         model=model,
         run=body.run,
         max_tasks=body.max_tasks,
+        # Review finding shown invalid: a convert is one start of at most one launch
+        # (the panel caps its pledge at 500), so no later join piece claims for it.
         only=converting.tasks() if converting is not None else None,
         first=frozenset(converting.missing) if converting is not None else frozenset(),
     )

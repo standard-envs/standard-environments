@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
+from ge_api.services import campaigns
 from ge_api.services.campaign_reconcile import ABANDONED_AFTER, _free_abandoned
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.testing import as_user
@@ -307,6 +308,67 @@ async def test_a_carried_tile_follows_a_regrade_of_its_trial(
         regraded,
         regrade_job,
         0.75,
+    )
+
+
+async def test_a_carried_tile_reopens_when_a_regrade_stops_counting(
+    client, session, users, fake_catalogs
+) -> None:
+    """A regrade the round no longer counts takes its task out of the round, so the
+    carried tile reopens for a pledge instead of keeping the old score."""
+    converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    scored_task, scored_job = children[0].task_id, children[0]
+    original = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == scored_job.job_id)
+    )
+
+    regrade = await _grading(session, scored_job, original)
+    await _land(session, regrade, reward=0.75, version="0.155.0", configured=False)
+
+    [carried] = [
+        tile
+        for tile in await _cells(session, converted.json()["campaign_id"])
+        if tile.task_id == scored_task
+    ]
+    assert (carried.state, carried.trial_id, carried.contributor_user_id) == (
+        "open",
+        None,
+        None,
+    )
+
+
+async def test_a_round_carries_every_scored_task_across_insert_batches(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Carried tiles go up in batches under the bind limit, so a round with more
+    scored tasks than one batch still carries each of them."""
+    monkeypatch.setattr(campaigns, "_CARRY_BATCH", 1)
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    first, second, missing = (child.task_id for child in children)
+    await _score(session, children[1], harness_version="0.155.0")
+    await session.commit()
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(dataset_id))
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 2, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    states = {
+        tile.task_id: tile.state
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    assert (states[first], states[second], states[missing]) == (
+        "finished",
+        "finished",
+        "claimed",
     )
 
 

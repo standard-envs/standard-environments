@@ -144,7 +144,7 @@ describe("launchCampaignRange", () => {
     expect(join).not.toHaveProperty("run_immediately");
   });
 
-  it("converts a round on the start piece, posting the round's own run unchanged", async () => {
+  it("converts a round on the start piece, posting the round's own run unchanged", /** Only the start names the round; the run goes up as the plan built it. */ async () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
     const wire = { agents: ["codex"], gateway: "litellm", credential_id: "cred-1", max_concurrency: 4 };
@@ -170,7 +170,7 @@ describe("launchCampaignRange", () => {
     expect(join).not.toHaveProperty("round");
   });
 
-  it("names a Standard row's round by its row, group and partition", async () => {
+  it("names a Standard row's round by its row, group and partition", /** The identity the round panel sends for a Community row. */ async () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
 
@@ -191,7 +191,7 @@ describe("launchCampaignRange", () => {
     });
   });
 
-  it("names the campaign that holds a round a start would convert", async () => {
+  it("names the campaign that holds a round a start would convert", /** A held 409 keeps its reason and the campaign the panel links to. */ async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(
       { detail: { reason: "a campaign already holds some of this round's tasks; join it instead", campaign_id: CAMPAIGN } },
       { status: 409 },
