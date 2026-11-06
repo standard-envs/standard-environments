@@ -427,6 +427,8 @@ async def test_a_stored_stockout_ages_out_with_no_write(client, session, users) 
     await drain_group_asks(session)
     row = await _row(session, group_id)
     assert "expires_in_seconds" not in row.summary["stockout"]
+    # A Zero reader has no server constant, so the row carries the life it ages marks by.
+    assert row.summary["stockout"]["ttl_seconds"] == STOCKOUT_TTL_SECONDS
     now = datetime.now(UTC)
 
     fresh = summaries._stored_read(group_id, row, now)

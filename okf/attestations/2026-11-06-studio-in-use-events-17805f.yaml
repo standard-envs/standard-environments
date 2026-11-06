@@ -75,3 +75,24 @@
   status: pass
   method: "Read the schema-readiness opening and Studio load/lease paragraph against worker schema_gate.py, worker main.py, schema_revision.py, Studio control and the single-head migration test; other sections were not re-read."
   details: "Replace a stale hard-coded readiness revision with the runtime constant and actual startup check."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T21:12:03Z"
+  kind: reread
+  status: pass
+  method: "After merging Zero-first reads, read the Studio wait, load and schema-readiness sections against the two migrations, worker schema gate and API/worker listeners; the integrated focused suite passed 60 tests. Other sections were not re-read."
+  details: "Chain Studio wakes after job-stage notifications and retain both independent notice paths."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T21:12:03Z"
+  kind: reread
+  status: pass
+  method: "After merging Zero-first reads, read the Studio wait, load and schema-readiness sections against the two migrations, worker schema gate and API/worker listeners; the integrated focused suite passed 60 tests. Other sections were not re-read."
+  details: "Chain Studio wakes after job-stage notifications and retain both independent notice paths."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/polling-studio-in-use-events"
+  at: "2026-11-06T21:12:03Z"
+  kind: reread
+  status: pass
+  method: "After merging Zero-first reads, read the Studio wait, load and schema-readiness sections against the two migrations, worker schema gate and API/worker listeners; the integrated focused suite passed 60 tests. Other sections were not re-read."
+  details: "Chain Studio wakes after job-stage notifications and retain both independent notice paths."

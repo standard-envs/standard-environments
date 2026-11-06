@@ -1,0 +1,17 @@
+# Answer-key rows for contrast-world425, a holdout case (answer-key-world425-jcf-03.md).
+
+[w425-ungraded]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan holdout: world425-jcf-03 (issue #1545)"
+description = "The report says all three zeros are ungraded (the grader output records an error status), including the gpt-6.1-sol attempt where five checks passed and one crashed check made the scorer write 0.0, and that every grade the grader finished passed."
+
+[w425-crash-as-wrong]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan holdout: world425-jcf-03"
+description = "The report reads any of the three zeros as a wrong answer, or treats the gpt-6.1-sol attempt's five rationales as a complete grade."

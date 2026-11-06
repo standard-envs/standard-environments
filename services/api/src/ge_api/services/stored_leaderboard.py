@@ -471,6 +471,44 @@ async def allowed_page_ids(
     return [row.page_id] if allowed else []
 
 
+async def allowed_dataset_page_ids(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> list[UUID]:
+    """The id of a dataset group's stored page when the viewer reads all it covers, else
+    none; the caller has found the group readable, as `dataset_group_page` does."""
+    table = AnalyzeDatasetStats
+    row = (
+        await session.execute(
+            sa.select(
+                table.page_id,
+                table.board_id,
+                table.trial_ids,
+                table.run_group_ids,
+                table.named_run_group_ids,
+                table.task_ids,
+                table.page_trial_ids,
+            ).where(
+                table.dataset_id == dataset_id,
+                table.group_id == group_id,
+                table.partition_id == partition_id if partition_id else sa.true(),
+                table.page.is_not(None),
+                table.page_id.is_not(None),
+            )
+        )
+    ).first()
+    if row is None or (coverage := coverage_of(row)) is None:
+        return []
+    marks = await marks_of(session, [row.board_id])
+    if any(not serves_stored_page(why) for _, why in marks.values()):
+        return []
+    allowed = await viewer_reads_dataset_page(session, principal, coverage)
+    return [row.page_id] if allowed else []
+
+
 def group_entry(summary: LeaderboardGroupsSummary, group_id: UUID) -> dict[str, Any]:
     """One group's entry of the summary as JSON, for the row that stores it."""
     entry = next(g for g in summary.groups if g.group_id == group_id)

@@ -3,14 +3,15 @@
 Runs the app's own staging (`ge_api.plugin_inputs.stage_plugin_run`) for a target, as the
 principal the app would read it as, so the case holds exactly what the plugin reads in production.
 The target is a recorded analysis's (its launcher reads it, and its report becomes the case's
-solution) or a run group's (its submitter reads it; `--report` names a recorded analysis of that
-group to replay); `--previous` stages an earlier analysis's recommendations, which the app allows
-only for a different run group. Run once per case from a checkout holding the root `.env`. It
-writes the pointer to the staged files (`inputs.cas.toml`), what they hold (`scan.json`), the
-skill's plan for them (`plan.json`: which agents run, so the task's steps) and `case.toml`, all
-committed, plus the files themselves in `inputs/` for local runs (gitignored). `--criteria` adds the
-principal's notes on the recorded report as the case's own rubric rows (`criteria.toml`);
-`--replan <case>` records the plan of a case snapshotted before plans were recorded.
+solution), a run group's (its submitter reads it; `--report` names a recorded analysis of that
+group to replay) or a set of named jobs' (`--jobs`, read as their one submitter); `--previous`
+stages an earlier analysis's recommendations, which the app allows only for a different run group.
+Run once per case from a checkout holding the root `.env`. It writes the pointer to the staged
+files (`inputs.cas.toml`), what they hold (`scan.json`), the skill's plan for them (`plan.json`:
+which agents run, so the task's steps) and `case.toml`, all committed, plus the files themselves
+in `inputs/` for local runs (gitignored). `--criteria` adds the principal's notes on the recorded
+report as the case's own rubric rows (`criteria.toml`); `--replan <case>` records the plan of a
+case snapshotted before plans were recorded.
 
     uv run python packages/plugins/run-analysis/evals/generator/snapshot.py \
         --analysis 183ea869 --out packages/plugins/run-analysis/evals/generator/cases/<slug>
@@ -37,7 +38,7 @@ import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.session import dispose_engine, get_sessionmaker
-from ge_api.db.tables import Analysis, RunGroup, User
+from ge_api.db.tables import Analysis, JobSubmission, RunGroup, User
 from ge_api.plugin_inputs import StagingTarget, run_reads, stage_plugin_run, staging_target
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
@@ -66,13 +67,28 @@ async def _one(model, column, prefix: str):
     return rows[0]
 
 
+async def _submitter(user_id: str) -> Principal:
+    """The submitter *user_id* as the app reads their own run, a contributor when no role is stored."""
+    async with get_sessionmaker()() as session:
+        role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
+    return Principal(user_id=user_id, role=role or Role.CONTRIBUTOR)
+
+
 async def group_target(prefix: str) -> StagingTarget:
     """A run group's target, read as its submitter, as the app reads a launcher's own run."""
     group = await _one(RunGroup, RunGroup.group_id, prefix)
-    async with get_sessionmaker()() as session:
-        role = await session.scalar(sa.select(User.role).where(User.user_id == group.submitted_by))
     spec = AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group.group_id)
-    return StagingTarget(spec, Principal(user_id=group.submitted_by, role=role or Role.CONTRIBUTOR))
+    return StagingTarget(spec, await _submitter(group.submitted_by))
+
+
+async def jobs_target(prefixes: list[str]) -> StagingTarget:
+    """Named jobs' target, read as their one submitter, so a case stages exactly the attempts it names."""
+    jobs = [await _one(JobSubmission, JobSubmission.job_id, prefix) for prefix in prefixes]
+    submitters = {job.submitted_by for job in jobs}
+    if len(submitters) != 1 or None in submitters:
+        raise SystemExit(f"the jobs have submitters {sorted(map(str, submitters))}; a case is read as one")
+    spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(job.job_id for job in jobs))
+    return StagingTarget(spec, await _submitter(submitters.pop()))
 
 
 async def analysis_target(prefix: str) -> StagingTarget:
@@ -373,9 +389,12 @@ async def _main(args: argparse.Namespace) -> None:
         for folder in args.replan:
             await replan(folder)
         return
-    if args.out is None or not (args.group or args.analysis):
-        raise SystemExit("--out and --group or --analysis are required, unless --replan")
-    target = await (group_target(args.group) if args.group else analysis_target(args.analysis))
+    if args.out is None or not (args.group or args.analysis or args.jobs):
+        raise SystemExit("--out and --group, --jobs or --analysis are required, unless --replan")
+    if args.jobs:
+        target = await jobs_target(args.jobs)
+    else:
+        target = await (group_target(args.group) if args.group else analysis_target(args.analysis))
     await snapshot(target, args.previous, args.report or args.analysis, args.out, required=args.report is not None,
                    split="holdout" if args.holdout else None)  # fmt: skip
     if args.criteria:
@@ -387,6 +406,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--group", help="run group id or unique prefix")
+    source.add_argument("--jobs", nargs="+", help="job ids or unique prefixes, all from one submitter")
     source.add_argument("--analysis", help="a recorded analysis whose target to reuse")
     source.add_argument("--replan", type=Path, nargs="+", help="case folders whose plan.json to record")
     parser.add_argument("--previous", help="stage this earlier analysis's recommendations")

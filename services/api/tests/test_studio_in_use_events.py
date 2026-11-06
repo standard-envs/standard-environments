@@ -49,7 +49,19 @@ async def test_studio_wake_migration_round_trips(engine):
             for table in ("job_submissions", "job_gateway_routes", "endpoint_models")
             for trigger in ("studio_in_use_write", "studio_in_use_update")
         }
+        stage_trigger = sa.text(
+            "SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t "
+            "JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE c.relname = 'job_submissions' "
+            "AND t.tgname = 'live_job_stage_update' AND NOT t.tgisinternal"
+        )
+        stage_function = sa.text(
+            "SELECT pg_get_functiondef(to_regprocedure('live_job_stage()'))"
+        )
         with Operations.context(MigrationContext.configure(connection)):
+            trigger_before = connection.scalar(stage_trigger)
+            function_before = connection.scalar(stage_function)
+            assert trigger_before and function_before
             assert set(connection.execute(query).all()) == expected
             migration.downgrade()
             assert not connection.execute(query).all()
@@ -59,8 +71,12 @@ async def test_studio_wake_migration_round_trips(engine):
             assert connection.scalar(
                 sa.text("SELECT to_regprocedure('studio_in_use_model()') IS NULL")
             )
+            assert connection.scalar(stage_trigger) == trigger_before
+            assert connection.scalar(stage_function) == function_before
             migration.upgrade()
             assert set(connection.execute(query).all()) == expected
+            assert connection.scalar(stage_trigger) == trigger_before
+            assert connection.scalar(stage_function) == function_before
 
     async with engine.connect() as connection:
         transaction = await connection.begin()
@@ -100,6 +116,52 @@ async def _sent_messages(session, heard):
 async def _sent(session, heard):
     """Return the distinct Studio subjects delivered before the marker."""
     return set(await _sent_messages(session, heard))
+
+
+async def test_stage_and_studio_notifications_remain_distinct(engine):
+    """Status wakes Studio; stage-field changes retain their own job notice."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user, job_id = f"studio-stage-{uuid4()}", uuid4()
+    async with factory.begin() as session:
+        session.add(User(user_id=user, role=Role.CONTRIBUTOR))
+        await session.flush()
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                submitted_by=user,
+                harbor_job_config={},
+            )
+        )
+    async with _heard(engine) as heard, factory() as session:
+
+        async def commit_and_receive():
+            """Collect the commit's notifications through a trailing marker."""
+            marker = str(uuid4())
+            await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, marker)))
+            await session.commit()
+            messages = []
+            while (subject := await asyncio.wait_for(heard.get(), 5)) != marker:
+                messages.append(subject)
+            return messages
+
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(status=RunStatus.RUNNING)
+        )
+        messages = await commit_and_receive()
+        assert "studio-in-use:jobs" in messages
+        assert f"job_stage:{job_id}" not in messages
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(wait_reason="capacity")
+        )
+        messages = await commit_and_receive()
+        assert f"job_stage:{job_id}" in messages
+        assert "studio-in-use:jobs" not in messages
 
 
 async def test_job_and_route_writes_wake_the_shared_subject(engine):
