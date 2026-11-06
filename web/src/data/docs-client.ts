@@ -19,12 +19,12 @@ export interface DocsBlock {
   children?: DocsBlock[];
 }
 
-const inlineSchema: z.ZodType<DocsInline> = z.lazy(() => z.object({
+const inlineSchema: z.ZodType<DocsInline> = z.lazy(/** Resolve recursive inline children. */ () => z.object({
   type: z.string(), text: z.string().optional(), href: z.string().optional(),
   styles: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   content: z.array(inlineSchema).optional(),
 }));
-export const docsBlockSchema: z.ZodType<DocsBlock> = z.lazy(() => z.object({
+export const docsBlockSchema: z.ZodType<DocsBlock> = z.lazy(/** Resolve recursive child blocks. */ () => z.object({
   id: z.string().min(1), type: z.string().min(1), props: z.record(z.string(), z.unknown()).optional(),
   content: z.union([z.array(inlineSchema), z.object({ type: z.string(), columnWidths: z.array(z.number().nullable()).optional(), headerRows: z.number().optional(), headerCols: z.number().optional(), rows: z.array(z.object({ cells: z.array(z.union([z.array(inlineSchema), z.object({ type: z.string().optional(), content: z.array(inlineSchema), props: z.record(z.string(), z.unknown()).optional() })])) })) })]).optional(),
   children: z.array(docsBlockSchema).optional(),
@@ -46,7 +46,7 @@ export type DocsRevision = z.infer<typeof revisionSchema>;
 /** Send one authenticated documentation request through the existing API bridge. */
 export async function docsRequest(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}/docs${path}`, init);
-  const payload: unknown = await response.json().catch(() => null);
+  const payload: unknown = await response.json().catch(/** Treat a non-JSON error body as absent. */ () => null);
   if (!response.ok) {
     const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
     throw new ApiRequestError(typeof detail === "string" ? detail : `Documentation request failed (${response.status}).`, response.status);
@@ -110,6 +110,8 @@ export async function uploadDocsImage(file: File): Promise<string> {
 /** Produce stable query keys shared by documentation readers and editors. */
 export const docsKeys = {
   all: ["docs"] as const,
+  /** Key a single guide by slug and audience. */
   page: (slug: string, view: DocsView = "published") => ["docs", "page", slug, view] as const,
+  /** Key the hierarchy by audience. */
   pages: (view: DocsView = "published") => ["docs", "pages", view] as const,
 };

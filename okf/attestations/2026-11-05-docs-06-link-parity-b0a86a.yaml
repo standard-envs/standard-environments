@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-renderer-parity"
+  at: "2026-11-05T23:52:20Z"
+  kind: reread
+  status: pass
+  method: "Read the link rule against the renderer, the 2df395faf API link validator, and failing-before/after preview link tests. Reviewed added function comments with ce-noslop; other note sections were not reread."

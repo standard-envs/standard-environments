@@ -27,14 +27,24 @@ def normalized(text: str | None) -> str:
     return " ".join((text or "").split())
 
 
-def comment_out(comment: DocComment, current: DocRevision) -> dict[str, Any]:
+def comment_out(
+    comment: DocComment, current: DocRevision, blocks: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Keep changed or removed anchors explicitly attached to their earlier text."""
-    blocks = block_map(json.loads(current.blocks))
-    same = (
-        comment.block_id is None
-        or comment.block_id in blocks
-        and normalized(blocks[comment.block_id]) == normalized(comment.original_text)
-    )
+    if comment.block_id is None:
+        same = True
+    else:
+        if blocks is None:
+            blocks = block_map(json.loads(current.blocks))
+        text = blocks.get(comment.block_id)
+        same = text is not None and normalized(text) == normalized(
+            comment.original_text
+        )
+        if same and text is not None and comment.start is not None:
+            same = (
+                comment.end is not None
+                and text[comment.start : comment.end] == comment.quote
+            )
     return {
         "id": comment.id,
         "page_id": comment.page_id,
@@ -96,7 +106,15 @@ async def comments(
         .limit(limit)
         .offset(offset)
     )
-    return envelope([comment_out(c, r) for c, r in rows], total, limit, offset)
+    blocks_by_revision: dict[UUID, dict[str, str]] = {}
+    items = []
+    for comment, revision in rows:
+        if comment.block_id is not None and revision.id not in blocks_by_revision:
+            blocks_by_revision[revision.id] = block_map(json.loads(revision.blocks))
+        items.append(
+            comment_out(comment, revision, blocks_by_revision.get(revision.id))
+        )
+    return envelope(items, total, limit, offset)
 
 
 async def revision_for_collaboration(
@@ -121,6 +139,7 @@ async def add_comment(
 ) -> dict[str, Any]:
     """Create a thread or a reply with validated revision and original-text anchors."""
     await write_lock(session)
+    parent = None
     if body.parent_id:
         await page_revision(
             session, page_id, "draft" if principal.is_admin else "published"
@@ -140,14 +159,7 @@ async def add_comment(
     values = body.model_dump()
     if not body.body.strip():
         raise HTTPException(422, "comment body cannot be empty")
-    if body.parent_id:
-        # The first lookup retains parent, so the identity map serves this get without
-        # another SELECT, as test_reply_parent_lookup_uses_identity_map measures.
-        parent = await session.get(DocComment, body.parent_id)
-        if parent is None or parent.page_id != page_id or parent.parent_id is not None:
-            raise HTTPException(
-                422, "replies must belong to a root thread on this page"
-            )
+    if parent is not None:
         if parent.revision_id != body.revision_id:
             raise HTTPException(409, "reply must retain its thread's original revision")
         public = parent.public

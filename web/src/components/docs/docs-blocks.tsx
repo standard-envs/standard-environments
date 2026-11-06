@@ -11,14 +11,16 @@ const colors: Record<string, string> = { gray: "#787774", brown: "#9f6b53", red:
 
 /** Admit ordinary web and local links while excluding executable protocols. */
 export function docsSafeHref(value: string): string | undefined {
+  if (/[\\\u0000-\u001f]/.test(value)) return undefined;
   return /^(https?:\/\/|mailto:|\/(?!\/)|#)/i.test(value) ? value : undefined;
 }
 
 /** Render structured inline text without injecting persisted HTML. */
 function inlineContent(items: DocsInline[] = []): ReactNode {
-  return items.map((item, index) => {
+  return items.map(/** Render one persisted inline span. */ (item, index) => {
     if (item.type === "link") {
-      return <a key={index} href={docsSafeHref(item.href ?? "")} className="text-accent underline">{inlineContent(item.content)}</a>;
+      const href = docsSafeHref(item.href ?? "");
+      return href ? <a key={index} href={href} className="text-accent underline">{inlineContent(item.content)}</a> : <Fragment key={index}>{inlineContent(item.content)}</Fragment>;
     }
     let text: ReactNode = item.text ?? "";
     if (item.styles?.code) text = <code className="rounded bg-panel px-1 font-mono text-sm">{text}</code>;
@@ -34,7 +36,7 @@ function inlineContent(items: DocsInline[] = []): ReactNode {
 
 /** Read the stored diagram source without generated rendering labels. */
 function inlineText(items: DocsInline[]): string {
-  return items.map((item) => item.text ?? inlineText(item.content ?? [])).join("");
+  return items.map(/** Collect text from this inline span. */ (item) => item.text ?? inlineText(item.content ?? [])).join("");
 }
 
 /** Accept documentation images only from the authenticated image route. */
@@ -51,13 +53,13 @@ function boundedSpan(value: unknown): number {
 
 /** Preserve BlockNote table geometry, header relationships, and supported cell styles. */
 function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[] | undefined> }) {
-  const widths = content.columnWidths?.map((width) => typeof width === "number" && width > 0 && width <= 4096 ? width : undefined);
+  const widths = content.columnWidths?.map(/** Discard invalid preview widths. */ (width) => typeof width === "number" && width > 0 && width <= 4096 ? width : undefined);
   const occupiedUntil: number[] = [];
-  return <div className="overflow-auto"><table className={`border-collapse text-left ${widths?.some((width) => width !== undefined) ? "" : "w-full"}`}>
-    {widths?.length ? <colgroup>{widths.map((width, index) => <col key={index} style={width === undefined ? undefined : { width }} />)}</colgroup> : null}
-    <tbody>{content.rows.map((row, index) => {
+  return <div className="overflow-auto"><table className={`border-collapse text-left ${widths?.some(/** Detect any explicit column width. */ (width) => width !== undefined) ? "" : "w-full"}`}>
+    {widths?.length ? <colgroup>{widths.map(/** Apply each retained width to its column. */ (width, index) => <col key={index} style={width === undefined ? undefined : { width }} />)}</colgroup> : null}
+    <tbody>{content.rows.map(/** Render a row while tracking spans from previous rows. */ (row, index) => {
       let column = 0;
-      return <tr key={index}>{row.cells.map((cell, cellIndex) => {
+      return <tr key={index}>{row.cells.map(/** Place this cell at its displayed column. */ (cell, cellIndex) => {
       const props = Array.isArray(cell) ? undefined : cell.props;
       while (occupiedUntil[column] > index) column++;
       const cellColumn = column;
@@ -116,7 +118,8 @@ export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "
   const rendered: ReactNode[] = [];
   let listNumber = 0;
   for (const block of blocks) {
-    listNumber = block.type === "numberedListItem" ? Number(block.props?.start ?? listNumber + 1) : 0;
+    const start = block.props?.start;
+    listNumber = block.type === "numberedListItem" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : listNumber + 1 : 0;
     rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} />);
   }
   return <div className="docs-blocks space-y-1 break-words text-sm leading-[1.6]">{rendered}</div>;

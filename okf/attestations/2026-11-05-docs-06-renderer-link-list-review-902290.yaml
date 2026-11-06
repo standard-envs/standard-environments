@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-renderer-review"
+  at: "2026-11-05T23:33:56Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering note against docs-blocks, docs-diagram, API start validation and focused link, numbering, mixed-CSS and cancellation tests. Did not reread backend or other notes. Applied ce-noslop to added prose."

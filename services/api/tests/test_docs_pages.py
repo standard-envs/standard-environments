@@ -458,3 +458,36 @@ async def test_image_file_limit_preserves_exact_eight_mib_boundary(client, users
         files={"file": ("image.png", data + b"\0", "image/png")},
     )
     assert refused.status_code == 413
+
+
+async def test_docs_errors_are_private_and_never_cached(client, users):
+    """Missing documents and pre-parser rejections keep the private cache boundary."""
+    missing = await client.get("/docs/pages/missing", headers=READER)
+    assert missing.status_code == 404
+    assert missing.headers.get("cache-control") == "private, no-store"
+    oversized = await client.post(
+        "/docs/images", headers={**ADMIN, "content-length": "999999999"}, content=b""
+    )
+    assert oversized.status_code == 413
+    assert oversized.headers.get("cache-control") == "private, no-store"
+
+
+async def test_image_access_requires_an_image_block_not_a_digest_mention(client, users):
+    """A digest in text cannot publish an image; a later image block can."""
+    content = io.BytesIO()
+    Image.new("RGB", (2, 2), "blue").save(content, "PNG")
+    response = await client.post(
+        "/docs/images",
+        headers=ADMIN,
+        files={"file": ("image.png", content.getvalue(), "image/png")},
+    )
+    assert response.status_code == 200
+    sha = response.json()["sha256"]
+    path = f"/docs/images/{sha}"
+    text_only = await create(client, slug="mention", blocks=[block(f"Digest {sha}")])
+    await publish(client, text_only)
+    assert (await client.get(path, headers=READER)).status_code == 404
+    actual = await create(client, slug="reference", blocks=[block(), image_block(sha)])
+    await publish(client, actual)
+    visible = await client.get(path, headers=READER)
+    assert visible.status_code == 200 and visible.content == content.getvalue()
