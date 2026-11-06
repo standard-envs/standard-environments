@@ -102,18 +102,20 @@ Page API authorization is covered below; browser behavior belongs to later rollo
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
-envelope. Page titles must contain non-whitespace text and each source reference is at
-most 1,000 characters. Backslashes and protocol-relative links are rejected. Comment
+the creation route slug. A block array is limited to 256,000 UTF-8 bytes in its JSON
+representation. Snapshot metadata is separately bounded: up to 100 targets and 100
+source references, each reference at most 1,000 characters. Documentation JSON request
+bodies are capped at 2 MiB. Page titles must contain non-whitespace text. Backslashes
+and protocol-relative links are rejected. Comment
 selections require a quote with paired, ordered offsets; page, block and inherited reply
 anchors remain valid.
 Selections name a nonempty block and quote; replies supply only their parent anchor.
 Offsets fit the database integer columns; block proposals cannot set page positions, and
 new-page proposals cannot set a target block. Shared block properties are admitted only
 for types in the configured editor schema. Image and divider blocks cannot hide inline
-text; table header counts fit the rectangular grid, and merged cells neither overlap
-nor extend beyond its final row. A row may have no new cells only when earlier rowspans
-cover its full width. The block-depth guard runs before serialized-size measurement.
+text; table header counts and width arrays fit the rectangular grid, and merged cells
+neither overlap nor extend beyond its final row. A row may have no new cells only when
+earlier rowspans cover its full width. The block-depth guard runs before size measurement.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
