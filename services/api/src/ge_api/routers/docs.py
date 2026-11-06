@@ -12,7 +12,6 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import (
     APIRouter,
-    Depends,
     File,
     HTTPException,
     Query,
@@ -22,6 +21,7 @@ from fastapi import (
 )
 from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
+from starlette.types import Receive, Scope, Send
 
 from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
 from ge_api.deps import CurrentUser, DbSession, Storage, get_current_user, upload_slot
@@ -33,12 +33,6 @@ from ge_api.services.docs_responses import (
     PageSnapshot,
 )
 from ge_core.ports.storage import ObjectStorage
-
-
-def private_response(response: Response) -> None:
-    """Keep authenticated content and discussion out of shared caches."""
-    response.headers["Cache-Control"] = "private, no-store"
-
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_BYTES + 64 * 1024
@@ -91,11 +85,11 @@ class DocsRoute(APIRoute):
 router = APIRouter(
     prefix="/docs",
     tags=["docs"],
-    dependencies=[Depends(private_response)],
     route_class=DocsRoute,
 )
 MAX_IMAGE_FRAMES = 100
 MAX_IMAGE_DECODED_PIXELS = 25_000_000
+IMAGE_RESPONSE_CHUNK_BYTES = 64 * 1024
 IMAGE_TYPES = {
     "PNG": "image/png",
     "JPEG": "image/jpeg",
@@ -295,24 +289,71 @@ def read_image(storage: ObjectStorage, digest: str, size: int) -> bytes:
         return reader.read()
 
 
-async def read_image_bounded(
-    request: Request, storage: ObjectStorage, digest: str, size: int
-) -> bytes:
-    """Bound concurrent CAS reads, including workers surviving cancellation."""
-    slots = getattr(request.app.state, "docs_image_read_slots", None)
-    if slots is None:
-        slots = request.app.state.docs_image_read_slots = asyncio.Semaphore(4)
-    await slots.acquire()
-    task = asyncio.create_task(asyncio.to_thread(read_image, storage, digest, size))
+class BoundedImageResponse(Response):
+    """Hold image admission through storage and backpressured response delivery."""
 
-    def release(finished: asyncio.Task[bytes]) -> None:
-        """Release only when the actual storage worker has finished."""
-        if not finished.cancelled():
-            finished.exception()
-        slots.release()
+    def __init__(
+        self,
+        slots: asyncio.Semaphore,
+        storage: ObjectStorage,
+        digest: str,
+        size: int,
+        media_type: str,
+    ) -> None:
+        """Keep authorized metadata until the bounded response is served."""
+        super().__init__(
+            b"", media_type=media_type, headers={"X-Content-Type-Options": "nosniff"}
+        )
+        self._slots, self._storage, self._digest, self._size = (
+            slots,
+            storage,
+            digest,
+            size,
+        )
 
-    task.add_done_callback(release)
-    return await asyncio.shield(task)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send bounded chunks and release only after delivery or the worker ends."""
+        del scope, receive
+        await self._slots.acquire()
+        task: asyncio.Task[bytes] | None = None
+
+        def release(finished: asyncio.Task[bytes]) -> None:
+            """Return the slot when any surviving storage worker has stopped."""
+            if not finished.cancelled():
+                finished.exception()
+            self._slots.release()
+
+        try:
+            task = asyncio.create_task(
+                asyncio.to_thread(read_image, self._storage, self._digest, self._size)
+            )
+            data = await asyncio.shield(task)
+            self.headers["content-length"] = str(len(data))
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": self.status_code,
+                    "headers": self.raw_headers,
+                }
+            )
+            for offset in range(0, len(data), IMAGE_RESPONSE_CHUNK_BYTES):
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": data[offset : offset + IMAGE_RESPONSE_CHUNK_BYTES],
+                        "more_body": True,
+                    }
+                )
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            if self.background is not None:
+                await self.background()
+        finally:
+            if task is None:
+                self._slots.release()
+            elif task.done():
+                release(task)
+            else:
+                task.add_done_callback(release)
 
 
 @router.get(
@@ -360,12 +401,9 @@ async def get_image(
             raise HTTPException(404, "documentation image not found")
     image_size, media_type = image.size_bytes, image.content_type
     await session.close()
-    data = await read_image_bounded(request, storage, f"sha256:{sha256}", image_size)
-    return Response(
-        data,
-        media_type=media_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+    slots = getattr(request.app.state, "docs_image_read_slots", None)
+    if slots is None:
+        slots = request.app.state.docs_image_read_slots = asyncio.Semaphore(4)
+    return BoundedImageResponse(
+        slots, storage, f"sha256:{sha256}", image_size, media_type
     )

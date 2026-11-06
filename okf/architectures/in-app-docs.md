@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "In-app documentation persistence"
-description: "Schema and live-event foundation for later documentation APIs and readers."
+description: "Documentation persistence, live events, and the page and image API."
 resource: "services/api/src/ge_api/db/tables/docs.py"
 status: draft
 tags: [architecture, api, database, documentation]
@@ -116,8 +116,9 @@ byte, frame and decoded-pixel limits. The image upload route bounds the request 
 Image uploads acquire the existing per-user upload slot before consuming their bodies.
 Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
 and history responses expose their fields in OpenAPI. Image authorization releases its
-database connection before a CAS read; four image reads can run per API process at once,
-and cancellation does not free a slot until the storage worker finishes.
+database connection before a CAS read; four image responses can run per API process at
+once. They hold admission through 64 KiB chunked delivery, and a cancelled read keeps
+its slot until the storage worker finishes.
 Readers can fetch an image only when a published snapshot references it; responses use
 private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.
