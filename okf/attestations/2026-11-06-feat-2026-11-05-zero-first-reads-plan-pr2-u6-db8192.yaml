@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T09:51:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stockout and run group paragraphs of both notes against services/run_group_summaries.py, services/run_groups.py and migration e7a2c4b8d15f on this branch; the other sections were not re-read for this change."
+  details: "Stored run group rows: asks, the consumer, the row's own page notice, control routes storing their answer, per-zone stockout marks, and no stockout on a finished group."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T09:51:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stockout and run group paragraphs of both notes against services/run_group_summaries.py, services/run_groups.py and migration e7a2c4b8d15f on this branch; the other sections were not re-read for this change."
+  details: "Stored run group rows: asks, the consumer, the row's own page notice, control routes storing their answer, per-zone stockout marks, and no stockout on a finished group."

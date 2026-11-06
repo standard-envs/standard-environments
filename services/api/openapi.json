@@ -25272,6 +25272,26 @@
         "title": "RunGroupResultRecoveryRead",
         "type": "object"
       },
+      "RunGroupStockoutMarkRead": {
+        "description": "One zone's mark: the last time a reservation there found no stock.",
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "zone": {
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "observed_at"
+        ],
+        "title": "RunGroupStockoutMarkRead",
+        "type": "object"
+      },
       "RunGroupStockoutRead": {
         "description": "Recent reservation inserts in the decided region found no stock for the\ndecided shape; placement ranks those zones last while the marks are recent.",
         "properties": {
@@ -25287,6 +25307,13 @@
           "machine_type": {
             "title": "Machine Type",
             "type": "string"
+          },
+          "marks": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupStockoutMarkRead"
+            },
+            "title": "Marks",
+            "type": "array"
           },
           "region": {
             "title": "Region",
@@ -25305,7 +25332,8 @@
           "region",
           "zones",
           "last_seen_at",
-          "expires_in_seconds"
+          "expires_in_seconds",
+          "marks"
         ],
         "title": "RunGroupStockoutRead",
         "type": "object"

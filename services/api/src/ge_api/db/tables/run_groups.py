@@ -196,6 +196,47 @@ class RunGroup(Base):
     created_at: Mapped[datetime] = created_at()
 
 
+class RunGroupSummary(Base):
+    """One group's calculated read: `summary` can be published, `detail` stays on REST.
+    Written off the job's commit; the source columns let a list filter without a join."""
+
+    __tablename__ = "run_group_summaries"
+
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    dataset_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    custom_benchmark_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    submitted_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    owner_only: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: Moves only when the numbers do, so a pass that changes nothing writes nothing.
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The read model this row was written for; worker start refills any other.
+    shape: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+
+
+class RunGroupSummaryAsk(Base):
+    """One request to recalculate a group, appended by triggers in the writing commit.
+    Append-only with no foreign key, so concurrent job ends never wait on each other."""
+
+    __tablename__ = "run_group_summary_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+
+
 class RunGroupReviewEvent(Base):
     """A change counter open review pages watch; the first bump creates its row."""
 

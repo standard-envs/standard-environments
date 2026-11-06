@@ -11,6 +11,20 @@ from typing import Any
 LIVE_CHANNEL = "ge_live_changes"
 
 
+async def wait_for_change(
+    changed: asyncio.Event, stop: asyncio.Event, delay: float | None
+) -> None:
+    """Wait for one change, shutdown, or a known deadline; only a queue with a stated
+    deadline or a failed operation's backoff passes *delay*, so an idle wait has no timer."""
+    waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
+    try:
+        await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waits:
+            wait.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+
+
 class WorkerWakesUnavailable(RuntimeError):
     """The worker cannot safely wait while its notification listener is down."""
 
