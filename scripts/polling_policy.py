@@ -88,6 +88,10 @@ def tracked_sources(root: Path, *, language: str = "python") -> list[str]:
 
 def inventory(root: Path, *, language: str = "python") -> Counter[Site]:
     """Count candidates in the explicitly selected language."""
+    if language == "all":
+        return sum(
+            (inventory(root, language=name) for name in LANGUAGE_SUFFIXES), Counter()
+        )
     sites: Counter[Site] = Counter()
     for path in tracked_sources(root, language=language):
         if Path(path).suffix == ".py":
@@ -128,7 +132,7 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
                 f"policy paths must name a supported runtime file: {site.path}"
             )
         seen.add(site)
-        if site_language(site) == language:
+        if language == "all" or site_language(site) == language:
             rows[site] = row["count"]
     return rows
 
@@ -150,7 +154,9 @@ def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
 def main() -> int:
     """Print or check the explicitly selected language inventory."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--language", choices=LANGUAGE_SUFFIXES, required=True)
+    parser.add_argument(
+        "--language", choices=(*LANGUAGE_SUFFIXES, "all"), required=True
+    )
     parser.add_argument(
         "--inventory",
         action="store_true",

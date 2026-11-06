@@ -144,6 +144,11 @@ own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-f
 of plain pytest processes on four lanes within 4 GB and four cores, each lane under
 an xdist worker identity and so on its own fresh worker database.
 
+The polling inventory guard is selected for admitted runtime and configuration
+changes, and scanner readers remain selected for scanner changes. It checks the
+committed outbound tree; child Python imports use that tree and its workspace
+source directories even when the caller has local changes or a different HEAD.
+
 Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Host suite serialization and lane budgets are unchanged.
 
 An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrency;

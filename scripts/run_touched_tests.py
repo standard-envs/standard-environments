@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -51,14 +52,29 @@ WEB_SOURCE_TEST_SUFFIXES = (
 PYTHON_LINT_CONFIGS = frozenset({"ruff.toml", ".ruff.toml", "mypy.ini", "setup.cfg"})
 PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version"})
 ZERO_SHA = "0" * 40
-CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
+CODE_SUFFIXES = frozenset(
+    {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".sh"}
+)
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.polling_guard.common import (  # noqa: E402
+    runtime_source as polling_runtime_source,
+)
+
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
-# Slash-free guard patterns match basenames, as the repository-wide scans do.
+# Slash-free guard patterns match basenames; polling uses its runtime classifier.
 SHARED_GUARD_INPUTS = {
+    "cli/tests/test_polling_guard_inventory.py": (
+        "scripts/polling_policy.py",
+        "scripts/polling_policy.json",
+        "scripts/polling_guard/*.py",
+        "scripts/run_touched_tests.py",
+    ),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
@@ -107,6 +123,12 @@ SHARED_GUARD_INPUTS = {
         "services/*/src/*",
         "packages/*/src/*",
     ),
+}
+
+
+# Exact scanner inputs also constrain example-string matches in reader discovery.
+SHARED_GUARD_SCANNERS = {
+    "cli/tests/test_polling_guard_inventory.py": polling_runtime_source
 }
 
 
@@ -466,6 +488,7 @@ def _suites_naming(path: str) -> list[str]:
     found = [
         reached
         for test, text in _suite_texts(str(Path.cwd()))
+        if test not in SHARED_GUARD_SCANNERS or test in _shared_guard_readers(path)
         if any(name in text for name in names)
         or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
         # A helper no test imports (a capture script run by hand) adds no tests.
@@ -1055,14 +1078,17 @@ def _run_shared_contracts(completion: Path | None = None) -> None:
 
 
 def _shared_guard_readers(path: str) -> list[str]:
-    """Select existing generic guards whose declared input patterns cover a path."""
+    """Select existing guards from declared patterns and exact scanner inputs."""
     return [
         guard
         for guard, patterns in SHARED_GUARD_INPUTS.items()
         if Path(guard).is_file()
-        and any(
-            fnmatchcase(path if "/" in pattern else Path(path).name, pattern)
-            for pattern in patterns
+        and (
+            (guard in SHARED_GUARD_SCANNERS and SHARED_GUARD_SCANNERS[guard](path))
+            or any(
+                fnmatchcase(path if "/" in pattern else Path(path).name, pattern)
+                for pattern in patterns
+            )
         )
     ]
 
@@ -1188,6 +1214,10 @@ def _touched_surfaces(
             # `contracts-temp`, which runs it, for every infra path.
             python_roots.extend(_suites_naming(path))
             python_roots.extend(_folder_readers(path))
+        elif path.startswith("catalog/mcp/"):
+            python_roots.extend(_suites_naming(path))
+            python_roots.extend(_folder_readers(path))
+            python_roots.extend(recorded_readers(path))
         elif path.startswith("ramp-up/public/media/"):
             # The tour's capture scripts run by hand with no suite of their own, so
             # `lint` covers them; a test naming one still runs.
@@ -1346,12 +1376,27 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
 
 @contextmanager
 def _working_directory(path: Path) -> Iterator[None]:
+    """Use the outbound tree for child imports and restore the environment."""
     previous = Path.cwd()
+    pythonpath = os.environ.get("PYTHONPATH")
+    sources = [path, path / "cli/src"]
+    sources.extend(sorted(path.glob("packages/*/src")))
+    sources.extend(sorted(path.glob("services/*/src")))
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        [
+            *(str(source) for source in sources if source.is_dir()),
+            *([pythonpath] if pythonpath else []),
+        ]
+    )
     os.chdir(path)
     try:
         yield
     finally:
         os.chdir(previous)
+        if pythonpath is None:
+            os.environ.pop("PYTHONPATH", None)
+        else:
+            os.environ["PYTHONPATH"] = pythonpath
 
 
 def execute(

@@ -1,0 +1,12 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-hook"
+  at: "2026-11-06T11:12:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed polling inventory and pre-push selection and snapshot sections against polling_policy.py and run_touched_tests.py. Other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-guard-hook"
+  at: "2026-11-06T11:12:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed polling inventory and pre-push selection and snapshot sections against polling_policy.py and run_touched_tests.py. Other sections were not re-read."

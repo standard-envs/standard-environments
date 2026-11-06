@@ -19,15 +19,18 @@ sources:
   - "cli/tests/test_polling_guard_contract.py"
 ---
 
-This stage scans indexed runtime files in one selected language and compares
+This guard scans indexed runtime files in the selected domains and compares
 candidates with the reviewed rows in `scripts/polling_policy.json`. Run
 `uv run python scripts/polling_policy.py --language python --inventory` to print
 candidates, or choose `--language javascript` for JavaScript, TypeScript and Astro.
-Omit `--inventory` to compare the selected language with the ledger. The explicit
-language is required. Git HEAD never supplies an allowance; new, increased and
+Choose `--language all` to compose all four domains, or omit `--inventory` to
+compare the selected language with the ledger. The explicit language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
 
-Automatic whole-runtime pre-push enforcement remains pending. The shell scanner
+The pre-push gate selects the whole-inventory test for admitted runtime and
+configuration changes and the scanner component tests for their own readers.
+It checks each outbound committed tree, including when the caller has local edits.
+The shell scanner
 checks Python string literals under their owner; docstrings are excluded.
 A matching row does not approve an outstanding polling implementation. Reasons identify removal debt,
 retry, expiry, resource sampling, event batching, security or blocking work.
