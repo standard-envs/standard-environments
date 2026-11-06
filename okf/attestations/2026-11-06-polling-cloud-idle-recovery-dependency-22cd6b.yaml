@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T09:09:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for Cloud Build, runner build, Task QA, display preparation and worker wakes; none appear. The impact follows its live-events dependency; only the discussion-event paragraph was inspected, not the rest of the note."
