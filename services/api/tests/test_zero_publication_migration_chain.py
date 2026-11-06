@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -35,7 +36,16 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         config = _alembic_config(url)
         scripts = ScriptDirectory.from_config(config)
         assert scripts.get_heads() == ["b32e4c81a709"]
-        assert scripts.get_revision("b32e4c81a709").down_revision == "a6d8f2c19e43"
+        revision = scripts.get_revision("b32e4c81a709")
+        assert (
+            Path(revision.path).resolve()
+            == (
+                Path.cwd()
+                / "services/api/migrations/versions"
+                / "20261106_zero_publication_revision.py"
+            ).resolve()
+        )
+        assert revision.down_revision == "a6d8f2c19e43"
         command.upgrade(config, "a6d8f2c19e43")
 
         def snapshot():
