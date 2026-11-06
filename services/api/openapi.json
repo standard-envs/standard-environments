@@ -15670,7 +15670,7 @@
         "type": "object"
       },
       "LeaderboardModelDefault": {
-        "description": "The model-group audience a leaderboard opens on; None opens Standard.",
+        "description": "The model-group audience a leaderboard opens on, None opening Standard, and each\naudience's saved setup, so a viewer reads its stored page with no settings read.",
         "properties": {
           "audience": {
             "anyOf": [
@@ -15686,10 +15686,25 @@
               }
             ],
             "title": "Audience"
+          },
+          "settings_ids": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "custom",
+                "public"
+              ]
+            },
+            "title": "Settings Ids",
+            "type": "object"
           }
         },
         "required": [
-          "audience"
+          "audience",
+          "settings_ids"
         ],
         "title": "LeaderboardModelDefault",
         "type": "object"
@@ -16058,6 +16073,10 @@
             ],
             "title": "Settings Id"
           },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
           "task_ids": {
             "items": {
               "format": "uuid",
@@ -16096,6 +16115,7 @@
           "groups",
           "archived",
           "editable",
+          "task_count",
           "tasks",
           "task_versions",
           "harness_versions",
@@ -16134,6 +16154,70 @@
           "groups"
         ],
         "title": "LeaderboardModelSettingsWrite",
+        "type": "object"
+      },
+      "LeaderboardModelSummary": {
+        "additionalProperties": false,
+        "description": "The saved setup and the task families the viewer sees, with no evidence read.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "editable": {
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "settings_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Id"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "task_ids",
+          "groups",
+          "archived",
+          "editable",
+          "task_count"
+        ],
+        "title": "LeaderboardModelSummary",
         "type": "object"
       },
       "LeaderboardRoundUsage": {
@@ -39253,6 +39337,50 @@
         ]
       }
     },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/summary": {
+      "get": {
+        "description": "Read one benchmark's saved setup without its editor choices.",
+        "operationId": "benchmarkSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Summary",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
     "/dataset-pipelines": {
       "get": {
         "operationId": "getDatasetPipelines",
@@ -41477,6 +41605,64 @@
           }
         },
         "summary": "Save Dataset Settings",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups/summary": {
+      "get": {
+        "description": "Read the dataset's public or own setup without its editor choices.",
+        "operationId": "datasetSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Summary",
         "tags": [
           "leaderboard-model-groups"
         ]

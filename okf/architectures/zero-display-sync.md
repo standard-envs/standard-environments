@@ -70,10 +70,18 @@ row but cannot cut it (two sort keys, a column with no stored order), `useRestFo
 re-reads the REST page each time that row changes. On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
 named revision's page is not re-read,
-since the row is the current revision's. Each later change of the shown page (a new Zero row, a REST
+since the row is the current revision's. Model groups opens with no settings read: `/default`
+names each audience's saved setup (`settings_ids`), so the page subscribes at once, and
+`/summary` carries the saved groups, the visible task count and `settings_id`, which names a first
+save `/default` predates. Analyze reads the same `/summary`. With no setup there is no page read
+and no subscription, and the REST page stays off until the setup is known, because a disabled
+Zero read reports `fallbackReady`. `/settings`, the only one of these that reads the evidence, runs
+once when the editor opens, and the editor mounts on an answer newer than the click. Each later
+change of the shown page (a new Zero row, a REST
 answer, or a refused REST read, which is how a hidden saved task arrives once Zero drops
-the row) reads the saved setup again, as the Standard group bar re-reads its groups summary,
-so another editor's save reaches the management panel; the first is the page arriving and reads nothing. A share or role change writes nothing: the next query
+the row) re-reads `/summary` and marks `/settings` stale, as the Standard group bar re-reads its
+groups summary, so another editor's save reaches the management panel. The first is the page
+arriving, and the stored row taking over from REST's answer is the same page, so neither reads anything. A share or role change writes nothing: the next query
 transformation rechecks access and removes the row from a reader who lost it.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.

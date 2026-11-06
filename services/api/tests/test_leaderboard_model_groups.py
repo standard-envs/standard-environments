@@ -1,5 +1,7 @@
 """Independent model groups preserve eligible pooling, permissions and identities."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import timedelta
 from uuid import uuid4
@@ -313,6 +315,129 @@ async def test_dataset_audiences_and_public_write_permissions(client, session, u
     assert (await _settings(client, url, STRANGER, kind="public"))[
         "groups"
     ] == allowed.json()["groups"]
+
+
+async def _summary(client, url, user=OWNER, **params):
+    """Read one audience's saved setup without its editor choices."""
+    response = await client.get(f"{url}/summary", headers=as_user(user), params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@contextmanager
+def _evidence_reads(session) -> Iterator[list[str]]:
+    """Collect each statement that reads the group evidence."""
+    engine = session.bind.engine.sync_engine
+    reads: list[str] = []
+
+    def record(_connection, _cursor, statement, _parameters, _context, _many):
+        """Keep the statements naming the evidence CTE."""
+        if "group_evidence" in statement:
+            reads.append(statement)
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield reads
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
+async def test_summary_answers_the_panel_without_reading_the_evidence(
+    client, session, users
+):
+    """The summary holds the facts the settings read gives the closed panel, and only
+    the settings read pays for the evidence, once, for its harness and model choices."""
+    benchmark, _tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    assert (await _summary(client, url))["settings_id"] is None
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    # The test client drains the score queue as a request's session closes, so the
+    # save's rebuild runs on the next read; these windows measure the reads alone.
+    await _summary(client, url)
+    with _evidence_reads(session) as reads:
+        summary = await _summary(client, url)
+    assert reads == []
+    with _evidence_reads(session) as reads:
+        settings = await _settings(client, url)
+    assert len(reads) == 1
+    assert summary == {key: settings[key] for key in summary}
+    assert summary["settings_id"] and summary["task_count"] == 2
+
+
+async def test_summary_refuses_whoever_may_not_read_the_setup(client, session, users):
+    """A hidden benchmark and an unknown dataset answer 404, as `settings` does; an
+    unavailable saved task reads as unavailable, not as a refusal."""
+    benchmark, tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    hidden = await client.get(f"{url}/summary", headers=as_user(STRANGER))
+    assert hidden.status_code == 404
+    missing = await client.get(
+        "/datasets/00000000-0000-4000-8000-000000000000"
+        "/leaderboard/model-groups/summary",
+        headers=as_user(OWNER),
+    )
+    assert missing.status_code == 404
+    body = _body(await _settings(client, url), [_group()])
+    body["task_ids"] = [str(tasks[0].task_id)]
+    saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
+    assert saved.status_code == 200, saved.text
+    row = await session.scalar(
+        sa.select(LeaderboardModelSettings).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    row.definition = {**row.definition, "task_ids": [str(uuid4())]}
+    await session.flush()
+    summary = await _summary(client, url)
+    assert summary["unavailable"] is True and summary["task_ids"] == []
+
+
+async def test_default_names_each_audiences_saved_setup(client, session, users):
+    """A page opens its stored row from this one read: each audience resolves its own
+    setup, a viewer sees only theirs and the public one, and no setup names nothing."""
+    dataset, _members, _families = await _pool(session)
+    url = f"/datasets/{dataset}/leaderboard/model-groups"
+
+    async def setups(user=OWNER):
+        """The saved setup each audience names for *user*."""
+        response = await client.get(f"{url}/default", headers=as_user(user))
+        assert response.status_code == 200, response.text
+        return response.json()["settings_ids"]
+
+    assert await setups() == {}
+    public = await client.put(
+        f"{url}/settings",
+        params={"kind": "public"},
+        headers=as_user(ADMIN),
+        json=_body(await _settings(client, url, ADMIN, kind="public"), [_group()]),
+    )
+    assert public.status_code == 200, public.text
+    own = await client.put(
+        f"{url}/settings",
+        headers=as_user(OWNER),
+        json=_body(await _settings(client, url), [_group()]),
+    )
+    assert own.status_code == 200, own.text
+    assert await setups() == {
+        "custom": own.json()["settings_id"],
+        "public": public.json()["settings_id"],
+    }
+    assert await setups(STRANGER) == {"public": public.json()["settings_id"]}
+
+    benchmark, _tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    assert await setups() == {}
+    saved = await client.put(
+        f"{url}/settings",
+        headers=as_user(OWNER),
+        json=_body(await _settings(client, url), []),
+    )
+    assert saved.status_code == 200, saved.text
+    assert await setups() == {"custom": saved.json()["settings_id"]}
 
 
 async def _default(client, url, user=OWNER):

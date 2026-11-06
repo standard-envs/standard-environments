@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { LeaderboardTable } from "./leaderboard-table";
 import { type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
-import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
+import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupSummary, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
 
 const BUTTON = "inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-[var(--radius)] border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
 export const PRIMARY = `${BUTTON} border-accent bg-accent text-accent-fg enabled:hover:brightness-110`;
@@ -16,7 +16,7 @@ const FIELD = "flex min-w-0 flex-col gap-1 text-xs font-medium text-muted";
 const SECTION = "text-xs font-semibold uppercase tracking-wide text-faint";
 
 /** Default to visible families only for an available setup that has never been saved. */
-export function isNewModelGroupSettings(settings: ModelGroupSettings): boolean {
+export function isNewModelGroupSettings(settings: ModelGroupSummary): boolean {
   return settings.settings_id == null && !settings.unavailable && !settings.task_ids.length && !settings.groups.length;
 }
 

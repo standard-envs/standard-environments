@@ -440,24 +440,41 @@ async def read_groups(
     )
 
 
+async def observed_configurations(
+    session: AsyncSession, evidence: sa.CTE
+) -> Sequence[sa.Row[Any]]:
+    """Each distinct harness, version, model and effort *evidence* ran, in one read."""
+    config = evidence.c.config
+    rows = await session.execute(
+        sa.select(
+            config["harness"].astext.label("harness"),
+            config["harness_version"].astext.label("harness_version"),
+            config["model_provider"].astext.label("model_provider"),
+            config["model_name"].astext.label("model_name"),
+            config["reasoning_effort"].astext.label("reasoning_effort"),
+        ).distinct()
+    )
+    return rows.all()
+
+
 async def observed_harness_choices(
     session: AsyncSession, evidence: sa.CTE
 ) -> tuple[dict[str, list[str]], HarnessModels]:
-    """The harness versions *evidence* ran and the [provider, model] pairs run on
-    each, which the editor offers and `validate_groups` checks saved lists against."""
+    """The choices `harness_choices` names, read from *evidence*."""
+    return harness_choices(await observed_configurations(session, evidence))
+
+
+def harness_choices(
+    configurations: Sequence[sa.Row[Any]],
+) -> tuple[dict[str, list[str]], HarnessModels]:
+    """The harness versions these configurations ran and the [provider, model] pairs
+    run on each, which the editor offers and `validate_groups` checks saved lists
+    against."""
     versions: dict[str, set[str]] = defaultdict(set)
     models: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(
         lambda: defaultdict(set)
     )
-    config = evidence.c.config
-    for harness, version, provider, model in await session.execute(
-        sa.select(
-            config["harness"].astext,
-            config["harness_version"].astext,
-            config["model_provider"].astext,
-            config["model_name"].astext,
-        ).distinct()
-    ):
+    for harness, version, provider, model, _effort in configurations:
         versions[harness].add(version)
         if provider is not None and model is not None:
             models[harness][version].add((provider, model))

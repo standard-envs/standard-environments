@@ -43,13 +43,19 @@ class LeaderboardModelSettingsWrite(BaseModel):
     groups: list[LeaderboardModelGroupDefinition]
 
 
-class LeaderboardModelSettingsRead(LeaderboardModelSettingsWrite):
-    """Saved setup and its visible bounded editor choices."""
+class LeaderboardModelSummary(LeaderboardModelSettingsWrite):
+    """The saved setup and the task families the viewer sees, with no evidence read."""
 
     settings_id: UUID | None = None
     archived: bool
     editable: bool
     unavailable: bool = False
+    task_count: int
+
+
+class LeaderboardModelSettingsRead(LeaderboardModelSummary):
+    """Saved setup and its visible bounded editor choices."""
+
     tasks: list[LeaderboardGroupTaskChoice]
     task_versions: list[int]
     harness_versions: dict[str, list[str]]
@@ -74,6 +80,8 @@ ModelGroupAudience = Literal["custom", "public"]
 
 
 class LeaderboardModelDefault(BaseModel):
-    """The model-group audience a leaderboard opens on; None opens Standard."""
+    """The model-group audience a leaderboard opens on, None opening Standard, and each
+    audience's saved setup, so a viewer reads its stored page with no settings read."""
 
     audience: ModelGroupAudience | None
+    settings_ids: dict[ModelGroupAudience, UUID]
