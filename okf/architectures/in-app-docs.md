@@ -25,6 +25,7 @@ covers:
   - "services/api/src/ge_api/services/docs_collections.py"
   - "services/api/tests/test_docs_comments.py"
   - "services/api/tests/test_docs_image_candidates.py"
+  - "services/api/tests/test_docs_image_admission.py"
   - "web/src/proxy.test.ts"
   - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
@@ -112,7 +113,8 @@ cover its full width. The block-depth guard runs before serialized-size measurem
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
-type errors. The page API uses these contracts for complete revisions.
+type errors. The page API uses these contracts for complete revisions and removes rejected
+input and exception context before encoding validation errors.
 
 ## Page and image API
 
@@ -127,8 +129,9 @@ Image uploads acquire the existing per-user upload slot before consuming their b
 Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
 and history responses expose their fields in OpenAPI. Image authorization releases its
 database connection before a CAS read; four image responses can run per API process at
-once. They hold admission through 64 KiB chunked delivery, and a cancelled read keeps
-its slot until the storage worker finishes.
+once, with at most two per principal. Excess reads receive 429 without waiting. They hold
+admission through 64 KiB chunked delivery with a 30-second response-send deadline, and a
+cancelled read keeps its slot until the storage worker finishes.
 Readers can fetch an image only when a published snapshot references it; responses use
 private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.
