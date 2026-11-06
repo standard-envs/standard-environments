@@ -1,0 +1,72 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Who, pinned-tasks, closing, Locked at start, publishing, Reads and Joining passages against services/campaigns.py (CampaignSource, _pin, _pinned, _published_task_total, end_benchmark_campaigns), visibility.campaign_readable, campaign_comparison, campaign_reconcile._publish and web campaign-start.tsx; test_campaigns_custom_api covers each rule."
+  details: "Campaigns run on published Community benchmarks: pinned members, ending on unpublish, archive or delete, no saved group on publish, and the Start A Campaign switch."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:22Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign contributions 'A public benchmark' bullet against services/campaigns._task_total, _select_custom_tasks(pinned_to) and end_benchmark_campaigns; the rest of the section was not re-read."
+  details: "The public-benchmark rule names a published Community benchmark and its pinned members."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the round-completion campaign sentence against round_completion._tasks_in_campaigns and TaskSource.campaigns, and the Publishing switch paragraph against community-index.tsx, custom-benchmark-cards.tsx and campaign-start.tsx; the rest of the note was not re-read."
+  details: "Campaign holds on both sources; Start A Campaign on the Community page, its cards and the panel switch."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:24Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign-board paragraph against services/zero/src/schema.ts, publication.json and visibility.campaign_readable; the rest of the note was not re-read."
+  details: "campaigns publishes custom_benchmark_id with a nullable dataset_id; the readable rule covers Community benchmarks."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:24Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign hook sentence against ZeroCampaign in web/src/lib/zero-reads.tsx; the rest of the note was not re-read."
+  details: "The campaign row carries customBenchmarkId beside a nullable datasetId."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:25Z"
+  kind: reread
+  status: pass
+  method: "Read the Community group paragraph against campaign_reconcile._publish, which calls publish_campaign_group for a dataset campaign only; the rest of the note was not re-read."
+  details: "A campaign on a Community custom benchmark saves no Community group."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because visibility.py changed; searched the note for campaign, campaign_readable and public_benchmark and found none. The change touches only campaign_readable. Not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed; searched for campaign, Start A Campaign and Community switch and found none. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmarks-index.tsx changed; the change moves the startable filter into startableBenchmarks with the same rule. Searched for campaign and startable; none. Not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmarks-index.tsx changed; the startable filter moved unchanged. Its campaign sentences (round completion holds, the Community group) were searched and still hold for datasets. Not re-read beyond those."
+- note: "okf/architectures/live-events.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T10:54:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-reads.tsx changed; searched for campaign (one mention, in a list of read kinds) and ZeroCampaign; the change adds a column to the campaign row type only. Not re-read."

@@ -216,9 +216,10 @@ two kinds:
   as the creator sees the members, over `creator_scope`: the community pool plus the
   creator's own run groups on the dataset, each attempt once.
 
-The `Community` group is the one public group no admin saves. When a campaign completes under
-one digest, `publish_campaign_group` adds its (harness, version, provider, model) to that
-group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
+The `Community` group is the one public group no admin saves. When a campaign on a Library
+dataset completes under one digest, `publish_campaign_group` adds its (harness, version,
+provider, model) to that group (a campaign on a Community custom benchmark saves no group, since
+that board pools its run groups by membership snapshot), found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
 already named community is adopted. A new one spans the dataset's current tasks and versions
 and starts from the setups that already have a complete round. `analyze_stats` imports
 `dataset_groups`, so the `campaign-reconcile` sweep marks the changed group's boards, inside a
