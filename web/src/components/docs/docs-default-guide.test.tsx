@@ -119,3 +119,15 @@ it("clears an inherited fragment when another guide is selected", /** Avoid rest
   await screen.findByRole("heading", { name: "Second guide" });
   expect(window.location.hash).toBe("");
 });
+
+it("keeps the selected guide in the URL after app navigation", /** Preserve the reader selection when following an app link. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=custom-guide&docsBlock=intro");
+  const view = openWorkspace();
+  await screen.findByRole("heading", { name: "Custom guide" });
+  window.history.pushState(null, "", "/settings?tab=credentials"); requests.pathname = "/settings";
+  view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
+  await waitFor(/** Wait until the retained selection is written. */ () => expect(new URL(window.location.href).searchParams.get("docs")).toBe("custom-guide"));
+  const params = new URL(window.location.href).searchParams;
+  expect(params.get("docsBlock")).toBe("intro");
+  expect(params.get("tab")).toBe("credentials");
+});

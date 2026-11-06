@@ -51,12 +51,16 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); }
       } else if (!initialized.current) {
         try { updateOpen(localStorage.getItem("ge.docs.open") === "true"); } catch { updateOpen(false); }
+      } else if (open && selection.slug) {
+        url.searchParams.set("docs", selection.slug);
+        if (selection.blockId) url.searchParams.set("docsBlock", selection.blockId);
+        window.history.replaceState(null, "", url);
       }
       initialized.current = true;
     }
     restore(); window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query]);
+  }, [pathname, query, open, selection.slug, selection.blockId]);
   const value = useMemo(/** Expose the current context state and actions. */ () => ({ open, setOpen, slug: selection.slug || "getting-started", selectedSlug: selection.slug || undefined, blockId: selection.blockId, select }), [open, setOpen, selection, select]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;
 }

@@ -17,3 +17,15 @@ it("wraps backward focus to the last visible control", /** Check hidden descenda
   fireEvent.keyDown(screen.getByRole("button", { name: "First" }), { key: "Tab", shiftKey: true });
   expect(screen.getByRole("button", { name: "Last visible" })).toHaveFocus();
 });
+
+it("includes visible native disclosure summaries in focus wrapping", /** Keep diagram and heading disclosures reachable in a modal. */ () => {
+  /** Model a modal whose last control is a native disclosure. */
+  function DisclosureFixture() {
+    const container = useRef<HTMLDivElement>(null);
+    return <div ref={container} onKeyDown={/** Trap keyboard focus inside the fixture. */ (event) => trapTab(event, container.current)}><button>First</button><details><summary>Diagram source</summary><button>Hidden action</button></details></div>;
+  }
+  render(<DisclosureFixture />);
+  screen.getByRole("button", { name: "First" }).focus();
+  fireEvent.keyDown(screen.getByRole("button", { name: "First" }), { key: "Tab", shiftKey: true });
+  expect(screen.getByText("Diagram source")).toHaveFocus();
+});

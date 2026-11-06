@@ -1,6 +1,7 @@
 import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@/data/client";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
 const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), currentSlug: "guide", blockId: undefined as string | undefined }));
@@ -165,4 +166,13 @@ it("keeps the inferred guide when the hierarchy is reordered", /** Avoid replaci
   act(/** Publish a reordered hierarchy. */ () => client.setQueryData(["docs", "pages", "published", "reader"], [newer, first]));
   await waitFor(/** Wait until the new guide is present in the tree. */ () => expect(screen.getByRole("link", { name: "New" })).toBeVisible());
   expect(screen.getByRole("heading", { name: "First" })).toBeVisible();
+});
+
+it("hides cached content after a published guide becomes unavailable", /** Do not expose a page after a definitive access failure. */ async () => {
+  const view = mount();
+  await screen.findByText("First section", { selector: "h2" });
+  state.page.mockRejectedValue(new ApiRequestError("Guide not found", 404));
+  await act(/** Refetch the open guide after unpublishing. */ async () => { await view.client.refetchQueries({ queryKey: ["docs", "page", "guide", "published", "reader"] }); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Guide not found");
+  expect(screen.queryByText("First section", { selector: "h2" })).not.toBeInTheDocument();
 });
