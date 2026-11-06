@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T02:11:29Z"
+  kind: reread
+  status: pass
+  method: "Read reveal history, target host routes and QA tab following against the provider and benchmark page. Four behavior regressions failed before fixes, including preservation across app-only Back; 46 focused navigation tests and two production QA-tab tests pass. No browser acceptance is attested."

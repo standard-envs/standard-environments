@@ -458,3 +458,16 @@ it("renders proposals inline in time order with each turn's sources collapsed un
   expect(sources.every((details) => !details.open)).toBe(true);
   expect(before(first, sources[0]) && before(sources[0], second)).toBe(true);
 });
+
+it("does not label a plugin conversation as Task QA", /** Distinguish plugin chats from the default Task QA context. */ async () => {
+  row = { ...row, plugin: "benchmark-builder", plugin_title: "Benchmark builder", evidence: false };
+  const view = mount();
+  await waitFor(/** Wait until the saved plugin identity is loaded. */ () => expect(view.container.querySelector("[data-task-qa-layout]")).not.toHaveAttribute("data-docs-target"));
+});
+
+it("keeps Task QA context for the default saved plugin", /** Preserve the target when the API supplies the default plugin title. */ async () => {
+  row = { ...row, plugin: "task-qa", plugin_title: "Task QA" };
+  const view = mount();
+  await screen.findByText("0 files allow prompt proposals");
+  await waitFor(/** Keep the registered target after the response. */ () => expect(view.container.querySelector("[data-task-qa-layout]")).toHaveAttribute("data-docs-target", "task-qa"));
+});

@@ -1,0 +1,21 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T05:04:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the changed custom benchmark tab, run setup, Task QA conversation and client diffs; these existing notes were named by shared-file coverage and were not reread."
+  details: "Adds documentation follow and focus target markers to the existing screens and declares the optional returned Task QA plugin identifier. Submission and conversation behavior are otherwise unchanged by these diffs."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T05:04:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the changed custom benchmark tab, run setup, Task QA conversation and client diffs; these existing notes were named by shared-file coverage and were not reread."
+  details: "Adds documentation follow and focus target markers to the existing screens and declares the optional returned Task QA plugin identifier. Submission and conversation behavior are otherwise unchanged by these diffs."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T05:04:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the changed custom benchmark tab, run setup, Task QA conversation and client diffs; these existing notes were named by shared-file coverage and were not reread."
+  details: "Adds documentation follow and focus target markers to the existing screens and declares the optional returned Task QA plugin identifier. Submission and conversation behavior are otherwise unchanged by these diffs."
