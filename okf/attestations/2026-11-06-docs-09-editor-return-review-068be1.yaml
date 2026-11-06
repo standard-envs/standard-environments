@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T03:57:05Z"
+  kind: reread
+  status: pass
+  method: "Traced editor entry and exit; tested workspace and passage return with external URL rejection."
+  details: "Editor entry retains a validated app return destination without storing document content."

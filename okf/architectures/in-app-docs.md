@@ -227,5 +227,7 @@ The private editor keeps recoverable drafts scoped to the current operator and p
 It serializes saves across editor remounts, verifies revision changes before presenting
 conflict recovery, halts safely if a conflict check fails, and saves the chosen local
 version before publication. Operators can
-reopen private drafts from the reader. Recovery remains in memory and is not durable
+reopen private drafts from the reader. Editor links retain the originating app route,
+query, fragment and selected passage through a same-origin return URL. Recovery remains
+in memory and is not durable
 across a hard reload.
