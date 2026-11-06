@@ -54,3 +54,10 @@
   status: pass
   method: "Read node composition and merged Compose entrypoints against Docker Compose output; checked cycle handling, literal workflow and environment tests, comparator limitations, and all four actual inventories after main844."
   details: "Document safe YAML scope, aggregate identity limits, dynamic expressions and manual review for scheduled workflow state reads."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T14:42:00Z"
+  kind: reread
+  status: pass
+  method: "Read configuration scope and scanner against systemd timer and calendar documentation, Compose cadence fields, Terraform heredoc syntax, and focused controls; JSON and drop-in formats remain manual."
+  details: "Retain literal scheduler and startup cadence, timer resets, and fixed-date deadline exclusions."

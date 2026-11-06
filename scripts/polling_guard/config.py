@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import textwrap
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -131,11 +132,19 @@ def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
     else:
         return Counter()
     interval = yaml_scalar(fields.get("interval")) or "30s"
-    return Counter({Site(path, f"healthcheck[{interval};{test}]", "healthcheck"): 1})
+    startup = "".join(
+        f";{name}={value}"
+        for name in ("start_period", "start_interval")
+        if (value := yaml_scalar(fields.get(name))) is not None
+    )
+    return Counter(
+        {Site(path, f"healthcheck[{interval}{startup};{test}]", "healthcheck"): 1}
+    )
 
 
 def yaml_sites(path: str, source: str) -> Counter[Site]:
     """Scan safely composed YAML nodes and stop recursive aliases at their path."""
+    # Node composition replaced the earlier indentation-based YAML parser.
     # A cron trigger alone does not prove polling; inspect the job's reads.
     sites: Counter[Site] = Counter()
     compose = bool(re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path))
@@ -241,16 +250,28 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
     sites: Counter[Site] = Counter()
     if path.endswith(".timer"):
         in_timer = False
+        directives = (
+            "OnActiveSec|OnBootSec|OnStartupSec|"
+            "OnUnitActiveSec|OnUnitInactiveSec|OnCalendar"
+        )
         for line in source.splitlines():
             if line.strip().startswith("["):
                 in_timer = line.strip() == "[Timer]"
-            match = re.fullmatch(
-                r"\s*(OnUnitActiveSec|OnUnitInactiveSec|OnCalendar)\s*=\s*([^#;]+?)\s*",
-                line,
-            )
-            if in_timer and match:
-                sites[Site(path, f"{match[1]}[{match[2]}]", "schedule")] += 1
-        return sites
+            match = re.fullmatch(rf"\s*({directives})\s*=\s*([^#;]*?)\s*", line)
+            if not in_timer or not match:
+                continue
+            name, value = match.groups()
+            if not value:
+                sites.clear()
+            elif name in {"OnUnitActiveSec", "OnUnitInactiveSec", "OnCalendar"}:
+                # A fully literal date and time has only one calendar occurrence.
+                if name == "OnCalendar" and re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s+UTC)?",
+                    value,
+                ):
+                    continue
+                sites[Site(path, f"{name}[{value}]", "schedule")] += 1
+
     return sites
 
 
@@ -265,11 +286,19 @@ def terraform_sites(path: str, source: str) -> Counter[Site]:
             continue
         end = closing(code, resource.end() - 1, "{", "}")
         body = source[resource.end() : end]
-        for cadence in re.finditer(r'\bschedule\s*=\s*("[^"\n]*"|[^\n#}]+)', body):
+        pattern = (
+            r"\bschedule\s*=\s*(<<(-?)([A-Za-z_][\w-]*)\s*\n"
+            r'([\s\S]*?)^\s*\3\s*$|"[^"\n]*"|[^\n#}]+)'
+        )
+        for cadence in re.finditer(pattern, body, re.M):
             offset = resource.end() + cadence.start()
             if code[offset : offset + len("schedule")] != "schedule":
                 continue
             value = cadence[1].strip().strip('"')
+            if cadence[3] is not None:
+                value = cadence[4].removesuffix("\n")
+                if cadence[2] == "-":
+                    value = textwrap.dedent(value)
             sites[
                 Site(
                     path,

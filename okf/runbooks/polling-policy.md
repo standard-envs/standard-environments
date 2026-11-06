@@ -68,14 +68,17 @@ fed to another program through a Docker heredoc remain data. Decoded TOML/YAML
 commands and deployment schedules belong to the configuration selection.
 
 `--language config` selects non-Python settings, decoded TOML tasks and YAML
-workflow/Compose commands, Terraform scheduler resources, systemd timers, and
-Compose and Docker health probes. YAML is composed as nodes without constructing
-objects; recursive aliases stop at a cycle, and unparseable YAML stops the check.
+workflow/Compose commands, Terraform `.tf` scheduler resources, `.timer`
+systemd units, and Compose and Docker health probes. YAML is composed as nodes
+without constructing objects; recursive aliases stop at a cycle, and unparseable YAML stops the check.
 Literal workflow Python runs use the Python scanner, and shell commands are
 isolated from YAML metadata; workflow expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
 
-Schedule and health-probe identities include their recorded cadence and probe.
+Schedule and health-probe identities include their recorded cadence and probe,
+including Compose startup cadence. Literal fixed-date calendar deadlines are
+excluded; other calendar expressions are reviewed as schedules. Systemd timer
+drop-ins and Terraform JSON files require manual review.
 Settings such as `pollInterval` and Zero authorization intervals use aggregate
 site and count identities: changing their value without changing that identity is
 not detected and requires manual review. A matching row does not authorize an

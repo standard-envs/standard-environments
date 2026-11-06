@@ -771,3 +771,83 @@ def test_configuration_interval_edits_need_manual_review():
     after = configuration_sites(path, "pollInterval: 1ms\n")
     assert before == after == Counter({Site(path, "pollInterval", "polling-config"): 1})
     assert not policy.violations(after, dict(before))
+
+
+def test_terraform_heredoc_schedule():
+    """Literal heredoc cadence changes alter scheduler identities."""
+    path = "infra/main.tf"
+    source = (
+        'resource "google_cloud_scheduler_job" "poll" {\n'
+        " schedule = <<-EOT\n  */5 * * * *\n  EOT\n}\n"
+    )
+    assert (
+        configuration_sites(path, source)[
+            Site(path, "google_cloud_scheduler_job.poll[*/5 * * * *]", "schedule")
+        ]
+        == 1
+    )
+    assert configuration_sites(path, source) != configuration_sites(
+        path, source.replace("*/5", "*/7")
+    )
+
+
+def test_healthcheck_cadence_fields_affect_identity():
+    """Configured steady and startup cadences are retained for both YAML styles."""
+    path = "infra/compose.yaml"
+    for health in (
+        "{test: [CMD, curl], interval: 5s, start_period: 10m, start_interval: 1s}",
+        "\n      test: [CMD, curl]\n      interval: 5s"
+        "\n      start_period: 10m\n      start_interval: 1s",
+    ):
+        sites = configuration_sites(
+            path, f"services:\n  web:\n    healthcheck: {health}\n"
+        )
+        assert sites == Counter(
+            {
+                Site(
+                    path,
+                    "healthcheck[5s;start_period=10m;start_interval=1s;[CMD, curl]]",
+                    "healthcheck",
+                ): 1
+            }
+        )
+
+
+def test_timer_resets_and_fixed_date():
+    """Resets clear all timer types and fixed dates do not repeat."""
+    path = "infra/check.timer"
+    source = (
+        "[Timer]\nOnUnitActiveSec=5min\nOnCalendar=daily\nOnBootSec=\n"
+        "OnUnitInactiveSec=2min\nOnCalendar=weekly\n"
+        "OnCalendar=2027-01-02 03:04:05\nOnCalendar=2027-01-02 *:04:05\n"
+    )
+    assert configuration_sites(path, source) == Counter(
+        {
+            Site(path, "OnUnitInactiveSec[2min]", "schedule"): 1,
+            Site(path, "OnCalendar[weekly]", "schedule"): 1,
+            Site(path, "OnCalendar[2027-01-02 *:04:05]", "schedule"): 1,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "reset",
+    [
+        "OnActiveSec",
+        "OnBootSec",
+        "OnStartupSec",
+        "OnUnitActiveSec",
+        "OnUnitInactiveSec",
+        "OnCalendar",
+    ],
+)
+def test_systemd_empty_assignment_resets_all_timer_types(reset):
+    """Every supported empty timer setting clears all previous assignments."""
+    path = "infra/check.timer"
+    source = (
+        f"[Timer]\nOnUnitActiveSec=5min\nOnCalendar=daily\n{reset}=\n"
+        "OnCalendar=weekly\n"
+    )
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "OnCalendar[weekly]", "schedule"): 1}
+    )
