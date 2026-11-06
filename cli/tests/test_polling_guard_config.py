@@ -574,3 +574,9 @@ def test_compose_flow_healthcheck(health, count):
         )
         == count
     )
+
+
+def test_dockerfile_heredoc_environment_example_is_data():
+    """Dockerfile heredoc body text is not an ENV instruction."""
+    source = "RUN cat <<EOF\nENV WATCHFILES_FORCE_POLLING true\nEOF\n"
+    assert not configuration_sites("images/demo/dev.Dockerfile", source)

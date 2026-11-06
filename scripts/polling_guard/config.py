@@ -18,7 +18,7 @@ from scripts.polling_guard.javascript import (
     mask_javascript,
     mask_types,
 )
-from scripts.polling_guard.shell import mask_shell, shell_sites
+from scripts.polling_guard.shell import mask_heredocs, mask_shell, shell_sites
 
 
 def toml_commands(source: str) -> list[str]:
@@ -370,7 +370,9 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     code = mask_javascript(source) if javascript else config
     if suffix in {".yaml", ".yml", ".toml", ".tf"}:
         code = mask_configuration_strings(config)
-    elif suffix == ".sh" or not suffix or suffix == ".Dockerfile":
+    elif Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
+        code = mask_shell(mask_heredocs(config))
+    elif suffix == ".sh" or not suffix:
         code = mask_shell(config)
     if javascript:
         config = mask_types(config, code)

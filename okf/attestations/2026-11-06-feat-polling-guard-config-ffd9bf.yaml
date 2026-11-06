@@ -33,3 +33,10 @@
   status: pass
   method: "Read the configuration scanner and runbook against Docker Compose config output, installed watchfiles default logic, Terraform and timer comment controls, and literal JavaScript environment and Dockerfile tests; compared all four inventories."
   details: "Recognize supported literal settings, shell commands and flow healthchecks while masking format comments and examples."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T12:31:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Config Dockerfile setting scan and shell heredoc mask against executable ENV and heredoc-only examples; checked the Config ledger and focused suite."
+  details: "Exclude Dockerfile heredoc data from environment instruction detection."
