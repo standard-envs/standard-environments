@@ -680,6 +680,9 @@ async def _reserve(
 async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Join:
     """Pin the members as they are now and make the pin's size the task total, since an
     edit between the count and the pin may have changed it."""
+    # Review finding shown invalid: copying before the launch's FOR SHARE lock is safe.
+    # The launch reads only the pin, so a start racing an admin edit ends as if it ran
+    # just before the edit, and the edit reaches the next campaign.
     total = await _pin(session, join.campaign_id, benchmark_id)
     if total == 0:
         raise CampaignRefused("this benchmark has no tasks")

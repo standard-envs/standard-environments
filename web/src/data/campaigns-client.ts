@@ -360,7 +360,7 @@ export async function endCampaign(campaignId: string): Promise<void> {
   await campaignReply(response);
 }
 
-/** One piece of a range; a `campaignId` joins, a `datasetId` alone starts. */
+/** One piece of a range; a `campaignId` joins, a benchmark source alone starts. */
 async function launchPiece(url: string, body: Record<string, unknown>) {
   const response = await fetch(url, {
     method: "POST",

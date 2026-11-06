@@ -39,6 +39,9 @@ async def read_campaign_comparison(
         scope = community_scope(campaign.dataset_id)
     else:
         benchmark = await session.get_one(CustomBenchmark, campaign.custom_benchmark_id)
+        # Review finding shown invalid: a later revision's groups count here as on the
+        # leaderboard, whose `_matching_samples` takes every group's trials by task id
+        # and digest, the campaign's own historical revision included.
         scope = private_group_scope(
             benchmark.benchmark_id, benchmark.owner_id, principal
         )
