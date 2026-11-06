@@ -26,6 +26,23 @@ def test_nested_script_names_do_not_select_unrelated_generic_text(monkeypatch, n
     assert gate._suites_naming(path) == ["cli/tests/test_exact.py"]
 
 
+def test_scripts_initializer_does_not_match_generic_constructor_text(monkeypatch):
+    """The scripts package initializer is not a bare executable script name."""
+    monkeypatch.setattr(
+        gate,
+        "_suite_texts",
+        lambda _root: (
+            (
+                "cli/tests/test_unrelated.py",
+                "class Item:\n    def __init__(self): pass\n",
+            ),
+            ("cli/tests/test_exact.py", 'path = "scripts/__init__.py"\n'),
+        ),
+    )
+    assert gate._suites_naming("scripts/__init__.py") == ["cli/tests/test_exact.py"]
+    assert gate._dotted_names("scripts/__init__.py") == ["scripts"]
+
+
 def test_direct_script_keeps_its_bare_name_reader(monkeypatch):
     """Existing direct script references still select their named tests."""
     monkeypatch.setattr(
@@ -152,6 +169,7 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
         "scripts/lanes/rss_budget.py": "VALUE = 1\n",
         "scripts/lanes/coverage_calls.py": "VALUE = 1\n",
         "scripts/lanes/dotted_plugin.py": "VALUE = 1\n",
+        "scripts/lanes/attached_plugin.py": "VALUE = 1\n",
         "scripts/lanes/runner.py": 'args = ["-p", "rss_budget"]\n',
         "packages/x/src/pkg/scripts/run.py": "VALUE = 1\n",
         "cli/tests/test_runner.py": "from scripts.lanes.runner import args\n",
@@ -160,6 +178,7 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
         "services/worker/tests/test_dotted.py": (
             'args = ["-p", "scripts.lanes.dotted_plugin"]\n'
         ),
+        "services/api/tests/test_attached.py": 'args = ["-pattached_plugin"]\n',
         "cli/tests/test_unrelated.py": 'value = "rss_budget"\n',
     }
     for name, content in files.items():
@@ -180,10 +199,27 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
     assert gate.import_readers("scripts/lanes/dotted_plugin.py") == [
         "services/worker/tests/test_dotted.py"
     ]
+    assert gate.import_readers("scripts/lanes/attached_plugin.py") == [
+        "services/api/tests/test_attached.py"
+    ]
     monkeypatch.setattr(gate, "coverage_map", lambda: None)
     assert (
         "cli/tests/test_runner.py"
         in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
+    )
+    subprocess.run(
+        ["git", "rm", "-q", "-f", "scripts/lanes/attached_plugin.py"], check=True
+    )
+    gate._tracked_python_files.cache_clear()
+    gate._module_files.cache_clear()
+    gate._package_map.cache_clear()
+    gate._import_names.cache_clear()
+    gate._importers.cache_clear()
+    gate._pytest_plugin_importers.cache_clear()
+    gate._launcher_reads.cache_clear()
+    assert (
+        "services/api/tests/test_attached.py"
+        in gate.touched_surfaces(["scripts/lanes/attached_plugin.py"])[0]
     )
     assert (
         "cli/tests/test_plugin.py"
@@ -207,10 +243,11 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
     )
 
 
-@pytest.mark.parametrize("mapped", [False, True])
+@pytest.mark.parametrize("map_mode", ["none", "has_target", "missing_target"])
 @pytest.mark.parametrize("initializer", [False, True])
+@pytest.mark.parametrize("deleted", [False, True])
 def test_package_pytest_plugin_selects_cross_suite_readers_when_deleted(
-    tmp_path, monkeypatch, mapped, initializer
+    tmp_path, monkeypatch, map_mode, initializer, deleted
 ):
     """Package plugins reach declaring suites with or without a coverage map."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
@@ -260,12 +297,45 @@ def test_package_pytest_plugin_selects_cross_suite_readers_when_deleted(
     recorded = coverage_map.CoverageMap(
         commit,
         "2026-11-06T00:00:00+00:00",
-        {target: ("packages/example/tests/test_owner.py",)},
+        {target: ("packages/example/tests/test_owner.py",)}
+        if map_mode == "has_target"
+        else {},
     )
-    monkeypatch.setattr(gate, "coverage_map", lambda: recorded if mapped else None)
+    monkeypatch.setattr(
+        gate, "coverage_map", lambda: None if map_mode == "none" else recorded
+    )
+    if deleted:
+        subprocess.run(["git", "rm", "-q", target], check=True)
+    roots, _, unknown = gate.touched_surfaces([target])
+    assert "services/api/tests/flows" in roots
+    assert "services/worker/tests/test_plugin.py" in roots
+    assert not unknown
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_root_conftest_plugin_selects_all_test_roots(tmp_path, monkeypatch, tracked):
+    """Only an indexed root conftest supplies plugin readers across test roots."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    files = {
+        "scripts/lanes/example_plugin.py": "VALUE = 1\n",
+        "cli/tests/test_cli.py": "def test_cli(): pass\n",
+        "services/worker/tests/test_worker.py": "def test_worker(): pass\n",
+    }
+    for name, content in files.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text('pytest_plugins = ["scripts.lanes.example_plugin"]\n')
+    if tracked:
+        subprocess.run(["git", "add", "conftest.py"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    plugin = "scripts/lanes/example_plugin.py"
     for deleted in (False, True):
         if deleted:
-            subprocess.run(["git", "rm", "-q", target], check=True)
+            subprocess.run(["git", "rm", "-q", "-f", plugin], check=True)
             gate._tracked_python_files.cache_clear()
             gate._module_files.cache_clear()
             gate._package_map.cache_clear()
@@ -273,6 +343,6 @@ def test_package_pytest_plugin_selects_cross_suite_readers_when_deleted(
             gate._importers.cache_clear()
             gate._pytest_plugin_importers.cache_clear()
             gate._launcher_reads.cache_clear()
-        roots, _, _ = gate.touched_surfaces([target])
-        assert "services/api/tests/flows" in roots
-        assert "services/worker/tests/test_plugin.py" in roots
+        roots, _, unknown = gate.touched_surfaces([plugin])
+        assert ("services/worker/tests" in roots) is tracked
+        assert not unknown

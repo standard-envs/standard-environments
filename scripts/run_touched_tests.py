@@ -456,7 +456,7 @@ def _suites_naming(path: str) -> list[str]:
     names = {path, " / ".join(f'"{part}"' for part in parts)}
     if len(parts) == 1:
         names.add(f'"{path}"')
-    if len(parts) == 2 and parts[0] == "scripts":
+    if len(parts) == 2 and parts[0] == "scripts" and parts[-1] != "__init__.py":
         names.add(Path(path).stem)
     parents = (
         {str(Path(path).parent), " / ".join(f'"{part}"' for part in parts[:-1])}
@@ -481,7 +481,10 @@ def _dotted_names(path: str) -> list[str]:
     parts = Path(path).with_suffix("").parts
     script = len(parts) >= 2 and parts[0] == "scripts"
     direct_script = (
-        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
+        len(parts) >= 2
+        and parts[-2] == "scripts"
+        and parts[-1] != "__init__"
+        and "src" not in parts[:-1]
     )
     if script:
         dotted = parts
@@ -741,13 +744,25 @@ def _runnable_folder(folder: Path) -> list[str]:
     return [str(folder)] if root_has_runnable_tests(str(folder)) else []
 
 
+def _conftest_readers(path: str) -> list[str]:
+    """Select all test roots for the root conftest, else its own folder."""
+    if path == "conftest.py":
+        tree = Path.cwd()
+        return [
+            str(root.relative_to(tree))
+            for root in test_roots(tree)
+            if root_has_runnable_tests(str(root))
+        ]
+    return _runnable_folder(Path(path).parent)
+
+
 def helper_readers(path: str) -> list[str]:
     """A conftest's directory, else the test files naming *path* (a helper by module,
     data by file name), through other helpers; none when nothing names it."""
     root = python_test_root(path)
     target = Path(path)
     if target.name == "conftest.py":
-        return _runnable_folder(target.parent)
+        return _conftest_readers(path)
     if target.name == "__init__.py":
         needles = [target.parent.name]
     else:
@@ -844,6 +859,15 @@ def _pytest_plugins(text: str) -> set[str]:
         and isinstance(value, ast.Constant)
         and isinstance(value.value, str)
     }
+    plugins.update(
+        value.value[2:]
+        for node in ast.walk(module)
+        if isinstance(node, (ast.List, ast.Tuple))
+        for value in node.elts
+        if isinstance(value, ast.Constant)
+        and isinstance(value.value, str)
+        and re.fullmatch(r"-p[^\s]+", value.value)
+    )
     for node in ast.walk(module):
         declaration: ast.expr | None
         if isinstance(node, ast.Assign):
@@ -873,15 +897,25 @@ def _pytest_plugins(text: str) -> set[str]:
     return plugins
 
 
+# Plugin readers share the selector's tracked-module and import caches;
+# keeping the graph together keeps selection and admission consistent.
+def _pytest_plugin_sources(tree: str) -> tuple[str, ...]:
+    """Include the tracked root conftest in plugin declaration discovery."""
+    sources = tuple(_import_names(tree))
+    return (
+        (*sources, "conftest.py") if _module_present(tree, "conftest.py") else sources
+    )
+
+
 @functools.cache
 def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
     """Link explicit pytest plugin names to importable first-party modules."""
     plugins = {name: list(paths) for name, paths in _module_files(tree).items()}
     for candidate in _tracked_python_files(tree):
-        if candidate.startswith("scripts/"):
+        if candidate.startswith("scripts/") and Path(candidate).name != "__init__.py":
             plugins.setdefault(Path(candidate).stem, []).append(candidate)
     importers: dict[str, set[str]] = {}
-    for path in _import_names(tree):
+    for path in _pytest_plugin_sources(tree):
         for plugin in _pytest_plugins(_read(tree, path)):
             parts = plugin.split(".")
             for end in range(1, len(parts) + 1):
@@ -895,10 +929,10 @@ def _pytest_plugin_readers(path: str) -> list[str]:
     """Find explicit plugin readers even when the source file is gone."""
     tree = str(Path.cwd())
     names = set(_dotted_names(path))
-    if path.startswith("scripts/"):
+    if path.startswith("scripts/") and Path(path).name != "__init__.py":
         names.add(Path(path).stem)
     readers: list[str] = []
-    for source in _import_names(tree):
+    for source in _pytest_plugin_sources(tree):
         declared = _pytest_plugins(_read(tree, source))
         if not names.intersection(declared) and not (
             Path(path).name == "__init__.py"
@@ -907,7 +941,9 @@ def _pytest_plugin_readers(path: str) -> list[str]:
             )
         ):
             continue
-        if python_test_role(source) == "runnable":
+        if source == "conftest.py":
+            readers.extend(_conftest_readers(source))
+        elif python_test_role(source) == "runnable":
             readers.append(source)
         elif "/tests/" in source:
             readers.extend(helper_readers(source))
@@ -947,7 +983,7 @@ def import_readers(path: str) -> list[str]:
         if python_test_role(file) == "runnable":
             found.append(file)
         elif Path(file).name == "conftest.py":
-            found.extend(_runnable_folder(Path(file).parent))
+            found.extend(_conftest_readers(file))
     return list(dict.fromkeys(found))
 
 
@@ -1246,19 +1282,21 @@ def _touched_surfaces(
             # A file deleted or edited here may be read by a test in another package.
             named = _suites_naming(path)
             launchers = launchers_reading(path)
+            plugin_readers: list[str] = []
             python_roots.extend(named)
             python_roots.extend(launchers)
             if path.endswith(".py") and (
                 path in _pytest_plugin_importers(str(Path.cwd()))
                 or not _module_present(str(Path.cwd()), path)
             ):
-                python_roots.extend(_pytest_plugin_readers(path))
+                plugin_readers = _pytest_plugin_readers(path)
+                python_roots.extend(plugin_readers)
             mapped = mapped_readers(path, reader_lookup=confirmed_readers)
             if mapped is None:
                 # With no map, the owning suite and every test whose imports reach the
                 # file run; a computed loader no import scan sees stays in the suite.
                 mapped = [*import_readers(path), *recorded_readers(path), root]
-            elif not (named or launchers or confirmed_readers(path)):
+            elif not (named or launchers or plugin_readers or confirmed_readers(path)):
                 unknown.append(path)
             python_roots.extend(mapped)
         else:
