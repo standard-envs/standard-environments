@@ -750,6 +750,38 @@ def test_a_named_codex_limit_keeps_its_second_window() -> None:
     assert by_label["week · Spark"].remaining_percent == 82
 
 
+def test_a_blocked_named_codex_limit_says_so_beside_its_windows() -> None:
+    """A model-specific block is noted while the main plan is still allowed."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {
+                "allowed": True,
+                "primary_window": {
+                    "used_percent": 11,
+                    "limit_window_seconds": 18000,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                },
+            },
+            "additional_rate_limits": [
+                {
+                    "limit_name": "Spark",
+                    "rate_limit": {
+                        "limit_reached": True,
+                        "primary_window": {
+                            "used_percent": 40,
+                            "limit_window_seconds": 18000,
+                            "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                        },
+                    },
+                }
+            ],
+        }
+    )
+    assert read.detail == "This plan's limit was hit."
+    assert read.windows[0].label == "5h"
+    assert any(window.label == "5h · Spark" for window in read.windows)
+
+
 def test_a_blocked_codex_plan_says_so_beside_its_windows() -> None:
     """A workspace block stays noted when the percentages are not exhausted."""
     read = parse_codex_usage(
@@ -836,6 +868,40 @@ async def test_a_declared_usage_length_past_the_cap_is_not_read() -> None:
             yield b""
 
     assert await _capped_body(_Response()) is None  # type: ignore[arg-type]
+
+
+async def test_a_trickling_usage_body_stops_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One byte at a time cannot hold the read open past the probe deadline."""
+    monkeypatch.setattr("ge_core.credentials.usage.PROBE_TIMEOUT_SECONDS", 0.05)
+
+    class _Drip(httpx.AsyncByteStream):
+        """A body that keeps the connection alive one byte at a time."""
+
+        async def __aiter__(self) -> object:
+            """Yield one byte, then wait longer than the deadline."""
+            yield b"{"
+            await asyncio.sleep(1)
+            yield b"}"
+
+        async def aclose(self) -> None:
+            """Nothing to close."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """A successful status whose body never finishes in time."""
+        del request
+        return httpx.Response(200, stream=_Drip())
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.DEEPSEEK,
+            CredentialKind.API_KEY,
+            DEEPSEEK_KEY,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider did not answer."
 
 
 async def test_a_compressed_usage_body_is_not_decoded() -> None:

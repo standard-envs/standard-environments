@@ -151,6 +151,18 @@ async def check_credential_usage(
                 )
             )
             continue
+        except Exception:
+            # A KMS failure is this credential's row. It must not fail the click.
+            prepared.append(
+                (
+                    credential_id,
+                    provider,
+                    kind,
+                    None,
+                    _unavailable("The stored credential could not be read."),
+                )
+            )
+            continue
         prepared.append((credential_id, provider, kind, secret, None))
 
     semaphore = asyncio.Semaphore(USAGE_FANOUT)

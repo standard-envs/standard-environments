@@ -428,10 +428,22 @@ def parse_codex_usage(body: object) -> UsageRead:
     return UsageRead(UsageStatus.OK, detail, tuple(windows), balance)
 
 
+def _rate_blocked(rate: object) -> bool:
+    """Whether this Codex rate object says its own limit was hit."""
+    return isinstance(rate, Mapping) and (
+        rate.get("allowed") is False or rate.get("limit_reached") is True
+    )
+
+
 def _codex_blocked(body: Mapping[object, object], rate: object) -> bool:
     """Whether Codex says the account cannot spend, apart from the percentages."""
-    if isinstance(rate, Mapping) and (
-        rate.get("allowed") is False or rate.get("limit_reached") is True
+    if _rate_blocked(rate):
+        return True
+    extras = body.get("additional_rate_limits")
+    if isinstance(extras, list) and any(
+        _rate_blocked(item.get("rate_limit"))
+        for item in extras
+        if isinstance(item, Mapping)
     ):
         return True
     kind = body.get("rate_limit_reached_type")
@@ -607,14 +619,17 @@ async def _get_json(
 ) -> UsageRead:
     """GET one allowance document, capped, and do not log its body."""
     try:
-        async with http.stream(
-            "GET",
-            url,
-            headers={**headers, "Accept-Encoding": "identity"},
-            timeout=PROBE_TIMEOUT_SECONDS,
-        ) as response:
-            raw = await _capped_body(response)
-            status = response.status_code
+        async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
+            async with http.stream(
+                "GET",
+                url,
+                headers={**headers, "Accept-Encoding": "identity"},
+                timeout=PROBE_TIMEOUT_SECONDS,
+            ) as response:
+                raw = await _capped_body(response)
+                status = response.status_code
+    except TimeoutError:
+        return _unavailable("The provider did not answer.")
     except httpx.HTTPError:
         return _unavailable("The provider did not answer.")
     if raw is None:

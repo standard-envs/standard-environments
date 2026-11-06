@@ -514,6 +514,62 @@ async def test_a_refresh_someone_else_finished_reads_the_new_secret(
     assert seen == ["fresh-token-not-for-the-wire"]
 
 
+async def test_one_secret_store_failure_leaves_the_other_row(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    secret_store: LocalFileSecretStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One vault failure is that row. The other credential is still checked."""
+    del no_provider_validation
+    real_get = secret_store.get
+    failed = False
+
+    async def get(ref: str) -> str:
+        """Fail the first load the way a KMS decrypt failure does."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise RuntimeError("vault object failed authentication")
+        return await real_get(ref)
+
+    async def read(provider, kind, secret, *, http):
+        """The surviving credential still has an allowance."""
+        del provider, kind, secret, http
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr(secret_store, "get", get)
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    first = await client.post(
+        "/settings/credentials",
+        json=_body(label="claude", secret=ANTHROPIC),
+        headers=owner,
+    )
+    second = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="deepseek", kind="api_key", label="deepseek", secret=DEEPSEEK
+        ),
+        headers=owner,
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    rows = {row["credential_id"]: row for row in response.json()}
+    assert rows[first.json()["credential_id"]]["detail"] == (
+        "The stored credential could not be read."
+    )
+    assert rows[second.json()["credential_id"]]["status"] == "ok"
+    assert "vault object failed authentication" not in response.text
+
+
 async def test_one_reader_failing_leaves_the_other_rows(
     client: httpx.AsyncClient,
     users: dict[str, str],
