@@ -351,6 +351,8 @@ export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<
 /** Subject names, written once so a page never builds one by hand. */
 export const liveSubject = {
   job: (id: string | null | undefined) => (id ? `job:${id}` : null),
+  /** A run's placement or wait moving, the columns its stage chip reads; a status move sends nothing. */
+  jobStage: (id: string | null | undefined) => (id ? `job_stage:${id}` : null),
   trial: (id: string | null | undefined) => (id ? `trial:${id}` : null),
   runGroup: (id: string | null | undefined) => (id ? `run_group:${id}` : null),
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),

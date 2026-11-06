@@ -213,6 +213,7 @@ nothing sends nothing.
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
+| `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's placement or wait moving |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
@@ -236,6 +237,15 @@ which `user_runs` leaves out and a listed job cannot announce for a row off the 
 end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
 only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
 it listens only while its gate is active.
+
+Migration `20261107_live_job_stage` adds `live_job_stage()`, which sends `job_stage:<job_id>` when a
+harbor run's `external_ref` or `wait_reason` moves, the columns its stage chip derives from
+(`sandbox_stage`); a status move sends nothing. `useRuns` and `useActiveRuns` read each listed run's
+status from Zero (`jobs.viewport`, through `useZeroJobs`) once the replica delivers, laying it over
+the REST row and dropping that row's stage until the next read when the status moved. While the
+replica delivers, an active row subscribes to `job_stage:` instead of `job:`, so a status move costs
+no read and a stage move one; with no replica the rows keep `job:`. `external_ref` stays unpublished,
+since `run_read` withholds it from non-owners, so the stage itself stays REST's.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete

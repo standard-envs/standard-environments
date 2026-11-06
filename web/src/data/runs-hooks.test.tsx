@@ -5,6 +5,10 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 import * as api from "./runs-client";
 import { useActiveRuns, useRuns, useTaskRunBatch } from "./runs-hooks";
 
+// The replica delivers nothing unless a test sets its rows, so REST answers as it did.
+const replica = vi.hoisted(() => ({ rows: undefined as { jobId: string; status: string }[] | undefined }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroJobs: () => replica.rows }));
+
 const VIEWER = "dev-contributor";
 const RUNS = `user_runs:${VIEWER}`;
 /** A run page holding *items*, as the runs read answers it. */
@@ -13,7 +17,7 @@ const moving = { jobId: "job-moving", status: "running" };
 const settled = { jobId: "job-settled", status: "succeeded" };
 
 beforeEach(() => { vi.useFakeTimers(); installFakeEventSource(); });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); replica.rows = undefined; });
 
 describe("run lists wait on runs appearing, finishing or going", () => {
   it.each([
@@ -57,5 +61,32 @@ describe("run lists wait on runs appearing, finishing or going", () => {
     renderHook(() => useRuns(VIEWER, { sort: "status" }), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(streamSubjects()).toEqual([`user:${VIEWER}`]);
+  });
+});
+
+describe("a listed run's status comes from the replica once it delivers", () => {
+  const queued = { jobId: "job-queued", status: "pending", stage: { phase: "placing" } };
+
+  it("shows a status move with no read, drops the stale stage and waits on stage moves alone", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([queued]));
+    replica.rows = [{ jobId: "job-queued", status: "running" }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.items[0]).toMatchObject({ jobId: "job-queued", status: "running", stage: null });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(streamSubjects()).toEqual(["job_stage:job-queued", RUNS]);
+
+    await act(async () => { emitChange(["job_stage:job-queued"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the REST row, stage included, while the replica's status matches it", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([queued]));
+    replica.rows = [{ jobId: "job-queued", status: "pending" }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.items[0]).toEqual(queued);
   });
 });
