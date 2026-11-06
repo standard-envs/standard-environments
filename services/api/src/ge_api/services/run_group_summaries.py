@@ -266,6 +266,9 @@ def _stored_read(
     if stored.shape != SHAPE:
         logger.warning("run_group_live_read group=%s reason=shape", group_id)
         return None
+    # Review (#1531, a non-object summary breaks reads) does not hold: `store_run_group`
+    # is the only writer and stores a validated `RunGroupRead` dump, always an object,
+    # and an older read model already reads live through the SHAPE check above.
     summary = dict(stored.summary)
     stockout = summary.pop("stockout", None)
     try:
