@@ -477,7 +477,7 @@ def test_embedded_shell_and_environment_settings_remain_deferred():
         (
             "class Client { poll<T>(state: T) "
             "{ setTimeout(() => this.poll(state), 1); } }",
-            {("poll", "recursive-timeout"): 1},
+            {("Client.poll", "recursive-timeout"): 1},
         ),
     ],
 )
@@ -693,3 +693,168 @@ def test_returned_callee_callback_is_not_direct_arrow_iife():
     """An invoked return value does not imply its callback argument ran inline."""
     source = "while (pending()) factory()(() => setTimeout(read, 1))();"
     assert not javascript.scan_javascript("web/src/example.ts", source)
+
+
+@pytest.mark.parametrize(
+    "path,source,count",
+    [
+        (
+            "web/a.ts",
+            "class Client { static poll() { setTimeout(() => Client.poll(), 1); } }",
+            1,
+        ),
+        (
+            "web/a.ts",
+            "class Client { static poll() { setTimeout(() => Other.poll(), 1); } }",
+            0,
+        ),
+        (
+            "web/a.ts",
+            "const client = { poll() { setTimeout(() => client.poll(), 1); } };",
+            1,
+        ),
+        ("web/a.ts", "useQuery({ refetchInterval() { return 1000; } });", 1),
+        ("web/a.ts", "function refetchInterval() { return 1000; }", 0),
+        ("web/a.ts", "function configure(options: { refetchInterval: number }) {}", 0),
+        ("web/a.ts", "type Options<T> = { refetchInterval: number };", 0),
+        ("web/a.ts", "interface Options<T> { refetchInterval: number }", 0),
+        ("web/a.ts", "const opts = {} as { refetchInterval: number };", 0),
+        ("web/a.ts", "builder.while(setTimeout(read, 1));", 0),
+        ("web/a.ts", "while (pending()) setTimeout(read, 1);", 1),
+        ("web/a.ts", "window.setInterval?.(read, 1);", 1),
+        ("web/a.ts", "const value = window.setInterval;", 0),
+        (
+            "landing/a.astro",
+            '<script type="application/json">{"refetchInterval": 1000}</script>',
+            0,
+        ),
+        (
+            "landing/a.astro",
+            '<script type="text/plain">setInterval(read, 1)</script>',
+            0,
+        ),
+        ("landing/a.astro", '<script type="module">setInterval(read, 1)</script>', 1),
+        (
+            "landing/a.astro",
+            "---\nconst marker = `\n---not a fence\n`;\nsetInterval(read, 1)\n---\n",
+            1,
+        ),
+        (
+            "web/a.ts",
+            "function poll({ options: { delay } }) "
+            "{ setTimeout(() => poll({ options: { delay } }), delay); }",
+            1,
+        ),
+        (
+            "web/a.ts",
+            "const poll = () => Promise.resolve()\n .then(() => setTimeout(poll, 1));",
+            1,
+        ),
+        (
+            "web/a.ts",
+            "while (pending()) { function later() { setTimeout(read, 1); } "
+            "(other)(); }",
+            0,
+        ),
+        (
+            "web/a.ts",
+            "while (pending()) { (function later() { setTimeout(read, 1); })(); }",
+            1,
+        ),
+        ("web/a.ts", "class C { poll(poll) { setTimeout(poll, 1); } }", 0),
+        (
+            "web/a.ts",
+            "class C { poll(other) { setTimeout(() => this.poll(), 1); } }",
+            1,
+        ),
+    ],
+)
+def test_third_review_supported_javascript_forms(path, source, count):
+    """Separate executable recurrence from adjacent values and declarations."""
+    assert sum(javascript.scan_javascript(path, source).values()) == count
+
+
+def test_class_owner_movement_changes_site_identity():
+    """Identical method names on distinct classes have separate ledger owners."""
+    path = "web/a.ts"
+    first = javascript.scan_javascript(
+        path, "class A { poll() { setInterval(read, 1); } }"
+    )
+    second = javascript.scan_javascript(
+        path, "class B { poll() { setInterval(read, 1); } }"
+    )
+    assert len(policy.violations(second, dict(first))) == 2
+
+
+def test_class_qualified_recursion_respects_shadowed_class_binding():
+    """A method parameter can replace the class name within that method."""
+    source = (
+        "class Client { static poll(Client) { setTimeout(() => Client.poll(), 1); } }"
+    )
+    assert not javascript.scan_javascript("web/a.ts", source)
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ('<script type="text/javascript">setInterval(read, 1)</script>', 1),
+        ('<script type="application/x-javascript">setInterval(read, 1)</script>', 1),
+        (
+            '<script type="text/javascript; charset=utf-8">'
+            "setInterval(read, 1)</script>",
+            0,
+        ),
+        ('<script type="importmap">setInterval(read, 1)</script>', 0),
+        ("<script type={dynamic}>setInterval(read, 1)</script>", 1),
+        ("<script>setInterval(read, 1)</script>", 1),
+    ],
+)
+def test_astro_literal_script_types_and_dynamic_controls(source, count):
+    """Keep browser-executable and dynamic script types, and skip data blocks."""
+    assert sum(javascript.scan_javascript("landing/a.astro", source).values()) == count
+
+
+def test_simple_typescript_declaration_bodies_are_not_query_options():
+    """Mask interface and alias fields while preserving a runtime query option."""
+    source = (
+        "interface Options { refetchInterval: number }\n"
+        "type Settings = { refetchInterval: number };\n"
+        "const value = { refetchInterval: 1000 };"
+    )
+    assert sum(javascript.scan_javascript("web/a.ts", source).values()) == 1
+
+
+def test_spaced_property_loop_name_is_not_a_loop():
+    """Whitespace around property access does not turn a method into a loop."""
+    assert not javascript.scan_javascript(
+        "web/a.ts", "builder . while(setTimeout(read, 1));"
+    )
+
+
+def test_astro_data_type_attribute_does_not_disable_script():
+    """Only the type attribute determines whether a script is executable."""
+    source = '<script data-type="application/json">setInterval(read, 1)</script>'
+    assert sum(javascript.scan_javascript("landing/a.astro", source).values()) == 1
+
+
+def test_javascript_public_string_mask_mode_is_preserved():
+    """The public optional mode retains strings while still masking comments."""
+    source = "const x = 'setInterval(read, 1)'; // setTimeout(read, 1)"
+    masked = javascript.mask_javascript(source, strings=False)
+    assert "'setInterval(read, 1)'" in masked
+    assert "setTimeout" not in masked
+    assert len(masked) == len(source)
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("const result = useQuery<{refetchInterval: number}>();", 0),
+        ("const result: {refetchInterval: number} = {refetchInterval: 1000};", 1),
+        ("const opts = {refetchInterval: false};", 0),
+        ("interface Options<T> { refetchInterval: number }", 0),
+    ],
+)
+def test_simple_type_positions_remain_distinct_from_runtime_options(source, count):
+    """Type fields stay out while adjacent enabled values remain candidates."""
+    assert sum(javascript.scan_javascript("web/a.ts", source).values()) == count

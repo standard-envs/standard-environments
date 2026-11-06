@@ -23,6 +23,9 @@ Omit `--inventory` to compare the selected language with the ledger. The explici
 language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
 
+The ledger compares aggregate counts by path, recognized owner and kind. A
+same-owner, same-count replacement or interval-value edit still needs code review.
+
 Automatic pre-push enforcement, shell and deployment configuration remain pending. Python string literals are collected with their
 owner for a later shell scanner; docstrings are excluded. A matching row does not
 approve an outstanding polling implementation. Reasons identify removal debt,
@@ -42,13 +45,17 @@ enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
 comments. Paired JSX text is masked, while brace expressions remain executable.
-Simple unbraced loop bodies, repeated loop headers, generic owners and direct
-recursive calls are recognized. Deferred callbacks do not inherit the registering
+Simple unbraced loop bodies, repeated loop headers, generic owners, optional timer
+calls and direct recursive calls are recognized. Class and object names qualify
+method owners; bounded nested destructuring is recognized in parameters. Deferred callbacks do not inherit the registering
 loop; Promise executors, directly invoked functions and callbacks on array literals
 run immediately. Unknown callback receivers, complex unbraced statements, indirect
 recursion, dynamic bindings and complex JSX require manual review. Shorthand query
 intervals in object values are candidates unless an adjacent constant is visibly
-disabled; arguments and destructuring only read an option. Embedded shell literals
+disabled; method-form options are candidates, while arguments and destructuring only
+read an option. Literal Astro script types follow browser JavaScript and module
+types; dynamic types remain candidates for review. Complex type annotations,
+bindings and parameter nesting remain manual review. Embedded shell literals
 and environment settings remain outside this stage, including production Zero
 authorization configuration.
 
