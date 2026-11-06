@@ -427,8 +427,10 @@ execute but are outside the helper's hints and require manual review.
 loops, comprehensions and directly recursive functions, using declaration-based site
 identities. It does not prove a repeated read of application state; dynamic calls,
 helper-mediated recurrence, recursion through nested class bodies and mixed aliases need
-manual review. Callback scheduling, signal timers, literal settings and embedded shell
-strings are deferred; this partial scanner is not repository inventory or enforcement.
+manual review. Method recursion with aliased decorators or fully qualified nested-class
+calls also needs manual review. Callback scheduling, signal timers, literal settings and
+embedded shell strings are deferred; this partial scanner is not repository inventory or
+enforcement.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit

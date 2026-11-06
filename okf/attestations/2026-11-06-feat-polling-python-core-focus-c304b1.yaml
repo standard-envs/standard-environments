@@ -19,3 +19,10 @@
   status: pass
   method: "Read the Python scanner scope paragraph against the recursion visitor and direct test cases; the remaining architecture was not reread."
   details: "Clarify the nested class-body manual review boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:31:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner scope paragraph against recursion and alias handling; the remaining architecture was not reread."
+  details: "Record the aliased decorator and nested-class qualified call manual-review boundaries."

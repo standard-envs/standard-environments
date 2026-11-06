@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from collections.abc import Sequence
+from copy import copy
 from dataclasses import dataclass
 
 from scripts.polling_guard.bindings import (
@@ -133,7 +135,7 @@ class PythonSites(ast.NodeVisitor):
             top = alias.name.split(".")[0]
             self.aliases[alias.asname or top] = alias.name if alias.asname else top
 
-    def alternatives(self, branches: list[list[ast.stmt]]) -> None:
+    def alternatives(self, branches: Sequence[Sequence[ast.AST]]) -> None:
         """Scan each branch with its own aliases and retain possible bindings."""
         before = self.aliases.copy()
         merged = before.copy()
@@ -154,6 +156,17 @@ class PythonSites(ast.NodeVisitor):
         before = self.aliases.copy()
         merged = self.aliases.copy()
         ScopeImports(merged).visit_Try(node)
+        final_entry = before.copy()
+        ScopeImports(final_entry).branches(
+            [
+                [*node.body, *node.orelse],
+                *(
+                    [*node.body[:index], handler]
+                    for handler in node.handlers
+                    for index in range(len(node.body) + 1)
+                ),
+            ]
+        )
         prefix = before.copy()
         ScopeImports(prefix).branches(
             node.body[:index] for index in range(len(node.body) + 1)
@@ -169,7 +182,7 @@ class PythonSites(ast.NodeVisitor):
                 self.aliases[handler.name] = ""
             for statement in handler.body:
                 self.visit(statement)
-        self.aliases = merged.copy()
+        self.aliases = final_entry
         for statement in node.finalbody:
             self.visit(statement)
         self.aliases = merged
@@ -279,6 +292,7 @@ class PythonSites(ast.NodeVisitor):
             method = bool(self.owner_classes and self.owner_classes[-1])
             local, global_names = function_bindings(node)
             if method:
+                # Aliased decorators and fully qualified nested-class calls need review.
                 recursive_names.add(f"{self.owners[-1]}.{node.name}")
                 positional = (*node.args.posonlyargs, *node.args.args)
                 is_static = any(
@@ -375,6 +389,10 @@ class PythonSites(ast.NodeVisitor):
         )
         possible = old_aliases.copy()
         ScopeImports(possible).visit(node)
+        else_entry = old_aliases.copy()
+        before_else = copy(node)
+        before_else.orelse = []
+        ScopeImports(else_entry).visit(before_else)
         self.aliases = old_aliases.copy()
         if isinstance(node, (ast.For, ast.AsyncFor)):
             targets = {
@@ -413,7 +431,7 @@ class PythonSites(ast.NodeVisitor):
         ):
             straight_break = False
         self.aliases, self.shadowed, self.loop_targets = (
-            old_aliases.copy() if straight_break else possible.copy(),
+            old_aliases.copy() if straight_break else else_entry,
             old_shadowed,
             old_targets,
         )
@@ -462,6 +480,38 @@ class PythonSites(ast.NodeVisitor):
     visit_DictComp = comprehension
     visit_GeneratorExp = comprehension
 
+    def visit_Dict(self, node: ast.Dict) -> None:
+        """Visit each dictionary key before its corresponding value."""
+        for key, value in zip(node.keys, node.values, strict=True):
+            if key is not None:
+                self.visit(key)
+            self.visit(value)
+
+    def optional_expression(self, node: ast.AST) -> None:
+        """Scan an expression once and retain its skipped binding path."""
+        merged = self.aliases.copy()
+        ScopeImports(merged).branches([[], [node]])
+        self.visit(node)
+        self.aliases = merged
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> None:
+        """Scan short-circuit operands without losing skipped aliases."""
+        self.visit(node.values[0])
+        for value in node.values[1:]:
+            self.optional_expression(value)
+
+    def visit_IfExp(self, node: ast.IfExp) -> None:
+        """Scan conditional expression branches independently."""
+        self.visit(node.test)
+        self.alternatives([[node.body], [node.orelse]])
+
+    def visit_Compare(self, node: ast.Compare) -> None:
+        """Keep skipped bindings from later chained comparators."""
+        self.visit(node.left)
+        self.visit(node.comparators[0])
+        for value in node.comparators[1:]:
+            self.optional_expression(value)
+
     def visit_Call(self, node: ast.Call) -> None:
         """Count loop waits; standalone deadlines do not recur."""
         named_callable = isinstance(node.func, ast.NamedExpr)
@@ -473,7 +523,10 @@ class PythonSites(ast.NodeVisitor):
         first, dot, rest = name.partition(".")
         name = self.aliases.get(first, first) + (dot + rest if dot else "")
         if isinstance(node.func, ast.Name) and first in (
-            self.comprehension_targets | self.loop_targets | self.match_targets
+            self.shadowed
+            | self.comprehension_targets
+            | self.loop_targets
+            | self.match_targets
         ):
             name = self.aliases.get(first, "")
         tail = name.rsplit(".", 1)[-1]
@@ -536,7 +589,7 @@ class PythonSites(ast.NodeVisitor):
                 self.aliases.pop(node.target.id, None)
                 if timing:
                     self.aliases[node.target.id] = timing
-        if not self.future_annotations:
+        if not self.future_annotations and (not self.owners or self.owner_classes[-1]):
             self.visit(node.annotation)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:

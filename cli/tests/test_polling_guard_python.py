@@ -316,6 +316,101 @@ def test_nested_deferred_body_does_not_make_outer_recursive():
     assert not scan_python("scripts/example.py", source).sites
 
 
+@pytest.mark.parametrize("late_import,count", [(False, 1), (True, 0)])
+def test_finally_scans_aliases_in_statement_order(late_import, count):
+    """A later finally binding cannot affect an earlier wait."""
+    initial = "pause = print" if late_import else "from time import sleep as pause"
+    later = "from time import sleep as pause" if late_import else "pause = print"
+    source = (
+        f"def poll():\n {initial}\n try:\n  pass\n finally:\n"
+        f"  while enabled:\n   pause(1)\n  {later}\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == count
+
+
+@pytest.mark.parametrize("loop", ["for item in items:", "while enabled:"])
+@pytest.mark.parametrize("late_import,count", [(False, 1), (True, 0)])
+def test_loop_else_scans_aliases_in_statement_order(loop, late_import, count):
+    """A later else binding cannot affect an earlier wait."""
+    initial = "pause = print" if late_import else "from time import sleep as pause"
+    later = "from time import sleep as pause" if late_import else "pause = print"
+    source = (
+        f"def poll():\n {initial}\n {loop}\n  pass\n else:\n"
+        f"  while ready:\n   pause(1)\n  {later}\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "def poll(sleep):\n while ready:\n  sleep(1)\n",
+        "def poll(wait):\n while ready:\n  wait(1)\n",
+        "while ready:\n (lambda sleep: sleep(1))(callback)\n",
+        "def poll():\n def sleep(value):\n  pass\n while ready:\n  sleep(1)\n",
+    ],
+)
+def test_shadowed_bare_timer_name_is_not_a_candidate(body):
+    """Parameters and local callbacks do not inherit a timer-like spelling."""
+    assert not scan_python("scripts/example.py", body).sites
+
+
+def test_local_imported_bare_timer_still_reports_a_candidate():
+    """A known local timer import remains visible despite its local binding."""
+    source = "def poll():\n from time import sleep\n while ready:\n  sleep(1)\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("late_binding,count", [("print", 1), ("time.sleep", 0)])
+def test_dictionary_pairs_are_scanned_in_runtime_order(late_binding, count):
+    """A later key cannot rebind a name before an earlier value executes."""
+    initial = "time.sleep" if late_binding == "print" else "print"
+    source = (
+        f"pause = {initial}\nwhile ready:\n"
+        f" value = {{0: pause(1), (pause := {late_binding}): None}}\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == count
+
+
+@pytest.mark.parametrize("suffix", ["", " = 1"])
+def test_function_local_annotation_is_not_evaluated(suffix):
+    """A function-local variable annotation does not execute."""
+    source = f"def poll():\n while ready:\n  item: time.sleep(1){suffix}\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+@pytest.mark.parametrize("prefix", ["", "class Watch:\n "])
+def test_module_and_class_annotations_remain_evaluated(prefix):
+    """Module and class annotations execute in their surrounding loop."""
+    source = f"{prefix}while ready:\n {' ' if prefix else ''}item: time.sleep(1)\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "enabled and (pause := print)",
+        "(pause := print) if enabled else None",
+        "left < middle < (pause := print)",
+    ],
+)
+def test_short_circuit_retains_possible_timing_alias(expression):
+    """A skipped expression cannot erase a viable prior timing alias."""
+    source = (
+        f"from time import sleep as pause\nwhile ready:\n {expression}\n pause(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_conditional_branches_that_both_rebind_clear_timer():
+    """An unconditional replacement on both expression paths clears the alias."""
+    source = (
+        "from time import sleep as pause\nwhile ready:\n"
+        " (pause := print) if enabled else (pause := print)\n pause(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
 @pytest.mark.parametrize(
     "statement",
     [
