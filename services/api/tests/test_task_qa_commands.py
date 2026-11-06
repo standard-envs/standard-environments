@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_task_qa_api import ADMIN, message, runtime
 from test_task_qa_api import qa as qa  # noqa: F401
@@ -26,14 +28,31 @@ from ge_core.ports.identity import Role
 
 
 def test_command_migration_follows_display_revision():
-    """The command migration follows the display queue migration in the stack."""
+    """The single schema head contains the display and QA command revisions."""
     path = Path("services/api/migrations/versions/20261105_task_qa_commands.py")
     spec = importlib.util.spec_from_file_location("task_qa_command_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    assert migration.revision == "51d4f9a07c32"
-    assert migration.down_revision == "5dc8b3a74e90"
+    display_path = Path(
+        "services/api/migrations/versions/20261105_display_queue_wakes.py"
+    )
+    display_spec = importlib.util.spec_from_file_location(
+        "display_wake_migration", display_path
+    )
+    assert display_spec is not None and display_spec.loader is not None
+    display = importlib.util.module_from_spec(display_spec)
+    display_spec.loader.exec_module(display)
+    config = Config("services/api/alembic.ini")
+    config.set_main_option("script_location", "services/api/migrations")
+    scripts = ScriptDirectory.from_config(config)
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    lineage = [
+        revision.revision for revision in scripts.iterate_revisions(heads[0], "base")
+    ]
+    assert lineage.index(migration.revision) < lineage.index(display.revision)
+    assert migration.down_revision == display.revision
 
 
 @pytest.fixture
