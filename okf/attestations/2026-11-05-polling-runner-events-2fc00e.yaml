@@ -25,12 +25,6 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched and inspected the VM live-publication paragraph against the optional watcher filter; the default publication subscription is unchanged and the rest of the note was not reread."
-- note: "okf/architectures/in-app-docs.md"
-  by: "codex/polling-runner-events"
-  at: "2026-11-06T09:33:18Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the live-event dependency and notification passages; this change affects local runner receipt waits, not documentation subjects or their delivery."
 - note: "okf/architectures/compute-usage-metering.md"
   by: "codex/polling-runner-events"
   at: "2026-11-05T16:33:35Z"

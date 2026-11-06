@@ -469,7 +469,10 @@ class LocalHarborRunner:
         """Where Harbor writes `result.json`: `<jobs_dir>/<job_name>`."""
         return self.job_dir(job_id) / _JOBS_SUBDIR / str(job_id)
 
-    def _runtime_state_sync(self, job_id: UUID) -> RuntimeState:
+    def _runtime_state_sync(
+        self, job_id: UUID, *, supervisor_exited: bool = False
+    ) -> RuntimeState:
+        """Check runtime liveness with optional proof that the supervisor was reaped."""
         job_dir = self.job_dir(job_id)
         # The trusted supervisor publishes this only after its Harbor group is
         # fully reaped. It also covers failures before the runtime wrapper was
@@ -535,7 +538,7 @@ class LocalHarborRunner:
                     supervisor_pid = int(handle.external_ref)
                 except ValueError:
                     return RuntimeState.UNKNOWN
-                if _pid_alive(supervisor_pid):
+                if not supervisor_exited and _pid_alive(supervisor_pid):
                     return RuntimeState.ACTIVE
                 # With no published or staged runtime record, this supervisor
                 # died before the write-before-exec boundary. `_status_sync`
@@ -1773,7 +1776,10 @@ class LocalHarborRunner:
             if fd >= 0:
                 os.close(fd)
 
-    def _status_sync(self, handle: RunHandle) -> RunHandle:
+    def _status_sync(
+        self, handle: RunHandle, *, supervisor_exited: bool = False
+    ) -> RunHandle:
+        """Read the receipt and runtime fences before classifying the supervisor."""
         persisted = self.read_handle(handle.job_id) or handle
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
@@ -1809,7 +1815,11 @@ class LocalHarborRunner:
             self._retire_completed_runtime_record(handle.job_id)
             return persisted
 
-        runtime_state = self._runtime_state_sync(handle.job_id)
+        runtime_state = (
+            self._runtime_state_sync(handle.job_id, supervisor_exited=True)
+            if supervisor_exited
+            else self._runtime_state_sync(handle.job_id)
+        )
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(
                 update={"status": RunStatus.RUNNING, "finished_at": None, "error": None}
@@ -1822,7 +1832,11 @@ class LocalHarborRunner:
             self._retire_completed_runtime_record(handle.job_id)
             return persisted
 
-        if persisted.external_ref and _pid_alive(int(persisted.external_ref)):
+        if (
+            persisted.external_ref
+            and not supervisor_exited
+            and _pid_alive(int(persisted.external_ref))
+        ):
             persisted.status = RunStatus.RUNNING
             return persisted
 
@@ -1842,6 +1856,12 @@ class LocalHarborRunner:
 
     async def status(self, handle: RunHandle) -> RunHandle:
         return await asyncio.to_thread(self._status_sync, handle)
+
+    async def _status_after_supervisor_exit(self, handle: RunHandle) -> RunHandle:
+        """Use the owned Popen's reaper event instead of its reusable numeric PID."""
+        return await asyncio.to_thread(
+            self._status_sync, handle, supervisor_exited=True
+        )
 
     # -- cancel ----------------------------------------------------------
 

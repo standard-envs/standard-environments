@@ -128,7 +128,6 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
     )
     if release_task is not None:
         await release_task
-    print(f"repeat={repeat} status_reads={len(reads)} idle_reads={reads.count(False)}")
     assert done.status is RunStatus.SUCCEEDED
     assert reads == [True]
 
@@ -154,6 +153,7 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
     mint_calls = 0
     original_submit = LocalHarborRunner.submit
     original_status = LocalHarborRunner.status
+    original_reaped_status = LocalHarborRunner._status_after_supervisor_exit
     original_cancel = LocalHarborRunner.cancel
 
     async def submit(self: LocalHarborRunner, spec) -> RunHandle:
@@ -166,6 +166,11 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         """Record reads made by the phase after a supervisor event."""
         reads.append(handle.status)
         return await original_status(self, handle)
+
+    async def reaped_status(self: LocalHarborRunner, handle: RunHandle) -> RunHandle:
+        """Record reads made after the owned supervisor reaper fires."""
+        reads.append(handle.status)
+        return await original_reaped_status(self, handle)
 
     async def cancel(self: LocalHarborRunner, handle: RunHandle) -> RunHandle:
         """Record whether the token was retired before cancellation."""
@@ -197,6 +202,9 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
 
     monkeypatch.setattr(LocalHarborRunner, "submit", submit)
     monkeypatch.setattr(LocalHarborRunner, "status", status)
+    monkeypatch.setattr(
+        LocalHarborRunner, "_status_after_supervisor_exit", reaped_status
+    )
     monkeypatch.setattr(LocalHarborRunner, "cancel", cancel)
     monkeypatch.setattr("ge_core.gcp_batch.runner.SourceTokenChannel", channel)
     task = asyncio.create_task(
@@ -720,3 +728,96 @@ async def test_phase_checks_only_after_runtime_group_exit(
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_reaped_supervisor_does_not_wait_for_a_reused_pid(tmp_path, monkeypatch):
+    """The exact reaped child remains dead when its numeric PID is reused."""
+    import subprocess
+    import sys
+    import time
+
+    from ge_core.harbor_runtime import LaunchIntent, _publish_launch_intent
+
+    options, _ = await setup_source_phase(tmp_path, monkeypatch, kind="shared")
+    started = asyncio.Event()
+    instances = []
+    reads = []
+
+    class Changes:
+        """Keep native file events quiet while the owned reaper is exercised."""
+
+        def __init__(self, paths, *, predicate):
+            """Expose the phase's file-change event."""
+            self.changed = asyncio.Event()
+            self.error = None
+
+        async def close(self):
+            """Close the controlled observer."""
+
+    class Runner(LocalHarborRunner):
+        """Use real LocalHarborRunner status for a real short-lived child."""
+
+        def __init__(self, root, **kwargs):
+            """Retain the runner and its short intent deadline."""
+            super().__init__(root, **kwargs)
+            self._launch_intent_timeout_seconds = 0.2
+            instances.append(self)
+
+        async def submit(self, spec):
+            """Record a real child and its expired claimed launch intent."""
+            job = self.job_dir(options["job_id"])
+            job.mkdir(parents=True, exist_ok=True)
+            self.process = subprocess.Popen([sys.executable, "-c", "pass"])
+            handle = RunHandle(
+                job_id=options["job_id"],
+                status=RunStatus.RUNNING,
+                external_ref=str(self.process.pid),
+            )
+            self._write_handle(handle)
+            _publish_launch_intent(
+                job / "runtime.json",
+                LaunchIntent(str(handle.job_id), 999999, "dead", time.time() - 1),
+            )
+            return handle
+
+        async def _status_after_supervisor_exit(self, handle):
+            """Record the status resolved after the owned Popen is reaped."""
+            result = await super()._status_after_supervisor_exit(handle)
+            reads.append(result.status)
+            return result
+
+    def reused_pid(_pid):
+        """Represent an unrelated live process holding the old numeric PID."""
+        return True
+
+    def missing_owner(_pid):
+        """The claimed launch owner has already exited."""
+        return None
+
+    async def on_started(_handle):
+        """Expose the registered owned-supervisor callback."""
+        started.set()
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
+    monkeypatch.setattr("ge_core.gcp_batch.runner.LocalHarborRunner", Runner)
+    monkeypatch.setattr("ge_core.adapters.local_runner._pid_alive", reused_pid)
+    monkeypatch.setattr("ge_core.harbor_runtime.process_start_identity", missing_owner)
+    task = asyncio.create_task(run_phase(**options, on_started=on_started))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        runner = instances[0]
+        handle = runner.read_handle(options["job_id"])
+        assert handle is not None
+        assert (await runner.status(handle)).status is RunStatus.RUNNING
+        assert not (runner.job_dir(handle.job_id) / "runtime.json").exists()
+        await asyncio.to_thread(runner._await_supervisor, runner.process, handle.job_id)
+        result = await asyncio.wait_for(asyncio.shield(task), 3)
+        assert result.status is RunStatus.FAILED
+        assert reads == [RunStatus.FAILED]
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if instances and instances[0].process.poll() is None:
+            instances[0].process.kill()
+            instances[0].process.wait()

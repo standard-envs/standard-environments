@@ -500,7 +500,12 @@ async def run_phase(
                         group.cancel()
                         await asyncio.gather(group, return_exceptions=True)
                         group = None
-                    handle = await runner.status(handle)
+                    read_status = (
+                        getattr(runner, "_status_after_supervisor_exit", runner.status)
+                        if exit_seen
+                        else runner.status
+                    )
+                    handle = await read_status(handle)
                     if handle.status in _TERMINAL:
                         break
                     if exit_seen and not group_exited:

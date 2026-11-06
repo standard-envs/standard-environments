@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import signal
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -60,8 +61,9 @@ def test_cancel_subscribes_before_read_and_waits_for_receipt(
         return original_exists(path)
 
     def publish():
-        """Publish a receipt after observation starts, or after the old delay."""
-        waiting.wait(0.3)
+        """Publish only after the native wait is actually armed."""
+        if not waiting.wait(1):
+            return
         staged = job / ".exit_code.1.tmp"
         staged.write_text(str(128 + signal.SIGTERM))
         staged.replace(receipt)
@@ -78,7 +80,10 @@ def test_cancel_subscribes_before_read_and_waits_for_receipt(
     publisher = threading.Thread(target=publish)
     publisher.start()
     try:
+        started = time.monotonic()
         result = runner._cancel_sync(handle)
+        assert waiting.is_set(), "native wait was never entered"
+        assert time.monotonic() - started < 2, "receipt wake missed its deadline"
         assert result.status is RunStatus.CANCELLED
         assert len(checks) == 2
         assert subscriptions
@@ -192,3 +197,30 @@ def test_cancel_recovers_receipt_after_native_watcher_failure(
     monkeypatch.setattr(runner, "_write_handle", lambda _: None)
     assert runner._cancel_sync(handle).status is RunStatus.CANCELLED
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize("fence", ["staged", "active"])
+async def test_reaped_supervisor_does_not_bypass_runtime_fence(
+    tmp_path, monkeypatch, fence
+):
+    """An incomplete handoff or live runtime remains nonterminal after reaping."""
+    from ge_core.ports.runner import RuntimeState
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="42")
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    if fence == "staged":
+        (job / ".runtime.json.staged.tmp").write_text("partial")
+    else:
+        (job / "runtime.json").write_text("runtime")
+
+        def active_runtime(_path, **_kwargs):
+            """Report a still-live runtime without inspecting a real process."""
+            return RuntimeState.ACTIVE
+
+        monkeypatch.setattr(
+            "ge_core.adapters.local_runner.probe_runtime_state", active_runtime
+        )
+    result = await runner._status_after_supervisor_exit(handle)
+    assert result.status is RunStatus.RUNNING

@@ -408,8 +408,9 @@ authorization and durable evidence rules.
    changes before submission. File events, supervisor exit, Stop and channel failure
    wake the phase; failed subscriptions retry with backoff while exit and group events
    remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
-   does not reread receipts on each tick. Existing receipt and process identity limits
-   remain; the separate AGY sandbox transport still lacks native notifications.
+   does not reread receipts on each tick. An exact owned-supervisor reap replaces its
+   reusable PID check, but runtime and staged-handoff fences still apply. The separate
+   AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
    Stop requests through the authenticated runtime command stream; `/next` is a short
    claim/replay after an actionable event. Generation, credential, lifetime and usage
