@@ -42323,7 +42323,7 @@
             "required": false,
             "schema": {
               "default": 0,
-              "maximum": 100000,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -42570,7 +42570,7 @@
             "required": false,
             "schema": {
               "default": 0,
-              "maximum": 100000,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -42820,7 +42820,7 @@
             "required": false,
             "schema": {
               "default": 0,
-              "maximum": 100000,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -42868,6 +42868,26 @@
               "format": "uuid",
               "title": "Page Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "published",
+                    "draft"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View"
             }
           }
         ],
@@ -42944,7 +42964,7 @@
             "required": false,
             "schema": {
               "default": 0,
-              "maximum": 100000,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -43205,7 +43225,7 @@
             "required": false,
             "schema": {
               "default": 0,
-              "maximum": 100000,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -43244,6 +43264,28 @@
       "post": {
         "description": "Public suggestions require published images; unpublishing revokes access.",
         "operationId": "addProposal",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "published",
+                    "draft"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -43447,7 +43489,7 @@
             "required": false,
             "schema": {
               "default": 0,
-              "maximum": 100000,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"

@@ -169,10 +169,19 @@ anchor stays current only while its stored offsets still identify the quoted tex
 anchors retain their original text. An image anchor also compares the original and current
 image URLs, so replacing an image cannot leave the anchor current just because the caption
 is unchanged. Each response loads each needed revision once, flattens it once for anchored
-comments and skips that work for page-level comments. In a local ASGI/PostgreSQL case with
+comments and loads no revision rows for an all-page-level queue. In a local warm-fixture
+ASGI/PostgreSQL queue with 30 distinct 240,000-character pages and one page-level comment
+each, peak traced Python allocation fell from 15,947,644 to 1,025,539 bytes, and the warm
+median fell from 18.97 to 12.90 ms; normalized response content and ordering matched.
+This is not a production or operating-system cold-cache measurement. In an earlier case with
 100 comments on a 239,893-byte revision, six-read warm medians were 13.30 ms before and
 5.77 ms after batching revision reads; responses matched. This is not a production measure.
-A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
+A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. An
+operator can explicitly create a private root with `?view=draft`, even when draft and
+published revisions match; an omitted view keeps the existing revision-based audience.
+Readers cannot select the draft view. Explicit views require the matching current revision;
+a reply with an explicitly mismatched thread audience is rejected rather than relabelled.
+Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
 audience. Reply and resolution responses preserve the thread's original revision while comparing anchors
 with the current published revision for public threads, or the draft for private threads
@@ -201,9 +210,11 @@ access even for an earlier public proposal. Published slug aliases remain reserv
 submission time. Operators can also check current private draft slugs; public submission
 does not disclose private ownership. A public suggestion may therefore collide with a
 private slug, and operator acceptance rejects it without changing that draft.
-A block proposal's audience follows
-the page's current published pointer; an operator's suggestion on an unpublished page
-stays private even when its base was published previously.
+A block proposal's default audience follows the page's current published pointer; an
+operator's suggestion on an unpublished page stays private even when its base was
+published previously. Operators can explicitly choose `?view=draft` for a private new
+proposal, including a new-page proposal. Explicit views require the corresponding current
+revision or an accessible parent; omitted views retain existing behavior.
 Under the docs write lock, each author may have at most 20 pending proposals and submit
 at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
 retain decisions and do not expire or delete history. Operators accept a pending suggestion
@@ -213,7 +224,8 @@ operator's user ID, display name if available, and time. Pre-existing decisions 
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
 Proposal pages share the discussion collection's encoded-content budget and contiguous
-offset pagination. PostgreSQL sizes stored block JSON before the API loads and decodes
+offset pagination. Documentation collection offsets accept PostgreSQL's nonnegative
+signed 64-bit range. PostgreSQL sizes stored block JSON before the API loads and decodes
 the selected rows. In a local warm-fixture ASGI/PostgreSQL case with 100 historical
 rejected 240,000-byte suggestions, response bytes fell from 24,065,026 to 1,925,230 and
 traced peak from 72,676,573 to 6,107,203 bytes; warm medians fell from 28.79 to 6.75 ms.

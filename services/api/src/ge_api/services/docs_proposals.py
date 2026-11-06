@@ -13,16 +13,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.docs import DocPage, DocProposal, DocPublication, DocRevision
 from ge_api.services.docs_collections import bounded_ids, json_text_bytes
-from ge_api.services.docs_comments import revision_for_collaboration
+from ge_api.services.docs_comments import (
+    check_contribution_view,
+    revision_for_collaboration,
+)
 from ge_api.services.docs_content import (
     AcceptIn,
     PageIn,
     ProposalIn,
     RejectIn,
+    View,
     block_map,
 )
 from ge_api.services.docs_pages import (
     append_revision,
+    check_view,
     envelope,
     expect,
     operator,
@@ -152,9 +157,14 @@ async def proposals(
 
 
 async def add_proposal(
-    session: AsyncSession, principal: Principal, body: ProposalIn
+    session: AsyncSession,
+    principal: Principal,
+    body: ProposalIn,
+    view: View | None = None,
 ) -> dict[str, Any]:
     """Store a suggestion with its base, without editing or publishing any page."""
+    if view is not None:
+        check_view(principal, view)
     await write_lock(session)
     await admit_proposal(session, principal)
     if body.kind == "new_page":
@@ -178,7 +188,8 @@ async def add_proposal(
         page, revision = await revision_for_collaboration(
             session, principal, body.page_id, body.base_revision_id
         )
-        public = revision.id == page.published_revision_id
+        check_contribution_view(page, revision, view)
+        public = view != "draft" and revision.id == page.published_revision_id
         base_blocks = json.loads(revision.blocks)
         if body.target_block_id is None or body.target_block_id not in block_map(
             base_blocks
@@ -195,13 +206,17 @@ async def add_proposal(
             ) from exc
     if body.parent_id:
         await page_revision(
-            session, body.parent_id, "draft" if principal.is_admin else "published"
+            session,
+            body.parent_id,
+            "published" if view == "published" or not principal.is_admin else "draft",
         )
     await validate_images(session, body.blocks)
     values = body.model_dump(exclude={"blocks"})
     if body.kind == "new_page" and principal.is_admin:
         parent = await session.get(DocPage, body.parent_id) if body.parent_id else None
-        public = parent is None or parent.published_revision_id is not None
+        public = view != "draft" and (
+            parent is None or parent.published_revision_id is not None
+        )
     if public:
         images = {
             block["props"]["url"].rsplit("/", 1)[-1]
