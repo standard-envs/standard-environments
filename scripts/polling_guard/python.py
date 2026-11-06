@@ -268,6 +268,33 @@ class PythonSites(ast.NodeVisitor):
             top = alias.name.split(".")[0]
             self.aliases[alias.asname or top] = alias.name if alias.asname else top
 
+    def alternatives(self, branches: list[list[ast.stmt]]) -> None:
+        """Scan each branch with its own aliases and retain possible bindings."""
+        before = self.aliases.copy()
+        merged = before.copy()
+        ScopeImports(merged).branches(branches)
+        for branch in branches:
+            self.aliases = before.copy()
+            for statement in branch:
+                self.visit(statement)
+        self.aliases = merged
+
+    def visit_If(self, node: ast.If) -> None:
+        """Scan conditional branches without treating them as sequential."""
+        self.visit(node.test)
+        self.alternatives([node.body, node.orelse])
+
+    def visit_Try(self, node: ast.Try) -> None:
+        """Scan try alternatives before the unconditional finally body."""
+        for handler in node.handlers:
+            if handler.type is not None:
+                self.visit(handler.type)
+        self.alternatives(
+            [node.body + node.orelse, *(handler.body for handler in node.handlers)]
+        )
+        for statement in node.finalbody:
+            self.visit(statement)
+
     def named(
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
     ) -> None:

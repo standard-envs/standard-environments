@@ -178,6 +178,32 @@ def test_deferred_function_keeps_possible_timing_import_across_branches(branch):
     assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
 
 
+@pytest.mark.parametrize(
+    "branch,count",
+    [
+        (
+            "if enabled:\n  from time import sleep as pause\n"
+            " else:\n  from builtins import print as pause\n",
+            1,
+        ),
+        (
+            "try:\n  from time import sleep as pause\n"
+            " except ImportError:\n  from builtins import print as pause\n",
+            1,
+        ),
+        (
+            "if enabled:\n  from builtins import print as pause\n"
+            " else:\n  pause = print\n",
+            0,
+        ),
+    ],
+)
+def test_function_scan_retains_possible_timing_import_across_branches(branch, count):
+    """An alternative fallback cannot erase a possible in-function timer."""
+    source = "def poll():\n " + branch + " while True:\n  pause(1)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
 def test_nested_class_method_ignores_all_class_aliases():
     """Methods do not capture names from either enclosing class body."""
     source = (
