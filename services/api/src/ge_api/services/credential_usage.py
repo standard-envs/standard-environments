@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.services.credentials import (
     CredentialUnusable,
     list_credentials,
+    read_credential,
     refresh_due,
     refresh_subscription_credential_if_due,
 )
@@ -126,6 +127,13 @@ async def check_credential_usage(
                 continue
             if refreshed is not None:
                 secret_ref = refreshed.secret_ref
+            else:
+                # Another request may have rotated it while this one waited.
+                secret_ref = (
+                    await read_credential(
+                        session, credential_id=credential_id, user_id=user_id
+                    )
+                ).secret_ref
             # The lock is transaction-scoped, including when nothing was published.
             await session.commit()
         try:

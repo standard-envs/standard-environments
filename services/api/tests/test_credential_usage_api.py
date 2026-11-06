@@ -306,6 +306,71 @@ async def test_a_due_refresh_commits_before_the_provider_read(
     assert order == ["refresh", "commit", "read"]
 
 
+async def test_a_refresh_someone_else_finished_reads_the_new_secret(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lock that finds the token already fresh reads that new secret."""
+    del no_provider_validation
+    seen: list[str] = []
+
+    async def refresh(session, store, **kwargs):
+        """Another request already rotated the row. This one publishes nothing."""
+        from sqlalchemy import update
+
+        from ge_api.db.tables.credentials import UserCredential
+
+        new_ref = await store.put("fresh-token-not-for-the-wire")
+        await session.execute(
+            update(UserCredential)
+            .where(UserCredential.credential_id == kwargs["credential_id"])
+            .values(secret_ref=new_ref)
+        )
+        return None
+
+    async def read(provider, kind, secret, *, http):
+        """Record the secret the allowance read actually received."""
+        del provider, kind, http
+        seen.append(secret)
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_usage.refresh_subscription_credential_if_due",
+        refresh,
+    )
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            kind="oauth_subscription",
+            label="rotated codex",
+            secret=json.dumps(
+                {
+                    "tokens": {
+                        "access_token": _jwt(1),
+                        "refresh_token": "rt_rotated_not_for_the_wire",
+                        "account_id": "acct-rotated",
+                    },
+                    "auth_mode": "chatgpt",
+                }
+            ),
+        ),
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert seen == ["fresh-token-not-for-the-wire"]
+
+
 async def test_the_usage_window_refuses_the_next_check(
     client: httpx.AsyncClient,
     users: dict[str, str],
