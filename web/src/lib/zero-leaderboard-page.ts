@@ -202,11 +202,11 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const [seen, setSeen] = useState({ key, at, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
   if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
   // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
-  // and raise its stale warning; an "updating" mark alone reads nothing.
-  else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || (stale && !seen.stale) ? 1 : 0) });
+  // and update its stale warning; an "updating" mark alone reads nothing.
+  else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || seen.stale !== stale ? 1 : 0) });
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
   const flagReads = seen.key === key ? seen.flagReads : 0;
-  useEffect(/** Re-read the REST page once per cleared flag or new stale mark. */ () => {
+  useEffect(/** Re-read the REST page once per cleared flag or stale change. */ () => {
     if (flagReads) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
   }, [flagReads, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
